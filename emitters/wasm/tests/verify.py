@@ -3692,6 +3692,27 @@ def test_wave10_range_and_ops():
     print(r.stdout.strip())
 
 
+def test_wave10_vector_polish_and_hooks():
+    """Verify Wave 10 PR 1 emit/core split, vector/matrix polish, and emitter hooks."""
+    script = WASM_DIR / "tests" / "wave10_vector_polish_and_hooks_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"wave10_vector_polish_and_hooks test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_vector_and_matrix():
     """Verify Wave 9 PR 1 remainder-by-zero fixes and fixed-size vector/matrix runtime and corpus tests."""
     script = WASM_DIR / "tests" / "vector_and_matrix_test.mjs"
@@ -4654,6 +4675,7 @@ if __name__ == "__main__":
     test_wave8_loops_math()
     test_wave9_sinks_and_ops()
     test_wave10_range_and_ops()
+    test_wave10_vector_polish_and_hooks()
     test_vector_and_matrix()
     test_radix_traps_wide()
     test_wave4_traps_coalesce_convassign_loops()

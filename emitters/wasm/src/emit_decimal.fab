@@ -31,6 +31,8 @@ import from "./emit_state" let es
 
 import from "./emit_types" let et
 
+import from "./emit_vector" let ev
+
 import from "./hir"
 
 import from "./module_builder" let mb
@@ -796,6 +798,14 @@ fn emit_console_value_tail_in(
         return
     }
 
+    if akind ≡ "float" and et.is_f32_type(htree, type_nodes, mut resolved_types, ty_id) {
+        st.op(binary.OP_I64_REINTERPRET_F64)
+        es.emit_text_const(mut st, mut mod, "f32")
+        st.call(mod.imp_display_desc)
+        st.call(mod.imp_diagnostic_nota_ptr)
+        return
+    }
+
     eso.emit_console_value_tail(mut st, mod, akind)
 }
 
@@ -855,6 +865,13 @@ fn emit_format_arg_text_tail_in(
         return
     }
 
+    if akind ≡ "float" and et.is_f32_type(htree, type_nodes, mut resolved_types, ty_id) {
+        st.op(binary.OP_I64_REINTERPRET_F64)
+        es.emit_text_const(mut st, mut mod, "f32")
+        st.call(mod.imp_display_desc)
+        return
+    }
+
     eo.emit_format_arg_text_tail(mut st, mod, akind, elem_code)
 }
 
@@ -866,11 +883,17 @@ fn emit_empty_in(
     mut list<int> resolved_types,
     mut list<string> type_kinds,
     mut es.FnState st,
-    mb.WasmModule mod,
+    mut mb.WasmModule mod,
     mut es.EmitErr err,
     int ty_id
 ) → void {
     let string k ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id)
+
+    if k ≡ "vector" or k ≡ "matrix" {
+        ev.emit_empty_vec(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, ty_id)
+        return
+    }
+
     mut int ek ← 0
     mut int vk ← 0
 
@@ -1215,9 +1238,38 @@ fn try_emit_wide_int_conv_ctx(
             let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
 
             if ws[0] ≻ 0 {
-                st.i32_const(ws[0])
-                st.i32_const(ws[1] ∨ 6)
-                st.call(mod.imp_inf_to_int)
+                let string wname ← «§§»(when ws[1] ≢ 0 then "u" else "i", ws[0])
+                mut string lo_str ← "-9223372036854775808"
+                mut string hi_str ← "9223372036854775807"
+
+                if ws[1] ≢ 0 {
+                    lo_str ← "0"
+
+                    if ws[0] ≡ 8 { hi_str ← "255" }
+                    elif ws[0] ≡ 16 { hi_str ← "65535" }
+                    elif ws[0] ≡ 32 { hi_str ← "4294967295" }
+                    else { hi_str ← "18446744073709551615" }
+                }
+                elif ws[0] ≡ 8 {
+                    lo_str ← "-128"
+                    hi_str ← "127"
+                }
+                elif ws[0] ≡ 16 {
+                    lo_str ← "-32768"
+                    hi_str ← "32767"
+                }
+                elif ws[0] ≡ 32 {
+                    lo_str ← "-2147483648"
+                    hi_str ← "2147483647"
+                }
+
+                st.op(binary.OP_I64_EXTEND_I32_S)
+                st.i32_const(3)
+                st.i32_const(0)
+                es.emit_text_const(mut st, mut mod, «w:§:§»(wname, lo_str))
+                es.emit_text_const(mut st, mut mod, hi_str)
+                es.emit_text_const(mut st, mut mod, store_site_label(htree, conv_node))
+                st.call(mod.imp_ranged_store)
                 es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
                 return true
             }
