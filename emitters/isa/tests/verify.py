@@ -1503,7 +1503,7 @@ void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {
     exit(99);
 }
 
-#define EXPECT_TRAP(expr, code) do { \
+#define EXPECT_TRAP(expr, expected_kind, code) do { \
     g_last_trap_kind = -1; \
     g_trap_armed = 1; \
     if (sigsetjmp(g_trap_env, 0) == 0) { \
@@ -1512,8 +1512,8 @@ void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {
         fprintf(stderr, "expected trap did not fire at %d\n", (code)); \
         return (code); \
     } \
-    if (g_last_trap_kind != 0) { \
-        fprintf(stderr, "wrong trap kind=%lld at %d\n", (long long)g_last_trap_kind, (code)); \
+    if (g_last_trap_kind != (expected_kind)) { \
+        fprintf(stderr, "wrong trap kind=%lld expected=%d at %d\n", (long long)g_last_trap_kind, (expected_kind), (code)); \
         return (code); \
     } \
 } while (0)
@@ -1528,29 +1528,29 @@ int main(void) {
     if ((int8_t)sdiv_i8((uint8_t)-7, (uint8_t)-3) != 2 || (int8_t)srem_i8((uint8_t)-7, (uint8_t)-3) != -1) return 3;
     if ((int8_t)sdiv_i8((uint8_t)-6, 3) != -2 || (int8_t)srem_i8((uint8_t)-6, 3) != 0) return 4;
     if ((int8_t)srem_i8((uint8_t)-128, (uint8_t)-1) != 0) return 5;
-    EXPECT_TRAP(sdiv_i8((uint8_t)-128, (uint8_t)-1), 6);
-    EXPECT_TRAP(sdiv_i8(7, 0), 7);
-    EXPECT_TRAP(srem_i8(7, 0), 8);
+    EXPECT_TRAP(sdiv_i8((uint8_t)-128, (uint8_t)-1), 3, 6);
+    EXPECT_TRAP(sdiv_i8(7, 0), 4, 7);
+    EXPECT_TRAP(srem_i8(7, 0), 4, 8);
 
     if ((int16_t)sdiv_i16((uint16_t)-7, 3) != -3 || (int16_t)srem_i16((uint16_t)-7, 3) != 2) return 9;
     if ((int16_t)srem_i16((uint16_t)-32768, (uint16_t)-1) != 0) return 10;
-    EXPECT_TRAP(sdiv_i16((uint16_t)-32768, (uint16_t)-1), 11);
+    EXPECT_TRAP(sdiv_i16((uint16_t)-32768, (uint16_t)-1), 3, 11);
 
     if (sdiv_i32(-7, 3) != -3 || srem_i32(-7, 3) != 2) return 12;
     if (sdiv_i32(7, -3) != -3 || srem_i32(7, -3) != -2) return 13;
     if (sdiv_i32(-7, -3) != 2 || srem_i32(-7, -3) != -1) return 14;
     if (srem_i32(INT32_MIN, -1) != 0) return 15;
-    EXPECT_TRAP(sdiv_i32(INT32_MIN, -1), 16);
-    EXPECT_TRAP(sdiv_i32(1, 0), 17);
+    EXPECT_TRAP(sdiv_i32(INT32_MIN, -1), 3, 16);
+    EXPECT_TRAP(sdiv_i32(1, 0), 4, 17);
 
     if (sdiv_i64(-7, 3) != -3 || srem_i64(-7, 3) != 2) return 18;
     if (sdiv_i64(7, -3) != -3 || srem_i64(7, -3) != -2) return 19;
     if (sdiv_i64(-7, -3) != 2 || srem_i64(-7, -3) != -1) return 20;
     if (sdiv_i64(0, -3) != 0 || srem_i64(0, -3) != 0) return 21;
     if (srem_i64(INT64_MIN, -1) != 0) return 22;
-    EXPECT_TRAP(sdiv_i64(INT64_MIN, -1), 23);
-    EXPECT_TRAP(sdiv_i64(1, 0), 24);
-    EXPECT_TRAP(srem_i64(1, 0), 25);
+    EXPECT_TRAP(sdiv_i64(INT64_MIN, -1), 3, 23);
+    EXPECT_TRAP(sdiv_i64(1, 0), 4, 24);
+    EXPECT_TRAP(srem_i64(1, 0), 4, 25);
 
     /* 2. Unsigned div & rem */
     if (udiv_i8(255u, 2u) != 127u || urem_i8(255u, 2u) != 1u) return 26;
@@ -1558,8 +1558,8 @@ int main(void) {
     if (udiv_i32(0xFFFFFFFFu, 3u) != 0x55555555u || urem_i32(0xFFFFFFFFu, 10u) != 5u) return 28;
     if (udiv_i64(0xFFFFFFFFFFFFFFFFULL, 3ULL) != 0x5555555555555555ULL) return 29;
     if (urem_i64(0x8000000000000001ULL, 2ULL) != 1ULL) return 30;
-    EXPECT_TRAP(udiv_i64(42, 0), 31);
-    EXPECT_TRAP(urem_i32(42, 0), 32);
+    EXPECT_TRAP(udiv_i64(42, 0), 4, 31);
+    EXPECT_TRAP(urem_i32(42, 0), 4, 32);
 
     /* 3. Overflow-checked multiply (i32/i64) & narrow i8/i16 overflow */
     OvfPair p;
@@ -1752,12 +1752,489 @@ def test_scalar_int_ops(tmpdir):
                 assert proc.returncode == 0, ("scalar-int-ops", opt, proc.returncode, proc.stderr)
 
 
+I128_OPS_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef __int128 i128;
+typedef unsigned __int128 u128;
+
+extern i128 i128_arith(i128 a, i128 b);
+extern void i128_ovf_sat_c(i128 a, i128 b, i128 *out_val, uint8_t *out_ovf);
+extern i128 i128_bits_cmp_conv(i128 a, i128 b);
+
+void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {
+    (void)arena; (void)site;
+    fprintf(stderr, "unexpected trap kind=%lld in i128-ops\n", (long long)kind);
+    _Exit(99);
+}
+
+static i128 make_i128(uint64_t hi, uint64_t lo) {
+    return (i128)(((u128)hi << 64) | (u128)lo);
+}
+
+static void print_i128_hex(const char *tag, i128 v) {
+    u128 u = (u128)v;
+    fprintf(stderr, "%s=0x%016llx_%016llx\n", tag,
+            (unsigned long long)(u >> 64), (unsigned long long)(uint64_t)u);
+}
+
+static i128 sdiv_floor_ref(i128 a, i128 b) {
+    i128 q = a / b;
+    i128 r = a % b;
+    if (r != 0 && ((a < 0) != (b < 0))) q -= 1;
+    return q;
+}
+
+int main(void) {
+    /* Exact oracle vectors from crates/radix-lir-oracle/src/lib_test.rs */
+    i128 a = make_i128(0x0123456789abcdefULL, 0x1122334455667788ULL);
+    i128 b = -make_i128(0x0000000100000002ULL, 0x0000000300000004ULL);
+
+    /* fn0: i128_arith(a, b) */
+    i128 v5 = (i128)((u128)a + (u128)b - (u128)b);
+    i128 v7 = (i128)((u128)v5 * 3u);
+    i128 v8 = sdiv_floor_ref(v7, 3);
+    i128 v9 = (i128)((u128)v7 - (u128)v8 * 3u);
+    i128 v10 = (i128)((u128)v8 + (u128)v9);
+    i128 v11 = (i128)((u128)v10 / 3u);
+    i128 v12 = (i128)((u128)v10 % 3u);
+    i128 exp0 = (i128)((u128)v11 + (u128)v12);
+    i128 got0 = i128_arith(a, b);
+    if (got0 != exp0) {
+        print_i128_hex("got0", got0);
+        print_i128_hex("exp0", exp0);
+        return 1;
+    }
+
+    /* fn1: i128_ovf_sat(I128_MAX - 5, 10) */
+    i128 i128_max = make_i128(0x7fffffffffffffffULL, 0xffffffffffffffffULL);
+    i128 x = i128_max - 5;
+    i128 y = 10;
+    u128 ux = (u128)x, uy = (u128)y;
+    i128 sadd = (i128)(ux + uy);
+    i128 ssub = (i128)(ux - uy);
+    i128 smul = (i128)(ux * uy);
+    i128 uadd = (i128)(ux + uy);
+    i128 usub = (i128)(ux - uy);
+    i128 umul = (i128)(ux * uy);
+    i128 sadd_sat = i128_max;
+    i128 ssub_sat = x - y;
+    i128 uadd_sat = (i128)(ux + uy);
+    i128 usub_sat = (i128)(ux - uy);
+    i128 exp1 = (i128)((u128)sadd + (u128)ssub + (u128)smul + (u128)uadd + (u128)usub +
+                       (u128)umul + (u128)sadd_sat + (u128)ssub_sat + (u128)uadd_sat + (u128)usub_sat);
+    i128 got1 = 0;
+    uint8_t got1_ovf = 0xff;
+    i128_ovf_sat_c(x, y, &got1, &got1_ovf);
+    if (got1 != exp1 || got1_ovf != 1) {
+        print_i128_hex("got1", got1);
+        print_i128_hex("exp1", exp1);
+        fprintf(stderr, "got1_ovf=%u\n", (unsigned)got1_ovf);
+        return 2;
+    }
+
+    /* fn2: i128_bits_cmp_conv(a, b) */
+    i128 shl = (i128)((u128)a << 65);
+    i128 lshr = (i128)((u128)b >> 65);
+    i128 ashr = a >> 65;
+    i128 sel = (a < b) ? shl : lshr;
+    int64_t tr = (int64_t)(uint64_t)(u128)sel;
+    i128 sext = (i128)tr;
+    i128 zext = (i128)(u128)(uint64_t)tr;
+    i128 exp2 = (a & b) ^ (a | b) ^ (a ^ b) ^ (~a) ^ ashr ^ sext ^ zext;
+    i128 got2 = i128_bits_cmp_conv(a, b);
+    if (got2 != exp2) {
+        print_i128_hex("got2", got2);
+        print_i128_hex("exp2", exp2);
+        return 3;
+    }
+    return 0;
+}
+"""
+
+I128_EDGE_CASES_HARNESS_C = r"""
+#include <math.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef __int128 i128;
+typedef unsigned __int128 u128;
+
+extern void i128_const_extremes(i128 *out);
+extern i128 i128_sdiv(i128 a, i128 b);
+extern i128 i128_srem(i128 a, i128 b);
+extern i128 i128_udiv(i128 a, i128 b);
+extern i128 i128_urem(i128 a, i128 b);
+extern void i128_sadd_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);
+extern void i128_ssub_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);
+extern void i128_smul_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);
+extern void i128_uadd_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);
+extern void i128_usub_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);
+extern void i128_umul_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);
+extern i128 i128_sadd_sat(i128 a, i128 b);
+extern i128 i128_ssub_sat(i128 a, i128 b);
+extern i128 i128_uadd_sat(i128 a, i128 b);
+extern i128 i128_usub_sat(i128 a, i128 b);
+extern i128 i128_shl(i128 a, i128 b);
+extern i128 i128_lshr(i128 a, i128 b);
+extern i128 i128_ashr(i128 a, i128 b);
+extern int32_t i128_cmp_mask(i128 a, i128 b);
+extern void i128_sext_all(int8_t a, int16_t b, int32_t c, int64_t d, i128 *out);
+extern void i128_zext_all(uint8_t a, uint16_t b, uint32_t c, uint64_t d, i128 *out);
+extern void i128_trunc_all(i128 v, uint8_t *p8, uint16_t *p16, uint32_t *p32, uint64_t *p64);
+extern double i128_sitofp_f64(i128 v);
+extern float i128_sitofp_f32(i128 v);
+extern double i128_uitofp_f64(i128 v);
+extern float i128_uitofp_f32(i128 v);
+extern i128 f64_to_i128_he(double x);
+extern i128 f64_to_i128_fl(double x);
+extern i128 f64_to_i128_ce(double x);
+extern i128 f64_to_i128_tr(double x);
+extern i128 f32_to_i128_he(float x);
+extern i128 f64_to_u128_he(double x);
+extern i128 f64_to_u128_fl(double x);
+extern i128 f64_to_u128_ce(double x);
+extern i128 f64_to_u128_tr(double x);
+extern i128 f32_to_u128_he(float x);
+extern i128 i128_spilled_callee(int64_t p0, i128 a0, i128 a1, i128 a2, i128 a3, i128 a4, int64_t p6);
+extern i128 i128_spilled_caller(void);
+extern i128 i128_swap_loop(i128 a, i128 b, int64_t n);
+
+static sigjmp_buf g_trap_env;
+static volatile int g_trap_armed = 0;
+static volatile int64_t g_last_trap_kind = -1;
+
+void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {
+    (void)arena; (void)site;
+    g_last_trap_kind = kind;
+    if (g_trap_armed) {
+        g_trap_armed = 0;
+        siglongjmp(g_trap_env, 1);
+    }
+    fprintf(stderr, "unexpected trap kind=%lld\n", (long long)kind);
+    _Exit(99);
+}
+
+#define EXPECT_TRAP(expr, expected_kind, code) do { \
+    g_last_trap_kind = -1; \
+    g_trap_armed = 1; \
+    if (sigsetjmp(g_trap_env, 0) == 0) { \
+        (void)(expr); \
+        g_trap_armed = 0; \
+        fprintf(stderr, "expected trap did not fire at %d\n", (code)); \
+        return (code); \
+    } \
+    if (g_last_trap_kind != (expected_kind)) { \
+        fprintf(stderr, "wrong trap kind=%lld expected=%d at %d\n", (long long)g_last_trap_kind, (expected_kind), (code)); \
+        return (code); \
+    } \
+} while (0)
+
+static i128 make_i128(uint64_t hi, uint64_t lo) { return (i128)(((u128)hi << 64) | (u128)lo); }
+static uint32_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }
+static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }
+static double f64_from_bits(uint64_t b) { double v; memcpy(&v, &b, 8); return v; }
+
+static int32_t ref_cmp_mask(i128 a, i128 b) {
+    u128 ua = (u128)a, ub = (u128)b;
+    return ((a == b) << 0) | ((a != b) << 1) |
+           ((a < b) << 2)  | ((a <= b) << 3) | ((a > b) << 4) | ((a >= b) << 5) |
+           ((ua < ub) << 6) | ((ua <= ub) << 7) | ((ua > ub) << 8) | ((ua >= ub) << 9);
+}
+
+int main(void) {
+    const i128 I128_MIN = make_i128(0x8000000000000000ULL, 0ULL);
+    const i128 I128_MAX = make_i128(0x7fffffffffffffffULL, 0xffffffffffffffffULL);
+    const i128 TWO64    = make_i128(1ULL, 0ULL);
+    const i128 U128_MAX = (i128)(~(u128)0);
+
+    /* 1. Constants */
+    i128 ext[6];
+    i128_const_extremes(ext);
+    if (ext[0] != I128_MIN || ext[1] != I128_MAX || ext[2] != -1 ||
+        ext[3] != 0 || ext[4] != 1 || ext[5] != TWO64) return 1;
+
+    /* 2. Division & remainder (signed floor & unsigned + traps) */
+    if (i128_sdiv(-7, 3) != -3 || i128_srem(-7, 3) != 2) return 2;
+    if (i128_sdiv(7, -3) != -3 || i128_srem(7, -3) != -2) return 3;
+    if (i128_sdiv(-7, -3) != 2 || i128_srem(-7, -3) != -1) return 4;
+    if (i128_sdiv(-6, 3) != -2 || i128_srem(-6, 3) != 0) return 5;
+    if (i128_sdiv(0, -5) != 0 || i128_srem(0, -5) != 0) return 6;
+    if (i128_srem(I128_MIN, -1) != 0) return 7;
+    if (i128_sdiv(I128_MIN, 2) != make_i128(0xc000000000000000ULL, 0ULL)) return 8;
+    if (i128_sdiv(I128_MAX, 1000000000000000000LL) != I128_MAX / (i128)1000000000000000000LL) return 9;
+    if (i128_srem(I128_MAX, 1000000000000000000LL) != I128_MAX % (i128)1000000000000000000LL) return 10;
+    if ((u128)i128_udiv(U128_MAX, 3) != (~(u128)0) / 3u) return 11;
+    if ((u128)i128_urem(U128_MAX, 10) != (~(u128)0) % 10u) return 12;
+    if ((u128)i128_udiv(I128_MIN, TWO64) != 0x8000000000000000ULL) return 13;
+    EXPECT_TRAP(i128_sdiv(I128_MIN, -1), 3, 14);
+    EXPECT_TRAP(i128_sdiv(7, 0), 4, 15);
+    EXPECT_TRAP(i128_srem(7, 0), 4, 16);
+    EXPECT_TRAP(i128_udiv(7, 0), 4, 17);
+    EXPECT_TRAP(i128_urem(7, 0), 4, 18);
+
+    /* 3. Overflow-checked add/sub/mul */
+    i128 ov = 0; uint8_t fl = 0;
+    i128_sadd_ovf_out(I128_MAX, 1, &ov, &fl);
+    if (ov != I128_MIN || fl != 1) return 19;
+    i128_sadd_ovf_out(I128_MIN, -1, &ov, &fl);
+    if (ov != I128_MAX || fl != 1) return 20;
+    i128_sadd_ovf_out(TWO64, -1, &ov, &fl);
+    if (ov != make_i128(0ULL, 0xffffffffffffffffULL) || fl != 0) return 21;
+
+    i128_ssub_ovf_out(I128_MIN, 1, &ov, &fl);
+    if (ov != I128_MAX || fl != 1) return 22;
+    i128_ssub_ovf_out(I128_MAX, -1, &ov, &fl);
+    if (ov != I128_MIN || fl != 1) return 23;
+    i128_ssub_ovf_out(0, TWO64, &ov, &fl);
+    if (ov != -TWO64 || fl != 0) return 24;
+
+    i128_uadd_ovf_out(U128_MAX, 1, &ov, &fl);
+    if (ov != 0 || fl != 1) return 25;
+    i128_uadd_ovf_out(make_i128(0ULL, 0xffffffffffffffffULL), 1, &ov, &fl);
+    if (ov != TWO64 || fl != 0) return 26;
+
+    i128_usub_ovf_out(0, 1, &ov, &fl);
+    if (ov != U128_MAX || fl != 1) return 27;
+    i128_usub_ovf_out(TWO64, 1, &ov, &fl);
+    if (ov != make_i128(0ULL, 0xffffffffffffffffULL) || fl != 0) return 28;
+
+    /* smul.ovf edge matrix */
+    i128_smul_ovf_out(I128_MIN, -1, &ov, &fl);
+    if (ov != I128_MIN || fl != 1) return 29;
+    i128_smul_ovf_out(I128_MIN, 1, &ov, &fl);
+    if (ov != I128_MIN || fl != 0) return 30;
+    i128_smul_ovf_out(I128_MIN, 0, &ov, &fl);
+    if (ov != 0 || fl != 0) return 31;
+    i128_smul_ovf_out(-(i128)0x8000000000000000ULL, TWO64, &ov, &fl);
+    if (ov != I128_MIN || fl != 0) return 32;
+    i128_smul_ovf_out(-(i128)0x8000000000000000ULL, -TWO64, &ov, &fl);
+    if (ov != I128_MIN || fl != 1) return 33;
+    i128_smul_ovf_out(-1, -1, &ov, &fl);
+    if (ov != 1 || fl != 0) return 34;
+    i128_smul_ovf_out(I128_MAX, 2, &ov, &fl);
+    if (ov != -2 || fl != 1) return 35;
+    i128_smul_ovf_out(-2, -3, &ov, &fl);
+    if (ov != 6 || fl != 0) return 36;
+    i128_smul_ovf_out(make_i128(0ULL, 0x7fffffffffffffffULL), -TWO64, &ov, &fl);
+    if (ov != make_i128(0x8000000000000001ULL, 0ULL) || fl != 0) return 37;
+
+    /* umul.ovf edge matrix */
+    i128_umul_ovf_out(TWO64, TWO64, &ov, &fl);
+    if (ov != 0 || fl != 1) return 38;
+    i128_umul_ovf_out(make_i128(0ULL, 0xffffffffffffffffULL), TWO64, &ov, &fl);
+    if (ov != make_i128(0xffffffffffffffffULL, 0ULL) || fl != 0) return 39;
+    i128_umul_ovf_out(U128_MAX, 1, &ov, &fl);
+    if (ov != U128_MAX || fl != 0) return 40;
+    i128_umul_ovf_out(U128_MAX, 2, &ov, &fl);
+    if (ov != (i128)((u128)U128_MAX * 2u) || fl != 1) return 41;
+
+    /* 4. Saturating arithmetic */
+    if (i128_sadd_sat(I128_MAX, 1) != I128_MAX || i128_sadd_sat(I128_MIN, -1) != I128_MIN) return 42;
+    if (i128_sadd_sat(100, -40) != 60) return 43;
+    if (i128_ssub_sat(I128_MAX, -1) != I128_MAX || i128_ssub_sat(I128_MIN, 1) != I128_MIN) return 44;
+    if (i128_ssub_sat(100, 40) != 60) return 45;
+    if (i128_uadd_sat(U128_MAX, 1) != U128_MAX || i128_uadd_sat(10, 20) != 30) return 46;
+    if (i128_usub_sat(0, 1) != 0 || i128_usub_sat(50, 12) != 38) return 47;
+
+    /* 5. Shifts across 0, 1, 63, 64, 65, 127, 128, 129, -1 (masked & 127) */
+    i128 pat = make_i128(0x8123456789abcdefULL, 0xfedcba9876543211ULL);
+    int shifts[9] = { 0, 1, 63, 64, 65, 127, 128, 129, -1 };
+    for (int i = 0; i < 9; i++) {
+        int s = shifts[i] & 127;
+        i128 exp_shl = (i128)((u128)pat << s);
+        i128 exp_lshr = (i128)((u128)pat >> s);
+        i128 exp_ashr = pat >> s;
+        if (i128_shl(pat, shifts[i]) != exp_shl) return 48;
+        if (i128_lshr(pat, shifts[i]) != exp_lshr) return 49;
+        if (i128_ashr(pat, shifts[i]) != exp_ashr) return 50;
+    }
+
+    /* 6. All 10 comparisons */
+    i128 vals[6] = {
+        I128_MIN,
+        make_i128(0xffffffffffffffffULL, 0ULL),
+        -1,
+        0,
+        make_i128(0ULL, 0xffffffffffffffffULL),
+        I128_MAX
+    };
+    for (int i = 0; i < 6; i++) {
+        for (int j = 0; j < 6; j++) {
+            if (i128_cmp_mask(vals[i], vals[j]) != ref_cmp_mask(vals[i], vals[j])) return 51;
+        }
+    }
+
+    /* 7. Integer sext, zext, trunc */
+    i128 s_out[4], z_out[4];
+    i128_sext_all(-42, -1000, -100000, -1000000000000LL, s_out);
+    if (s_out[0] != -42 || s_out[1] != -1000 || s_out[2] != -100000 || s_out[3] != -1000000000000LL) return 52;
+    i128_zext_all(0xfe, 0xfedc, 0xfedcba98u, 0xfedcba9876543210ULL, z_out);
+    if (z_out[0] != 0xfe || z_out[1] != 0xfedc || z_out[2] != (i128)0xfedcba98ULL ||
+        z_out[3] != make_i128(0ULL, 0xfedcba9876543210ULL)) return 53;
+    uint8_t t8 = 0; uint16_t t16 = 0; uint32_t t32 = 0; uint64_t t64 = 0;
+    i128_trunc_all(make_i128(0xdeadbeefcafebabeULL, 0x0123456789abcdefULL), &t8, &t16, &t32, &t64);
+    if (t8 != 0xef || t16 != 0xcdef || t32 != 0x89abcdefu || t64 != 0x0123456789abcdefULL) return 54;
+
+    /* 8. i128 -> f64/f32 */
+    i128 fp_cases[10] = {
+        0, 1, -1, 42, -42, TWO64, -TWO64,
+        make_i128(0x123456789abcdef0ULL, 0xfedcba9876543211ULL),
+        I128_MIN, I128_MAX
+    };
+    for (int i = 0; i < 10; i++) {
+        i128 v = fp_cases[i];
+        u128 u = (u128)v;
+        if (f64_bits(i128_sitofp_f64(v)) != f64_bits((double)v)) {
+            fprintf(stderr, "sitofp_f64 mismatch at %d: got=0x%016llx exp=0x%016llx\n",
+                    i, (unsigned long long)f64_bits(i128_sitofp_f64(v)), (unsigned long long)f64_bits((double)v));
+            return 55;
+        }
+        if (f32_bits(i128_sitofp_f32(v)) != f32_bits((float)v)) {
+            fprintf(stderr, "sitofp_f32 mismatch at %d: got=0x%08x exp=0x%08x\n",
+                    i, f32_bits(i128_sitofp_f32(v)), f32_bits((float)v));
+            return 56;
+        }
+        if (f64_bits(i128_uitofp_f64(v)) != f64_bits((double)u)) {
+            fprintf(stderr, "uitofp_f64 mismatch at %d: got=0x%016llx exp=0x%016llx\n",
+                    i, (unsigned long long)f64_bits(i128_uitofp_f64(v)), (unsigned long long)f64_bits((double)u));
+            return 57;
+        }
+        if (f32_bits(i128_uitofp_f32(v)) != f32_bits((float)u)) {
+            fprintf(stderr, "uitofp_f32 mismatch at %d: got=0x%08x exp=0x%08x\n",
+                    i, f32_bits(i128_uitofp_f32(v)), f32_bits((float)u));
+            return 58;
+        }
+    }
+
+    /* 9. f64/f32 -> i128/u128 across all 4 rounding modes + exact bounds & traps */
+    if (f64_to_i128_he(2.5) != 2 || f64_to_i128_he(3.5) != 4) return 59;
+    if (f64_to_i128_he(-2.5) != -2 || f64_to_i128_he(-3.5) != -4) return 60;
+    if (f64_to_i128_fl(2.3) != 2 || f64_to_i128_fl(-2.3) != -3) return 61;
+    if (f64_to_i128_ce(2.3) != 3 || f64_to_i128_ce(-2.3) != -2) return 62;
+    if (f64_to_i128_tr(2.9) != 2 || f64_to_i128_tr(-2.9) != -2) return 63;
+    if (f64_to_i128_tr(-0.0) != 0 || f64_to_i128_tr(0.0) != 0) return 64;
+    if (f64_to_i128_tr(f64_from_bits(0xc7e0000000000000ULL)) != I128_MIN) return 65; /* -2^127 exact */
+    if (f64_to_i128_tr(f64_from_bits(0x47dfffffffffffffULL)) != make_i128(0x7ffffffffffffc00ULL, 0ULL)) return 66;
+    if (f32_to_i128_he(-42.5f) != -42) return 67;
+
+    if (f64_to_u128_he(-0.0) != 0 || f64_to_u128_he(-0.4) != 0) return 68;
+    if ((u128)f64_to_u128_tr(f64_from_bits(0x47efffffffffffffULL)) != ((u128)0xfffffffffffff800ULL << 64)) return 69;
+    if ((u128)f64_to_u128_ce(18446744073709551616.0) != ((u128)1 << 64)) return 70;
+    if ((u128)f32_to_u128_he(16777216.0f) != 16777216u) return 71;
+
+    EXPECT_TRAP(f64_to_i128_he(NAN), 1, 72);
+    EXPECT_TRAP(f64_to_i128_he(INFINITY), 1, 73);
+    EXPECT_TRAP(f64_to_i128_he(-INFINITY), 1, 74);
+    EXPECT_TRAP(f64_to_i128_tr(f64_from_bits(0x47e0000000000000ULL)), 1, 75); /* +2^127 OOB */
+    EXPECT_TRAP(f64_to_i128_tr(f64_from_bits(0xc7e0000000000001ULL)), 1, 76); /* < -2^127 OOB */
+    EXPECT_TRAP(f64_to_u128_he(-0.6), 1, 77);
+    EXPECT_TRAP(f64_to_u128_fl(-0.1), 1, 78);
+    EXPECT_TRAP(f64_to_u128_tr(f64_from_bits(0x47f0000000000000ULL)), 1, 79); /* +2^128 OOB */
+    EXPECT_TRAP(f32_to_i128_he(NAN), 1, 80);
+
+    /* 10. ABI spilled i128 args (both ISA->ISA and C->ISA) + i128 block-arg swap cycle */
+    i128 a0 = make_i128(1ULL, 1ULL);
+    i128 a1 = -make_i128(1ULL, 0xfffffffffffffffeULL);
+    i128 a2 = make_i128(3ULL, 3ULL);
+    i128 a3 = -make_i128(3ULL, 0xfffffffffffffffcULL);
+    i128 a4 = make_i128(5ULL, 5ULL);
+    i128 exp_sp = (i128)11 + a0 * 2 + a1 * 3 + a2 * 4 + a3 * 5 + a4 * 6 + (i128)(-77);
+    if (i128_spilled_caller() != exp_sp) return 81;
+    if (i128_spilled_callee(11, a0, a1, a2, a3, a4, -77) != exp_sp) return 82;
+
+    if (i128_swap_loop(a0, a2, 0) != a0) return 83;
+    if (i128_swap_loop(a0, a2, 1) != a2) return 84;
+    if (i128_swap_loop(a0, a2, 5) != a2) return 85;
+    if (i128_swap_loop(a0, a2, 6) != a0) return 86;
+
+    return 0;
+}
+"""
+
+
+def test_i128_ops(tmpdir):
+    host_arch = None
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        host_arch = "aarch64-apple-darwin"
+    elif platform.system() == "Linux" and platform.machine() in ("x86_64", "amd64"):
+        host_arch = "x86_64-unknown-linux-gnu"
+    can_run_native = host_arch is not None and shutil.which("cc") is not None
+    objdump = shutil.which("llvm-objdump")
+
+    fixture = (ROOT / "tests" / "fixtures" / "i128-ops.lir").read_bytes()
+    canon = fixture.replace(
+        b"(schema 1)",
+        b"(format 1) (requires (i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1))",
+        1,
+    )
+    # Add a thin C-callable out-pointer wrapper for fn1 (`(rets i128 i8)` cc fast)
+    # without modifying the shared fixture read by radix-lir-oracle tests.
+    wrapped = fixture.replace(
+        b'(entry export "i128_bits_cmp_conv" fn2))',
+        b'(entry export "i128_bits_cmp_conv" fn2)\n    (entry export "i128_ovf_sat_c" fn3))',
+        1,
+    ).replace(
+        b"        (ret v20)))))",
+        b'        (ret v20)))\n'
+        b'    (fn fn3 "i128_ovf_sat_c" (sig (cc fast) (params i128 i128 ptr ptr) (rets))\n'
+        b'      (block bb0 (params (v0 i128) (v1 i128) (v2 ptr) (v3 ptr))\n'
+        b'        (inst (res (v4 i128) (v5 i8)) (call fn1 v0 v1))\n'
+        b'        (inst (res) (store v2 +0 v4 natural))\n'
+        b'        (inst (res) (store v3 +0 v5 natural))\n'
+        b'        (ret)))))',
+        1,
+    )
+    edge_fixture = (ROOT / "tests" / "fixtures" / "i128-edge-cases.lir").read_bytes()
+
+    for arch in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+        for opt in ("none", "basic"):
+            res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=fixture)
+            canon_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=canon)
+            assert canon_res.stdout == res.stdout, (arch, opt, "canonical i128-ops mismatch")
+
+            wrap_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=wrapped)
+            wrap_obj = tmpdir / f"i128-ops-{arch}-{opt}.o"
+            wrap_obj.write_bytes(wrap_res.stdout)
+
+            edge_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=edge_fixture)
+            edge_obj = tmpdir / f"i128-edge-{arch}-{opt}.o"
+            edge_obj.write_bytes(edge_res.stdout)
+
+            if objdump is not None:
+                dis = subprocess.check_output([objdump, "-dr", str(wrap_obj)], text=True, timeout=30)
+                if arch == "aarch64-apple-darwin":
+                    for needle in ("adds", "adc", "subs", "sbc", "umulh", "madd"):
+                        assert needle in dis, (arch, opt, needle, dis[:2000])
+                else:
+                    for needle in ("addq", "adcq", "subq", "sbbq", "mulq", "shldq", "shrdq"):
+                        assert needle in dis, (arch, opt, needle, dis[:2000])
+
+            if can_run_native and arch == host_arch:
+                for label, obj_path, harness_src in [
+                    ("i128-ops", wrap_obj, I128_OPS_HARNESS_C),
+                    ("i128-edge-cases", edge_obj, I128_EDGE_CASES_HARNESS_C),
+                ]:
+                    c_path = tmpdir / f"{label}.c"
+                    c_path.write_text(harness_src)
+                    exe_path = tmpdir / f"{label}-{opt}"
+                    subprocess.run(["cc", "-O2", "-o", str(exe_path), str(obj_path), str(c_path)], check=True, timeout=30)
+                    proc = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=30)
+                    assert proc.returncode == 0, (label, opt, proc.returncode, proc.stderr)
+
+
 def main():
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     caps = subprocess.run([str(PLUGIN), "capabilities"], capture_output=True, timeout=30)
     assert caps.returncode == 0, caps.stderr.decode(errors="replace")
     descriptor = json.loads(caps.stdout)
     assert descriptor["target"] == "isa"
+    assert descriptor["supports_rational"] is True, descriptor
     assert descriptor["input_tiers"] == [
         {
             "tier": "lir",
@@ -1769,6 +2246,7 @@ def main():
                 "float-64-v1",
                 "fma-v1",
                 "func-addr-v1",
+                "i128-arith-v1",
                 "int-64-v1",
                 "int-div-v1",
                 "mul-ovf-64-v1",
@@ -1785,10 +2263,11 @@ def main():
         ("format-missing-requires", b'(lir (format 1) (name "n"))', "expected `(requires"),
         ("schema-with-requires", b'(lir (schema 1) (requires ()) (name "n"))', "unexpected header field `requires`"),
         ("format-unsorted-requires", b'(lir (format 1) (requires (simd-128-v1 fma-v1)) (name "n"))', "unsorted feature tag"),
-        ("format-unsupported-feature", b'(lir (format 1) (requires (i128-arith-v1)) (name "n") (functions))', "unsupported LIR required feature(s)"),
+        ("format-unsupported-feature", b'(lir (format 1) (requires (future-feature-v99)) (name "n") (functions))', "unsupported LIR required feature(s)"),
         ("legacy-target", b'(lir (schema 1) (name "n") (target "aarch64-apple-darwin"))', "legacy LIR"),
         ("validation-undef", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))', "undefined or non-dominating"),
-        ("unsupported-const-i128", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i128)) (block bb0 (inst (res (v0 i128)) (const (i128 +1))) (ret v0)))))', "unsupported const type: i128"),
+        ("i128-const-overflow", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i128)) (block bb0 (inst (res (v0 i128)) (const (i128 +170141183460469231731687303715884105728))) (ret v0)))))', "integer out of range"),
+        ("unsupported-atomic-i128", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params ptr) (rets i128)) (block bb0 (params (v0 ptr)) (inst (res (v1 i128)) (atomic.load i128 v0 +0 relaxed)) (ret v1)))))', "malformed op"),
         ("unsupported-data-section", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', ".isr_vector"),
         ("invalid-fn-section", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "bad section") (block bb0 (ret)))))', "invalid linker section name"),
         ("duplicate-main", b'(lir (schema 1) (name "n") (entries (entry main "a" fn0) (entry main "b" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "multiple main entries"),
@@ -1906,8 +2385,9 @@ def main():
         test_func_addr_and_data_sections(tmpdir)
         test_float_ops(tmpdir)
         test_scalar_int_ops(tmpdir)
+        test_i128_ops(tmpdir)
 
-    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame + data/func.addr + float + scalar-int/switch/mem/fence contracts (x86-64 ELF + AArch64 Mach-O)")
+    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame + data/func.addr + float + scalar-int/switch/mem/fence + i128 contracts (x86-64 ELF + AArch64 Mach-O)")
 
 
 if __name__ == "__main__":

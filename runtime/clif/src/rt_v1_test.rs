@@ -455,4 +455,20 @@ fn sermo_echo_roundtrip_and_trap_formatting() {
     let (site_line, site_code) = format_trap_kind_site(TRAP_KIND_PROGRAM_LOGIC, 7);
     assert_eq!(site_line, "error: trap kind=0 site=7");
     assert_eq!(site_code, 70);
+
+    let (ovf_line, ovf_code) = format_trap_kind_site(TRAP_KIND_LIR_STORE_OVERFLOW, 0);
+    assert_eq!(ovf_line, "error[ERR033]: integer overflow");
+    assert_eq!(ovf_code, 70);
+
+    let (div_line, div_code) = format_trap_kind_site(TRAP_KIND_LIR_DIV_BY_ZERO, 0);
+    assert_eq!(div_line, "error[ERR032]: integer division failed");
+    assert_eq!(div_code, 70);
+
+    let (oob_line, oob_code) = format_trap_kind_site(TRAP_KIND_LIR_INDEX_OOB, 0);
+    assert_eq!(oob_line, "error[ERR019]: array index out of bounds");
+    assert_eq!(oob_code, 70);
+
+    let (unh_line, unh_code) = format_trap_kind_site(TRAP_KIND_LIR_UNHANDLED_ERROR, 0);
+    assert_eq!(unh_line, "error: unhandled error");
+    assert_eq!(unh_code, 70);
 }
