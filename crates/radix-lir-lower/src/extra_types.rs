@@ -192,8 +192,9 @@ fn byte_info() -> ScalarInfo {
 }
 
 impl FnLowerer<'_> {
-    /// Trap with `TrapKind::IndexOutOfBounds` before pushing onto a full
-    /// `BoundedQueue` or `BoundedStack`, matching `bounded_ops::lower_bounded_append`.
+    /// Trap with `BOUNDED_COLLECTION_PUSH_AT_CAPACITY` (`TrapKind::ProgramLogic`)
+    /// before pushing onto a full `BoundedQueue` or `BoundedStack` (peeling
+    /// `Type::Alias` and `Type::Ref` layers like CLIF `referent()`).
     pub(crate) fn emit_bounded_queue_stack_guard(
         &mut self,
         recv_op: &MirOperand,
@@ -201,10 +202,23 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
-        let Some(raw_ty) = self.operand_type_id(recv_op) else {
+        let Some(mut cur) = self.operand_type_id(recv_op) else {
             return Ok(());
         };
-        let Some(peeled) = peel_aliases(self.mir_ctx, raw_ty) else {
+        let mut peeled = None;
+        for _ in 0..64 {
+            let Some(next) = peel_aliases(self.mir_ctx, cur) else {
+                return Err(refuse("recursive-type-alias", &self.name));
+            };
+            match self.types.get(next) {
+                Type::Ref(_, inner) => cur = *inner,
+                _ => {
+                    peeled = Some(next);
+                    break;
+                }
+            }
+        }
+        let Some(peeled) = peeled else {
             return Err(refuse("recursive-type-alias", &self.name));
         };
         let capacity = match self.types.get(peeled) {

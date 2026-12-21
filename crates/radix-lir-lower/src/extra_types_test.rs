@@ -945,3 +945,118 @@ fn bounded_bytes_u64_high_index_returns_none_and_traps_direct() {
         }
     );
 }
+
+#[test]
+fn mut_ref_bounded_stack_push_traps_at_capacity() {
+    let mut types = TypeTable::new();
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let void_t = MirType::semantic(types.primitive(Primitive::Void));
+    let cap1 = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let bs_id = types.intern(Type::BoundedStack {
+        element: i64_t.semantic_id(),
+        capacity: cap1,
+    });
+    let bs_t = MirType::semantic(bs_id);
+    let mut_ref_bs_t =
+        MirType::semantic(types.intern(Type::Ref(SemanticMutability::Mutable, bs_id)));
+
+    // fn 0 constructs `BoundedStack<i64, 1>` and calls fn 1(`&mut s`), which pushes twice.
+    // The 1st push fits; the 2nd push must trap with `BOUNDED_COLLECTION_PUSH_AT_CAPACITY`.
+    let prog = MirProgram {
+        functions: vec![
+            simple_fn(
+                0,
+                vec![],
+                vec![local(0, bs_t), local(1, mut_ref_bs_t), local(2, i64_t)],
+                i64_t,
+                vec![blk(
+                    0,
+                    vec![
+                        MirStatement {
+                            kind: MirStatementKind::Construct {
+                                destination: MirPlace::local(MirLocalId(0)),
+                                aggregate: MirAggregate {
+                                    kind: MirAggregateKind::Array,
+                                    ty: bs_t,
+                                    fields: MirAggregateFields::Ordered(vec![]),
+                                },
+                            },
+                            span: span(),
+                        },
+                        assign(
+                            MirPlace::local(MirLocalId(1)),
+                            0,
+                            MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(
+                                0,
+                            )))),
+                            mut_ref_bs_t,
+                        ),
+                        MirStatement {
+                            kind: MirStatementKind::Call {
+                                destination: Some(MirPlace::local(MirLocalId(2))),
+                                callee: radix_mir::MirCallee::Function(MirFunctionId(1)),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                            },
+                            span: span(),
+                        },
+                    ],
+                    ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+                )],
+            ),
+            simple_fn(
+                1,
+                vec![param(0, mut_ref_bs_t, MirParamMode::MutRef)],
+                vec![local(0, mut_ref_bs_t), local(1, i64_t)],
+                i64_t,
+                vec![blk(
+                    0,
+                    vec![
+                        coll_stmt(
+                            None,
+                            MirCollectionOp::Append,
+                            vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                MirOperand::Constant(MirConstant::Int(10)),
+                            ],
+                            void_t,
+                        ),
+                        coll_stmt(
+                            None,
+                            MirCollectionOp::Append,
+                            vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                MirOperand::Constant(MirConstant::Int(20)),
+                            ],
+                            void_t,
+                        ),
+                        coll_stmt(
+                            Some(MirPlace::local(MirLocalId(1))),
+                            MirCollectionOp::Length,
+                            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            i64_t,
+                        ),
+                    ],
+                    ret(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                )],
+            ),
+        ],
+        ..MirProgram::default()
+    };
+
+    let mut host = ExtraHost::default();
+    let (_, trapped) = lower_decode_run(prog, MirValidationContext::new(&types), &[], &mut host);
+    assert_eq!(
+        trapped,
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            site: 0
+        }
+    );
+    assert_eq!(
+        host.traps,
+        vec![(
+            radix_runtime_contract::trap::text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY.to_owned(),
+            TRAP_KIND_PROGRAM_LOGIC,
+        )]
+    );
+}
