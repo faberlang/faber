@@ -10,14 +10,16 @@ use crate::layout::{
     AggregateLayoutKind, FieldLayout, HandleKind, ImportTable, PhysicalLayout, RuntimeArrayInfo,
     TupleMemberLayout, UnionMemberLayout, ValueRepr, VariantLayout, classify_enum_unboxed,
     classify_enum_unboxed_applied, classify_struct_unboxed, classify_struct_unboxed_applied,
-    peel_aliases,
+    peel_aliases, resolve_nominal_field_ty, resolve_variant_field_ty,
 };
+use crate::structural_eq_helper::{BoxedEqHelperKey, PendingBoxedEqHelper};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
 use radix_abi::SYMBOL_ARRAY_EQ;
 use radix_hir::DefId;
+use radix_lexer::Symbol;
 use radix_lir::{
-    BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp, MemFlags, Op,
-    SwitchCase, Term, Ty, ValId,
+    BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FuncId, ImportId, Inst, IntBinOp,
+    MemFlags, Op, SwitchCase, Term, Ty, ValId,
 };
 use radix_mir::{MirBinOp, MirConstant, MirOperand};
 use radix_types::{Type, TypeId};
@@ -214,6 +216,49 @@ impl FnLowerer<'_> {
         Ok(res_val)
     }
 
+    fn child_field_type_id(&self, parent_ty: Option<TypeId>, sym: Symbol) -> Option<TypeId> {
+        let peeled = peel_aliases(self.mir_ctx, parent_ty?)?;
+        match self.types.get(peeled) {
+            Type::Record(fields) => fields.get(&sym).copied(),
+            Type::Struct(_) | Type::Enum(_) | Type::Applied(_, _) => {
+                resolve_nominal_field_ty(self.mir_ctx, peeled, sym, &self.name)
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        }
+    }
+
+    fn child_variant_field_type_id(
+        &self,
+        parent_ty: Option<TypeId>,
+        variant_def: DefId,
+        sym: Symbol,
+    ) -> Option<TypeId> {
+        let peeled = peel_aliases(self.mir_ctx, parent_ty?)?;
+        resolve_variant_field_ty(self.mir_ctx, peeled, variant_def, sym, &self.name)
+            .ok()
+            .flatten()
+    }
+
+    fn child_tuple_member_type_id(&self, parent_ty: Option<TypeId>, idx: usize) -> Option<TypeId> {
+        let peeled = peel_aliases(self.mir_ctx, parent_ty?)?;
+        match self.types.get(peeled) {
+            Type::Tuple(members) => members.get(idx).copied(),
+            _ => None,
+        }
+    }
+
+    fn child_array_elem_type_id(&self, parent_ty: Option<TypeId>) -> Option<TypeId> {
+        let peeled = peel_aliases(self.mir_ctx, parent_ty?)?;
+        match self.types.get(peeled) {
+            Type::Array(elem)
+            | Type::BoundedArray { element: elem, .. }
+            | Type::RangedArray { element: elem, .. } => Some(*elem),
+            _ => None,
+        }
+    }
+
     fn emit_eq_const_i8(&mut self, cursor: &mut BlockCursor, val: bool) -> ValId {
         self.emit_const(&mut cursor.insts, Constant::I8(i8::from(val)))
     }
@@ -342,7 +387,9 @@ impl FnLowerer<'_> {
                 let (Some(li), Some(ri)) = (lhs_arr_info, rhs_arr_info) else {
                     return Err(refuse("structural-eq-runtime-array-info", &self.name));
                 };
-                self.emit_runtime_array_eq(lh, rh, li, ri, visiting, depth, cursor, completed)
+                self.emit_runtime_array_eq(
+                    lh, rh, lhs_ty, rhs_ty, li, ri, visiting, depth, cursor, completed,
+                )
             }
             // Option vs Nil / Nil vs Option
             (
@@ -494,7 +541,8 @@ impl FnLowerer<'_> {
                     ..
                 },
             ) => self.emit_physical_eq(
-                l_addr, &l_layout, r_addr, &r_layout, visiting, depth, cursor, completed,
+                l_addr, &l_layout, lhs_ty, r_addr, &r_layout, rhs_ty, visiting, depth, cursor,
+                completed,
             ),
             _ => Err(refuse("structural-eq-operand-mismatch", &self.name)),
         }
@@ -579,7 +627,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn unbox_nominal_layout(
+    pub(crate) fn unbox_nominal_layout(
         &self,
         kind: HandleKind,
         ty: Option<TypeId>,
@@ -639,40 +687,60 @@ impl FnLowerer<'_> {
         rp: ValId,
         rk: HandleKind,
         rhs_ty: Option<TypeId>,
-        visiting: &mut HashSet<DefId>,
-        depth: usize,
+        _visiting: &mut HashSet<DefId>,
+        _depth: usize,
         cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
+        _completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
-        let (l_def, l_layout) = self.unbox_nominal_layout(lk, lhs_ty)?;
-        let (r_def, r_layout) = self.unbox_nominal_layout(rk, rhs_ty)?;
+        let (l_def, _) = self.unbox_nominal_layout(lk, lhs_ty)?;
+        let (r_def, _) = self.unbox_nominal_layout(rk, rhs_ty)?;
         if l_def != r_def {
             return Err(refuse("structural-eq-type-mismatch", &self.name));
         }
-        if !visiting.insert(l_def) {
-            return Err(refuse("structural-eq-recursive", &self.name));
+        let key = BoxedEqHelperKey {
+            def: l_def,
+            lhs_kind: lk,
+            rhs_kind: rk,
+            lhs_ty,
+            rhs_ty,
+        };
+        let helper_id = if let Some(&id) = self.aux.eq_helper_map.get(&key) {
+            id
+        } else {
+            let id = FuncId(self.aux.next_func_id);
+            self.aux.next_func_id += 1;
+            self.aux.eq_helper_map.insert(key.clone(), id);
+            self.aux
+                .pending_eq_helpers
+                .push(PendingBoxedEqHelper { id, key });
+            id
+        };
+        let mut args = Vec::with_capacity(3);
+        if let Some(arena) = self.arena_val {
+            args.push(arena);
         }
-        let res = self.emit_physical_eq(
-            lp,
-            &l_layout,
-            rp,
-            &r_layout,
-            visiting,
-            depth + 1,
-            cursor,
-            completed,
-        );
-        visiting.remove(&l_def);
-        res
+        args.push(lp);
+        args.push(rp);
+        let out = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(out, Ty::I8)],
+            op: Op::Call {
+                func: helper_id,
+                args,
+            },
+        });
+        Ok(out)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn emit_physical_eq(
+    pub(crate) fn emit_physical_eq(
         &mut self,
         l_addr: ValId,
         l_layout: &PhysicalLayout,
+        l_parent_ty: Option<TypeId>,
         r_addr: ValId,
         r_layout: &PhysicalLayout,
+        r_parent_ty: Option<TypeId>,
         visiting: &mut HashSet<DefId>,
         depth: usize,
         cursor: &mut BlockCursor,
@@ -701,14 +769,36 @@ impl FnLowerer<'_> {
                 if l_def != r_def || lf.len() != rf.len() {
                     return Err(refuse("structural-eq-type-mismatch", &self.name));
                 }
-                self.emit_fields_eq(l_addr, lf, r_addr, rf, visiting, depth, cursor, completed)
+                self.emit_fields_eq(
+                    l_addr,
+                    lf,
+                    l_parent_ty,
+                    None,
+                    r_addr,
+                    rf,
+                    r_parent_ty,
+                    None,
+                    visiting,
+                    depth,
+                    cursor,
+                    completed,
+                )
             }
             (AggregateLayoutKind::Record(lf), AggregateLayoutKind::Record(rf)) => {
                 if lf.len() != rf.len() {
                     return Ok(self.emit_eq_const_i8(cursor, false));
                 }
                 self.emit_record_fields_eq(
-                    l_addr, lf, r_addr, rf, visiting, depth, cursor, completed,
+                    l_addr,
+                    lf,
+                    l_parent_ty,
+                    r_addr,
+                    rf,
+                    r_parent_ty,
+                    visiting,
+                    depth,
+                    cursor,
+                    completed,
                 )
             }
             (AggregateLayoutKind::Tuple(lm), AggregateLayoutKind::Tuple(rm)) => {
@@ -716,7 +806,17 @@ impl FnLowerer<'_> {
                     return Ok(self.emit_eq_const_i8(cursor, false));
                 }
                 self.emit_tuple_members_eq(
-                    l_addr, lm, r_addr, rm, visiting, depth, cursor, completed,
+                    l_addr,
+                    lm,
+                    l_parent_ty,
+                    r_addr,
+                    rm,
+                    r_parent_ty,
+                    0,
+                    visiting,
+                    depth,
+                    cursor,
+                    completed,
                 )
             }
             (
@@ -734,10 +834,12 @@ impl FnLowerer<'_> {
                 },
             ) => self.emit_bounded_array_eq(
                 l_addr,
+                l_parent_ty,
                 l_elem,
                 *l_stride,
                 *l_data_off,
                 r_addr,
+                r_parent_ty,
                 r_elem,
                 *r_stride,
                 *r_data_off,
@@ -761,7 +863,18 @@ impl FnLowerer<'_> {
                 if l_def != r_def {
                     return Err(refuse("structural-eq-type-mismatch", &self.name));
                 }
-                self.emit_enum_eq(l_addr, r_addr, lv, rv, visiting, depth, cursor, completed)
+                self.emit_enum_eq(
+                    l_addr,
+                    l_parent_ty,
+                    r_addr,
+                    r_parent_ty,
+                    lv,
+                    rv,
+                    visiting,
+                    depth,
+                    cursor,
+                    completed,
+                )
             }
             (
                 AggregateLayoutKind::Union {
@@ -789,8 +902,12 @@ impl FnLowerer<'_> {
         &mut self,
         l_addr: ValId,
         lf: &[FieldLayout],
+        l_parent_ty: Option<TypeId>,
+        l_variant: Option<DefId>,
         r_addr: ValId,
         rf: &[FieldLayout],
+        r_parent_ty: Option<TypeId>,
+        r_variant: Option<DefId>,
         visiting: &mut HashSet<DefId>,
         depth: usize,
         cursor: &mut BlockCursor,
@@ -804,6 +921,14 @@ impl FnLowerer<'_> {
         };
         let lv = self.emit_load_at_offset(cursor, l_addr, first_l.offset, &first_l.repr);
         let rv = self.emit_load_at_offset(cursor, r_addr, first_r.offset, &first_r.repr);
+        let l_field_ty = match l_variant {
+            Some(vdef) => self.child_variant_field_type_id(l_parent_ty, vdef, first_l.name),
+            None => self.child_field_type_id(l_parent_ty, first_l.name),
+        };
+        let r_field_ty = match r_variant {
+            Some(vdef) => self.child_variant_field_type_id(r_parent_ty, vdef, first_r.name),
+            None => self.child_field_type_id(r_parent_ty, first_r.name),
+        };
         let l_arr = match &first_l.repr {
             ValueRepr::RuntimeArray(info) => Some(info),
             _ => None,
@@ -815,8 +940,8 @@ impl FnLowerer<'_> {
         let head_eq = self.emit_values_equal(
             lv,
             rv,
-            None,
-            None,
+            l_field_ty,
+            r_field_ty,
             l_arr,
             r_arr,
             visiting,
@@ -828,7 +953,20 @@ impl FnLowerer<'_> {
             return Ok(head_eq);
         }
         self.emit_if_i8_else_false(head_eq, cursor, completed, |this, cur, comp| {
-            this.emit_fields_eq(l_addr, rest_l, r_addr, rest_r, visiting, depth, cur, comp)
+            this.emit_fields_eq(
+                l_addr,
+                rest_l,
+                l_parent_ty,
+                l_variant,
+                r_addr,
+                rest_r,
+                r_parent_ty,
+                r_variant,
+                visiting,
+                depth,
+                cur,
+                comp,
+            )
         })
     }
 
@@ -837,8 +975,10 @@ impl FnLowerer<'_> {
         &mut self,
         l_addr: ValId,
         lf: &[FieldLayout],
+        l_parent_ty: Option<TypeId>,
         r_addr: ValId,
         rf: &[FieldLayout],
+        r_parent_ty: Option<TypeId>,
         visiting: &mut HashSet<DefId>,
         depth: usize,
         cursor: &mut BlockCursor,
@@ -849,7 +989,20 @@ impl FnLowerer<'_> {
                 return Ok(self.emit_eq_const_i8(cursor, false));
             }
         }
-        self.emit_fields_eq(l_addr, lf, r_addr, rf, visiting, depth, cursor, completed)
+        self.emit_fields_eq(
+            l_addr,
+            lf,
+            l_parent_ty,
+            None,
+            r_addr,
+            rf,
+            r_parent_ty,
+            None,
+            visiting,
+            depth,
+            cursor,
+            completed,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -857,8 +1010,11 @@ impl FnLowerer<'_> {
         &mut self,
         l_addr: ValId,
         lm: &[TupleMemberLayout],
+        l_parent_ty: Option<TypeId>,
         r_addr: ValId,
         rm: &[TupleMemberLayout],
+        r_parent_ty: Option<TypeId>,
+        idx: usize,
         visiting: &mut HashSet<DefId>,
         depth: usize,
         cursor: &mut BlockCursor,
@@ -872,6 +1028,8 @@ impl FnLowerer<'_> {
         };
         let lv = self.emit_load_at_offset(cursor, l_addr, first_l.offset, &first_l.repr);
         let rv = self.emit_load_at_offset(cursor, r_addr, first_r.offset, &first_r.repr);
+        let l_member_ty = self.child_tuple_member_type_id(l_parent_ty, idx);
+        let r_member_ty = self.child_tuple_member_type_id(r_parent_ty, idx);
         let l_arr = match &first_l.repr {
             ValueRepr::RuntimeArray(info) => Some(info),
             _ => None,
@@ -883,8 +1041,8 @@ impl FnLowerer<'_> {
         let head_eq = self.emit_values_equal(
             lv,
             rv,
-            None,
-            None,
+            l_member_ty,
+            r_member_ty,
             l_arr,
             r_arr,
             visiting,
@@ -896,7 +1054,19 @@ impl FnLowerer<'_> {
             return Ok(head_eq);
         }
         self.emit_if_i8_else_false(head_eq, cursor, completed, |this, cur, comp| {
-            this.emit_tuple_members_eq(l_addr, rest_l, r_addr, rest_r, visiting, depth, cur, comp)
+            this.emit_tuple_members_eq(
+                l_addr,
+                rest_l,
+                l_parent_ty,
+                r_addr,
+                rest_r,
+                r_parent_ty,
+                idx + 1,
+                visiting,
+                depth,
+                cur,
+                comp,
+            )
         })
     }
 
@@ -1039,7 +1209,9 @@ impl FnLowerer<'_> {
     fn emit_enum_eq(
         &mut self,
         l_addr: ValId,
+        l_parent_ty: Option<TypeId>,
         r_addr: ValId,
+        r_parent_ty: Option<TypeId>,
         lv: &[VariantLayout],
         rv: &[VariantLayout],
         visiting: &mut HashSet<DefId>,
@@ -1114,8 +1286,12 @@ impl FnLowerer<'_> {
                 let arm_eq = this.emit_fields_eq(
                     l_addr,
                     &va.fields,
+                    l_parent_ty,
+                    Some(va.def),
                     r_addr,
                     &vb.fields,
+                    r_parent_ty,
+                    Some(vb.def),
                     visiting,
                     depth,
                     &mut arm_cur,
@@ -1376,10 +1552,12 @@ impl FnLowerer<'_> {
     fn emit_bounded_array_eq(
         &mut self,
         l_addr: ValId,
+        l_parent_ty: Option<TypeId>,
         l_elem: &ValueRepr,
         l_stride: u32,
         l_data_off: u32,
         r_addr: ValId,
+        r_parent_ty: Option<TypeId>,
         r_elem: &ValueRepr,
         r_stride: u32,
         r_data_off: u32,
@@ -1388,6 +1566,8 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
+        let l_elem_ty = self.child_array_elem_type_id(l_parent_ty);
+        let r_elem_ty = self.child_array_elem_type_id(r_parent_ty);
         let len_l = self.alloc_val();
         cursor.insts.push(Inst {
             results: vec![(len_l, Ty::I64)],
@@ -1422,8 +1602,8 @@ impl FnLowerer<'_> {
             this.emit_values_equal(
                 lv,
                 rv,
-                None,
-                None,
+                l_elem_ty,
+                r_elem_ty,
                 l_arr,
                 r_arr,
                 visiting,
@@ -1479,6 +1659,8 @@ impl FnLowerer<'_> {
         &mut self,
         lh: ValId,
         rh: ValId,
+        lhs_ty: Option<TypeId>,
+        rhs_ty: Option<TypeId>,
         li: &RuntimeArrayInfo,
         ri: &RuntimeArrayInfo,
         visiting: &mut HashSet<DefId>,
@@ -1490,6 +1672,8 @@ impl FnLowerer<'_> {
             let imp = self.imports.array_eq();
             return Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[lh, rh], Ty::I8));
         }
+        let l_elem_ty = self.child_array_elem_type_id(lhs_ty);
+        let r_elem_ty = self.child_array_elem_type_id(rhs_ty);
         let len_imp = self.imports.array_length();
         let len_l = self.call_rt_import_val(&mut cursor.insts, len_imp, &[lh], Ty::I64);
         let len_r = self.call_rt_import_val(&mut cursor.insts, len_imp, &[rh], Ty::I64);
@@ -1510,8 +1694,8 @@ impl FnLowerer<'_> {
             this.emit_values_equal(
                 lv,
                 rv,
-                None,
-                None,
+                l_elem_ty,
+                r_elem_ty,
                 l_arr,
                 r_arr,
                 visiting,

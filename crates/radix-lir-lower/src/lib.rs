@@ -814,11 +814,9 @@ pub fn lower_program_with_options(
     let mut data = DataTable::new();
     let mut imports = ImportTable::new(config.thread_arena);
     let mut functions = Vec::with_capacity(active_functions.len());
-    let mut shim_map: HashMap<MirFunctionId, FuncId> = HashMap::new();
-    let mut pending_shims: Vec<MirFunctionId> = Vec::new();
-    let mut producer_map: HashMap<MirFunctionId, FuncId> = HashMap::new();
-    let mut pending_producers: Vec<MirFunctionId> = Vec::new();
-    let mut next_func_id = u32::try_from(active_functions.len()).unwrap_or(u32::MAX);
+    let mut aux = structural_eq_helper::AuxFuncs::new(
+        u32::try_from(active_functions.len()).unwrap_or(u32::MAX),
+    );
     for func in active_functions {
         let sig_info = &fn_map[&func.id];
         let assigned_name = fn_names
@@ -846,11 +844,7 @@ pub fn lower_program_with_options(
             &fn_map,
             &def_index,
             &closure_envs,
-            &mut shim_map,
-            &mut pending_shims,
-            &mut producer_map,
-            &mut pending_producers,
-            &mut next_func_id,
+            &mut aux,
             recursive_fns.contains(&func.id),
             entry_prologue,
             &channel_handles,
@@ -865,26 +859,23 @@ pub fn lower_program_with_options(
         )?;
         functions.push(lowered);
     }
-    for mir_fn_id in pending_shims {
-        let shim_lir_id = shim_map[&mir_fn_id];
-        let target_sig = &fn_map[&mir_fn_id];
-        let target_name = fn_names.get(&mir_fn_id).map(String::as_str).unwrap_or("fn");
-        functions.push(closures::build_value_shim(
-            shim_lir_id,
-            target_sig,
-            target_name,
-            config,
-        ));
-    }
-    for gen_id in pending_producers {
-        let trampoline_id = producer_map[&gen_id];
-        functions.push(lifecycle::build_producer_trampoline(
-            trampoline_id,
-            gen_id,
-            &fn_map,
-            &mut imports,
-        )?);
-    }
+    structural_eq_helper::drain_aux_functions(
+        &mut aux,
+        &mut functions,
+        &fn_map,
+        &fn_names,
+        &def_index,
+        &closure_envs,
+        &channel_handles,
+        &handler_targets,
+        &handler_routes,
+        mir_ctx,
+        types,
+        interner,
+        &mut data,
+        &mut imports,
+        config,
+    )?;
 
     let entries = runtime::collect_entries(mir.program(), explicit_main, &fn_map, &fn_names);
 
@@ -922,11 +913,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) fn_map: &'a HashMap<MirFunctionId, FnSigInfo>,
     pub(crate) def_index: &'a HashMap<DefId, Vec<MirFunctionId>>,
     pub(crate) closure_envs: &'a HashMap<MirClosureEnvironmentId, &'a MirClosureEnvironment>,
-    pub(crate) shim_map: &'a mut HashMap<MirFunctionId, FuncId>,
-    pub(crate) pending_shims: &'a mut Vec<MirFunctionId>,
-    pub(crate) producer_map: &'a mut HashMap<MirFunctionId, FuncId>,
-    pub(crate) pending_producers: &'a mut Vec<MirFunctionId>,
-    pub(crate) next_func_id: &'a mut u32,
+    pub(crate) aux: &'a mut structural_eq_helper::AuxFuncs,
     pub(crate) lifecycle: lifecycle::LifecycleState,
     pub(crate) lifecycle_has_error: bool,
     pub(crate) lifecycle_err_reg_ty: Option<Ty>,
@@ -2978,11 +2965,7 @@ fn lower_function(
     fn_map: &HashMap<MirFunctionId, FnSigInfo>,
     def_index: &HashMap<DefId, Vec<MirFunctionId>>,
     closure_envs: &HashMap<MirClosureEnvironmentId, &MirClosureEnvironment>,
-    shim_map: &mut HashMap<MirFunctionId, FuncId>,
-    pending_shims: &mut Vec<MirFunctionId>,
-    producer_map: &mut HashMap<MirFunctionId, FuncId>,
-    pending_producers: &mut Vec<MirFunctionId>,
-    next_func_id: &mut u32,
+    aux: &mut structural_eq_helper::AuxFuncs,
     is_recursive: bool,
     entry_prologue: Option<EntryPrologue<'_>>,
     channel_handles: &HashSet<TypeId>,
@@ -3021,11 +3004,7 @@ fn lower_function(
         fn_map,
         def_index,
         closure_envs,
-        shim_map,
-        pending_shims,
-        producer_map,
-        pending_producers,
-        next_func_id,
+        aux,
         lifecycle: lifecycle::LifecycleState {
             is_recursive,
             is_generator: func.is_generator,
@@ -4308,6 +4287,7 @@ mod ranged_int;
 mod runtime;
 mod scalar_math;
 mod structural_eq;
+mod structural_eq_helper;
 mod text_windowing;
 mod valor_construct;
 mod wide;

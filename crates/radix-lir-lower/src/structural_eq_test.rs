@@ -12,7 +12,7 @@ use radix_mir::{
     MirLocal, MirNamedOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProgram,
     MirStatement, MirSwitchCase, MirTerminator, MirValidationContext,
 };
-use radix_types::{IndexExpr, Type, TypeTable};
+use radix_types::{AppliedArg, IndexExpr, Type, TypeTable};
 use std::collections::HashMap;
 
 fn span() -> Span {
@@ -1346,5 +1346,274 @@ fn cross_policy_and_cross_carrier_option_write() {
     assert_eq!(
         h.text_from_ascii_calls, 0,
         "None must NOT call text_from_ascii"
+    );
+}
+
+#[test]
+fn nested_generic_applied_boxed_struct_eq_in_record_and_runtime_array() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_t = interner.intern("T");
+    let sym_val = interner.intern("val");
+    let sym_next = interner.intern("next");
+    let sym_item = interner.intern("item");
+
+    let i64_t = i64_ty(&mut types);
+    let bool_t = bool_ty(&mut types);
+    let t_param = MirType::semantic(types.intern(Type::Param(sym_t)));
+
+    let node_def = DefId(910);
+    let node_base = types.intern(Type::Struct(node_def));
+    let node_self_generic = types.intern(Type::Applied(
+        node_base,
+        vec![AppliedArg::Type(t_param.semantic_id())],
+    ));
+    let opt_node_self = MirType::semantic(types.intern(Type::Option(node_self_generic)));
+
+    let node_i64 = MirType::semantic(types.intern(Type::Applied(
+        node_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    let opt_node_i64 = opt_ty(&mut types, node_i64);
+    let rec_t = record_ty(&mut types, vec![(sym_item, node_i64.semantic_id())]);
+    let arr_t = MirType::semantic(types.intern(Type::Array(node_i64.semantic_id())));
+
+    let run_case = |in_array: bool, l_vals: (i64, Option<i64>), r_vals: (i64, Option<i64>)| {
+        let mut stmts = Vec::new();
+        let mut locals = Vec::new();
+        let mut next_l = 0u32;
+        let mut next_v = 0u32;
+
+        let mut build_node = |head: i64, tail: Option<i64>| -> MirLocalId {
+            let opt_id = next_l;
+            next_l += 1;
+            locals.push(local(opt_id, opt_node_i64));
+            if let Some(t) = tail {
+                let tail_id = next_l;
+                next_l += 1;
+                locals.push(local(tail_id, node_i64));
+                let nil_id = next_l;
+                next_l += 1;
+                locals.push(local(nil_id, opt_node_i64));
+                stmts.push(assign(
+                    place(nil_id),
+                    val_const(next_v, MirConstant::Nil, opt_node_i64),
+                ));
+                next_v += 1;
+                stmts.push(construct(
+                    place(tail_id),
+                    MirAggregate {
+                        kind: MirAggregateKind::Struct(node_def),
+                        ty: node_i64,
+                        fields: MirAggregateFields::Named(vec![
+                            MirNamedOperand {
+                                name: sym_val,
+                                value: MirOperand::Constant(MirConstant::Int(t)),
+                            },
+                            MirNamedOperand {
+                                name: sym_next,
+                                value: MirOperand::Place(place(nil_id)),
+                            },
+                        ]),
+                    },
+                ));
+                stmts.push(assign(
+                    place(opt_id),
+                    val_opt(
+                        next_v,
+                        MirOptionOp::Some(MirOperand::Place(place(tail_id))),
+                        opt_node_i64,
+                    ),
+                ));
+                next_v += 1;
+            } else {
+                stmts.push(assign(
+                    place(opt_id),
+                    val_const(next_v, MirConstant::Nil, opt_node_i64),
+                ));
+                next_v += 1;
+            }
+            let head_id = next_l;
+            next_l += 1;
+            locals.push(local(head_id, node_i64));
+            stmts.push(construct(
+                place(head_id),
+                MirAggregate {
+                    kind: MirAggregateKind::Struct(node_def),
+                    ty: node_i64,
+                    fields: MirAggregateFields::Named(vec![
+                        MirNamedOperand {
+                            name: sym_val,
+                            value: MirOperand::Constant(MirConstant::Int(head)),
+                        },
+                        MirNamedOperand {
+                            name: sym_next,
+                            value: MirOperand::Place(place(opt_id)),
+                        },
+                    ]),
+                },
+            ));
+            MirLocalId(head_id)
+        };
+
+        let ln = build_node(l_vals.0, l_vals.1);
+        let rn = build_node(r_vals.0, r_vals.1);
+        let (outer_l, outer_r) = if in_array {
+            // Project through a Record field so the element operand is already
+            // `Handle(BoxedStruct(node_def))` when constructing `RuntimeArray<Node<i64>>`.
+            let lr = next_l;
+            next_l += 1;
+            locals.push(local(lr, rec_t));
+            stmts.push(construct(
+                place(lr),
+                MirAggregate {
+                    kind: MirAggregateKind::Record,
+                    ty: rec_t,
+                    fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                        name: sym_item,
+                        value: MirOperand::Place(MirPlace::local(ln)),
+                    }]),
+                },
+            ));
+            let rr = next_l;
+            next_l += 1;
+            locals.push(local(rr, rec_t));
+            stmts.push(construct(
+                place(rr),
+                MirAggregate {
+                    kind: MirAggregateKind::Record,
+                    ty: rec_t,
+                    fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                        name: sym_item,
+                        value: MirOperand::Place(MirPlace::local(rn)),
+                    }]),
+                },
+            ));
+            let l_item = MirPlace {
+                base: radix_mir::MirPlaceBase::Local(MirLocalId(lr)),
+                projections: vec![radix_mir::MirProjection::Field(sym_item)],
+            };
+            let r_item = MirPlace {
+                base: radix_mir::MirPlaceBase::Local(MirLocalId(rr)),
+                projections: vec![radix_mir::MirProjection::Field(sym_item)],
+            };
+            let la = next_l;
+            next_l += 1;
+            locals.push(local(la, arr_t));
+            stmts.push(construct(
+                place(la),
+                MirAggregate {
+                    kind: MirAggregateKind::Array,
+                    ty: arr_t,
+                    fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                        MirOperand::Place(l_item),
+                    )]),
+                },
+            ));
+            let ra = next_l;
+            next_l += 1;
+            locals.push(local(ra, arr_t));
+            stmts.push(construct(
+                place(ra),
+                MirAggregate {
+                    kind: MirAggregateKind::Array,
+                    ty: arr_t,
+                    fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                        MirOperand::Place(r_item),
+                    )]),
+                },
+            ));
+            (la, ra)
+        } else {
+            let lr = next_l;
+            next_l += 1;
+            locals.push(local(lr, rec_t));
+            stmts.push(construct(
+                place(lr),
+                MirAggregate {
+                    kind: MirAggregateKind::Record,
+                    ty: rec_t,
+                    fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                        name: sym_item,
+                        value: MirOperand::Place(MirPlace::local(ln)),
+                    }]),
+                },
+            ));
+            let rr = next_l;
+            next_l += 1;
+            locals.push(local(rr, rec_t));
+            stmts.push(construct(
+                place(rr),
+                MirAggregate {
+                    kind: MirAggregateKind::Record,
+                    ty: rec_t,
+                    fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                        name: sym_item,
+                        value: MirOperand::Place(MirPlace::local(rn)),
+                    }]),
+                },
+            ));
+            (lr, rr)
+        };
+
+        let out = next_l;
+        locals.push(local(out, bool_t));
+        stmts.push(assign(
+            place(out),
+            val_bin(
+                next_v,
+                MirBinOp::Eq,
+                MirOperand::Place(place(outer_l)),
+                MirOperand::Place(place(outer_r)),
+                bool_t,
+            ),
+        ));
+
+        let prog = MirProgram {
+            functions: vec![make_fn(0, locals, bool_t, vec![block(0, stmts, ret(out))])],
+        };
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.struct_type_params.insert(node_def, vec![sym_t]);
+        ctx.struct_field_order
+            .insert(node_def, vec![sym_val, sym_next]);
+        ctx.struct_fields.insert(
+            node_def,
+            [(sym_val, t_param), (sym_next, opt_node_self)]
+                .into_iter()
+                .collect(),
+        );
+        let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+        let decoded = lower_and_decode(&validated);
+        assert!(
+            decoded
+                .functions
+                .iter()
+                .any(|f| f.name.starts_with("__faber_struct_eq_")),
+            "expected cached recursive helper for BoxedStruct(Node<i64>)"
+        );
+        let mut host = StructuralTestHost::new();
+        run_decoded(&decoded, &mut host)
+    };
+
+    // Record { item: Node<i64> }
+    assert_eq!(
+        run_case(false, (10, Some(20)), (10, Some(20))),
+        Scalar::I8(1)
+    );
+    assert_eq!(
+        run_case(false, (10, Some(20)), (10, Some(99))),
+        Scalar::I8(0)
+    );
+    assert_eq!(run_case(false, (10, Some(20)), (10, None)), Scalar::I8(0));
+
+    // RuntimeArray<Node<i64>>
+    assert_eq!(
+        run_case(true, (10, Some(20)), (10, Some(20))),
+        Scalar::I8(1)
+    );
+    assert_eq!(
+        run_case(true, (10, Some(20)), (10, Some(99))),
+        Scalar::I8(0)
     );
 }

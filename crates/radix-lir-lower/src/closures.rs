@@ -611,13 +611,13 @@ fn types_compatible(
 
 impl FnLowerer<'_> {
     fn ensure_value_shim(&mut self, mir_fn_id: MirFunctionId) -> FuncId {
-        if let Some(&id) = self.shim_map.get(&mir_fn_id) {
+        if let Some(&id) = self.aux.shim_map.get(&mir_fn_id) {
             return id;
         }
-        let id = FuncId(*self.next_func_id);
-        *self.next_func_id += 1;
-        self.shim_map.insert(mir_fn_id, id);
-        self.pending_shims.push(mir_fn_id);
+        let id = FuncId(self.aux.next_func_id);
+        self.aux.next_func_id += 1;
+        self.aux.shim_map.insert(mir_fn_id, id);
+        self.aux.pending_shims.push(mir_fn_id);
         id
     }
 
