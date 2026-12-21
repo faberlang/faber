@@ -155,6 +155,17 @@ fn contract_execution_requirement_is_enforced_at_package_bind_preparation() {
 }
 
 #[test]
+fn contract_execution_requirement_is_enforced_in_native_process_mode() {
+    let (_dir, entry) = package("routes-contract-native-process", EVM_CONTRACT);
+    let seams = crate::test_support::test_mir_seams();
+    let config = Config::default();
+    let diagnostics =
+        with_native_lowered_package_mir_and_help(&config, &entry, &seams, |_, _, _| ())
+            .expect_err("an EVM contract cannot execute in native-process mode");
+    assert_contract_target_mismatch(&diagnostics);
+}
+
+#[test]
 fn contract_metadata_survives_generic_package_check_and_mir_inspection() {
     for source in [
         EVM_CONTRACT.to_owned(),

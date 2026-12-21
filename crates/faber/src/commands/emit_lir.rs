@@ -98,6 +98,11 @@ mod imp {
         cmd_emit_portable_lir_document(args, diagnostic_policy, kernel, cache_mode);
     }
 
+    #[cfg(test)]
+    pub(super) fn default_lir_target() -> radix::module::codegen::Target {
+        radix::module::codegen::Target::MirClif
+    }
+
     fn build_lir_config(
         args: &crate::cli::EmitArgs,
         path: Option<&Path>,
@@ -113,7 +118,7 @@ mod imp {
             None => diagnostic_policy.clone(),
         };
         let mut config = package::product_locale_base()
-            .with_target(radix::module::codegen::Target::MirStepper)
+            .with_target(radix::module::codegen::Target::MirClif)
             .with_diagnostic_policy(effective_policy);
         if let Some(home) = args.library.library_home.as_deref() {
             config = config.with_library_home(package::absolutize_path(home));
@@ -190,21 +195,28 @@ mod imp {
                 ir_cache_driver::producer_build_identity(),
                 None,
                 || match (route, name_source) {
-                    (HostLirRoute::Linked, _) => {
-                        emit_linked_lir_document(file_path, compute_config, canonical)
-                    }
+                    (HostLirRoute::Linked, _) => emit_linked_lir_document(
+                        file_path,
+                        compute_config,
+                        canonical,
+                        explicit_locale,
+                    ),
                     (HostLirRoute::Portable, Some((name, source))) => {
-                        radix::services::emit_portable_lir_document_with_format(
+                        emit_portable_lir_with_diagnostics(
                             &name,
                             &source,
+                            Some(file_path),
                             compute_config,
                             canonical,
+                            explicit_locale,
                         )
-                        .map(|o| o.text)
                     }
-                    (HostLirRoute::Portable, None) => {
-                        emit_linked_lir_document(file_path, compute_config, canonical)
-                    }
+                    (HostLirRoute::Portable, None) => emit_linked_lir_document(
+                        file_path,
+                        compute_config,
+                        canonical,
+                        explicit_locale,
+                    ),
                 },
             )
         } else {
@@ -212,15 +224,22 @@ mod imp {
             if cache_mode == Some(CacheControlMode::Bypass) {
                 phase_counts::record_ir_cache_miss("bypassed");
             }
-            radix::services::emit_portable_lir_document_with_format(
-                &name, &source, config, canonical,
+            let explicit_locale = args.source.locale.as_deref();
+            emit_portable_lir_with_diagnostics(
+                &name,
+                &source,
+                None,
+                config,
+                canonical,
+                explicit_locale,
             )
-            .map(|o| o.text)
         };
         match emitted {
-            Ok(text) => {
-                // Soft diagnostics are retained on the single-unit path and not printed,
-                // matching `emit --target air`.
+            Ok(emitted) => {
+                for warning in emitted.warnings {
+                    eprintln!("{warning}");
+                }
+                let text = emitted.text;
                 if let Some(path) = &args.output {
                     faber_cli::postprocess::write_text_artifact(path, &text);
                 } else {
@@ -253,16 +272,141 @@ mod imp {
             .is_some()
     }
 
-    fn emit_linked_lir_document(
+    /// Emitted LIR document text together with any rendered soft diagnostics.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) struct EmittedLirDocument {
+        pub(super) text: String,
+        pub(super) warnings: Vec<String>,
+    }
+
+    fn frontmatter_locale_from_source(name: &str, source: &str) -> Option<String> {
+        let peeled = radix::module::driver::peel_raw_source(name, source).ok()?;
+        let locale = peeled.frontmatter.as_ref()?.locale()?.trim();
+        (!locale.is_empty()).then(|| locale.to_owned())
+    }
+
+    fn resolve_lir_diagnostic_pack(
+        name: &str,
+        path: Option<&Path>,
+        source: Option<&str>,
+        config: &radix::module::driver::Config,
+        explicit_locale: Option<&str>,
+    ) -> Option<radix::module::locale::LocalePack> {
+        if let Some(pack) = config.locale_pack.clone() {
+            return Some(pack);
+        }
+        if let Some(locale) = explicit_locale {
+            if let Some(path) = path
+                && let Some(pack) = package::load_locale_pack_for_input(path, Some(locale))
+                    .ok()
+                    .flatten()
+            {
+                return Some(pack);
+            }
+            if let Ok(pack) = package::embedded_conversion_locale_pack(locale) {
+                return Some(pack);
+            }
+        }
+        if let Some(src) = source
+            && let Some(locale) = frontmatter_locale_from_source(name, src)
+        {
+            if let Some(path) = path
+                && let Some(pack) = package::load_locale_pack_for_input(path, Some(&locale))
+                    .ok()
+                    .flatten()
+            {
+                return Some(pack);
+            }
+            if let Ok(pack) = package::embedded_conversion_locale_pack(&locale) {
+                return Some(pack);
+            }
+        }
+        if let Some(path) = path {
+            return package::load_locale_pack_for_input(path, explicit_locale)
+                .ok()
+                .flatten();
+        }
+        package::embedded_conversion_locale_pack(package::DEFAULT_CODE_LOCALE).ok()
+    }
+
+    fn render_lir_diagnostics(
+        diagnostics: &[radix::module::diagnostics::Diagnostic],
+        pack: Option<&radix::module::locale::LocalePack>,
+    ) -> Vec<String> {
+        diagnostics
+            .iter()
+            .map(|diagnostic| {
+                pack.and_then(|pack| {
+                    radix::module::diagnostics::render_plain_with_pack(diagnostic, pack).ok()
+                })
+                .unwrap_or_else(|| radix::module::diagnostics::render_plain(diagnostic))
+            })
+            .collect()
+    }
+
+    pub(super) fn emit_portable_lir_with_diagnostics(
+        name: &str,
+        source: &str,
+        path: Option<&Path>,
+        config: radix::module::driver::Config,
+        canonical: bool,
+        explicit_locale: Option<&str>,
+    ) -> Result<EmittedLirDocument, Vec<String>> {
+        let pack = resolve_lir_diagnostic_pack(name, path, Some(source), &config, explicit_locale);
+        radix::services::emit_portable_lir_document_with_diagnostics(
+            name, source, config, canonical,
+        )
+        .map(|output| EmittedLirDocument {
+            text: output.text,
+            warnings: render_lir_diagnostics(&output.diagnostics, pack.as_ref()),
+        })
+        .map_err(|error| match error {
+            radix::services::PortableLirError::Diagnostics(diagnostics) => {
+                render_lir_diagnostics(&diagnostics, pack.as_ref())
+            }
+            radix::services::PortableLirError::Messages(messages) => messages,
+        })
+    }
+
+    pub(super) fn emit_linked_lir_document(
         path: &Path,
         config: radix::module::driver::Config,
         canonical: bool,
-    ) -> Result<String, Vec<String>> {
+        explicit_locale: Option<&str>,
+    ) -> Result<EmittedLirDocument, Vec<String>> {
         let abs_path = package::absolutize_path(path);
+        let entry_path = if abs_path.is_dir()
+            || abs_path
+                .file_name()
+                .is_some_and(|name| name == "faber.toml")
+        {
+            package::discover_package(&abs_path)
+                .ok()
+                .map(|spec| spec.entry)
+        } else {
+            Some(abs_path.clone())
+        };
+        let entry_name = entry_path
+            .as_deref()
+            .unwrap_or(abs_path.as_path())
+            .display()
+            .to_string();
+        let entry_source = entry_path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        let pack = resolve_lir_diagnostic_pack(
+            &entry_name,
+            Some(&abs_path),
+            entry_source.as_deref(),
+            &config,
+            explicit_locale,
+        );
+        let mut retained_warnings: Vec<String> = Vec::new();
         match package::with_native_lowered_package_mir_and_help(
             &config,
             &abs_path,
-            |lowered, native_help| {
+            |lowered, native_help, diagnostics| {
+                retained_warnings = render_lir_diagnostics(diagnostics, pack.as_ref());
                 radix::services::lower_validated_mir_to_lir_document_with_options(
                     &lowered.validated,
                     canonical,
@@ -271,11 +415,12 @@ mod imp {
                 )
             },
         ) {
-            Ok(result) => result,
-            Err(diagnostics) => Err(diagnostics
-                .iter()
-                .map(radix::module::diagnostics::render_plain)
-                .collect()),
+            Ok(Ok(text)) => Ok(EmittedLirDocument {
+                text,
+                warnings: retained_warnings,
+            }),
+            Ok(Err(messages)) => Err(messages),
+            Err(diagnostics) => Err(render_lir_diagnostics(&diagnostics, pack.as_ref())),
         }
     }
 
@@ -796,8 +941,14 @@ mod imp {
             explicit_locale,
             producer_build_id,
             store_root_override,
-            compute,
+            || {
+                compute().map(|text| EmittedLirDocument {
+                    text,
+                    warnings: Vec::new(),
+                })
+            },
         )
+        .map(|emitted| emitted.text)
     }
 
     #[expect(
@@ -814,8 +965,8 @@ mod imp {
         explicit_locale: Option<&str>,
         producer_build_id: Option<String>,
         store_root_override: Option<&Path>,
-        compute: impl FnOnce() -> Result<String, Vec<String>>,
-    ) -> Result<String, Vec<String>> {
+        compute: impl FnOnce() -> Result<EmittedLirDocument, Vec<String>>,
+    ) -> Result<EmittedLirDocument, Vec<String>> {
         match cache_mode {
             None => return compute(),
             Some(CacheControlMode::Bypass) => {
@@ -849,7 +1000,8 @@ mod imp {
         ));
 
         let mut compute_slot = Some(compute);
-        let mut drifted_output: Option<String> = None;
+        let mut uncached_warnings_output: Option<EmittedLirDocument> = None;
+        let mut drifted_output: Option<EmittedLirDocument> = None;
         let mut compute_errors: Option<Vec<String>> = None;
 
         let outcome = cache.lookup_or_compute(
@@ -861,7 +1013,13 @@ mod imp {
                     return Err("compute_already_consumed".to_owned());
                 };
                 match run_compute() {
-                    Ok(text) => {
+                    Ok(emitted) => {
+                        if !emitted.warnings.is_empty() {
+                            // Keep cached LIR payloads pure and never drop soft diagnostics on
+                            // subsequent cache hits.
+                            uncached_warnings_output = Some(emitted);
+                            return Err("has_warnings".to_owned());
+                        }
                         let unchanged = capture_host_lir_key_context_for_family(
                             file_path,
                             config,
@@ -873,9 +1031,9 @@ mod imp {
                         )
                         .is_some_and(|(_, post)| post == key_inputs);
                         if unchanged {
-                            Ok(text.into_bytes())
+                            Ok(emitted.text.into_bytes())
                         } else {
-                            drifted_output = Some(text);
+                            drifted_output = Some(emitted);
                             Err("input_drifted".to_owned())
                         }
                     }
@@ -887,9 +1045,13 @@ mod imp {
             },
         );
 
-        if let Some(text) = drifted_output {
+        if let Some(emitted) = uncached_warnings_output {
+            phase_counts::record_ir_cache_miss("has_warnings");
+            return Ok(emitted);
+        }
+        if let Some(emitted) = drifted_output {
             phase_counts::record_ir_cache_miss("input_drifted");
-            return Ok(text);
+            return Ok(emitted);
         }
         if let Some(messages) = compute_errors {
             return Err(messages);
@@ -900,7 +1062,10 @@ mod imp {
                 match String::from_utf8(artifact.bytes) {
                     Ok(text) => {
                         phase_counts::record_ir_cache_hit();
-                        Ok(text)
+                        Ok(EmittedLirDocument {
+                            text,
+                            warnings: Vec::new(),
+                        })
                     }
                     Err(_) => {
                         phase_counts::record_ir_cache_miss("invalid_utf8_after_hit");
@@ -916,6 +1081,10 @@ mod imp {
             }) => {
                 phase_counts::record_ir_cache_miss(miss_reason.to_string());
                 String::from_utf8(bytes)
+                    .map(|text| EmittedLirDocument {
+                        text,
+                        warnings: Vec::new(),
+                    })
                     .map_err(|err| vec![format!("error: emitted LIR was not valid UTF-8: {err}")])
             }
             Err(HostLirCacheError::InvalidPayload { detail }) => {
