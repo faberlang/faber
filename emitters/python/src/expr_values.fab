@@ -326,6 +326,10 @@ fn elem_bit_width(state.Emitter em, int elem_atom) → int {
         if w ≡ "b32" then return 32
 
         if w ≡ "b64" then return 64
+
+        let _ wk ← em.kids(fields[1])
+
+        if em.tag(fields[1]) ≡ "bits-width" and wk.length() ≡ 2 then return hir.parse_int_atom(em.tree, wk[1])
     }
 
     if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "int" then return 64
@@ -1482,6 +1486,15 @@ fn is_seq_type(string ty) → bool {
 }
 
 @ public
+fn float_round_custom(int exp_bits, int mant_bits, string expr) → string {
+    let _ bias ← (1 ⇐ (exp_bits - 1)) - 1
+    let _ max_exp ← (1 ⇐ exp_bits) - 1 - bias
+    let _ min_exp ← 1 - bias
+    let _ sub_shift ← mant_bits - min_exp
+    return "(lambda _v: _v if not math.isfinite(_v) or _v == 0.0 else (lambda _s, _m, _e: (lambda _ue: math.copysign(math.inf, _s) if _ue > § else (math.copysign(math.ldexp(round(math.ldexp(abs(_v), §)), -§), _s) if _ue < § else math.copysign(math.ldexp(round(_m * (1 << (§ + 1))) / (1 << (§ + 1)), _e), _s)))(_e - 1))(math.copysign(1.0, _v), *math.frexp(abs(_v))))(float(§))"(max_exp, sub_shift, sub_shift, min_exp, mant_bits, mant_bits, expr)
+}
+
+@ public
 fn complex_elem(state.Emitter em, int type_atom) → string ⇥ string {
     mut int ty ← em.type_node(type_atom)
 
@@ -1491,11 +1504,65 @@ fn complex_elem(state.Emitter em, int type_atom) → string ⇥ string {
 
     if em.tag(ty) ≢ "complex" or ks.length() ≢ 2 then throw "invalid complex type"
 
-    let _ name ← em.type_name(hir.parse_int_atom(em.tree, ks[1]))
+    let _ elem_id ← hir.parse_int_atom(em.tree, ks[1])
+    let _ name ← em.type_name(elem_id)
 
-    if ["f16", "bf16", "f32", "f64", "float"].contains(name) then return name
+    if ["f16", "bf16", "f32", "f64", "float"].contains(name) {
+        let _ en ← em.type_node(ks[1])
+        let _ ek ← em.kids(en)
+
+        if em.tag(en) ≡ "sized-numeric" and ek.length() ≡ 3 and em.tag(ek[2]) ≡ "float-bits" {
+            let _ fk ← em.kids(ek[2])
+
+            if fk.length() ≡ 4 and name ≡ "float" {
+                let _ exp_b ← hir.parse_int_atom(em.tree, fk[2])
+                let _ mant_b ← hir.parse_int_atom(em.tree, fk[3])
+                return "float:§:§"(exp_b, mant_b)
+            }
+        }
+
+        return name
+    }
 
     return "f64"
+}
+
+@ public
+fn complex_is_narrow(state.Emitter em, int type_atom) → bool {
+    mut int ty ← em.type_node(type_atom)
+
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+
+    let _ ks ← em.kids(ty)
+
+    if em.tag(ty) ≢ "complex" or ks.length() ≢ 2 then return false
+
+    let _ name ← em.type_name(hir.parse_int_atom(em.tree, ks[1]))
+
+    if ["f16", "bf16", "f32"].contains(name) then return true
+
+    let _ en ← em.type_node(ks[1])
+    let _ ek ← em.kids(en)
+
+    if em.tag(en) ≡ "sized-numeric" and ek.length() ≡ 3 and em.tag(ek[2]) ≡ "float-bits" {
+        let _ fk ← em.kids(ek[2])
+
+        if fk.length() ≡ 4 then return hir.parse_int_atom(em.tree, fk[2]) ≼ 8 and hir.parse_int_atom(em.tree, fk[3]) ≼ 23
+    }
+
+    return false
+}
+
+@ public
+fn complex_show_expr(string val, string words, bool narrow) → string {
+    let _ flag ← when narrow then "True" else "False"
+    return "(lambda _z: f'{_float_text(_z.real, §)}{\" - \" if math.copysign(1.0, _z.imag) < 0 else \" + \"}{_float_text(abs(_z.imag), §)}i')(§)"(flag, flag, val)
+}
+
+@ public
+fn json_show_expr(string val, string words) → string {
+    let _ helper ← "(lambda _jv, _w: (lambda _f: _f(_jv))((lambda _r: (lambda _x: _r(_r, _x)))(lambda _self, _x: _w[2] if _x is None else ((_w[0] if _x else _w[1]) if isinstance(_x, bool) else (str(_x) if isinstance(_x, int) else (_float_text(_x, False) if isinstance(_x, float) else (__import__('json').dumps(_x, ensure_ascii=False) if isinstance(_x, str) else ('[' + ', '.join(_self(_self, _e) for _e in _x) + ']' if isinstance(_x, list) else ('{' + ', '.join(__import__('json').dumps(_k, ensure_ascii=False) + ': ' + _self(_self, _v) for _k, _v in _x.items()) + '}' if isinstance(_x, dict) else _show(_x, _w, True))))))))))"
+    return "§(§, §)"(helper, val, words)
 }
 
 @ public
@@ -1505,6 +1572,17 @@ fn complex_wrap(string el, string expr) → string {
     if el ≡ "bf16" then return "(lambda _z: complex(_bf16(_z.real), _bf16(_z.imag)))(§)"(expr)
 
     if el ≡ "f32" then return "(lambda _z: complex(_f32(_z.real), _f32(_z.imag)))(§)"(expr)
+
+    if el.starts_with("float:") {
+        let _ sp ← el.split(":")
+
+        if sp.length() ≡ 3 {
+            let _ eb ← sp[1] ↦ int ⊥ 0
+            let _ mb ← sp[2] ↦ int ⊥ 0
+
+            if eb ≻ 0 and mb ≽ 0 then return "(lambda _z: complex(§, §))(§)"(float_round_custom(eb, mb, "_z.real"), float_round_custom(eb, mb, "_z.imag"), expr)
+        }
+    }
 
     return "(lambda _z: complex(float(_z.real), float(_z.imag)))(§)"(expr)
 }
