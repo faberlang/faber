@@ -68,8 +68,8 @@ use radix_abi::{
     SYMBOL_WIDE_LIMBS_REINTERPRET, SYMBOL_WIDE_LIMBS_STORE, SYMBOL_WIDE_LIMBS_TEXT,
     SYMBOL_WIDE_LIMBS_TO_FLOAT, SYMBOL_WIDE_LIMBS_TO_NARROW_STORE, SYMBOL_WIDE_LIMBS_UNOP,
     VALUE_KIND_F32, VALUE_KIND_F64, VALUE_KIND_I1, VALUE_KIND_I8, VALUE_KIND_I16, VALUE_KIND_I32,
-    VALUE_KIND_I64, VALUE_KIND_INSTANS, VALUE_KIND_PTR, VALUE_KIND_TEXT, VALUE_KIND_U8,
-    VALUE_KIND_U16, VALUE_KIND_U32, VALUE_KIND_U64, VALUE_KIND_VALOR,
+    VALUE_KIND_I64, VALUE_KIND_INSTANS, VALUE_KIND_MAGNUS, VALUE_KIND_PTR, VALUE_KIND_TEXT,
+    VALUE_KIND_U8, VALUE_KIND_U16, VALUE_KIND_U32, VALUE_KIND_U64, VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
@@ -1540,6 +1540,7 @@ pub(crate) fn repr_abi_value_kind(repr: &ValueRepr) -> u32 {
         ValueRepr::Handle(HandleKind::Text) => VALUE_KIND_TEXT,
         ValueRepr::Handle(HandleKind::Value) => VALUE_KIND_VALOR,
         ValueRepr::Handle(HandleKind::Instant) => VALUE_KIND_INSTANS,
+        ValueRepr::Handle(HandleKind::Inf) => VALUE_KIND_MAGNUS,
         ValueRepr::Handle(_) | ValueRepr::RuntimeArray(_) => VALUE_KIND_PTR,
         _ => VALUE_KIND_PTR,
     }
@@ -2346,10 +2347,6 @@ fn classify_option(
     match &payload {
         ValueRepr::Never => return Err(refuse("never-option", context)),
         ValueRepr::Nil => return Err(refuse("nil-option", context)),
-        ValueRepr::Physical(PhysicalLayout {
-            kind: AggregateLayoutKind::Option { .. },
-            ..
-        }) => return Err(refuse("nested-option-type", context)),
         _ => {}
     }
     let payload_align = payload.storage_align();
