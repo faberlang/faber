@@ -3503,6 +3503,168 @@ def test_ascii_pack_and_numerus():
     print(r.stdout.strip())
 
 
+def test_slices_modular_conv():
+    """Verify Wave 6 PR 2 range slicing, exact-length string/ascii conv, and stepped loop bounds."""
+    script = WASM_DIR / "tests" / "slices_modular_conv_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"slices_modular_conv test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_decimal_and_wide():
+    """Verify Wave 6 PR 1 exact d64 decimal and unsigned wide-integer semantics."""
+    script = WASM_DIR / "tests" / "decimal_and_wide_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"decimal_and_wide test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_wave7_pr3_regressions():
+    """Verify Wave 7 PR 3 fixes: non-byte int aliases, non-native fields, d64 display, wide unsigned gating, and bits.inverte."""
+    parity_cases = [
+        (
+            "param_int_non_byte_aliases",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+const size HALF = 6
+fn take_i2(signed[2] x) → signed[2] { return x }
+fn take_i12(signed[HALF + HALF] x) → signed[12] { return x }
+fn take_u1(unsigned[1] x) → unsigned[1] { return x }
+fn take_u12(unsigned[12] x) → unsigned[12] { return x }
+main {
+    let signed[2] a ← -2
+    let signed[12] b ← -1024
+    let unsigned[1] c ← 1
+    let unsigned[HALF + 6] d ← 4095
+    console.out ⇇ "§\\n"(take_i2(a))
+    console.out ⇇ "§\\n"(take_i12(b))
+    console.out ⇇ "§\\n"(take_u1(c))
+    console.out ⇇ "§\\n"(take_u12(d))
+}
+""",
+            "-2\n-1024\n1\n4095\n",
+        ),
+        (
+            "non_native_int_fields",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+class Meter {
+    mut unsigned[6] hour
+    mut signed[24] delta
+    mut list<unsigned[6]> samples
+}
+main {
+    mut Meter m ← Meter { hour = 21, delta = -100000, samples = [1, 2, 3] }
+    console.out ⇇ "§\\n"(m.hour)
+    console.out ⇇ "§\\n"(m.delta)
+    console.out ⇇ "§\\n"(m.samples[2])
+    m.hour ← 63
+    m.delta ← 8388607
+    m.delta ← -8388608
+    console.out ⇇ "§\\n"(m.hour)
+    console.out ⇇ "§\\n"(m.delta)
+    m.samples[1] ← 42
+    console.out ⇇ "§\\n"(m.samples[1])
+}
+""",
+            "21\n-100000\n3\n63\n-8388608\n42\n",
+        ),
+        (
+            "d64_struct_opt_display",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+class Item {
+    mut d64 price
+    mut d64 ∪ none discount
+}
+main {
+    let d64 d ← 0.5
+    let Item a ← Item { price ← 1.25, discount ← d }
+    let Item b ← Item { price ← 2.0, discount ← null }
+    console.out ⇇ "§\\n"(a)
+    console.out ⇇ "§\\n"(b)
+}
+""",
+            "Item { price = 1.25, discount = 0.5 }\nItem { price = 2, discount = none }\n",
+        ),
+        (
+            "unsigned_wide_not_u64",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let unsigned[65] big65 ← 18446744073709551616
+    let unsigned[128] big128 ← 340282366920938463463374607431768211455
+    console.out ⇇ "§\\n"(big65)
+    console.out ⇇ "§\\n"(big128)
+}
+""",
+            "18446744073709551616\n340282366920938463463374607431768211455\n",
+        ),
+        (
+            "word_bit_inverte",
+            """+++ toml
+locale = "la"
++++ faber
+importa ex "norma:console"
+incipit {
+    sit bits[13] c ← (1 ↦ insignatus[13]) ↦ bits[13]
+    sit bits[13] r3 ← c.inverte()
+    console.out ⇇ "§\\n"(r3 ↦ insignatus[13])
+}
+""",
+            "4096\n",
+        ),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for name, src, expected in parity_cases:
+            fab = tmp_dir / f"{name}.fab"
+            fab.write_text(src, encoding="utf-8")
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            assert em.returncode == 0, f"emit failed for {name}: {em.stderr.decode()}"
+            wasm_path = tmp_dir / f"{name}.wasm"
+            wasm_path.write_bytes(em.stdout)
+            for host_mjs in [RUNTIME_DIR / "host.mjs", RUNTIME_DIR / "browser.mjs"]:
+                out = run_node_wasm(host_mjs, wasm_path)
+                assert out == expected, f"{name} ({host_mjs.name}) expected {expected!r}, got {out!r}"
+    print(f"[PASS] wave7 pr3 regressions ({len(parity_cases)} cases × 2 hosts)")
+
+
 def test_wave6_shifts_divisa_and_bytes_display():
     """Verify int sinistrata/dextrata/divisa/modulata, bounded-bytes hex display, and list<value>->list<int>."""
     parity_cases = [
@@ -4313,7 +4475,10 @@ if __name__ == "__main__":
     test_bulk_bits_and_generics()
     test_cli_and_exit()
     test_ascii_pack_and_numerus()
+    test_slices_modular_conv()
+    test_decimal_and_wide()
     test_wave6_shifts_divisa_and_bytes_display()
+    test_wave7_pr3_regressions()
     test_radix_traps_wide()
     test_wave4_traps_coalesce_convassign_loops()
     test_wave5_generics_copy_conv_wrapping()

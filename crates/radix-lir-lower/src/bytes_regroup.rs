@@ -11,17 +11,22 @@
 //! 4. `Ascii / BoundedAscii -> Bytes / BoundedBytes` (with `BYTES_TO_BOUNDED_FAILED`).
 
 use super::{
-    Endian, LABEL_ASCII, LABEL_BYTES, LABEL_LIST, LABEL_TEXT, XFail, bounded_of, seal_br, seal_jmp,
-    xf_msg,
+    Endian, LABEL_ASCII, LABEL_BYTES, LABEL_LIST, LABEL_TEXT, LABEL_VALUE, XFail, bounded_of,
+    seal_br, seal_jmp, xf, xf_msg,
 };
 use crate::aggregate::LoweredValue;
+use crate::collections::{bool_info, i64_info};
+use crate::conversion_errors::{LABEL_FLOAT, LABEL_INT};
 use crate::layout::{AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, peel_aliases};
 use crate::numerics::{any_float_format, pack_float_format};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy};
-use radix_lir::{BitOp, Block, CmpOp, Constant, ConvertOp, Inst, IntBinOp, Ty, ValId};
+use radix_abi::VALOR_CLASS_BIVALENS;
+use radix_lir::{
+    BitOp, Block, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, RoundingMode, Ty, ValId,
+};
 use radix_mir::{MirConversion, MirOperand, MirPlace};
 use radix_runtime_contract::trap::text as trap_text;
-use radix_types::{BitsWidth, FloatFormat, NumericWidth, Primitive, Type, TypeId};
+use radix_types::{BitsWidth, FloatFormat, IndexExpr, NumericWidth, Primitive, Type, TypeId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ElemSpec {
@@ -1152,6 +1157,813 @@ impl FnLowerer<'_> {
             },
         )?;
         Ok(true)
+    }
+
+    // -----------------------------------------------------------------------
+    // 5. `Option<Value> -> T | Option<T>`
+    // -----------------------------------------------------------------------
+
+    fn can_unwrap_opt_valor(&self, dst_ty: TypeId, dst_r: &ValueRepr) -> bool {
+        let p = peel_aliases(self.mir_ctx, dst_ty).unwrap_or(dst_ty);
+        match dst_r {
+            ValueRepr::Scalar(di) => {
+                !matches!(
+                    self.types.get(p),
+                    Type::RangedInt { .. } | Type::RangedFloat { .. } | Type::PolicyFloat(..)
+                ) && (di.policy == ScalarPolicy::Bool
+                    || (di.policy == ScalarPolicy::Float && matches!(di.ty, Ty::F32 | Ty::F64))
+                    || (di.ty != Ty::I128
+                        && !((di.is_unsigned() || di.is_raw_bits()) && di.bit_width >= 64)))
+            }
+            ValueRepr::Handle(HandleKind::Text | HandleKind::Ascii | HandleKind::Bytes) => true,
+            ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger) => {
+                matches!(self.types.get(p), Type::Map(..) | Type::Ledger(..))
+            }
+            ValueRepr::RuntimeArray(_) => {
+                matches!(self.types.get(p), Type::Array(_) | Type::RangedArray { .. })
+            }
+            ValueRepr::Handle(HandleKind::BoxedStruct(d)) => {
+                self.mir_ctx.struct_fields.contains_key(d)
+                    && self.mir_ctx.struct_field_order.contains_key(d)
+            }
+            ValueRepr::Physical(PhysicalLayout {
+                kind: AggregateLayoutKind::Struct { def: d, .. },
+                ..
+            }) => {
+                self.mir_ctx.struct_fields.contains_key(d)
+                    && self.mir_ctx.struct_field_order.contains_key(d)
+            }
+            _ => false,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn xconv_option_valor(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_ty: TypeId,
+        dst_ty: TypeId,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let ValueRepr::Physical(PhysicalLayout {
+            kind:
+                AggregateLayoutKind::Option {
+                    payload,
+                    payload_offset,
+                    ..
+                },
+            ..
+        }) = src_r
+        else {
+            return Ok(false);
+        };
+        if !matches!(payload.as_ref(), ValueRepr::Handle(HandleKind::Value)) {
+            return Ok(false);
+        }
+        if let ValueRepr::Physical(
+            dl @ PhysicalLayout {
+                kind:
+                    AggregateLayoutKind::Option {
+                        payload: dp,
+                        payload_offset: d_off,
+                        ..
+                    },
+                ..
+            },
+        ) = dst_r
+            && let Some(Type::Option(dt)) =
+                peel_aliases(self.mir_ctx, dst_ty).map(|id| self.types.get(id).clone())
+            && !matches!(dp.as_ref(), ValueRepr::Handle(HandleKind::Value))
+            && let Some(it) = peel_aliases(self.mir_ctx, dt)
+            && self.can_unwrap_opt_valor(it, dp)
+        {
+            let opt_addr = self.expect_phys_addr(arg, src_r, cur, comp)?;
+            let tag = self.ld_u8(&mut cur.insts, opt_addr, 0);
+            let z8 = self.emit_const(&mut cur.insts, Constant::I8(0));
+            let is_some = self.emit_cmp(&mut cur.insts, CmpOp::Ne, tag, z8);
+            let out = self.slot_addr(&mut cur.insts, dl.size, dl.align);
+            let [some_bb, none_bb, done_bb] = self.ab();
+            let saved = cur.block_vals.clone();
+            seal_br(cur, comp, is_some, some_bb, none_bb, none_bb, saved.clone());
+            self.emit_mem_zero(&mut cur.insts, out, dl.size);
+            let none_lv = LoweredValue::Physical {
+                addr: out,
+                layout: dl.clone(),
+                base_place: None,
+            };
+            self.write_opt_dest(dest, none_lv, cur, comp)?;
+            seal_jmp(cur, comp, done_bb, some_bb, saved.clone());
+            let vp = self.emit_load_ptr(&mut cur.insts, opt_addr, *payload_offset);
+            let ir = dp.as_ref().clone();
+            let (cv, bad, to) = self.extract_valor_opt_inner(vp, it, &ir, cur, comp)?;
+            let (dlc, dof) = (dl.clone(), *d_off);
+            self.xconv_branch(
+                bad,
+                dest,
+                conv,
+                dst_r,
+                xf(LABEL_VALUE, to),
+                cur,
+                comp,
+                |t, c, cp| {
+                    let one = t.emit_const(&mut c.insts, Constant::I8(1));
+                    t.st_u8(&mut c.insts, out, 0, one);
+                    let dst_p = t.emit_ptr_offset(&mut c.insts, out, dof);
+                    t.store_into_offset(dst_p, 0, &ir, cv, c, cp)?;
+                    Ok(LoweredValue::Physical {
+                        addr: out,
+                        layout: dlc,
+                        base_place: None,
+                    })
+                },
+            )?;
+            seal_jmp(cur, comp, done_bb, done_bb, saved);
+            return Ok(true);
+        }
+        if !self.can_unwrap_opt_valor(dst_ty, dst_r) {
+            return Ok(false);
+        }
+        let opt_addr = self.expect_phys_addr(arg, src_r, cur, comp)?;
+        let tag = self.ld_u8(&mut cur.insts, opt_addr, 0);
+        let z8 = self.emit_const(&mut cur.insts, Constant::I8(0));
+        let is_some = self.emit_cmp(&mut cur.insts, CmpOp::Ne, tag, z8);
+        let slot = self.slot_addr(&mut cur.insts, 8, 8);
+        let [some_bb, none_bb, join_bb] = self.ab();
+        let saved = cur.block_vals.clone();
+        seal_br(cur, comp, is_some, some_bb, none_bb, some_bb, saved.clone());
+        let pay = self.emit_load_ptr(&mut cur.insts, opt_addr, *payload_offset);
+        self.st_ptr(&mut cur.insts, slot, pay);
+        seal_jmp(cur, comp, join_bb, none_bb, saved.clone());
+        let ni = self.imports.value_nil();
+        let nil = self.call_rt_import_val(&mut cur.insts, ni, &[], Ty::Ptr);
+        self.st_ptr(&mut cur.insts, slot, nil);
+        seal_jmp(cur, comp, join_bb, join_bb, saved);
+        let vp = self.emit_load_ptr(&mut cur.insts, slot, 0);
+        self.xconv_valor_ptr(vp, dest, conv, src_ty, dst_ty, dst_r, cur, comp)
+    }
+
+    fn extract_valor_opt_inner(
+        &mut self,
+        vp: ValId,
+        it: TypeId,
+        ir: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<(LoweredValue, ValId, &'static str), LowerError> {
+        let np = self.emit_const(&mut cur.insts, Constant::NullPtr);
+        let (bs, ba) = self.literal_cap(it);
+        match ir {
+            ValueRepr::Scalar(di) if di.policy == ScalarPolicy::Bool => {
+                let bad = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_BIVALENS);
+                let imp = self.imports.value_get_i1_or();
+                let z = self.emit_const(&mut cur.insts, Constant::I8(0));
+                let v = self.call_rt_import_val(&mut cur.insts, imp, &[vp, z], Ty::I8);
+                Ok((LoweredValue::Scalar(v, bool_info()), bad, "bivalens"))
+            }
+            ValueRepr::Scalar(di) if di.policy == ScalarPolicy::Float => {
+                let (v, bad) = self.extract_valor_f_val(vp, *di, cur, comp);
+                Ok((LoweredValue::Scalar(v, *di), bad, LABEL_FLOAT))
+            }
+            ValueRepr::Scalar(di) => {
+                let (r0, bad) = self.extract_valor_int(vp, *di, cur, comp);
+                let v = self.finish_scalar_to_dst(cur, comp, r0, i64_info(), *di);
+                Ok((LoweredValue::Scalar(v, *di), bad, LABEL_INT))
+            }
+            ValueRepr::Handle(k @ (HandleKind::Text | HandleKind::Ascii | HandleKind::Bytes)) => {
+                let (imp, to) = match k {
+                    HandleKind::Text => (self.imports.value_get_text_or(), LABEL_TEXT),
+                    HandleKind::Ascii => (self.imports.value_get_ascii_or(), LABEL_ASCII),
+                    _ => (self.imports.value_get_octeti_or(), LABEL_BYTES),
+                };
+                let p = self.call_rt_import_val(&mut cur.insts, imp, &[vp, np], Ty::Ptr);
+                let is_null = self.emit_cmp(&mut cur.insts, CmpOp::Eq, p, np);
+                let cap_chk = match (k, bs, ba, self.bounded_bytes_cap(it)) {
+                    (HandleKind::Text, Some(c), _, _) => Some((0u8, c)),
+                    (HandleKind::Ascii, _, Some(c), _) => Some((1u8, c)),
+                    (HandleKind::Bytes, _, _, Some(c)) => Some((2u8, c)),
+                    _ => None,
+                };
+                let bad = if let Some((mode, c)) = cap_chk {
+                    let bad_slot = self.slot_addr(&mut cur.insts, 1, 1);
+                    self.st_u8(&mut cur.insts, bad_slot, 0, is_null);
+                    let [chk_bb, skip_bb] = self.ab();
+                    let saved = cur.block_vals.clone();
+                    seal_br(cur, comp, is_null, skip_bb, chk_bb, chk_bb, saved.clone());
+                    let oob = match mode {
+                        0 => {
+                            let li = self.imports.text_length();
+                            let len = self.call_rt_import_val(&mut cur.insts, li, &[p], Ty::I64);
+                            self.cmp_i(&mut cur.insts, CmpOp::Ne, len, c)
+                        }
+                        1 => {
+                            let tfa = self.imports.text_from_ascii();
+                            let tp = self.call_rt_import_val(&mut cur.insts, tfa, &[p], Ty::Ptr);
+                            let li = self.imports.text_byte_len();
+                            let len = self.call_rt_import_val(&mut cur.insts, li, &[tp], Ty::I64);
+                            self.cmp_i(&mut cur.insts, CmpOp::Ne, len, c)
+                        }
+                        _ => {
+                            let len = self.load_i64(&mut cur.insts, p);
+                            self.cmp_i(&mut cur.insts, CmpOp::UGt, len, c)
+                        }
+                    };
+                    self.st_u8(&mut cur.insts, bad_slot, 0, oob);
+                    seal_jmp(cur, comp, skip_bb, skip_bb, saved);
+                    self.ld_u8(&mut cur.insts, bad_slot, 0)
+                } else {
+                    is_null
+                };
+                Ok((LoweredValue::Handle { ptr: p, kind: *k }, bad, to))
+            }
+            ValueRepr::RuntimeArray(_) => {
+                let imp = self.imports.value_get_array_or();
+                let a = self.call_rt_import_val(&mut cur.insts, imp, &[vp, np], Ty::Ptr);
+                let bad = self.emit_cmp(&mut cur.insts, CmpOp::Eq, a, np);
+                Ok((LoweredValue::RuntimeArray { handle: a }, bad, LABEL_LIST))
+            }
+            ValueRepr::Handle(k @ (HandleKind::Map | HandleKind::Ledger)) => {
+                let imp = self.imports.value_get_map_or();
+                let m = self.call_rt_import_val(&mut cur.insts, imp, &[vp, np], Ty::Ptr);
+                let bad = self.emit_cmp(&mut cur.insts, CmpOp::Eq, m, np);
+                Ok((LoweredValue::Handle { ptr: m, kind: *k }, bad, "tabula"))
+            }
+            _ => Err(crate::refuse("runtime-call-convert", &self.name)),
+        }
+    }
+
+    fn extract_valor_f_val(
+        &mut self,
+        vp: ValId,
+        di: ScalarInfo,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> (ValId, ValId) {
+        let fc = self.emit_const(
+            &mut cur.insts,
+            Constant::I32(radix_abi::VALOR_CLASS_FRACTUS as i32),
+        );
+        let nc = self.emit_const(
+            &mut cur.insts,
+            Constant::I32(radix_abi::VALOR_CLASS_NUMERUS as i32),
+        );
+        let z32 = self.emit_const(&mut cur.insts, Constant::I32(0));
+        let is_i = self.imports.value_is();
+        let is_f = self.call_rt_import_val(&mut cur.insts, is_i, &[vp, fc, z32], Ty::I8);
+        let is_n = self.call_rt_import_val(&mut cur.insts, is_i, &[vp, nc, z32], Ty::I8);
+        let ok = self.or_i8(&mut cur.insts, is_f, is_n);
+        let z8 = self.emit_const(&mut cur.insts, Constant::I8(0));
+        let bad = self.emit_cmp(&mut cur.insts, CmpOp::Eq, ok, z8);
+        let slot = self.slot_addr(&mut cur.insts, 8, 8);
+        let [fb, nb, jb] = self.ab();
+        let saved = cur.block_vals.clone();
+        seal_br(cur, comp, is_f, fb, nb, fb, saved.clone());
+        let gf = self.imports.value_get_f64_or();
+        let zf = self.emit_const(&mut cur.insts, Constant::F64(0.0));
+        let fv = self.call_rt_import_val(&mut cur.insts, gf, &[vp, zf], Ty::F64);
+        cur.insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr: slot,
+                offset: 0,
+                val: fv,
+                flags: MemFlags::natural(),
+            },
+        });
+        seal_jmp(cur, comp, jb, nb, saved.clone());
+        let gi = self.imports.value_get_i64_or();
+        let zi = self.emit_const(&mut cur.insts, Constant::I64(0));
+        let iv = self.call_rt_import_val(&mut cur.insts, gi, &[vp, zi], Ty::I64);
+        let nf = self.emit_convert(&mut cur.insts, ConvertOp::SIntToFloat, iv, Ty::F64);
+        cur.insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr: slot,
+                offset: 0,
+                val: nf,
+                flags: MemFlags::natural(),
+            },
+        });
+        seal_jmp(cur, comp, jb, jb, saved);
+        let v = self.alloc_val();
+        cur.insts.push(Inst {
+            results: vec![(v, Ty::F64)],
+            op: Op::Load {
+                addr: slot,
+                offset: 0,
+                ty: Ty::F64,
+                flags: MemFlags::natural(),
+            },
+        });
+        let out = if di.ty == Ty::F32 {
+            self.emit_convert(&mut cur.insts, ConvertOp::FloatDemote, v, Ty::F32)
+        } else {
+            v
+        };
+        (out, bad)
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. Elementwise list / queue / stack / cursor / ranged-list / set converts
+    // -----------------------------------------------------------------------
+
+    fn seq_shape_info(&self, ty: TypeId) -> Option<(TypeId, u64, Option<u64>)> {
+        let p = peel_aliases(self.mir_ctx, ty)?;
+        match self.types.get(p) {
+            Type::Array(e)
+            | Type::Cursor(e)
+            | Type::AsyncCursor(e, _)
+            | Type::Queue(e)
+            | Type::Stack(e) => Some((*e, 0, None)),
+            Type::RangedArray { element, min, max } => Some((*element, *min, *max)),
+            Type::BoundedQueue { element, capacity } | Type::BoundedStack { element, capacity } => {
+                match self.types.get_index(*capacity) {
+                    IndexExpr::Literal(c) => Some((*element, 0, Some(*c))),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn xconv_collection_convert(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_ty: TypeId,
+        dst_ty: TypeId,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        if !conv.params.is_empty() {
+            return Ok(false);
+        }
+        if let (Some((_, se, _, ss, sof)), ValueRepr::Handle(HandleKind::Set)) =
+            (bounded_of(src_r), dst_r)
+        {
+            let sa = self.expect_phys_addr(arg, src_r, cur, comp)?;
+            let len = self.load_i64(&mut cur.insts, sa);
+            let ha = self.slot_addr(&mut cur.insts, 8, 8);
+            let h0 = self.emit_array_new(&mut cur.insts, crate::layout::repr_abi_value_kind(se));
+            self.st_ptr(&mut cur.insts, ha, h0);
+            let sb = self.emit_ptr_offset(&mut cur.insts, sa, sof);
+            let ssv = self.emit_const(&mut cur.insts, Constant::I64(i64::from(ss)));
+            let ec = se.clone();
+            self.emit_regroup_loop(cur, comp, len, |t, i, bc, bcp| {
+                let bo = t.i64_bin(&mut bc.insts, IntBinOp::Mul, i, ssv);
+                let sp = t.ptr_add(&mut bc.insts, sb, bo);
+                let ev = t.load_from_addr(&mut bc.insts, sp, &ec);
+                let enc = t.encode_array_elem_value(ev, &ec, bc, bcp)?;
+                let ch = t.emit_load_ptr(&mut bc.insts, ha, 0);
+                let ph = t.emit_array_push(&mut bc.insts, ch, enc);
+                t.st_ptr(&mut bc.insts, ha, ph);
+                Ok(())
+            })?;
+            let fh = self.emit_load_ptr(&mut cur.insts, ha, 0);
+            let imp = self.imports.list_to_set();
+            let set = self.call_rt_import_val(&mut cur.insts, imp, &[fh], Ty::Ptr);
+            let lv = LoweredValue::Handle {
+                ptr: set,
+                kind: HandleKind::Set,
+            };
+            self.write_opt_dest(dest, lv, cur, comp)?;
+            return Ok(true);
+        }
+        let (ValueRepr::RuntimeArray(si), ValueRepr::RuntimeArray(di)) = (src_r, dst_r) else {
+            return Ok(false);
+        };
+        let (Some((set, _, _)), Some((det, dmin, dmax))) =
+            (self.seq_shape_info(src_ty), self.seq_shape_info(dst_ty))
+        else {
+            return Ok(false);
+        };
+        if matches!(si.elem.as_ref(), ValueRepr::Handle(HandleKind::Value))
+            || matches!(di.elem.as_ref(), ValueRepr::Handle(HandleKind::Value))
+        {
+            return Ok(false);
+        }
+        let Some(plan) = self.plan_elem_convert(set, det, si.elem.as_ref(), di.elem.as_ref())
+        else {
+            return Ok(false);
+        };
+        let src_h = self.expect_array_handle(arg, src_r, cur, comp)?;
+        let li = self.imports.array_length();
+        let len = self.call_rt_import_val(&mut cur.insts, li, &[src_h], Ty::I64);
+        let mut bad = self.emit_const(&mut cur.insts, Constant::I8(0));
+        let has_bounds = dmin > 0 || dmax.is_some();
+        if dmin > 0 {
+            let lt = self.cmp_i(
+                &mut cur.insts,
+                CmpOp::ULt,
+                len,
+                dmin.min(i64::MAX as u64) as i64,
+            );
+            bad = self.or_i8(&mut cur.insts, bad, lt);
+        }
+        if let Some(mx) = dmax {
+            let gt = self.cmp_i(
+                &mut cur.insts,
+                CmpOp::UGt,
+                len,
+                mx.min(i64::MAX as u64) as i64,
+            );
+            bad = self.or_i8(&mut cur.insts, bad, gt);
+        }
+        let fail_slot = self.slot_addr(&mut cur.insts, 1, 1);
+        self.st_u8(&mut cur.insts, fail_slot, 0, bad);
+        let ha = self.slot_addr(&mut cur.insts, 8, 8);
+        let h0 = self.emit_array_new(&mut cur.insts, di.value_kind);
+        self.st_ptr(&mut cur.insts, ha, h0);
+        let dst_kind = di.elem.as_ref().clone();
+        let [skip_bb, run_bb, done_loop] = self.ab();
+        let saved = cur.block_vals.clone();
+        if has_bounds {
+            seal_br(cur, comp, bad, skip_bb, run_bb, skip_bb, saved.clone());
+            seal_jmp(cur, comp, done_loop, run_bb, saved.clone());
+        }
+        self.emit_regroup_loop(cur, comp, len, |t, i, bc, bcp| {
+            let raw = t.emit_array_get(&mut bc.insts, src_h, i);
+            let (word, ef) = t.convert_array_elem(raw, &plan, &dst_kind, bc, bcp)?;
+            if let Some(f) = ef {
+                let prev = t.ld_u8(&mut bc.insts, fail_slot, 0);
+                let nxt = t.or_i8(&mut bc.insts, prev, f);
+                t.st_u8(&mut bc.insts, fail_slot, 0, nxt);
+            }
+            let ch = t.emit_load_ptr(&mut bc.insts, ha, 0);
+            let ph = t.emit_array_push(&mut bc.insts, ch, word);
+            t.st_ptr(&mut bc.insts, ha, ph);
+            Ok(())
+        })?;
+        if has_bounds {
+            seal_jmp(cur, comp, done_loop, done_loop, saved);
+        }
+        let fh = self.emit_load_ptr(&mut cur.insts, ha, 0);
+        if has_bounds || plan.can_fail() {
+            let fb = self.ld_u8(&mut cur.insts, fail_slot, 0);
+            let msg = xf_msg(LABEL_LIST, LABEL_LIST, trap_text::LIST_TO_BOUNDED_FAILED);
+            self.xconv_branch(fb, dest, conv, dst_r, msg, cur, comp, |_, _, _| {
+                Ok(LoweredValue::RuntimeArray { handle: fh })
+            })?;
+        } else {
+            self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: fh }, cur, comp)?;
+        }
+        Ok(true)
+    }
+
+    fn plan_elem_convert(
+        &self,
+        src_et: TypeId,
+        dst_et: TypeId,
+        src_er: &ValueRepr,
+        dst_er: &ValueRepr,
+    ) -> Option<ElemConv> {
+        let (se, de) = (
+            peel_aliases(self.mir_ctx, src_et)?,
+            peel_aliases(self.mir_ctx, dst_et)?,
+        );
+        let (bs, ba) = self.literal_cap(de);
+        let plain = |t| {
+            !matches!(
+                self.types.get(t),
+                Type::RangedInt { .. } | Type::RangedFloat { .. } | Type::PolicyFloat(..)
+            )
+        };
+        let is_num =
+            |s: ScalarInfo| !s.ty.is_float() && s.policy != ScalarPolicy::Bool && !s.is_raw_bits();
+        match (src_er, dst_er) {
+            (ValueRepr::Handle(HandleKind::Text), ValueRepr::Handle(HandleKind::Text)) => {
+                Some(bs.map_or(ElemConv::Copy, ElemConv::BoundText))
+            }
+            (ValueRepr::Handle(HandleKind::Ascii), ValueRepr::Handle(HandleKind::Ascii)) => {
+                Some(ba.map_or(ElemConv::Copy, ElemConv::BoundAscii))
+            }
+            (ValueRepr::Handle(HandleKind::Ascii), ValueRepr::Handle(HandleKind::Text)) => {
+                Some(ElemConv::AsciiToText(bs))
+            }
+            (ValueRepr::Handle(HandleKind::Text), ValueRepr::Handle(HandleKind::Ascii)) => {
+                Some(ElemConv::TextToAscii(ba))
+            }
+            (ValueRepr::Scalar(s), ValueRepr::Handle(HandleKind::Inf)) if is_num(*s) => {
+                Some(ElemConv::IntToInf(*s))
+            }
+            (ValueRepr::Handle(HandleKind::Inf), ValueRepr::Scalar(d))
+                if d.policy == ScalarPolicy::Float && matches!(d.ty, Ty::F32 | Ty::F64) =>
+            {
+                Some(ElemConv::InfToFloat(*d))
+            }
+            (ValueRepr::Handle(HandleKind::Inf), ValueRepr::Scalar(d))
+                if is_num(*d) && d.ty != Ty::I128 =>
+            {
+                Some(ElemConv::InfToInt(*d))
+            }
+            (ValueRepr::Scalar(s), ValueRepr::Scalar(d)) if s == d => Some(ElemConv::Copy),
+            (ValueRepr::Scalar(s), ValueRepr::Scalar(d))
+                if s.policy != ScalarPolicy::Bool
+                    && d.policy != ScalarPolicy::Bool
+                    && !s.is_raw_bits()
+                    && !d.is_raw_bits()
+                    && s.ty != Ty::I128
+                    && d.ty != Ty::I128
+                    && plain(se)
+                    && plain(de) =>
+            {
+                let fmt =
+                    d.ty.is_float()
+                        .then(|| any_float_format(self.types, de))
+                        .flatten();
+                Some(ElemConv::Scalar(*s, *d, fmt))
+            }
+            _ if src_er == dst_er => Some(ElemConv::Copy),
+            _ => None,
+        }
+    }
+
+    fn convert_array_elem(
+        &mut self,
+        raw: ValId,
+        plan: &ElemConv,
+        dst_er: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<(ValId, Option<ValId>), LowerError> {
+        match *plan {
+            ElemConv::Copy => Ok((raw, None)),
+            ElemConv::BoundText(cap) => {
+                let ptr = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+                let li = self.imports.text_length();
+                let len = self.call_rt_import_val(&mut cur.insts, li, &[ptr], Ty::I64);
+                Ok((raw, Some(self.cmp_i(&mut cur.insts, CmpOp::Ne, len, cap))))
+            }
+            ElemConv::BoundAscii(cap) => {
+                let ptr = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+                let tfa = self.imports.text_from_ascii();
+                let tp = self.call_rt_import_val(&mut cur.insts, tfa, &[ptr], Ty::Ptr);
+                let li = self.imports.text_byte_len();
+                let len = self.call_rt_import_val(&mut cur.insts, li, &[tp], Ty::I64);
+                Ok((raw, Some(self.cmp_i(&mut cur.insts, CmpOp::Ne, len, cap))))
+            }
+            ElemConv::AsciiToText(cap) => {
+                let ap = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+                let tfa = self.imports.text_from_ascii();
+                let tp = self.call_rt_import_val(&mut cur.insts, tfa, &[ap], Ty::Ptr);
+                let bad = cap.map(|c| {
+                    let li = self.imports.text_length();
+                    let len = self.call_rt_import_val(&mut cur.insts, li, &[tp], Ty::I64);
+                    self.cmp_i(&mut cur.insts, CmpOp::Ne, len, c)
+                });
+                Ok((
+                    self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, tp, Ty::I64),
+                    bad,
+                ))
+            }
+            ElemConv::TextToAscii(cap) => {
+                let tp = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+                let bft = self.imports.bytes_from_text();
+                let buf = self.call_rt_import_val(&mut cur.insts, bft, &[tp], Ty::Ptr);
+                let len = self.load_i64(&mut cur.insts, buf);
+                let mut bad = self.validate_bytes_buf_ascii(buf, len, cur, comp)?;
+                if let Some(c) = cap {
+                    let ne = self.cmp_i(&mut cur.insts, CmpOp::Ne, len, c);
+                    bad = self.or_i8(&mut cur.insts, bad, ne);
+                }
+                let ap_slot = self.slot_addr(&mut cur.insts, 8, 8);
+                let np = self.emit_const(&mut cur.insts, Constant::NullPtr);
+                self.st_ptr(&mut cur.insts, ap_slot, np);
+                let [ok_bb, end_bb] = self.ab();
+                let saved = cur.block_vals.clone();
+                seal_br(cur, comp, bad, end_bb, ok_bb, ok_bb, saved.clone());
+                let aft = self.imports.ascii_from_text();
+                let ap = self.call_rt_import_val(&mut cur.insts, aft, &[tp], Ty::Ptr);
+                self.st_ptr(&mut cur.insts, ap_slot, ap);
+                seal_jmp(cur, comp, end_bb, end_bb, saved);
+                let out_p = self.emit_load_ptr(&mut cur.insts, ap_slot, 0);
+                let w = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, out_p, Ty::I64);
+                Ok((w, Some(bad)))
+            }
+            ElemConv::IntToInf(si) => {
+                let LoweredValue::Scalar(sv, _) =
+                    self.decode_array_elem_value(&mut cur.insts, raw, &ValueRepr::Scalar(si))
+                else {
+                    unreachable!()
+                };
+                let ptr = if si.ty == Ty::I128 || (si.is_unsigned() && si.bit_width == 64) {
+                    let (lo, hi) = self.split_wide_to_i64_pair(&mut cur.insts, sv, si);
+                    let imp = self.imports.inf_wide();
+                    self.call_rt_import_val(&mut cur.insts, imp, &[lo, hi], Ty::Ptr)
+                } else {
+                    let s64 = self.fit_extend(&mut cur.insts, sv, si, Ty::I64);
+                    let imp = self.imports.inf_int();
+                    self.call_rt_import_val(&mut cur.insts, imp, &[s64], Ty::Ptr)
+                };
+                Ok((
+                    self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, ptr, Ty::I64),
+                    None,
+                ))
+            }
+            ElemConv::InfToFloat(di) => {
+                let ip = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+                let code =
+                    self.emit_const(&mut cur.insts, Constant::I32(i32::from(di.ty == Ty::F32)));
+                let imp = self.imports.inf_float();
+                let fv = self.call_rt_import_val(&mut cur.insts, imp, &[ip, code], Ty::F64);
+                let out = if di.ty == Ty::F32 {
+                    self.emit_convert(&mut cur.insts, ConvertOp::FloatDemote, fv, Ty::F32)
+                } else {
+                    fv
+                };
+                Ok((self.encode_runtime_elem(&mut cur.insts, out, di), None))
+            }
+            ElemConv::InfToInt(di) => {
+                let ip = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+                let status_imp = self.imports.trap_conversion_status();
+                let r = if di.is_unsigned() && di.bit_width == 64 {
+                    let imp = self.imports.inf_to_u64();
+                    self.call_rt_import_val(&mut cur.insts, imp, &[ip], Ty::I64)
+                } else {
+                    let (lo, hi) = di
+                        .int_range()
+                        .unwrap_or((i128::from(i64::MIN), i128::from(i64::MAX)));
+                    let lo_v = self.emit_const(&mut cur.insts, Constant::I64(lo as i64));
+                    let hi_v = self.emit_const(&mut cur.insts, Constant::I64(hi as i64));
+                    let imp = self.imports.inf_to_int();
+                    self.call_rt_import_val(&mut cur.insts, imp, &[ip, lo_v, hi_v], Ty::I64)
+                };
+                let st = self.call_rt_import_val(&mut cur.insts, status_imp, &[], Ty::I32);
+                let z32 = self.emit_const(&mut cur.insts, Constant::I32(0));
+                let bad = self.emit_cmp(&mut cur.insts, CmpOp::Ne, st, z32);
+                let val = if di.ty == Ty::I64 {
+                    r
+                } else {
+                    let tr = self.emit_convert(&mut cur.insts, ConvertOp::Trunc, r, di.ty);
+                    self.canonicalize(&mut cur.insts, tr, di)
+                };
+                Ok((self.encode_runtime_elem(&mut cur.insts, val, di), Some(bad)))
+            }
+            ElemConv::Scalar(si, di, d_fmt) => {
+                let LoweredValue::Scalar(sv, _) =
+                    self.decode_array_elem_value(&mut cur.insts, raw, &ValueRepr::Scalar(si))
+                else {
+                    unreachable!()
+                };
+                let (out, bad) = self.convert_elem_scalar(sv, si, di, d_fmt, cur);
+                let lv = LoweredValue::Scalar(out, di);
+                Ok((self.encode_array_elem_value(lv, dst_er, cur, comp)?, bad))
+            }
+        }
+    }
+
+    fn round_f64_to_dst(
+        &mut self,
+        f64v: ValId,
+        di: ScalarInfo,
+        d_fmt: Option<FloatFormat>,
+        cur: &mut BlockCursor,
+    ) -> ValId {
+        if di.ty == Ty::F32 {
+            self.emit_convert(&mut cur.insts, ConvertOp::FloatDemote, f64v, Ty::F32)
+        } else if let Some(fmt) = d_fmt
+            && fmt != FloatFormat::F32
+            && fmt != FloatFormat::F64
+        {
+            let pf = self.emit_const(&mut cur.insts, Constant::I32(pack_float_format(fmt)));
+            let imp = self.imports.param_float_round();
+            self.call_rt_import_val(&mut cur.insts, imp, &[f64v, pf], Ty::F64)
+        } else {
+            f64v
+        }
+    }
+
+    fn convert_elem_scalar(
+        &mut self,
+        sv: ValId,
+        si: ScalarInfo,
+        di: ScalarInfo,
+        d_fmt: Option<FloatFormat>,
+        cur: &mut BlockCursor,
+    ) -> (ValId, Option<ValId>) {
+        if di.ty.is_float() {
+            let f64v = if si.ty.is_float() {
+                if si.ty == Ty::F32 {
+                    self.emit_convert(&mut cur.insts, ConvertOp::FloatPromote, sv, Ty::F64)
+                } else {
+                    sv
+                }
+            } else {
+                let s_ext = self.fit_extend(&mut cur.insts, sv, si, Ty::I64);
+                let op = if si.is_unsigned() {
+                    ConvertOp::UIntToFloat
+                } else {
+                    ConvertOp::SIntToFloat
+                };
+                self.emit_convert(&mut cur.insts, op, s_ext, Ty::F64)
+            };
+            return (self.round_f64_to_dst(f64v, di, d_fmt, cur), None);
+        }
+        if si.ty.is_float() {
+            let f64v = if si.ty == Ty::F32 {
+                self.emit_convert(&mut cur.insts, ConvertOp::FloatPromote, sv, Ty::F64)
+            } else {
+                sv
+            };
+            let (lo_f, hi_f) = if di.is_unsigned() && di.bit_width == 64 {
+                (0.0_f64, 18_446_744_073_709_551_616.0_f64)
+            } else if let Some((lo, hi)) = di.int_range() {
+                (
+                    lo as f64,
+                    (hi as f64) + if di.bit_width < 53 { 1.0 } else { 0.0 },
+                )
+            } else {
+                (
+                    -9_223_372_036_854_775_808.0_f64,
+                    9_223_372_036_854_775_808.0_f64,
+                )
+            };
+            let lo_v = self.emit_const(&mut cur.insts, Constant::F64(lo_f));
+            let hi_v = self.emit_const(&mut cur.insts, Constant::F64(hi_f));
+            let is_nan = self.emit_cmp(&mut cur.insts, CmpOp::FNe, f64v, f64v);
+            let lt_lo = self.emit_cmp(&mut cur.insts, CmpOp::FLt, f64v, lo_v);
+            let ge_hi = self.emit_cmp(&mut cur.insts, CmpOp::FGe, f64v, hi_v);
+            let b1 = self.or_i8(&mut cur.insts, is_nan, lt_lo);
+            let bad = self.or_i8(&mut cur.insts, b1, ge_hi);
+            let op = if di.is_unsigned() {
+                ConvertOp::FloatToUInt(RoundingMode::Trunc)
+            } else {
+                ConvertOp::FloatToSInt(RoundingMode::Trunc)
+            };
+            let zf = self.emit_const(&mut cur.insts, Constant::F64(0.0));
+            let safe_f = self.emit_select(&mut cur.insts, Ty::F64, bad, zf, f64v);
+            let safe = self.emit_convert(&mut cur.insts, op, safe_f, Ty::I64);
+            let out = if di.ty == Ty::I64 {
+                safe
+            } else {
+                let tr = self.emit_convert(&mut cur.insts, ConvertOp::Trunc, safe, di.ty);
+                self.canonicalize(&mut cur.insts, tr, di)
+            };
+            return (out, Some(bad));
+        }
+        let s_ext = self.fit_extend(&mut cur.insts, sv, si, Ty::I64);
+        let bad = if let (Some((slo, shi)), Some((dlo, dhi))) = (si.int_range(), di.int_range())
+            && (slo < dlo || shi > dhi)
+        {
+            let mut oob = self.emit_const(&mut cur.insts, Constant::I8(0));
+            if slo < dlo {
+                let op = if si.is_unsigned() {
+                    CmpOp::ULt
+                } else {
+                    CmpOp::SLt
+                };
+                let lt = self.cmp_i(&mut cur.insts, op, s_ext, dlo as i64);
+                oob = self.or_i8(&mut cur.insts, oob, lt);
+            }
+            if shi > dhi {
+                let op = if si.is_unsigned() {
+                    CmpOp::UGt
+                } else {
+                    CmpOp::SGt
+                };
+                let gt = self.cmp_i(&mut cur.insts, op, s_ext, dhi as i64);
+                oob = self.or_i8(&mut cur.insts, oob, gt);
+            }
+            Some(oob)
+        } else {
+            None
+        };
+        let out = if di.ty == Ty::I64 {
+            s_ext
+        } else {
+            let tr = self.emit_convert(&mut cur.insts, ConvertOp::Trunc, s_ext, di.ty);
+            self.canonicalize(&mut cur.insts, tr, di)
+        };
+        (out, bad)
+    }
+}
+
+enum ElemConv {
+    Copy,
+    BoundText(i64),
+    BoundAscii(i64),
+    AsciiToText(Option<i64>),
+    TextToAscii(Option<i64>),
+    IntToInf(ScalarInfo),
+    InfToFloat(ScalarInfo),
+    InfToInt(ScalarInfo),
+    Scalar(ScalarInfo, ScalarInfo, Option<FloatFormat>),
+}
+
+impl ElemConv {
+    fn can_fail(&self) -> bool {
+        !matches!(
+            self,
+            ElemConv::Copy | ElemConv::IntToInf(_) | ElemConv::InfToFloat(_)
+        )
     }
 }
 

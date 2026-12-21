@@ -107,6 +107,10 @@ fn option_elem_kind_in(
     return "int"
 }
 
+fn agg_host_kind_code(string k) → int {
+    return when k ≡ "d64" then 3 else es.host_kind_code(k)
+}
+
 fn opt_target_code_in(
     sexp.Tree htree,
     list<int> type_nodes,
@@ -118,7 +122,7 @@ fn opt_target_code_in(
 
     if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id) ≢ "option" then return 0
 
-    return es.host_kind_code(option_elem_kind_in(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id))
+    return agg_host_kind_code(option_elem_kind_in(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id))
 }
 
 @ public
@@ -230,7 +234,7 @@ fn collect_struct(
 
         if is_opt and fkind ≢ "option" {
             ftypes.append(binary.VAL_I32)
-            fopt_codes.append(es.host_kind_code(fkind))
+            fopt_codes.append(agg_host_kind_code(fkind))
         }
         else {
             ftypes.append(et.wasm_val_type_of_kind(fkind))

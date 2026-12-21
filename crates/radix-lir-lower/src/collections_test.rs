@@ -3335,3 +3335,244 @@ fn wave_9d_list_value_get_narrowed_option_and_ranged_remove() {
         }
     ));
 }
+
+#[test]
+fn list_value_get_option_flattens_valor_nihil_to_none() {
+    use radix_abi::{SYMBOL_ARRAY_OPT_OUT, SYMBOL_VALOR_IS, VALOR_CLASS_NIHIL};
+    use radix_lir::semantics::Scalar;
+    use radix_lir::{TrapKind, validate::validate};
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+    use radix_mir::{MirParam, MirParamMode};
+
+    const RT_ARRAY_OPT_INDEX: i32 = crate::layout::RT_ARRAY_OPT_INDEX as i32;
+
+    struct Host {
+        arr: Vec<u64>,
+        nil_ptr: u64,
+    }
+    impl RuntimeHost for Host {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            match import.name.as_str() {
+                SYMBOL_ARRAY_OPT_OUT => {
+                    let (Scalar::I32(mode), Scalar::I64(idx), Scalar::Ptr(out)) =
+                        (args[2], args[3], args[4])
+                    else {
+                        panic!()
+                    };
+                    if mode == RT_ARRAY_OPT_INDEX
+                        && let Some(&word) = usize::try_from(idx).ok().and_then(|i| self.arr.get(i))
+                    {
+                        mem.write(out, &word.to_le_bytes()).unwrap();
+                        Ok(Some(Scalar::I8(1)))
+                    } else {
+                        Ok(Some(Scalar::I8(0)))
+                    }
+                }
+                SYMBOL_VALOR_IS => {
+                    let (Scalar::Ptr(p), Scalar::I32(cls)) = (args[1], args[2]) else {
+                        panic!()
+                    };
+                    let is_nil = cls as u32 == VALOR_CLASS_NIHIL && p == self.nil_ptr;
+                    Ok(Some(Scalar::I8(i8::from(is_nil))))
+                }
+                other => panic!("unexpected import: {other}"),
+            }
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let val_id = types.primitive(Primitive::Value);
+    let int_id = types.primitive(Primitive::Int);
+    let list_val_ty = MirType::semantic(types.array(val_id));
+    let int_ty = MirType::semantic(int_id);
+    let opt_val_ty = MirType::semantic(types.intern(Type::Option(val_id)));
+
+    let f = MirFunction {
+        id: MirFunctionId(0),
+        name: None,
+        source: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: list_val_ty,
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: int_ty,
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: list_val_ty,
+                mutable: false,
+                span: Span::default(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: int_ty,
+                mutable: false,
+                span: Span::default(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: opt_val_ty,
+                mutable: true,
+                span: Span::default(),
+            },
+        ],
+        temps: vec![],
+        return_ty: opt_val_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(2))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Index),
+                    args: vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    return_ty: opt_val_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let (lir, _) = make_program(types, Interner::new(), HashMap::new(), HashMap::new(), f);
+    let mut dec =
+        radix_lir::sexp::decode(&radix_lir::sexp::encode(&lir).to_string_pretty()).expect("decode");
+    let target_id = dec.functions[0].id;
+    let caller_id = radix_lir::FuncId(target_id.0 + 1);
+    let (va, vl, vi, out_a, r_tag, r_val) = (
+        radix_lir::ValId(0),
+        radix_lir::ValId(1),
+        radix_lir::ValId(2),
+        radix_lir::ValId(3),
+        radix_lir::ValId(4),
+        radix_lir::ValId(5),
+    );
+    let out_s = radix_lir::SlotId(0);
+    let ret_ptr_mode = !dec.functions[0].sig.rets.is_empty();
+    let mut insts = Vec::new();
+    let (call_res, call_args) = if ret_ptr_mode {
+        (vec![(out_a, radix_lir::Ty::Ptr)], vec![va, vl, vi])
+    } else {
+        insts.push(radix_lir::Inst {
+            results: vec![(out_a, radix_lir::Ty::Ptr)],
+            op: radix_lir::Op::StackAddr(out_s),
+        });
+        (vec![], vec![va, vl, vi, out_a])
+    };
+    insts.extend([
+        radix_lir::Inst {
+            results: call_res,
+            op: radix_lir::Op::Call {
+                func: target_id,
+                args: call_args,
+            },
+        },
+        radix_lir::Inst {
+            results: vec![(r_tag, radix_lir::Ty::I8)],
+            op: radix_lir::Op::Load {
+                addr: out_a,
+                offset: 0,
+                ty: radix_lir::Ty::I8,
+                flags: radix_lir::MemFlags::natural(),
+            },
+        },
+        radix_lir::Inst {
+            results: vec![(r_val, radix_lir::Ty::I64)],
+            op: radix_lir::Op::Load {
+                addr: out_a,
+                offset: 8,
+                ty: radix_lir::Ty::I64,
+                flags: radix_lir::MemFlags::natural(),
+            },
+        },
+    ]);
+    dec.functions.push(radix_lir::Function {
+        id: caller_id,
+        name: "wrap_val_get".to_owned(),
+        sig: radix_lir::Sig {
+            cc: radix_lir::CallConv::FaberFast,
+            params: vec![radix_lir::Ty::Ptr, radix_lir::Ty::Ptr, radix_lir::Ty::I64],
+            rets: vec![radix_lir::Ty::I8, radix_lir::Ty::I64],
+        },
+        section: None,
+        slots: vec![radix_lir::StackSlot {
+            id: out_s,
+            kind: radix_lir::SlotKind::Local,
+            size: 16,
+            align: 8,
+        }],
+        blocks: vec![radix_lir::Block {
+            id: radix_lir::BlockId(0),
+            hint: radix_lir::BlockHint::Normal,
+            params: vec![
+                (va, radix_lir::Ty::Ptr),
+                (vl, radix_lir::Ty::Ptr),
+                (vi, radix_lir::Ty::I64),
+            ],
+            insts,
+            term: radix_lir::Term::Return {
+                vals: vec![r_tag, r_val],
+            },
+        }],
+    });
+    let chk = validate(&dec).expect("validate");
+    let mut host = Host {
+        arr: vec![0x4200, 0x9999],
+        nil_ptr: 0x9999,
+    };
+    assert_eq!(
+        run(
+            &chk,
+            caller_id,
+            &[Scalar::Ptr(0), Scalar::Ptr(0x1000), Scalar::I64(0)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I8(1), Scalar::I64(0x4200)])
+    );
+    let Outcome::Returned(got_nil) = run(
+        &chk,
+        caller_id,
+        &[Scalar::Ptr(0), Scalar::Ptr(0x1000), Scalar::I64(1)],
+        &mut host,
+    )
+    .unwrap() else {
+        panic!("expected Returned");
+    };
+    assert_eq!(
+        got_nil[0],
+        Scalar::I8(0),
+        "valor_nihil must flatten to Option::None"
+    );
+}

@@ -19,6 +19,30 @@ import from "./hir"
 
 import from "./module_builder" let mb
 
+fn handle_kind_code(string k) → int {
+    if k ≡ "d64" then return 3
+
+    return es.host_kind_code(k)
+}
+
+fn pack_raw_i64(mut es.FnState st, string sk) → void {
+    if sk ≡ "d64" {
+        st.op(binary.OP_I64_EXTEND_I32_S)
+        return
+    }
+
+    ej.emit_pack_raw_i64(mut st, sk)
+}
+
+fn unpack_raw_i64(mut es.FnState st, string tk) → void {
+    if tk ≡ "d64" {
+        st.op(binary.OP_I32_WRAP_I64)
+        return
+    }
+
+    ej.emit_unpack_raw_i64(mut st, tk)
+}
+
 @ public
 fn container_elem_ty(
     sexp.Tree htree,
@@ -191,12 +215,12 @@ fn emit_tuple_slot_store(
     string elem_kind
 ) → void {
     let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
-    ej.emit_pack_raw_i64(mut st, elem_kind)
+    pack_raw_i64(mut st, elem_kind)
     st.local_set(val_loc)
     st.local_get(tup_loc)
     st.i32_const(idx)
     st.local_get(val_loc)
-    st.i32_const(es.host_kind_code(elem_kind))
+    st.i32_const(handle_kind_code(elem_kind))
     st.call(mod.imp_tuple_set)
 }
 
@@ -204,7 +228,7 @@ fn emit_tuple_slot_store(
 fn emit_tuple_index_tail(mut es.FnState st, mb.WasmModule mod, string res_kind) → void {
     st.op(binary.OP_I32_WRAP_I64)
     st.call(mod.imp_tuple_get)
-    ej.emit_unpack_raw_i64(mut st, res_kind)
+    unpack_raw_i64(mut st, res_kind)
 }
 
 @ public
@@ -320,7 +344,7 @@ fn emit_extra_empty(
         let string ek ← when elem_ty ≺ 0 then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
         let int cap ← container_cap(htree, root_node, type_nodes, mut resolved_types, ty_id)
         st.i32_const(when k ≡ "stack" then 1 else 0)
-        st.i32_const(es.host_kind_code(ek))
+        st.i32_const(handle_kind_code(ek))
         st.i32_const(cap)
         st.call(mod.imp_qstack_new)
         return true
@@ -331,7 +355,7 @@ fn emit_extra_empty(
         let string ek ← when elem_ty ≺ 0 then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
         let int cap ← container_cap(htree, root_node, type_nodes, mut resolved_types, ty_id)
         let int dc ← heap_desc_and_cmp(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id)
-        st.i32_const(es.host_kind_code(ek))
+        st.i32_const(handle_kind_code(ek))
         st.i32_const(cap)
         st.i32_const(dc)
         st.call(mod.imp_heap_new)
@@ -1354,7 +1378,7 @@ fn emit_extra_conversion(
 
 @ public
 fn emit_qstack_push_tail(mut es.FnState st, mb.WasmModule mod, string elem_kind) → void {
-    ej.emit_pack_raw_i64(mut st, elem_kind)
+    pack_raw_i64(mut st, elem_kind)
     st.call(mod.imp_qstack_push)
     es.emit_post_failable_check(mut st, mod, 0)
 }
@@ -1381,7 +1405,7 @@ fn emit_qstack_method_noarg(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr
 
 @ public
 fn emit_heap_push_tail(mut es.FnState st, mb.WasmModule mod, string elem_kind) → void {
-    ej.emit_pack_raw_i64(mut st, elem_kind)
+    pack_raw_i64(mut st, elem_kind)
     st.call(mod.imp_heap_push)
     es.emit_post_failable_check(mut st, mod, 0)
 }

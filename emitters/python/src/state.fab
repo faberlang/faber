@@ -433,7 +433,7 @@ class Emitter {
 
             if self.atom(ks[1]) ≡ "float" and ["f16", "bf16", "f32", "f64"].contains(width) then return width
 
-            if self.atom(ks[1]) ≡ "int" and ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return "int"
+            if self.atom(ks[1]) ≡ "int" and ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "inf"].contains(width) then return "int"
 
             if self.atom(ks[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(self.tag(ks[2])) {
                 let _ bits ← self.kids(ks[2])
@@ -576,6 +576,8 @@ class Emitter {
 
         if ¬ ["sized-numeric", "modular-word", "saturating-word"].contains(tag) then throw "unsupported numeric destination"
 
+        if tag ≡ "sized-numeric" and fields.length() ≡ 3 and self.atom(fields[1]) ≡ "int" and self.atom(fields[2]) ≡ "inf" then return "_store_inf(§)"(expression)
+
         let _ width ← self.word_width(fields[fields.length() - 1])
         return "_store(§, §, §, §)"(expression, literal(width), literal(tag), literal(context))
     }
@@ -620,6 +622,8 @@ class Emitter {
             let _ width ← self.atom(fields[2])
 
             if ["f16", "bf16", "f32", "f64", "d64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return width
+
+            if self.atom(fields[1]) ≡ "int" and width ≡ "inf" then return "int"
 
             if self.atom(fields[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(self.tag(fields[2])) then return self.word_width(fields[2])
         }
@@ -713,9 +717,7 @@ class Emitter {
 
             let _ spec ← self.kids(generic[3])
 
-            if spec.length() ≽ 4 and self.atom(spec[2]) ≡ "size" then unsupported_feature("unsupported size parameter")
-
-            if spec.length() ≺ 4 or ¬ ["type", "policy"].contains(self.atom(spec[2])) then throw "unsupported generic constraint"
+            if spec.length() ≺ 4 or ¬ ["type", "policy", "size"].contains(self.atom(spec[2])) then throw "unsupported generic constraint"
         }
     }
 }

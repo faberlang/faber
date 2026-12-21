@@ -559,3 +559,107 @@ fn register_bin_body(string op, string el, string lhs, string rhs, bool ops_floa
 
     throw "unsupported register operator " + op
 }
+
+@ public
+fn complex_method(string operation, string base, list<string> args, string el) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if ["conj", "coniugatus"].contains(operation) then return expr_values.complex_wrap(el, "(§).conjugate()"(base))
+
+        if ["abs", "magnitudo"].contains(operation) then return expr_values.wrap_element_expr(el, "abs(§)"(base))
+
+        if ["norm", "norma"].contains(operation) then return expr_values.wrap_element_expr(el, "(lambda _z: _z.real * _z.real + _z.imag * _z.imag)(§)"(base))
+
+        if ["arg", "phase"].contains(operation) then return expr_values.wrap_element_expr(el, "__import__('cmath').phase(§)"(base))
+
+        if operation ≡ "exp" then return expr_values.complex_wrap(el, "__import__('cmath').exp(§)"(base))
+
+        if operation ≡ "ln" then return expr_values.complex_wrap(el, "__import__('cmath').log(§)"(base))
+
+        if operation ≡ "sqrt" then return expr_values.complex_wrap(el, "__import__('cmath').sqrt(§)"(base))
+
+        if operation ≡ "sin" then return expr_values.complex_wrap(el, "__import__('cmath').sin(§)"(base))
+
+        if operation ≡ "cos" then return expr_values.complex_wrap(el, "__import__('cmath').cos(§)"(base))
+    }
+
+    throw "unsupported complex method " + operation
+}
+
+@ public
+fn range_method(string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if ["longitudo", "length", "len"].contains(operation) then return "_range_len(§)"(base)
+
+        if ["vacua", "is_empty", "empty"].contains(operation) then return "(_range_len(§) == 0)"(base)
+    }
+
+    if args.length() ≡ 1 {
+        if ["continet", "contains"].contains(operation) then return "(lambda _r, _v: _v in _r)(§, §)"(base, args[0])
+
+        if operation ≡ "clamp" then return "(lambda _r, _v: ((range(0) if not _r or not _v or max(min(_r[0], _r[-1]), min(_v[0], _v[-1])) > min(max(_r[0], _r[-1]), max(_v[0], _v[-1])) else range(max(min(_r[0], _r[-1]), min(_v[0], _v[-1])), min(max(_r[0], _r[-1]), max(_v[0], _v[-1])) + 1)) if isinstance(_v, range) else (_v if not _r else min(max(_v, min(_r[0], _r[-1])), max(_r[0], _r[-1]))))(§, §)"(base, args[0])
+
+        if operation ≡ "subset" then return range_bin_expr("lt", base, args[0])
+
+        if operation ≡ "subseteq" then return range_bin_expr("le", base, args[0])
+
+        if operation ≡ "supset" then return range_bin_expr("gt", base, args[0])
+
+        if operation ≡ "supseteq" then return range_bin_expr("ge", base, args[0])
+    }
+
+    throw "unsupported range method " + operation
+}
+
+@ public
+fn range_bin_expr(string op, string lhs, string rhs) → string ⇥ string {
+    let _ norm ← "(lambda _r: None if not _r else (min(_r[0], _r[-1]), max(_r[0], _r[-1])))"
+
+    if op ≡ "eq" or op ≡ "approx-eq" then return "(lambda _a, _b: §(_a) == §(_b))(§, §)"(norm, norm, lhs, rhs)
+
+    if op ≡ "ne" or op ≡ "approx-not-eq" then return "(lambda _a, _b: §(_a) != §(_b))(§, §)"(norm, norm, lhs, rhs)
+
+    if op ≡ "lt" then return "(lambda _a, _b: _b is not None and (_a is None or (_a[0] >= _b[0] and _a[1] <= _b[1] and _a != _b)))(§(§), §(§))"(norm, lhs, norm, rhs)
+
+    if op ≡ "le" then return "(lambda _a, _b: _a is None or (_b is not None and _a[0] >= _b[0] and _a[1] <= _b[1]))(§(§), §(§))"(norm, lhs, norm, rhs)
+
+    if op ≡ "gt" then return "(lambda _a, _b: _a is not None and (_b is None or (_b[0] >= _a[0] and _b[1] <= _a[1] and _a != _b)))(§(§), §(§))"(norm, lhs, norm, rhs)
+
+    if op ≡ "ge" then return "(lambda _a, _b: _b is None or (_a is not None and _b[0] >= _a[0] and _b[1] <= _a[1]))(§(§), §(§))"(norm, lhs, norm, rhs)
+
+    throw "unsupported range binary operator " + op
+}
+
+@ public
+fn seq_cell_op(string op, string lhs, string rhs, bool is_float) → string {
+    if op ≡ "add" then return "(§ + §)"(lhs, rhs)
+
+    if op ≡ "sub" then return "(§ - §)"(lhs, rhs)
+
+    if op ≡ "mul" or op ≡ "hadamard" then return "(§ * §)"(lhs, rhs)
+
+    if op ≡ "true-div" then return "_fdiv(§, §)"(lhs, rhs)
+
+    if op ≡ "div" or op ≡ "hadamard-div" then return when is_float then "_fdiv(§, §)"(lhs, rhs) else "_divide(§, §, operator.floordiv)"(lhs, rhs)
+
+    if op ≡ "mod" then return when is_float then "_fmod(§, §)"(lhs, rhs) else "_divide(§, §, operator.mod)"(lhs, rhs)
+
+    if op ≡ "lt" then return "(§ < §)"(lhs, rhs)
+
+    if op ≡ "le" then return "(§ <= §)"(lhs, rhs)
+
+    if op ≡ "gt" then return "(§ > §)"(lhs, rhs)
+
+    if op ≡ "ge" then return "(§ >= §)"(lhs, rhs)
+
+    if op ≡ "and" then return "(§ and §)"(lhs, rhs)
+
+    if op ≡ "or" then return "(§ or §)"(lhs, rhs)
+
+    if op ≡ "bit-and" then return "(§ & §)"(lhs, rhs)
+
+    if op ≡ "bit-or" then return "(§ | §)"(lhs, rhs)
+
+    if op ≡ "bit-xor" then return "(§ ^ §)"(lhs, rhs)
+
+    return ""
+}
