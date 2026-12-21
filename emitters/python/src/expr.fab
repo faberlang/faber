@@ -775,7 +775,7 @@ fn list_method(string operation, string base, list<string> args) → string ⇥ 
 
         if operation ≡ "continet" then return "(lambda _xs, _v: any(_equal(_item, _v) for _item in _xs))(§, §)"(base, args[0])
 
-        if operation ≡ "conglutina" then return "§.join(§)"(args[0], base)
+        if operation ≡ "conglutina" then return "(lambda _xs, _sep: _sep.join(_xs))(§, §)"(base, args[0])
 
         if operation ≡ "prima" then return "(lambda _xs, _n: _xs[:_n] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('take count out of range')))(§, §)"(base, args[0])
 
@@ -823,7 +823,7 @@ fn text_method(string operation, string base, list<string> args) → string ⇥ 
 
         if operation ≡ "apud" then return "_at(§, §)"(base, args[0])
 
-        if operation ≡ "continet" then return "(§ in §)"(args[0], base)
+        if operation ≡ "continet" then return "(lambda _s, _p: _p in _s)(§, §)"(base, args[0])
 
         if operation ≡ "initium" then return "§.startswith(§)"(base, args[0])
 
