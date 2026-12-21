@@ -329,6 +329,8 @@ fn store_site_label(sexp.Tree htree, int conv_node) → string {
         }
     }
 
+    if kind.length() ≻ 0 then return « (§)»(kind)
+
     return ""
 }
 
@@ -940,7 +942,7 @@ fn emit_type_check_tail_in(
     if sk ≡ "value" or sk ≡ "json" {
         if sk ≡ "json" then st.call(mod.imp_json_to_val)
 
-        mut string desc ← ej.val_test_desc(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
+        mut string desc ← val_test_desc_in(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, cur_unit, target_ty)
 
         if tk ≡ "struct" {
             let int sidx ← ea.resolve_struct_idx(mod, units, cur_unit, et.struct_def_of_type(htree, type_nodes, mut resolved_types, target_ty))
@@ -1010,6 +1012,36 @@ fn emit_produced_ty(sexp.Tree htree, es.FnState st, int expr_node) → int {
     let int def_id ← hir.decode_def_id(htree, hir.kid_at(htree, body, 1))
     let int lty ← st.find_local_ty_id(def_id)
     return when lty ≽ 0 then lty else ty
+}
+
+@ public
+fn emit_produced_ty_in(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    es.FnState st,
+    int expr_node
+) → int {
+    let int ty ← when hir.kid_count(htree, expr_node) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, expr_node, 3)) else -1
+
+    if hir.kid_count(htree, expr_node) ≺ 5 then return ty
+
+    let int body ← hir.kid_at(htree, expr_node, 4)
+
+    if hir.head_sym(htree, body) ≢ "path" or hir.kid_count(htree, body) ≺ 2 then return ty
+
+    let int def_id ← hir.decode_def_id(htree, hir.kid_at(htree, body, 1))
+    let int lty ← st.find_local_ty_id(def_id)
+
+    if lty ≺ 0 then return ty
+
+    # `emit_path` already wraps/unwraps to match `ty` whenever either side is option.
+    if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty) ≡ "option" then return ty
+
+    if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, lty) ≡ "option" then return ty
+
+    return lty
 }
 
 @ public
@@ -1109,7 +1141,7 @@ fn try_emit_ranged_int_store(
 
     st.i32_const(src_kind)
     st.i32_const(policy)
-    es.emit_text_const(mut st, mut mod, rs[2])
+    es.emit_text_const(mut st, mut mod, «§:§»(rs[1], rs[2]))
     es.emit_text_const(mut st, mut mod, rs[3])
     es.emit_text_const(mut st, mut mod, store_site_label(htree, conv_node))
     st.call(mod.imp_ranged_store)
@@ -1161,6 +1193,23 @@ fn try_emit_wide_int_conv_ctx(
     string tk
 ) → bool {
     if try_emit_ranged_int_store(htree, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty, conv_node, sk, tk) then return true
+
+    if sk ≡ "inf" and tk ≡ "int" and has_store_site(htree, conv_node) {
+        let list<int> sat ← et.saturating_word_spec(htree, type_nodes, mut resolved_types, target_ty)
+        let list<int> mw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, target_ty)
+
+        if sat[0] ≡ 0 and mw[0] ≡ 0 {
+            let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
+
+            if ws[0] ≻ 0 {
+                st.i32_const(ws[0])
+                st.i32_const(ws[1] ∨ 6)
+                st.call(mod.imp_inf_to_int)
+                es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+                return true
+            }
+        }
+    }
 
     if sk ≡ "wide" and tk ≡ "int" {
         let list<int> mw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, target_ty)
@@ -1869,4 +1918,222 @@ fn emit_optional_chain_member_slot(
     }
 
     return [sidx, slot]
+}
+
+fn val_test_desc_in(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    list<ug.UnitInfo> units,
+    mb.WasmModule mod,
+    int cur_unit,
+    int target_ty
+) → string {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, target_ty)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≽ 0 and hir.head_sym(htree, nid) ≡ "union" {
+        let int kn ← hir.kid_count(htree, nid)
+        mut string acc ← ""
+
+        for range 1 ‥ kn let i {
+            let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
+            let string part ← val_test_desc_in(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, cur_unit, mty)
+
+            if part.length() ≻ 0 {
+                acc ← when acc.length() ≻ 0 then «§|§»(acc, part) else part
+            }
+        }
+
+        if acc.length() ≻ 0 then return acc
+    }
+
+    let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
+
+    if tk ≡ "struct" {
+        let int sidx ← ea.resolve_struct_idx(mod, units, cur_unit, et.struct_def_of_type(htree, type_nodes, mut resolved_types, target_ty))
+
+        if sidx ≽ 0 then return «rec:§»(mod.structs[sidx].genus_id)
+    }
+
+    return ej.val_test_desc(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
+}
+
+@ public
+fn try_emit_ranged_inc_dec_local(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int def_id,
+    int lidx,
+    int ty_id,
+    string op,
+    string site
+) → bool {
+    let list<string> rs ← et.ranged_int_spec(htree, type_nodes, mut resolved_types, ty_id)
+
+    if rs.length() ≺ 4 then return false
+
+    let int policy ← et.ranged_int_policy(rs)
+
+    if policy ≺ 0 then return false
+
+    let bool is_boxed ← st.is_boxed_def(def_id)
+
+    if is_boxed {
+        st.local_get(lidx)
+        st.i64_const(0)
+        st.local_get(lidx)
+        st.i64_const(0)
+        st.call(mod.imp_array_get)
+    }
+    else {
+        st.local_get(lidx)
+    }
+
+    st.i64_const(1)
+    st.op(when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD)
+    st.i32_const(when rs[1] ≡ "u64" then 1 else 0)
+    st.i32_const(policy)
+    es.emit_text_const(mut st, mut mod, «§:§»(rs[1], rs[2]))
+    es.emit_text_const(mut st, mut mod, rs[3])
+    es.emit_text_const(mut st, mut mod, when site.length() ≻ 0 then « (§)»(site) else "")
+    st.call(mod.imp_ranged_store)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+
+    if is_boxed {
+        st.call(mod.imp_array_set)
+    }
+    else {
+        st.local_set(lidx)
+    }
+
+    return true
+}
+
+@ public
+fn is_ascii_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return false
+
+    let string head ← hir.head_sym(htree, nid)
+
+    if head ≡ "bounded-ascii" then return true
+
+    if head ≡ "primitive" and hir.kid_count(htree, nid) ≽ 2 {
+        return hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "ascii"
+    }
+
+    return false
+}
+
+@ public
+fn try_emit_val_to_ascii_conv(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int target_ty,
+    string sk,
+    string tk
+) → bool {
+    if (sk ≢ "value" and sk ≢ "json") or tk ≢ "string" then return false
+
+    if ¬is_ascii_type(htree, type_nodes, mut resolved_types, target_ty) then return false
+
+    if sk ≡ "json" then st.call(mod.imp_json_to_val)
+
+    es.emit_text_const(mut st, mut mod, "ascii")
+    st.i32_const(when sk ≡ "json" then 1 else 0)
+    st.call(mod.imp_val_to_desc)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+    st.op(binary.OP_I32_WRAP_I64)
+    return true
+}
+
+@ public
+fn emit_box_expr_to_value(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    list<ug.UnitInfo> units,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int cur_unit,
+    int src_ty
+) → void {
+    let string sk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_ty)
+
+    if sk ≡ "value" then return
+
+    let string sdesc ← ej.type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, cur_unit, src_ty)
+    ej.emit_pack_raw_i64(mut st, sk)
+    es.emit_text_const(mut st, mut mod, sdesc)
+    st.call(mod.imp_val_from_desc)
+}
+
+@ public
+fn emit_box_array_to_value(mut es.FnState st, mut mb.WasmModule mod) → void {
+    st.op(binary.OP_I64_EXTEND_I32_S)
+    es.emit_text_const(mut st, mut mod, "arr:val")
+    st.call(mod.imp_val_from_desc)
+}
+
+@ public
+fn emit_true_div_zero_check(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int rhs_loc,
+    int lty,
+    int rty
+) → void {
+    let list<int> lmw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, lty)
+    let list<int> rmw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, rty)
+    let bool is_mod ← lmw[0] ≻ 0 or rmw[0] ≻ 0
+    st.local_get(rhs_loc)
+    st.op(binary.OP_I64_EQZ)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    es.emit_text_const(mut st, mut mod, when is_mod then "modular division failed" else "integer division failed")
+    st.i32_const(1)
+    st.call(mod.imp_trap)
+    st.op(binary.OP_UNREACHABLE)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_mod_zero_check(mut es.FnState st, mut mb.WasmModule mod, string op) → void {
+    if op ≢ "mod" and op ≢ "rem" then return
+
+    let int rhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(rhs_loc)
+    st.local_get(rhs_loc)
+    st.op(binary.OP_I64_EQZ)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    es.emit_text_const(mut st, mut mod, "modular division failed")
+    st.i32_const(1)
+    st.call(mod.imp_trap)
+    st.op(binary.OP_UNREACHABLE)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(rhs_loc)
 }

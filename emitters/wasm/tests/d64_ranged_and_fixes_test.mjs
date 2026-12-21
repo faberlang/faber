@@ -431,7 +431,7 @@ if (fs.existsSync(EMITTER_BIN) && fs.existsSync(FABER_BIN)) {
     "corpus/behavior/deleted-weak-exec/identical-ranges-pass-values-through-a-different-range-checks/main.fab",
     "1\n6\n6\n",
     70,
-    "does not fit in range 1…6 (declaration of `b`)"
+    "does not fit in `trapping<i32, 1‥7>` (declaration of `b`)"
   );
   runCorpusCase(
     "corpus/behavior/modular-word/ranged-u64-collection/main.fab",
