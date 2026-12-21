@@ -372,6 +372,10 @@ class GraphBuilder {
 
             if self.type_kind(pty_id) ≡ "fn" then self.mod.register_closure_imports()
 
+            if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, pty_id) {
+                self.mod.register_word_imports()
+            }
+
             self.ensure_type_structs(pty_id)
             pdefs.append(hir.decode_def_id(self.htree, pk[1]))
             ptypes.append(self.wasm_val_type(pty_id))
@@ -385,6 +389,10 @@ class GraphBuilder {
         if self.refuse_unsupported_kind(ret_kind, «return ty §»(ret_ty_id)) then return
 
         if ret_kind ≡ "fn" then self.mod.register_closure_imports()
+
+        if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, ret_ty_id) {
+            self.mod.register_word_imports()
+        }
 
         self.ensure_type_structs(ret_ty_id)
         let int ret_wty ← self.wasm_val_type(ret_ty_id)
@@ -814,6 +822,10 @@ class GraphBuilder {
                 return
             }
 
+            if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, pty_id) {
+                self.mod.register_word_imports()
+            }
+
             self.ensure_type_structs(pty_id)
             pdefs.append(hir.decode_def_id(self.htree, pk[1]))
             ptypes.append(self.wasm_val_type(pty_id))
@@ -827,6 +839,10 @@ class GraphBuilder {
         if self.refuse_unsupported_kind(ret_kind, «return ty §»(ret_ty_id)) {
             self.select_unit(prev_unit)
             return
+        }
+
+        if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, ret_ty_id) {
+            self.mod.register_word_imports()
         }
 
         self.ensure_type_structs(ret_ty_id)
@@ -960,7 +976,7 @@ class GraphBuilder {
                     if self.mod.imp_text_bytes ≺ 0 {
                         let list<int> sat_s ← et.saturating_word_spec(self.htree, self.type_nodes, mut self.resolved_types, ty)
 
-                        if self.word_width(ty) ≻ 0 or self.wide_width(ty) ≻ 0 or sat_s[0] ≻ 0 or et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty) or self.word_width(self.array_elem_type(ty)) ≡ 8 {
+                        if self.word_width(ty) ≻ 0 or self.wide_width(ty) ≻ 0 or sat_s[0] ≻ 0 or eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, ty) or et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty) or self.word_width(self.array_elem_type(ty)) ≡ 8 {
                             self.mod.register_word_imports()
                         }
                     }

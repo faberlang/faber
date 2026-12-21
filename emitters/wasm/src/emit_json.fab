@@ -188,7 +188,7 @@ fn type_desc(
             case "bool" { return "bool" }
             case "int", "signed", "unsigned" { return "i64" }
             case "float" { return "f64" }
-            case "decimal" { return "none" }
+            case "decimal" { return "d64" }
             case "string", "char", "ascii" { return "str" }
             case "inf" { return "inf" }
             case "json" { return "json" }
@@ -208,7 +208,9 @@ fn type_desc(
             let int w_nid ← hir.kid_at(htree, nid, 2)
             let string w ← hir.atom_text(htree, w_nid)
 
-            if w ≡ "d32" or w ≡ "d64" or w ≡ "d128" or hir.head_sym(htree, w_nid) ≡ "decimal-bits" then return "none"
+            if w ≡ "d64" then return "d64"
+
+            if w ≡ "d32" or w ≡ "d128" or hir.head_sym(htree, w_nid) ≡ "decimal-bits" then return "none"
         }
 
         return int_desc_for_sized(htree, nid)
@@ -600,7 +602,7 @@ fn emit_pack_raw_i64(mut es.FnState st, string sk) → void {
         return
     }
 
-    if es.is_i32_handle_kind(sk) {
+    if et.is_handle_kind(sk) {
         st.op(binary.OP_I64_EXTEND_I32_S)
     }
 }
@@ -612,7 +614,7 @@ fn emit_unpack_raw_i64(mut es.FnState st, string tk) → void {
         return
     }
 
-    if es.is_i32_handle_kind(tk) {
+    if et.is_handle_kind(tk) {
         st.op(binary.OP_I32_WRAP_I64)
     }
 }
