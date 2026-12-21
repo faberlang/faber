@@ -21,6 +21,8 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "instant.rs"]
 mod instant;
+#[path = "interface.rs"]
+pub(crate) mod interface;
 
 /// Classify `Type::WitnessRangedInt` matching `classify_int_width` and CLIF `rep_of`.
 pub(crate) fn classify_witness_ranged_int(
@@ -224,6 +226,16 @@ pub(crate) fn classify_ref(
                 | HandleKind::Ledger
                 | HandleKind::Set,
             ) => Ok(inner_repr),
+            ValueRepr::Physical(PhysicalLayout {
+                kind: AggregateLayoutKind::Union { ref members, .. },
+                ..
+            }) if !members.is_empty()
+                && members
+                    .iter()
+                    .all(|m| matches!(m.repr, ValueRepr::Handle(HandleKind::BoxedStruct(_)))) =>
+            {
+                Ok(inner_repr)
+            }
             _ => Err(refuse("non-scalar-type", context)),
         },
         _ => Ok(inner_repr),
