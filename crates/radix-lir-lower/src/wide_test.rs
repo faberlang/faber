@@ -585,3 +585,163 @@ fn wide_radix_and_rounding_hints_match_strict_param_parity() {
         None
     );
 }
+
+#[test]
+fn wide_convert_with_recovery_lowers_and_runs_without_refusal() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+
+    struct WideRecHost {
+        status: i32,
+        narrow_out: i64,
+    }
+    impl RuntimeHost for WideRecHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            _args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, radix_lir::TrapKind> {
+            match import.name.as_str() {
+                "__faber_rt_v1_wide_limbs_to_narrow_store" => {
+                    if self.status != 0 {
+                        Ok(Some(Scalar::I64(0)))
+                    } else {
+                        Ok(Some(Scalar::I64(self.narrow_out)))
+                    }
+                }
+                "__faber_rt_v1_wide_limbs_from_i64" => Ok(None),
+                "__faber_rt_v1_parse_status" => Ok(Some(Scalar::I32(self.status))),
+                other => panic!("unexpected import `{other}`"),
+            }
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let s192_id = types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(192));
+    let u32_id = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let s192_ty = MirType::semantic(s192_id);
+    let u32_ty = MirType::semantic(u32_id);
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, s192_ty)],
+        locals: vec![local(0, s192_ty), local(1, u32_ty)],
+        temps: vec![],
+        blocks: vec![blk(
+            vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(local_place(1)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(MirConversion {
+                            source_ty: s192_ty,
+                            target_ty: u32_ty,
+                            flavor: MirConversionFlavor::Runtime,
+                            params: vec![],
+                            recovery: Some(MirOperand::Constant(MirConstant::Int(99))),
+                            recovery_block: None,
+                            struct_defaults: vec![],
+                            store: None,
+                        }),
+                        args: vec![MirOperand::Place(local_place(0))],
+                        return_ty: u32_ty,
+                    },
+                },
+                span: span(),
+            }],
+            MirTerminatorKind::Return(Some(MirOperand::Place(local_place(1)))),
+        )],
+        return_ty: u32_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let wrapper = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![local(0, s192_ty), local(1, u32_ty)],
+        temps: vec![],
+        blocks: vec![blk(
+            vec![
+                assign(
+                    0,
+                    0,
+                    s192_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(12345))),
+                ),
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(local_place(1)),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                source_ty: s192_ty,
+                                target_ty: u32_ty,
+                                flavor: MirConversionFlavor::Runtime,
+                                params: vec![],
+                                recovery: Some(MirOperand::Constant(MirConstant::Int(99))),
+                                recovery_block: None,
+                                struct_defaults: vec![],
+                                store: None,
+                            }),
+                            args: vec![MirOperand::Place(local_place(0))],
+                            return_ty: u32_ty,
+                        },
+                    },
+                    span: span(),
+                },
+            ],
+            MirTerminatorKind::Return(Some(MirOperand::Place(local_place(1)))),
+        )],
+        return_ty: u32_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let w_decoded = lower_and_validate(wrapper, &types, &interner);
+    let w_checked = radix_lir::validate(&w_decoded).expect("validate wrapper");
+
+    // Overflow -> falls back to 99
+    let mut host_fail = WideRecHost {
+        status: 1,
+        narrow_out: 0,
+    };
+    assert_eq!(
+        run(
+            &w_checked,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0)],
+            &mut host_fail
+        )
+        .expect("run fail"),
+        Outcome::Returned(vec![Scalar::I32(99)])
+    );
+
+    // In-range -> keeps 42
+    let mut host_ok = WideRecHost {
+        status: 0,
+        narrow_out: 42,
+    };
+    assert_eq!(
+        run(
+            &w_checked,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0)],
+            &mut host_ok
+        )
+        .expect("run ok"),
+        Outcome::Returned(vec![Scalar::I32(42)])
+    );
+    let _ = func;
+}
