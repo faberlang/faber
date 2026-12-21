@@ -862,9 +862,16 @@ impl FnLowerer<'_> {
                     completed,
                 )
             }
-            LoweredValue::Scalar(v, info) => {
-                self.lower_scalar_collection_op(destination, op, v, info, args, cursor, completed)
-            }
+            LoweredValue::Scalar(v, info) => self.lower_scalar_collection_op(
+                destination,
+                op,
+                v,
+                info,
+                args,
+                return_ty,
+                cursor,
+                completed,
+            ),
             _ => Err(refuse("runtime-call-collection", &self.name)),
         }
     }
@@ -1924,128 +1931,6 @@ impl FnLowerer<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn lower_scalar_collection_op(
-        &mut self,
-        destination: &Option<MirPlace>,
-        op: &MirCollectionOp,
-        val: ValId,
-        info: ScalarInfo,
-        args: &[MirOperand],
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
-        match op {
-            MirCollectionOp::Absolute if !info.ty.is_float() => {
-                if info.is_signed_int() {
-                    let src_bits = info.ty.int_bits().unwrap_or(64);
-                    let dst_bits = destination
-                        .as_ref()
-                        .and_then(|place| match place.base {
-                            radix_mir::MirPlaceBase::Local(id) => self.local_tys.get(&id).copied(),
-                            radix_mir::MirPlaceBase::Temp(_) => None,
-                        })
-                        .and_then(|ty| crate::classify_scalar_type(self.types, ty, &self.name).ok())
-                        .and_then(|s| s.ty.int_bits())
-                        .unwrap_or(src_bits);
-                    let work_ty = if dst_bits > src_bits {
-                        if dst_bits > 64 { Ty::I128 } else { Ty::I64 }
-                    } else if src_bits < 64 {
-                        Ty::I64
-                    } else {
-                        Ty::I128
-                    };
-                    let work_val = if info.ty == work_ty {
-                        val
-                    } else {
-                        self.emit_convert(&mut cursor.insts, ConvertOp::SExt, val, work_ty)
-                    };
-                    let work_info = ScalarInfo {
-                        ty: work_ty,
-                        policy: ScalarPolicy::TrappingSigned,
-                        bit_width: if work_ty == Ty::I128 { 128 } else { 64 },
-                    };
-                    if info.ty == Ty::I128 {
-                        // Narrower signed values widen into a larger carrier above, so only
-                        // `i128::MIN` can overflow negation when taking its absolute value.
-                        let min_val = self.emit_const(&mut cursor.insts, Constant::I128(i128::MIN));
-                        let is_min = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, work_val, min_val);
-                        self.emit_trap_branch(cursor, completed, is_min, TrapKind::StoreOverflow);
-                    }
-                    let zero = self.emit_const(&mut cursor.insts, crate::zero_constant(work_ty));
-                    let is_neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, work_val, zero);
-                    let negated = self.emit_tagged(
-                        &mut cursor.insts,
-                        work_ty,
-                        Op::IntBin {
-                            op: IntBinOp::Sub,
-                            lhs: zero,
-                            rhs: work_val,
-                        },
-                    );
-                    let out =
-                        self.emit_select(&mut cursor.insts, work_ty, is_neg, negated, work_val);
-                    self.write_opt_dest(
-                        destination,
-                        LoweredValue::Scalar(out, work_info),
-                        cursor,
-                        completed,
-                    )
-                } else {
-                    self.write_opt_dest(
-                        destination,
-                        LoweredValue::Scalar(val, info),
-                        cursor,
-                        completed,
-                    )
-                }
-            }
-            MirCollectionOp::Minimum | MirCollectionOp::Maximum => {
-                let [_, rhs_op] = args else {
-                    return Err(refuse("runtime-call-collection", &self.name));
-                };
-                let (rhs, _) = self.lower_scalar_operand(rhs_op, cursor, completed, Some(info))?;
-                let cmp_op = match (op, info.ty.is_float(), info.is_signed_int()) {
-                    (MirCollectionOp::Minimum, true, _) => CmpOp::FLt,
-                    (MirCollectionOp::Maximum, true, _) => CmpOp::FGt,
-                    (MirCollectionOp::Minimum, false, true) => CmpOp::SLt,
-                    (MirCollectionOp::Maximum, false, true) => CmpOp::SGt,
-                    (MirCollectionOp::Minimum, false, false) => CmpOp::ULt,
-                    _ => CmpOp::UGt,
-                };
-                let take_lhs = self.emit_cmp(&mut cursor.insts, cmp_op, val, rhs);
-                let out = self.emit_select(&mut cursor.insts, info.ty, take_lhs, val, rhs);
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Scalar(out, info),
-                    cursor,
-                    completed,
-                )
-            }
-            MirCollectionOp::Signum if !info.ty.is_float() => {
-                let zero = self.emit_const(&mut cursor.insts, crate::zero_constant(info.ty));
-                let one = self.emit_const(&mut cursor.insts, crate::int_constant(info.ty, 1));
-                let pos = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, val, zero);
-                let pos_or_zero = self.emit_select(&mut cursor.insts, info.ty, pos, one, zero);
-                let out = if info.is_signed_int() {
-                    let neg_one =
-                        self.emit_const(&mut cursor.insts, crate::int_constant(info.ty, -1));
-                    let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, val, zero);
-                    self.emit_select(&mut cursor.insts, info.ty, neg, neg_one, pos_or_zero)
-                } else {
-                    pos_or_zero
-                };
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Scalar(out, info),
-                    cursor,
-                    completed,
-                )
-            }
-            _ => Err(refuse("runtime-call-collection", &self.name)),
-        }
-    }
-
     fn is_opaque_ptr_elem(repr: &ValueRepr) -> bool {
         matches!(
             repr,
@@ -2497,7 +2382,8 @@ impl FnLowerer<'_> {
                     block_vals: Default::default(),
                 },
             );
-            cursor.block_vals = cur.block_vals.clone();
+            let saved_vals = cur.block_vals;
+            cursor.block_vals = saved_vals.clone();
             completed.push(Block {
                 id: cur.cur_bb_id,
                 hint: BlockHint::Normal,
@@ -2520,7 +2406,7 @@ impl FnLowerer<'_> {
                     cur_bb_id: fail_bb,
                     cur_bb_params: vec![],
                     insts: Vec::new(),
-                    block_vals: cur.block_vals,
+                    block_vals: saved_vals.clone(),
                 },
             );
             completed.push(Block {
@@ -2533,16 +2419,16 @@ impl FnLowerer<'_> {
                     args: vec![],
                 },
             });
-            let fail_term = if let Some(rec_op) = &conv.recovery {
+            let fail_term = if let Some(rec_bb) = conv.recovery_block {
+                Term::Jump {
+                    target: self.resolve_block(rec_bb)?,
+                    args: vec![],
+                }
+            } else if let Some(rec_op) = &conv.recovery {
                 let fb = self.lower_typed_operand(rec_op, cursor, completed, Some(&dst_repr))?;
                 self.write_opt_dest(destination, fb, cursor, completed)?;
                 Term::Jump {
                     target: done_bb,
-                    args: vec![],
-                }
-            } else if let Some(rec_bb) = conv.recovery_block {
-                Term::Jump {
-                    target: self.resolve_block(rec_bb)?,
                     args: vec![],
                 }
             } else {
@@ -2559,10 +2445,9 @@ impl FnLowerer<'_> {
                     cur_bb_id: done_bb,
                     cur_bb_params: vec![],
                     insts: Vec::new(),
-                    block_vals: Default::default(),
+                    block_vals: saved_vals,
                 },
             );
-            cursor.block_vals = fail_done.block_vals;
             completed.push(Block {
                 id: fail_done.cur_bb_id,
                 hint: BlockHint::Normal,
@@ -2884,7 +2769,7 @@ impl FnLowerer<'_> {
                 cur_bb_id: range_fail_bb,
                 cur_bb_params: vec![],
                 insts: Vec::new(),
-                block_vals: cur.block_vals,
+                block_vals: cur.block_vals.clone(),
             },
         );
         completed.push(Block {
@@ -2911,10 +2796,9 @@ impl FnLowerer<'_> {
                 cur_bb_id: done_bb,
                 cur_bb_params: vec![],
                 insts: Vec::new(),
-                block_vals: Default::default(),
+                block_vals: cur.block_vals,
             },
         );
-        cursor.block_vals = range_fail_done.block_vals;
         completed.push(Block {
             id: range_fail_done.cur_bb_id,
             hint: BlockHint::Normal,
@@ -2934,7 +2818,12 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<Term, LowerError> {
-        if let Some(rec_op) = &conv.recovery {
+        if let Some(rec_bb) = conv.recovery_block {
+            Ok(Term::Jump {
+                target: self.resolve_block(rec_bb)?,
+                args: vec![],
+            })
+        } else if let Some(rec_op) = &conv.recovery {
             let fb = self.lower_typed_operand(
                 rec_op,
                 cursor,
@@ -2944,11 +2833,6 @@ impl FnLowerer<'_> {
             self.write_opt_dest(destination, fb, cursor, completed)?;
             Ok(Term::Jump {
                 target: done_bb,
-                args: vec![],
-            })
-        } else if let Some(rec_bb) = conv.recovery_block {
-            Ok(Term::Jump {
-                target: self.resolve_block(rec_bb)?,
                 args: vec![],
             })
         } else {
@@ -3043,7 +2927,8 @@ impl FnLowerer<'_> {
                 block_vals: Default::default(),
             },
         );
-        cursor.block_vals = cur.block_vals.clone();
+        let saved_vals = cur.block_vals;
+        cursor.block_vals = saved_vals.clone();
         completed.push(Block {
             id: cur.cur_bb_id,
             hint: BlockHint::Normal,
@@ -3070,7 +2955,7 @@ impl FnLowerer<'_> {
                 cur_bb_id: fail_bb,
                 cur_bb_params: vec![],
                 insts: Vec::new(),
-                block_vals: cur.block_vals,
+                block_vals: saved_vals.clone(),
             },
         );
         completed.push(Block {
@@ -3083,7 +2968,12 @@ impl FnLowerer<'_> {
                 args: vec![],
             },
         });
-        let fail_term = if let Some(rec_op) = &conv.recovery {
+        let fail_term = if let Some(rec_bb) = conv.recovery_block {
+            Term::Jump {
+                target: self.resolve_block(rec_bb)?,
+                args: vec![],
+            }
+        } else if let Some(rec_op) = &conv.recovery {
             let fb = self.lower_typed_operand(
                 rec_op,
                 cursor,
@@ -3093,11 +2983,6 @@ impl FnLowerer<'_> {
             self.write_opt_dest(destination, fb, cursor, completed)?;
             Term::Jump {
                 target: done_bb,
-                args: vec![],
-            }
-        } else if let Some(rec_bb) = conv.recovery_block {
-            Term::Jump {
-                target: self.resolve_block(rec_bb)?,
                 args: vec![],
             }
         } else {
@@ -3112,10 +2997,9 @@ impl FnLowerer<'_> {
                 cur_bb_id: done_bb,
                 cur_bb_params: vec![],
                 insts: Vec::new(),
-                block_vals: Default::default(),
+                block_vals: saved_vals,
             },
         );
-        cursor.block_vals = fail_done.block_vals;
         completed.push(Block {
             id: fail_done.cur_bb_id,
             hint: BlockHint::Normal,
