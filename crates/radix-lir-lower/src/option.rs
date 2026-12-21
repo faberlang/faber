@@ -617,7 +617,9 @@ impl FnLowerer<'_> {
             MirOptionOp::Coalesce { value, fallback } => {
                 self.lower_option_coalesce(value, fallback, dst_repr, cursor, completed)
             }
-            MirOptionOp::Chain { .. } => Err(refuse("option-chain", &self.name)),
+            MirOptionOp::Chain { base, link } => {
+                self.lower_option_chain(base, link, dst_repr, cursor, completed)
+            }
         }
     }
 

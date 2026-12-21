@@ -4292,6 +4292,7 @@ mod layout;
 mod lifecycle;
 mod numerics;
 mod option;
+mod option_chain;
 mod provider;
 mod ranged_int;
 mod runtime;
