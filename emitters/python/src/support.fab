@@ -364,6 +364,12 @@ fn prelude() → string {
                     return (d.terms[-1][1] > 0) if isinstance(d, _Shifted) else (d >= 0)
                 return NotImplemented
 
+        def _width_label(width):
+            bits = int(width[1:])
+            if bits in (8, 16, 32, 64):
+                return width
+            return f"{'signed' if width[0] == 'i' else 'unsigned'}[{bits}]"
+
         def _store(value, width, policy, context):
             bits = int(width[1:])
             size = 1 << bits
@@ -385,10 +391,11 @@ fn prelude() → string {
                 if not (lower <= value <= upper):
                     if not context:
                         raise _Failure('integer conversion out of range', 65, 'ERR017')
-                    rendered = context.replace(' was inferred from ', f' was inferred as `{width}` from ', 1)
+                    label = _width_label(width)
+                    rendered = context.replace(' was inferred from ', f' was inferred as `{label}` from ', 1)
                     top_s, top_c = value.terms[-1]
                     display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                    detail = f'{display} does not fit in `{width}`{rendered}'
+                    detail = f'{display} does not fit in `{label}`{rendered}'
                     neg_unsigned = ' (a negative value cannot be stored in an unsigned slot)' if top_c < 0 and not signed else ''
                     if context.startswith(' (declaration of '):
                         detail += neg_unsigned + ' (integer overflow)'
@@ -406,8 +413,9 @@ fn prelude() → string {
                 return min(upper, max(lower, value))
             if not context:
                 raise _Failure('integer conversion out of range', 65, 'ERR017')
-            rendered = context.replace(' was inferred from ', f' was inferred as `{width}` from ', 1)
-            detail = f'{value} does not fit in `{width}`{rendered}'
+            label = _width_label(width)
+            rendered = context.replace(' was inferred from ', f' was inferred as `{label}` from ', 1)
+            detail = f'{value} does not fit in `{label}`{rendered}'
             neg_unsigned = ' (a negative value cannot be stored in an unsigned slot)' if value < 0 and width[0] == 'u' else ''
             if context.startswith(' (declaration of '):
                 detail += neg_unsigned + ' (integer overflow)'
@@ -417,6 +425,8 @@ fn prelude() → string {
 
         def _store_inf(value):
             if isinstance(value, _Shifted):
+                if value.terms and value.terms[-1][0] > 1_048_576:
+                    _trap('inf size exhausted in shift', 70)
                 return value._materialize()
             if isinstance(value, _Byte):
                 return int(value)
@@ -445,10 +455,11 @@ fn prelude() → string {
                         return value._materialize()
                     if not context:
                         raise _Failure('integer conversion out of range', 65, 'ERR017')
-                    rendered = context.replace(' was inferred from ', f' was inferred as `trapping<{width}, {lo}‥{hi + 1}>` from ', 1)
+                    label = _width_label(width)
+                    rendered = context.replace(' was inferred from ', f' was inferred as `trapping<{label}, {lo}‥{hi + 1}>` from ', 1)
                     top_s, top_c = value.terms[-1]
                     display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                    _trap(f'{display} does not fit in `trapping<{width}, {lo}‥{hi + 1}>`{rendered} (integer overflow)')
+                    _trap(f'{display} does not fit in `trapping<{label}, {lo}‥{hi + 1}>`{rendered} (integer overflow)')
             if isinstance(value, _Byte):
                 value = int(value)
             if lo <= value <= hi:
@@ -460,8 +471,9 @@ fn prelude() → string {
                 return lo + ((value - lo) % span)
             if not context:
                 raise _Failure('integer conversion out of range', 65, 'ERR017')
-            rendered = context.replace(' was inferred from ', f' was inferred as `trapping<{width}, {lo}‥{hi + 1}>` from ', 1)
-            _trap(f'{value} does not fit in `trapping<{width}, {lo}‥{hi + 1}>`{rendered} (integer overflow)')
+            label = _width_label(width)
+            rendered = context.replace(' was inferred from ', f' was inferred as `trapping<{label}, {lo}‥{hi + 1}>` from ', 1)
+            _trap(f'{value} does not fit in `trapping<{label}, {lo}‥{hi + 1}>`{rendered} (integer overflow)')
 
         def _walk(begin, end, step, inclusive, implied, descending):
             if step <= 0:
@@ -752,6 +764,8 @@ fn prelude() → string {
                 zero = _f16(0.0)
             elif element == 'bf16':
                 zero = _bf16(0.0)
+            elif element == 'complex' or element.startswith('complex:'):
+                zero = 0j
             elif element == 'option':
                 zero = None
             elif element.startswith('ranged:'):
@@ -787,6 +801,8 @@ fn prelude() → string {
                 return _f16(value)
             if element == 'bf16':
                 return _bf16(value)
+            if element == 'complex' or element.startswith('complex:'):
+                return complex(value)
             if element.startswith('ranged:'):
                 _, policy, width, lo, hi = element.split(':')
                 return _store_ranged(value, width, policy, int(lo), int(hi), ' (collection element)')
@@ -966,6 +982,14 @@ fn prelude() → string {
                 return words[2]
             if isinstance(value, float):
                 return _float_text(value, isinstance(value, (_F32, _F16, _BF16)))
+            if isinstance(value, _Shifted):
+                if value.terms and value.terms[-1][0] > 1_048_576:
+                    _trap('inf size exhausted in shift', 70)
+                return str(value._materialize())
+            if isinstance(value, range):
+                if value.step == 1:
+                    return f'{value.start}‥{value.stop}'
+                return f'{value.start}‥{value.stop} per {value.step}'
             if isinstance(value, complex):
                 re = _float_text(value.real, False)
                 im = _float_text(abs(value.imag), False)
