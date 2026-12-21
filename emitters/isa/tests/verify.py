@@ -333,6 +333,22 @@ def test_entry_contracts(tmpdir):
             None,
             [],
         ),
+        (
+            "user_fn_named_write",
+            lir_main(
+                "user_fn_named_write",
+                "",
+                "",
+                "",
+                "        (inst (res (v0 i32)) (call fn1))\n        (ret)\n",
+                extra_fns='    (fn fn1 "write" (sig (cc fast) (params) (rets i32))\n      (block bb0\n        (inst (res (v0 i32)) (const (i32 +9)))\n        (ret v0)))\n',
+                extra_entries=' (entry export "write" fn1)',
+            ),
+            False,
+            0,
+            None,
+            [],
+        ),
     ]
 
     token_cases = [
@@ -379,6 +395,14 @@ def test_entry_contracts(tmpdir):
                     expect_trap_ref=has_ret,
                     expect_user_main_mangled=(name == "user_export_named_main"),
                 )
+                if name == "user_fn_named_write":
+                    syms = parse_nm(nm_tool, obj_path)
+                    if arch == "aarch64-apple-darwin":
+                        assert "_write" not in syms and "write" not in syms, syms
+                        assert syms.get("_faber_fn_write") == "t", syms
+                    else:
+                        assert "write" not in syms, syms
+                        assert syms.get("faber_fn_write") == "t", syms
                 if can_run_native and arch == host_arch:
                     exe_path = tmpdir / f"{name}-{opt}"
                     subprocess.run(["cc", "-o", str(exe_path), str(obj_path), str(harness_obj)], check=True, timeout=30)
@@ -420,6 +444,37 @@ def test_entry_contracts(tmpdir):
         assert syms.get(exp_sym) == "T", syms
         assert "main" not in syms and "_main" not in syms, syms
         assert "__faber_program_entry_v1" not in syms and "___faber_program_entry_v1" not in syms, syms
+
+    # Confirm standalone unexported function named like an imported libc symbol is prefixed and local.
+    import_collide_doc = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "import_collide")\n'
+        b'  (imports\n'
+        b'    (import imp0 "write" (sig (cc c) (params i32 ptr i64) (rets i64))))\n'
+        b'  (entries (entry export "call_both" fn1))\n'
+        b'  (functions\n'
+        b'    (fn fn0 "write" (sig (cc fast) (params) (rets i64))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i64)) (const (i64 +1)))\n'
+        b'        (ret v0)))\n'
+        b'    (fn fn1 "call_both" (sig (cc fast) (params i32 ptr i64) (rets i64))\n'
+        b'      (block bb0 (params (v0 i32) (v1 ptr) (v2 i64))\n'
+        b'        (inst (res (v3 i64)) (call.import imp0 v0 v1 v2))\n'
+        b'        (inst (res (v4 i64)) (call fn0))\n'
+        b'        (inst (res (v5 i64)) (int add v3 v4))\n'
+        b'        (ret v5)))))\n'
+    )
+    for arch, imp_sym, local_sym, exp_sym in [
+        ("aarch64-apple-darwin", "_write", "_faber_fn_write", "_call_both"),
+        ("x86_64-unknown-linux-gnu", "write", "faber_fn_write", "call_both"),
+    ]:
+        res = run(str(PLUGIN), "emit", "--arch", arch, input_bytes=import_collide_doc)
+        obj_path = tmpdir / f"import-collide-{arch}.o"
+        obj_path.write_bytes(res.stdout)
+        syms = parse_nm(nm_tool, obj_path)
+        assert syms.get(imp_sym) == "U", syms
+        assert syms.get(local_sym) == "t", syms
+        assert syms.get(exp_sym) == "T", syms
 
 
 def test_trap_symbols(tmpdir):

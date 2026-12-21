@@ -3930,14 +3930,32 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
     mut lir.LirProgram prog ← lir.parse_program_sexp(payload)
     let int main_idx ← lir.find_main_entry_idx(prog)
     let string main_fid ← when main_idx ≽ 0 then prog.entry_fids[main_idx] else ""
+    let bool has_main ← main_idx ≽ 0
+    let bool has_explicit_exports ← ¬ has_main and prog.entry_names.length() ≻ 0
     mut map<string, string> fn_sym_map ← {}
     mut map<string, list<string>> fn_param_tys_map ← {}
     mut map<string, bool> fn_is_global ← {}
     mut map<string, int> used_names ← {}
+    mut map<string, bool> import_syms ← {}
+    mut map<string, bool> export_pairs ← {}
 
     for from prog.imports let imp {
-        fn_sym_map[imp.id] ← "_" + lir.sanitize_symbol(imp.name)
+        let string imp_base ← lir.sanitize_symbol(imp.name)
+        import_syms[imp_base] ← true
+        fn_sym_map[imp.id] ← "_" + imp_base
         fn_param_tys_map[imp.id] ← imp.param_tys
+    }
+
+    if has_explicit_exports {
+        for range 0 ‥ prog.entry_names.length() let idx {
+            if prog.entry_kinds[idx] ≡ "main" then continue
+
+            let string raw_ename ← lir.sanitize_symbol(prog.entry_names[idx])
+
+            if lir.is_reserved_entry_symbol(raw_ename) then continue
+
+            export_pairs[prog.entry_fids[idx] + ":" + raw_ename] ← true
+        }
     }
 
     for from prog.funcs let f {
@@ -3951,12 +3969,36 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         }
 
         let string raw_base ← when f.name.length() ≡ 0 then "faber_fn_" + f.id else lir.sanitize_symbol(f.name)
-        let string base ← when lir.is_reserved_entry_symbol(raw_base) then "faber_user_" + raw_base else raw_base
+        let bool is_reserved ← lir.is_reserved_entry_symbol(raw_base)
+        let bool is_direct_export ← has_explicit_exports and (f.id + ":" + raw_base) ∈ export_pairs
+        let bool is_import_collision ← raw_base ∈ import_syms and ¬ is_direct_export
+        let bool needs_prefix ← is_reserved or (f.name.length() ≻ 0 and ¬ is_direct_export and (has_main or is_import_collision))
+        mut string base ← raw_base
+
+        if is_reserved {
+            base ← "faber_user_" + raw_base
+        }
+        elif needs_prefix {
+            base ← "faber_fn_" + raw_base
+        }
+
         let int cnt ← when base ∈ used_names then used_names[base] else 0
         let string sym ← "_" + (when cnt ≡ 0 then base else base + "_" + f.id)
         used_names[base] ← cnt + 1
         fn_sym_map[f.id] ← sym
-        fn_is_global[f.id] ← true
+        mut bool is_glob ← false
+
+        if is_reserved {
+            is_glob ← true
+        }
+        elif has_explicit_exports {
+            is_glob ← is_direct_export and cnt ≡ 0
+        }
+        elif ¬ has_main and ¬ is_import_collision {
+            is_glob ← true
+        }
+
+        fn_is_global[f.id] ← is_glob
     }
 
     mut list<macho.DefinedSym> defined ← []
@@ -3975,17 +4017,19 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         lower_function(mut f, opt_basic, base_off, fn_sym_map, dlayout.data_sym_map, fn_param_tys_map, mut all_words, mut all_relocs)
     }
 
-    for range 0 ‥ prog.entry_names.length() let idx {
-        if prog.entry_kinds[idx] ≡ "main" then continue
+    if ¬ has_main {
+        for range 0 ‥ prog.entry_names.length() let idx {
+            if prog.entry_kinds[idx] ≡ "main" then continue
 
-        let string raw_ename ← lir.sanitize_symbol(prog.entry_names[idx])
+            let string raw_ename ← lir.sanitize_symbol(prog.entry_names[idx])
 
-        if lir.is_reserved_entry_symbol(raw_ename) then continue
+            if lir.is_reserved_entry_symbol(raw_ename) then continue
 
-        let string ename ← "_" + raw_ename
-        let string fid ← prog.entry_fids[idx]
+            let string ename ← "_" + raw_ename
+            let string fid ← prog.entry_fids[idx]
 
-        if fid ∈ fn_sym_map and ename ≢ fn_sym_map[fid] then defined.append(macho.DefinedSym { name ← ename, section ← macho.SectionKind.Text, offset ← fn_offsets[fid], global ← true })
+            if fid ∈ fn_sym_map and ename ≢ fn_sym_map[fid] then defined.append(macho.DefinedSym { name ← ename, section ← macho.SectionKind.Text, offset ← fn_offsets[fid], global ← true })
+        }
     }
 
     if main_idx ≽ 0 {
