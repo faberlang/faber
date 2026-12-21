@@ -181,7 +181,7 @@ pub(super) fn execute(
     let workspace = super::suite_workspace(suite).join(target);
     if cases
         .iter()
-        .any(|case| !matches!(case.target.outcome, Outcome::NotApplicable))
+        .any(|case| not_applicable_reason_on_cpu(case).is_none())
     {
         fs::create_dir_all(&workspace).unwrap_or_else(|error| {
             super::fail_cant_create(&format!("cannot create target workspace: {error}"))
@@ -203,7 +203,7 @@ pub(super) fn execute(
     let prepare = if recipe.prepare.is_empty()
         || cases
             .iter()
-            .all(|case| matches!(case.target.outcome, Outcome::NotApplicable))
+            .all(|case| not_applicable_reason_on_cpu(case).is_some())
     {
         None
     } else {
@@ -526,6 +526,11 @@ fn execute_roundtrip(
 /// not-applicable cases always bypass preparation failure. `prepare: None` means no command ran,
 /// not failed preparation. A launch failure has no argv, while a completed prepare command is
 /// recorded with workspace cwd. Refreshes total time after row construction, including early exits.
+#[path = "external_judge.rs"]
+mod judge;
+pub(super) use judge::judge_phase;
+use judge::{judge_package_build_phase, not_applicable_reason_on_cpu};
+
 #[allow(clippy::too_many_arguments)]
 fn run_case_row(
     case: &Case,
@@ -541,9 +546,9 @@ fn run_case_row(
 ) -> (Value, f64) {
     let case_started = Instant::now();
     let mut build_ms = 0.0;
-    let mut row = if matches!(case.target.outcome, Outcome::NotApplicable) {
+    let mut row = if let Some(reason) = not_applicable_reason_on_cpu(case) {
         json!({"schema":1,"type":"case","case":case.id,"target":target,
-            "status":"not-applicable","reason":case.target.reason,
+            "status":"not-applicable","reason":reason,
             "timing_ms":{"total":ms(case_started)}})
     } else if let Some(Err(reason)) = prepare {
         result(
@@ -953,19 +958,11 @@ fn emit_case(ctx: &CaseCtx<'_>, route: &EmitRoute, emitting: Instant) -> Result<
                 return Err(row);
             }
         };
-        let judged_phase = "build";
         let printed =
             printed_artifact(&output).map(|path| classify_package_product(path, extension));
         if !output.status.success() || !case.target.reject_tokens.is_empty() {
-            let verdict = judge_phase(case, judged_phase, &output);
-            let mut row = judged_result(
-                case,
-                target,
-                verdict,
-                judged_phase,
-                Some(&build_args),
-                started,
-            );
+            let verdict = judge_package_build_phase(case, &output);
+            let mut row = judged_result(case, target, verdict, "build", Some(&build_args), started);
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
             // A failed C product build may mean the plugin or runtime is unavailable;
@@ -1691,7 +1688,7 @@ fn package_build_for_thread_count(
     let printed = printed_artifact(&output)
         .map(|path| classify_package_product(path, recipe.extension.as_deref().unwrap_or("")));
     if !output.status.success() || !case.target.reject_tokens.is_empty() {
-        let verdict = judge_phase(case, "build", &output);
+        let verdict = judge_package_build_phase(case, &output);
         let mut row = judged_result(case, target, verdict, "build", Some(&build_args), started);
         row["exit"] = json!(output.status.code());
         row["timing_ms"]["emit"] = json!(emit_ms);
@@ -2332,45 +2329,6 @@ fn judge_api_emit_diagnostics_failure(
 /// A successful emit satisfies this phase unless the case requires rejection.
 fn judge_api_emit_success(case: &Case) -> super::Verdict {
     super::judge_reject_diagnostics(case, true, "", "").unwrap_or(("pass", None, None))
-}
-
-/// Compare runtime output, or report a compile/build step without a target outcome pin.
-pub(super) fn judge_phase(case: &Case, phase: &str, output: &Output) -> super::Verdict {
-    if phase == "run" {
-        return judge_run_phase(case, output, &[]);
-    }
-    let diagnostics = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    // A case whose own oracle names this refusal still judges the token it asked for; every
-    // other case was stopped before its program or expected rejection could be observed.
-    if let Some((name, class)) = super::named_capability_refusal(&diagnostics) {
-        if !case
-            .target
-            .reject_tokens
-            .iter()
-            .any(|token| super::diagnostic_tokens_match(token, &name))
-        {
-            return (
-                "refused",
-                Some(format!("{phase} failed: {name}: {diagnostics}")),
-                Some(class),
-            );
-        }
-    }
-    if let Some(judged) = super::judge_reject_tokens(case, output) {
-        return judged;
-    }
-    if output.status.success() {
-        return ("pass", None, None);
-    }
-    if phase == "emit" {
-        super::judge_compile_failure(case, &diagnostics)
-    } else {
-        ("fail", Some(format!("{phase} failed: {diagnostics}")), None)
-    }
 }
 
 fn judge_run_phase(case: &Case, output: &Output, emit_stderr: &[u8]) -> super::Verdict {

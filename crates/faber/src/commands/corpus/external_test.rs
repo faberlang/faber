@@ -2697,3 +2697,177 @@ fn format_api_emit_stderr_renders_warning_code_and_localized_help() {
         "missing localized suggestion in {rendered:?}"
     );
 }
+
+#[test]
+fn package_build_phase_matches_compile_reject_expectation() {
+    let mut reject_case = case(Outcome::Pass, None);
+    reject_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: true,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: vec!["E1115".to_owned()],
+        check_only: false,
+    });
+    let matched = super::judge_package_build_phase(
+        &reject_case,
+        &run_output(1, "", "error[E1115]: main.fab:14\n"),
+    );
+    assert_eq!(matched.0, "pass");
+    assert_eq!(matched.2, None);
+    assert!(
+        matched.1.as_deref().is_some_and(|r| r
+            .contains("compile-time rejection matched the case oracle")
+            && r.contains("E1115")),
+        "{matched:?}"
+    );
+
+    let wrong_code = super::judge_package_build_phase(
+        &reject_case,
+        &run_output(1, "", "error[E0999]: main.fab:14\n"),
+    );
+    assert_eq!(
+        wrong_code,
+        (
+            "fail",
+            Some("build failed: error[E0999]: main.fab:14\n".to_owned()),
+            None
+        )
+    );
+
+    let normal = case(Outcome::Pass, None);
+    let unexpected = super::judge_package_build_phase(
+        &normal,
+        &run_output(1, "", "error[E1115]: main.fab:14\n"),
+    );
+    assert_eq!(
+        unexpected,
+        (
+            "fail",
+            Some("build failed: error[E1115]: main.fab:14\n".to_owned()),
+            None
+        )
+    );
+
+    // Downstream recipe.build failures must not falsely satisfy a runtime trap oracle.
+    let mut trap_case = case(Outcome::Pass, None);
+    trap_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: true,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: vec!["integer overflow".to_owned()],
+        check_only: false,
+    });
+    assert_eq!(
+        super::judge_phase(
+            &trap_case,
+            "build",
+            &run_output(1, "", "error: integer overflow")
+        ),
+        (
+            "fail",
+            Some("build failed: error: integer overflow".to_owned()),
+            None
+        )
+    );
+
+    // Named capability refusals keep their refused classification.
+    let refusal = "error[PKG001:target_not_in_this_build]: target `isa` is not compiled in";
+    let mut refusal_expect = case(Outcome::Pass, None);
+    refusal_expect.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: true,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: vec!["PKG001".to_owned()],
+        check_only: false,
+    });
+    assert_eq!(
+        super::judge_package_build_phase(&refusal_expect, &run_output(1, "", refusal)),
+        (
+            "refused",
+            Some(format!(
+                "build failed: PKG001:target_not_in_this_build: {refusal}"
+            )),
+            Some(super::super::RefusalClass::Never)
+        )
+    );
+}
+
+#[test]
+fn package_build_reject_tokens_take_precedence_over_expect_oracle() {
+    let mut case = case(Outcome::Rejects, None);
+    case.target.rejects = true;
+    case.target.reject_tokens = vec!["E0498".to_owned()];
+    case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: true,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: vec!["error".to_owned()],
+        check_only: false,
+    });
+    assert_eq!(
+        super::judge_package_build_phase(&case, &run_output(1, "", "error[E0999]: wrong")),
+        (
+            "fail",
+            Some("reject diagnostic token(s) missing: E0498".to_owned()),
+            None
+        )
+    );
+}
+
+#[test]
+fn needs_device_only_skips_cpu_external_target_without_running_prepare_or_child() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut device_case = case(Outcome::Pass, None);
+    device_case.needs_device_only = true;
+    let recipe: crate::commands::corpus::SuiteTarget = toml::from_str(
+        "mode = \"external\"\nemit = \"isa\"\nextension = \"o\"\nproduct = true\nrun = [\"{artifact}\"]\n",
+    )
+    .expect("isa recipe parses");
+    let failed_prepare = Err("prepare failed".to_owned());
+    let (row, build_ms) = super::run_case_row(
+        &device_case,
+        0,
+        "isa",
+        "external",
+        &recipe,
+        dir.path(),
+        dir.path(),
+        dir.path(),
+        Some(&failed_prepare),
+        None,
+    );
+    assert_eq!(row["status"], "not-applicable");
+    assert_eq!(row["reason"], "no_expected = needs-device on cpu");
+    assert_eq!(build_ms, 0.0);
+
+    let mut excluded = case(Outcome::NotApplicable, None);
+    excluded.needs_device_only = true;
+    excluded.target.reason = Some("target excluded".to_owned());
+    let (excluded_row, _) = super::run_case_row(
+        &excluded,
+        0,
+        "isa",
+        "external",
+        &recipe,
+        dir.path(),
+        dir.path(),
+        dir.path(),
+        Some(&failed_prepare),
+        None,
+    );
+    assert_eq!(excluded_row["status"], "not-applicable");
+    assert_eq!(excluded_row["reason"], "target excluded");
+
+    assert_eq!(
+        super::not_applicable_reason_on_cpu(&case(Outcome::Pass, None)),
+        None
+    );
+}
