@@ -61,6 +61,9 @@ WALL_WIN_RATIO = 0.95
 RSS_WIN_RATIO = 0.95
 WALL_MAX_REGRESSION_FOR_RSS_WIN = 1.05
 SIZE_WIN_RATIO = 0.50
+# O4 re-entry concurrent-RSS gate (docs/design/bfab-production-decision-o4.md §1):
+# BFAB v1 must hold concurrent PGID peak RSS at or below compact text on scale targets.
+RSS_REENTRY_RATIO = 1.00
 
 REAL_PACKAGE_EXPECTED_STDOUT: dict[str, str] = {
     "corpus/product/const-list-membership-across-modules": "true\nfalse\ntrue\nfalse\n",
@@ -877,6 +880,9 @@ def evaluate_decision(report: dict[str, Any]) -> dict[str, Any]:
         scale_targets = targets
 
     wall_win = all(t["ratios"]["e2e_wall_bfab_to_compact"] <= WALL_WIN_RATIO for t in scale_targets)
+    rss_reentry_ok = all(
+        t["ratios"]["e2e_conc_rss_bfab_to_compact"] <= RSS_REENTRY_RATIO for t in scale_targets
+    )
     rss_win = all(
         t["ratios"]["e2e_conc_rss_bfab_to_compact"] <= RSS_WIN_RATIO
         and t["ratios"]["e2e_wall_bfab_to_compact"] <= WALL_MAX_REGRESSION_FOR_RSS_WIN
@@ -896,10 +902,17 @@ def evaluate_decision(report: dict[str, Any]) -> dict[str, Any]:
             reasons.append("BFAB v1 beats compact text on concurrent peak RSS without wall-time regression.")
     elif size_win:
         verdict = "REVISE"
-        reasons.append(
-            "BFAB v1 achieves byte-exact parity and cuts transport disk bytes substantially, "
-            "but does not beat compact text on end-to-end wall time or concurrent peak RSS."
-        )
+        if rss_reentry_ok:
+            reasons.append(
+                "BFAB v1 achieves byte-exact parity and cuts transport disk bytes substantially, "
+                "and meets the O4 concurrent peak RSS bar (≤ 1.00× compact), "
+                "but does not beat compact text on end-to-end wall time (≤ 0.95× compact)."
+            )
+        else:
+            reasons.append(
+                "BFAB v1 achieves byte-exact parity and cuts transport disk bytes substantially, "
+                "but does not beat compact text on end-to-end wall time or concurrent peak RSS."
+            )
     else:
         verdict = "STOP"
         reasons.append(
@@ -917,6 +930,7 @@ def evaluate_decision(report: dict[str, Any]) -> dict[str, Any]:
         "all_parity_ok": all_parity_ok,
         "scale_targets": [t["name"] for t in scale_targets],
         "wall_win": wall_win,
+        "rss_reentry_ok": rss_reentry_ok,
         "rss_win": rss_win,
         "size_win": size_win,
         "reasons": reasons,
