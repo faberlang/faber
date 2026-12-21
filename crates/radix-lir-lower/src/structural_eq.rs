@@ -9,8 +9,9 @@ use crate::aggregate::LoweredValue;
 use crate::layout::{
     AggregateLayoutKind, FieldLayout, HandleKind, ImportTable, PhysicalLayout, RuntimeArrayInfo,
     TupleMemberLayout, UnionMemberLayout, ValueRepr, VariantLayout, classify_enum_unboxed,
-    classify_enum_unboxed_applied, classify_struct_unboxed, classify_struct_unboxed_applied,
-    peel_aliases, resolve_nominal_field_ty, resolve_variant_field_ty,
+    classify_enum_unboxed_applied, classify_repr_with_channels, classify_struct_unboxed,
+    classify_struct_unboxed_applied, peel_aliases, resolve_nominal_field_ty,
+    resolve_variant_field_ty,
 };
 use crate::structural_eq_helper::{BoxedEqHelperKey, PendingBoxedEqHelper};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
@@ -21,7 +22,7 @@ use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FuncId, ImportId, Inst, IntBinOp,
     MemFlags, Op, SwitchCase, Term, Ty, ValId,
 };
-use radix_mir::{MirBinOp, MirConstant, MirOperand};
+use radix_mir::{MirBinOp, MirConstant, MirOperand, MirType};
 use radix_types::{Type, TypeId};
 use std::collections::HashSet;
 
@@ -83,15 +84,23 @@ impl FnLowerer<'_> {
         }
         let lhs_repr = self.peek_operand_repr(lhs_op, &cursor.block_vals);
         let rhs_repr = self.peek_operand_repr(rhs_op, &cursor.block_vals);
+        let lhs_ty = self.operand_type_id(lhs_op);
+        let rhs_ty = self.operand_type_id(rhs_op);
         let triggers = lhs_repr.as_ref().is_some_and(repr_triggers_structural_eq)
-            || rhs_repr.as_ref().is_some_and(repr_triggers_structural_eq);
+            || rhs_repr.as_ref().is_some_and(repr_triggers_structural_eq)
+            || (matches!(
+                lhs_repr,
+                Some(ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger))
+            ) && self.map_needs_structural_value_eq(lhs_ty, 0))
+            || (matches!(
+                rhs_repr,
+                Some(ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger))
+            ) && self.map_needs_structural_value_eq(rhs_ty, 0));
         if !triggers {
             return Ok(None);
         }
 
         let (lhs_hint, rhs_hint) = self.structural_eq_hints(lhs_op, rhs_op, &lhs_repr, &rhs_repr);
-        let lhs_ty = self.operand_type_id(lhs_op);
-        let rhs_ty = self.operand_type_id(rhs_op);
 
         let lhs = self.lower_typed_operand(lhs_op, cursor, completed, lhs_hint.as_ref())?;
         let rhs = self.lower_typed_operand(rhs_op, cursor, completed, rhs_hint.as_ref())?;
@@ -297,6 +306,23 @@ impl FnLowerer<'_> {
             }
             (LoweredValue::Scalar(lv, l_info), LoweredValue::Scalar(rv, r_info)) => {
                 self.lower_cmp(MirBinOp::Eq, lv, rv, l_info, r_info, &mut cursor.insts)
+            }
+            (
+                LoweredValue::Handle {
+                    ptr: lp,
+                    kind: lk @ (HandleKind::Map | HandleKind::Ledger),
+                },
+                LoweredValue::Handle {
+                    ptr: rp,
+                    kind: rk @ (HandleKind::Map | HandleKind::Ledger),
+                },
+            ) if lk == rk
+                && (self.map_needs_structural_value_eq(lhs_ty, 0)
+                    || self.map_needs_structural_value_eq(rhs_ty, 0)) =>
+            {
+                self.emit_map_structural_eq(
+                    lk, lp, lhs_ty, rp, rhs_ty, visiting, depth, cursor, completed,
+                )
             }
             (
                 LoweredValue::Handle { ptr: lp, kind: lk },
@@ -546,6 +572,164 @@ impl FnLowerer<'_> {
             ),
             _ => Err(refuse("structural-eq-operand-mismatch", &self.name)),
         }
+    }
+
+    fn map_key_val_types(&self, ty: Option<TypeId>) -> Option<(TypeId, TypeId)> {
+        let peeled = peel_aliases(self.mir_ctx, ty?)?;
+        match self.types.get(peeled) {
+            Type::Map(k, v) | Type::Ledger(k, v) => Some((*k, *v)),
+            _ => None,
+        }
+    }
+
+    fn map_needs_structural_value_eq(&self, ty: Option<TypeId>, depth: usize) -> bool {
+        if depth >= MAX_STRUCTURAL_EQ_DEPTH {
+            return false;
+        }
+        let Some((_, val_ty)) = self.map_key_val_types(ty) else {
+            return false;
+        };
+        let Ok(val_repr) = classify_repr_with_channels(
+            self.mir_ctx,
+            MirType::semantic(val_ty),
+            &self.name,
+            self.channel_handles,
+        ) else {
+            return false;
+        };
+        if repr_triggers_structural_eq(&val_repr) {
+            return true;
+        }
+        matches!(
+            val_repr,
+            ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger)
+        ) && self.map_needs_structural_value_eq(Some(val_ty), depth + 1)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_map_structural_eq(
+        &mut self,
+        kind: HandleKind,
+        lp: ValId,
+        lhs_ty: Option<TypeId>,
+        rp: ValId,
+        rhs_ty: Option<TypeId>,
+        visiting: &mut HashSet<DefId>,
+        depth: usize,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let (Some((l_key_ty, l_val_ty)), Some((r_key_ty, r_val_ty))) = (
+            self.map_key_val_types(lhs_ty),
+            self.map_key_val_types(rhs_ty),
+        ) else {
+            return self
+                .lower_container_eq(MirBinOp::Eq, kind, lp, rp, &mut cursor.insts)
+                .ok_or_else(|| refuse("structural-eq-unsupported-handle", &self.name));
+        };
+        let l_key_repr = classify_repr_with_channels(
+            self.mir_ctx,
+            MirType::semantic(l_key_ty),
+            &self.name,
+            self.channel_handles,
+        )?;
+        let r_key_repr = classify_repr_with_channels(
+            self.mir_ctx,
+            MirType::semantic(r_key_ty),
+            &self.name,
+            self.channel_handles,
+        )?;
+        let l_val_repr = classify_repr_with_channels(
+            self.mir_ctx,
+            MirType::semantic(l_val_ty),
+            &self.name,
+            self.channel_handles,
+        )?;
+        let r_val_repr = classify_repr_with_channels(
+            self.mir_ctx,
+            MirType::semantic(r_val_ty),
+            &self.name,
+            self.channel_handles,
+        )?;
+        let len_imp = self.imports.map_length();
+        let len_l = self.call_rt_import_val(&mut cursor.insts, len_imp, &[lp], Ty::I64);
+        let len_r = self.call_rt_import_val(&mut cursor.insts, len_imp, &[rp], Ty::I64);
+        let keys_imp = self.imports.map_keys();
+        let keys_l = self.call_rt_import_val(&mut cursor.insts, keys_imp, &[lp], Ty::Ptr);
+        let keys_r = if kind == HandleKind::Ledger {
+            Some(self.call_rt_import_val(&mut cursor.insts, keys_imp, &[rp], Ty::Ptr))
+        } else {
+            None
+        };
+        let get_arr_imp = self.imports.array_get();
+        let contains_imp = self.imports.map_contains();
+        let get_map_imp = self.imports.map_get();
+        self.emit_indexed_eq_loop(len_l, len_r, cursor, completed, |this, idx, cur, comp| {
+            let kl_word =
+                this.call_rt_import_val(&mut cur.insts, get_arr_imp, &[keys_l, idx], Ty::I64);
+            let compare_values = |this: &mut Self,
+                                  visiting: &mut HashSet<DefId>,
+                                  cur: &mut BlockCursor,
+                                  comp: &mut Vec<Block>| {
+                let lv_word =
+                    this.call_rt_import_val(&mut cur.insts, get_map_imp, &[lp, kl_word], Ty::I64);
+                let rv_word =
+                    this.call_rt_import_val(&mut cur.insts, get_map_imp, &[rp, kl_word], Ty::I64);
+                let lv = this.decode_array_elem_value(&mut cur.insts, lv_word, &l_val_repr);
+                let rv = this.decode_array_elem_value(&mut cur.insts, rv_word, &r_val_repr);
+                let l_arr = match &l_val_repr {
+                    ValueRepr::RuntimeArray(info) => Some(info),
+                    _ => None,
+                };
+                let r_arr = match &r_val_repr {
+                    ValueRepr::RuntimeArray(info) => Some(info),
+                    _ => None,
+                };
+                this.emit_values_equal(
+                    lv,
+                    rv,
+                    Some(l_val_ty),
+                    Some(r_val_ty),
+                    l_arr,
+                    r_arr,
+                    visiting,
+                    depth + 1,
+                    cur,
+                    comp,
+                )
+            };
+            if let Some(keys_r_ptr) = keys_r {
+                let kr_word = this.call_rt_import_val(
+                    &mut cur.insts,
+                    get_arr_imp,
+                    &[keys_r_ptr, idx],
+                    Ty::I64,
+                );
+                let kl = this.decode_array_elem_value(&mut cur.insts, kl_word, &l_key_repr);
+                let kr = this.decode_array_elem_value(&mut cur.insts, kr_word, &r_key_repr);
+                let keys_eq = this.emit_values_equal(
+                    kl,
+                    kr,
+                    Some(l_key_ty),
+                    Some(r_key_ty),
+                    None,
+                    None,
+                    visiting,
+                    depth + 1,
+                    cur,
+                    comp,
+                )?;
+                this.emit_if_i8_else_false(keys_eq, cur, comp, |this, cur, comp| {
+                    compare_values(this, visiting, cur, comp)
+                })
+            } else {
+                let has_key =
+                    this.call_rt_import_val(&mut cur.insts, contains_imp, &[rp, kl_word], Ty::I8);
+                this.emit_if_i8_else_false(has_key, cur, comp, |this, cur, comp| {
+                    compare_values(this, visiting, cur, comp)
+                })
+            }
+        })
     }
 
     fn emit_handle_values_equal(

@@ -28,8 +28,24 @@ pub(crate) struct PendingBoxedEqHelper {
     pub(crate) key: BoxedEqHelperKey,
 }
 
-/// Shared function-generation state for value shims, producer trampolines, and
-/// recursive structural-equality helpers.
+/// Cache key for a generated recursive display helper over boxed nominal structs/enums.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct BoxedDisplayHelperKey {
+    pub(crate) kind: HandleKind,
+    pub(crate) opt_ty: Option<TypeId>,
+    pub(crate) in_collection: bool,
+    pub(crate) dynamic: bool,
+}
+
+/// Queued recursive display helper function to be lowered after program functions.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PendingBoxedDisplayHelper {
+    pub(crate) id: FuncId,
+    pub(crate) key: BoxedDisplayHelperKey,
+}
+
+/// Shared function-generation state for value shims, producer trampolines,
+/// recursive structural-equality helpers, and recursive boxed display helpers.
 pub(crate) struct AuxFuncs {
     pub(crate) shim_map: HashMap<MirFunctionId, FuncId>,
     pub(crate) pending_shims: Vec<MirFunctionId>,
@@ -37,6 +53,8 @@ pub(crate) struct AuxFuncs {
     pub(crate) pending_producers: Vec<MirFunctionId>,
     pub(crate) eq_helper_map: HashMap<BoxedEqHelperKey, FuncId>,
     pub(crate) pending_eq_helpers: Vec<PendingBoxedEqHelper>,
+    pub(crate) display_helper_map: HashMap<BoxedDisplayHelperKey, FuncId>,
+    pub(crate) pending_display_helpers: Vec<PendingBoxedDisplayHelper>,
     pub(crate) deep_copy_map: HashMap<crate::deep_copy::DeepCopyKey, FuncId>,
     pub(crate) pending_deep_copies: Vec<crate::deep_copy::DeepCopyEntry>,
     pub(crate) next_func_id: u32,
@@ -51,6 +69,8 @@ impl AuxFuncs {
             pending_producers: Vec::new(),
             eq_helper_map: HashMap::new(),
             pending_eq_helpers: Vec::new(),
+            display_helper_map: HashMap::new(),
+            pending_display_helpers: Vec::new(),
             deep_copy_map: HashMap::new(),
             pending_deep_copies: Vec::new(),
             next_func_id,
@@ -80,6 +100,24 @@ pub(crate) fn drain_aux_functions(
 ) -> Result<(), LowerError> {
     while let Some(helper) = aux.pending_eq_helpers.pop() {
         functions.push(build_boxed_eq_helper(
+            helper,
+            aux,
+            fn_map,
+            def_index,
+            closure_envs,
+            channel_handles,
+            handler_targets,
+            handler_routes,
+            mir_ctx,
+            types,
+            interner,
+            data,
+            imports,
+            config,
+        )?);
+    }
+    while let Some(helper) = aux.pending_display_helpers.pop() {
+        functions.push(build_boxed_display_helper(
             helper,
             aux,
             fn_map,
@@ -263,6 +301,135 @@ fn build_boxed_eq_helper(
             cc: CallConv::FaberFast,
             params,
             rets: vec![Ty::I8],
+        },
+        section: None,
+        slots: lowerer.slots,
+        blocks: completed,
+    })
+}
+
+/// Build a cached recursive display helper `(arena?, ptr) -> ptr` for a boxed nominal
+/// struct or enum so self-referential and mutually recursive types terminate lowering cleanly.
+#[allow(clippy::too_many_arguments)]
+fn build_boxed_display_helper(
+    helper: PendingBoxedDisplayHelper,
+    aux: &mut AuxFuncs,
+    fn_map: &HashMap<MirFunctionId, FnSigInfo>,
+    def_index: &HashMap<DefId, Vec<MirFunctionId>>,
+    closure_envs: &HashMap<MirClosureEnvironmentId, &MirClosureEnvironment>,
+    channel_handles: &HashSet<TypeId>,
+    handler_targets: &HashMap<String, MirFunctionId>,
+    handler_routes: &HashSet<String>,
+    mir_ctx: &MirValidationContext<'_>,
+    types: &TypeTable,
+    interner: Option<&radix_lexer::Interner>,
+    data: &mut DataTable,
+    imports: &mut ImportTable,
+    config: LowerConfig,
+) -> Result<Function, LowerError> {
+    let name = format!("__faber_boxed_display_{}", helper.id.0);
+    let mut params = Vec::with_capacity(2);
+    let mut param_vals = Vec::with_capacity(2);
+    let mut next_val = 0u32;
+    let arena_val = if config.thread_arena {
+        let v = ValId(next_val);
+        next_val += 1;
+        params.push(Ty::Ptr);
+        param_vals.push((v, Ty::Ptr));
+        Some(v)
+    } else {
+        None
+    };
+    let ptr = ValId(next_val);
+    next_val += 1;
+    params.push(Ty::Ptr);
+    param_vals.push((ptr, Ty::Ptr));
+
+    let mut lowerer = FnLowerer {
+        name: name.clone(),
+        mir_ctx,
+        types,
+        fn_map,
+        def_index,
+        closure_envs,
+        aux,
+        lifecycle: crate::lifecycle::LifecycleState::default(),
+        lifecycle_has_error: false,
+        lifecycle_err_reg_ty: None,
+        ret_repr: ValueRepr::Handle(HandleKind::Text),
+        err_repr: None,
+        err_ty: None,
+        err_out: false,
+        is_generator: false,
+        thread_arena: config.thread_arena,
+        channel_handles,
+        handler_targets,
+        handler_routes,
+        channel_handlers: HashMap::new(),
+        cur_channel_site: None,
+        interner,
+        data,
+        imports,
+        arena_val,
+        ret_out_ptr: None,
+        err_ptr: None,
+        mut_ref_out_slots: vec![],
+        next_val,
+        next_block: 1,
+        slots: vec![],
+        local_storage: HashMap::new(),
+        temp_storage: HashMap::new(),
+        local_tys: HashMap::new(),
+        temp_tys: HashMap::new(),
+        wrapping_temps: HashMap::new(),
+        block_val_tys: HashMap::new(),
+        block_map: HashMap::new(),
+        val_reprs: HashMap::new(),
+        extra_blocks: vec![],
+    };
+
+    let layout = crate::deep_copy::unbox_nominal_for_ty(
+        lowerer.mir_ctx,
+        helper.key.kind,
+        helper.key.opt_ty,
+        &lowerer.name,
+        lowerer.channel_handles,
+    )?;
+    let ctx = crate::runtime::DisplayCtx {
+        in_collection: helper.key.in_collection,
+        dynamic: helper.key.dynamic,
+    };
+    let mut cursor = BlockCursor {
+        cur_bb_id: radix_lir::BlockId(0),
+        cur_bb_params: param_vals,
+        insts: vec![],
+        block_vals: HashMap::new(),
+    };
+    let mut completed = Vec::new();
+    let txt = lowerer.render_physical_to_text(
+        ptr,
+        &layout,
+        helper.key.opt_ty,
+        ctx,
+        &mut cursor,
+        &mut completed,
+    )?;
+    completed.push(Block {
+        id: cursor.cur_bb_id,
+        hint: BlockHint::Normal,
+        params: cursor.cur_bb_params,
+        insts: cursor.insts,
+        term: Term::Return { vals: vec![txt] },
+    });
+    completed.extend(lowerer.extra_blocks);
+
+    Ok(Function {
+        id: helper.id,
+        name,
+        sig: Sig {
+            cc: CallConv::FaberFast,
+            params,
+            rets: vec![Ty::Ptr],
         },
         section: None,
         slots: lowerer.slots,

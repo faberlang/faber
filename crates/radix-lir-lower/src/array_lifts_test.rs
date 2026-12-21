@@ -402,7 +402,7 @@ fn bounded_array_append_contains_sort_drop_first_lower() {
     }));
     let rarr_ty = MirType::semantic(types.intern(Type::Array(int_id)));
 
-    // Append traps with IndexOutOfBounds when full.
+    // Append traps with ProgramLogic and "bounded collection push at capacity" when full.
     let f_append = make_fn(
         vec![param(0, barr_ty)],
         vec![local(0, barr_ty, true)],
@@ -422,10 +422,24 @@ fn bounded_array_append_contains_sort_drop_first_lower() {
     assert!(all_terms(&lir_append).any(|t| matches!(
         t,
         Term::Trap {
-            kind: TrapKind::IndexOutOfBounds,
+            kind: TrapKind::ProgramLogic,
             ..
         }
     )));
+    assert!(
+        lir_append
+            .imports
+            .iter()
+            .any(|i| i.name == radix_abi::SYMBOL_TRAP),
+        "expected bounded append capacity trap to call __faber_rt_v1_trap"
+    );
+    assert!(
+        lir_append.data.iter().any(|d| d
+            .bytes
+            .windows("bounded collection push at capacity".len())
+            .any(|w| w == b"bounded collection push at capacity")),
+        "expected bounded append capacity message in data table"
+    );
 
     // Contains loops inline over elements.
     let f_contains = make_fn(

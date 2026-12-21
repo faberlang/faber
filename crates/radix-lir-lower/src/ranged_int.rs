@@ -4,11 +4,12 @@ use super::{
     Block, BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarOverflowTrap, ScalarPolicy,
     emit::rounding_from_params, refuse,
 };
+use crate::layout::peel_aliases;
 use radix_lir::{
     BitOp, BlockHint, CmpOp, Constant, ConvertOp, Inst, IntBinOp, IntOvfOp, Op, Term, TrapKind, Ty,
     ValId,
 };
-use radix_types::{IntPolicy, TypeId};
+use radix_types::{IntPolicy, Type, TypeId};
 
 const MIN_I128_F: f64 = -170_141_183_460_469_231_731_687_303_715_884_105_728.0;
 const MAX_I128_EXCL_F: f64 = 170_141_183_460_469_231_731_687_303_715_884_105_728.0;
@@ -619,5 +620,85 @@ impl FnLowerer<'_> {
         let rem_a = self.emit_i128_bin(insts, IntBinOp::Sub, val_mod, lo_mod_c);
         let rem = self.emit_i128_bin(insts, IntBinOp::Add, rem_a, wrap_adj);
         self.emit_i128_bin(insts, IntBinOp::Add, rem, lo_c)
+    }
+
+    /// Handle `float -> RangedFloat | PolicyFloat` conversions carrying `⊥` recovery
+    /// (`conv.recovery` / `conv.recovery_block`) before `emit.rs::lower_convert` rejects
+    /// recovery conversions.
+    pub(super) fn try_lower_ranged_or_policy_float_convert(
+        &mut self,
+        destination: &Option<radix_mir::MirPlace>,
+        conv: &radix_mir::MirConversion,
+        args: &[radix_mir::MirOperand],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        if conv.recovery.is_none() && conv.recovery_block.is_none() {
+            return Ok(false);
+        }
+        let target_ty = peel_aliases(self.mir_ctx, conv.target_ty.semantic_id())
+            .unwrap_or(conv.target_ty.semantic_id());
+        let is_policy_or_ranged = self.types.ranged_float_parts(target_ty).is_some()
+            || matches!(self.types.get(target_ty), Type::PolicyFloat(..));
+        if !is_policy_or_ranged {
+            return Ok(false);
+        }
+        let source_ty = peel_aliases(self.mir_ctx, conv.source_ty.semantic_id())
+            .unwrap_or(conv.source_ty.semantic_id());
+        let Some(src_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(source_ty),
+            &self.name,
+        )
+        .ok()
+        .flatten() else {
+            return Ok(false);
+        };
+        let Some(dst_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(target_ty),
+            &self.name,
+        )
+        .ok()
+        .flatten() else {
+            return Ok(false);
+        };
+        if !src_info.ty.is_float() || !dst_info.ty.is_float() {
+            return Ok(false);
+        }
+        let Some(arg) = args.first() else {
+            return Err(refuse("runtime-call-convert", &self.name));
+        };
+        let (src, _) = self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
+        let val = self.emit_scalar_convert(&mut cursor.insts, src, src_info, dst_info, conv)?;
+        let val_f64 = if dst_info.ty == Ty::F32 {
+            self.emit_convert(&mut cursor.insts, ConvertOp::FloatPromote, val, Ty::F64)
+        } else {
+            val
+        };
+        let Some(failed) =
+            self.float_policy_or_range_failure(&mut cursor.insts, val_f64, target_ty)
+        else {
+            return Ok(false);
+        };
+        let dst_repr = crate::layout::ValueRepr::Scalar(dst_info);
+        self.emit_branch_with_recovery(
+            failed,
+            destination,
+            conv,
+            &dst_repr,
+            cursor,
+            completed,
+            |this, cur, _| {
+                let clamped_f64 = this.emit_float_policy_clamp(&mut cur.insts, val_f64, target_ty);
+                let out = if dst_info.ty == Ty::F32 {
+                    this.emit_convert(&mut cur.insts, ConvertOp::FloatDemote, clamped_f64, Ty::F32)
+                } else {
+                    clamped_f64
+                };
+                Ok((crate::aggregate::LoweredValue::Scalar(out, dst_info), None))
+            },
+        )?;
+        Ok(true)
     }
 }
