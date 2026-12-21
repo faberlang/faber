@@ -427,22 +427,6 @@ fn publish_item(state.Emitter em, list<int> item, string key, mut map<string, st
     exports[key] ← em.name(item[2])
 }
 
-fn check_generics(state.Emitter em, int node) → void ⇥ string {
-    let _ generics ← em.kids(node)
-
-    for range 1 ‥ generics.length() let j {
-        let _ generic ← em.kids(generics[j])
-
-        if generic.length() ≺ 4 then throw "invalid generic parameter"
-
-        let _ spec ← em.kids(generic[3])
-
-        if spec.length() ≽ 4 and em.atom(spec[2]) ≡ "size" then state.unsupported_feature("unsupported size parameter")
-
-        if spec.length() ≺ 4 or ¬ ["type", "policy"].contains(em.atom(spec[2])) then throw "unsupported generic constraint"
-    }
-}
-
 fn is_ident_char(string ch) → bool {
     if ch.length() ≢ 1 then return false
 
@@ -543,7 +527,7 @@ fn enum_items(mut state.Emitter em, int node) → void ⇥ string {
 
     if parts.length() ≢ 5 or em.kids(parts[3]).length() ≢ 1 then throw "unsupported enum declaration"
 
-    check_generics(em, parts[2])
+    em.check_generics(parts[2])
     let _ variants ← em.kids(parts[4])
 
     for range 1 ‥ variants.length() let i {
@@ -573,7 +557,7 @@ fn register_class(mut state.Emitter em, string owner, int node) → void ⇥ str
 
     if decl.length() ≢ 6 then throw "unsupported class declaration"
 
-    check_generics(em, decl[2])
+    em.check_generics(decl[2])
     em.classes[owner] ← em.atom(decl[1])
     let _ fields ← em.kids(decl[3])
 
@@ -607,7 +591,7 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
 
     if ¬ hir.is_nil(em.tree, fnparts[6]) and em.type_name(hir.parse_int_atom(em.tree, fnparts[6])) ≡ "" then throw "unsupported function error channel"
 
-    check_generics(em, fnparts[2])
+    em.check_generics(fnparts[2])
 
     let _ ret_ty_name ← em.type_name(hir.parse_int_atom(em.tree, fnparts[5]))
     let _ ret_ty_tag ← em.tag(em.type_node(fnparts[5]))
