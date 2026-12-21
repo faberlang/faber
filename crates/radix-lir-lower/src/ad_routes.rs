@@ -82,8 +82,10 @@ fn mark_pending_dispatched(
         } = *origin
         {
             match (open_site, other_site) {
+                // Never mark another slot `Dispatched`: a loop re-executing the same open site
+                // leaves earlier-iteration copies pending even after a later iteration dispatches.
                 (Some(site), Some(other)) if site == other => {
-                    *origin = ChannelOrigin::Dispatched;
+                    *origin = ChannelOrigin::Ambiguous;
                 }
                 (None, _) | (_, None) if other_handler == handler => {
                     *origin = ChannelOrigin::Ambiguous;
