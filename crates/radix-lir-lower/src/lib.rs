@@ -4297,6 +4297,8 @@ mod provider;
 mod ranged_int;
 mod runtime;
 mod scalar_math;
+mod text_windowing;
+mod valor_construct;
 mod wide;
 
 #[cfg(test)]
@@ -4310,3 +4312,7 @@ mod parity_tests;
 #[cfg(test)]
 #[path = "store_trap_test.rs"]
 mod store_trap_tests;
+
+#[cfg(test)]
+#[path = "valor_text_windowing_test.rs"]
+mod valor_text_windowing_test;

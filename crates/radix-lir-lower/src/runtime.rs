@@ -1912,18 +1912,17 @@ impl FnLowerer<'_> {
     ) -> Result<(), LowerError> {
         match op {
             MirSermoOp::ReleaseStorage => {
-                let [channel_op] = args else {
+                let [target_op] = args else {
                     return Err(refuse("runtime-call-channel", &self.name));
                 };
-                let LoweredValue::Handle {
+                if let LoweredValue::Handle {
                     ptr: channel_ptr,
                     kind: HandleKind::Channel,
-                } = self.lower_typed_operand(channel_op, cursor, completed, None)?
-                else {
-                    return Err(refuse("runtime-call-channel", &self.name));
-                };
-                let import = self.imports.channel_release_storage();
-                self.call_rt_import_void(&mut cursor.insts, import, &[channel_ptr]);
+                } = self.lower_typed_operand(target_op, cursor, completed, None)?
+                {
+                    let import = self.imports.channel_release_storage();
+                    self.call_rt_import_void(&mut cursor.insts, import, &[channel_ptr]);
+                }
                 Ok(())
             }
             _ => Err(refuse("runtime-call-channel", &self.name)),
