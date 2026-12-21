@@ -2157,10 +2157,27 @@ fn emit_conversion_cast_op_ex(
         return
     }
 
-    if sk ≡ "string" and tk ≡ "int" and (dst_int_w ≺ 64 or dst_int_sign ≢ 0) {
-        st.call(mod.imp_text_parse_integer)
+    if sk ≡ "string" and tk ≡ "int" {
+        let int eff_w ← when dst_int_w ≻ 0 then dst_int_w else 64
+        let int eff_sign ← when dst_int_sign ≢ 0 then 1 else 0
+        st.call(mod.imp_inf_from_text)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+
+        if dst_head ≡ "modular-word" {
+            st.i32_const(eff_w)
+            st.i32_const(4 + eff_sign)
+            st.call(mod.imp_inf_to_int)
+        }
+        else {
+            es.emit_text_const(mut st, mut mod, "x")
+            st.call(mod.imp_format_spec_inf)
+            st.i32_const(16)
+            st.i32_const(eff_w)
+            st.i32_const(eff_sign)
+            st.call(mod.imp_text_parse_integer_radix)
+        }
+
         es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
-        emit_text_int_range_check(mut st, mut mod, dst_int_w, dst_int_sign)
         return
     }
 
