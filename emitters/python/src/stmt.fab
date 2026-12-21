@@ -3418,10 +3418,11 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                 }
 
                 let _ has_guard ← ¬ hir.is_nil(em.tree, ff[6])
-                let _ done_tmp ← "_ff_done_§"(e[4])
-
-                if has_guard then out.append("§§ = False"(indent, done_tmp))
-
+                let _ ff_break ← "_Break_§"(e[4])
+                let _ try_indent ← indent + "    "
+                let _ si_indent ← try_indent + "    "
+                out.append("§class §(Exception): pass"(indent, ff_break))
+                out.append("§try:"(indent))
                 let _ steps ← em.kids(ff[9])
 
                 for range 1 ‥ steps.length() let si {
@@ -3431,17 +3432,7 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
 
                     let _ fname ← em.atom(step[1])
                     let _ flit ← state.literal(fname)
-                    mut string si_indent ← indent + "    "
-
-                    if has_guard {
-                        out.append("§if not §:"(indent, done_tmp))
-                        out.append("§for _ in (0,):"(si_indent))
-                        si_indent ← si_indent + "    "
-                    }
-                    else {
-                        out.append("§for _ in (0,):"(indent))
-                    }
-
+                    out.append("§for _ in (0,):"(try_indent))
                     out.append("§§ = §"(si_indent, name_var, flit))
                     out.append("§§ = §[§]"(si_indent, val_var, subj_tmp, flit))
 
@@ -3451,22 +3442,24 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                         if rule.length() ≢ 3 or ¬ ["while", "until"].contains(em.atom(rule[1])) then throw "invalid iteration guard"
 
                         let _ polarity ← when em.atom(rule[1]) ≡ "while" then "not " else ""
-                        out.append("§if §(§):"(si_indent, polarity, expr.emit_expr(mut em, rule[2])))
-                        out.append("§    § = True"(si_indent, done_tmp))
-                        out.append("§    break"(si_indent))
+                        out.append("§if §(§): raise §()"(si_indent, polarity, expr.emit_expr(mut em, rule[2]), ff_break))
                     }
 
                     if ¬ hir.is_nil(em.tree, ff[7]) then out.append("§if not (§): continue"(si_indent, expr.emit_expr(mut em, ff[7])))
 
                     em.loop_depth ← em.loop_depth + 1
 
-                    for from emit_block_scoped(mut em, step[2], si_indent, break_target, loop_mut_defs, reduce_ctx, return_type_atom) let line {
+                    for from emit_block_scoped(mut em, step[2], si_indent, ff_break, loop_mut_defs, reduce_ctx, return_type_atom) let line {
                         out.append(line)
                     }
 
                     em.loop_depth ← em.loop_depth - 1
                 }
 
+                if steps.length() ≼ 1 then out.append("§pass"(try_indent))
+
+                out.append("§except §:"(indent, ff_break))
+                out.append("§pass"(try_indent))
                 continue
             }
 
