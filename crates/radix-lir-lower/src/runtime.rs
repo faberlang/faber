@@ -546,6 +546,7 @@ impl FnLowerer<'_> {
                         | HandleKind::Set
                         | HandleKind::Instant
                         | HandleKind::Bytes
+                        | HandleKind::Tensor
                 ) =>
             {
                 k
@@ -625,6 +626,12 @@ impl FnLowerer<'_> {
             }
             (HandleKind::Bytes, eq_op @ (MirBinOp::Eq | MirBinOp::NotEq)) => {
                 self.lower_bytes_eq(eq_op, lp, rp, cursor, completed)
+            }
+            (HandleKind::Tensor, eq_op) => {
+                let Some(res) = self.lower_tensor_eq(eq_op, lp, rp, &mut cursor.insts) else {
+                    return Ok(None);
+                };
+                res
             }
             _ => return Ok(None),
         };
@@ -837,6 +844,10 @@ impl FnLowerer<'_> {
                 let import = self.imports.sermo_text();
                 Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
             }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Tensor,
+            } => Ok(self.emit_tensor_format(&mut cursor.insts, ptr)),
             LoweredValue::Handle {
                 kind: HandleKind::Closure,
                 ..
@@ -1168,7 +1179,13 @@ impl FnLowerer<'_> {
         v
     }
 
-    fn emit_load_at(&mut self, insts: &mut Vec<Inst>, addr: ValId, offset: i32, ty: Ty) -> ValId {
+    pub(crate) fn emit_load_at(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        addr: ValId,
+        offset: i32,
+        ty: Ty,
+    ) -> ValId {
         self.emit_val(
             insts,
             ty,
@@ -1181,7 +1198,7 @@ impl FnLowerer<'_> {
         )
     }
 
-    fn branch_to(
+    pub(crate) fn branch_to(
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
         cond: ValId,
@@ -2039,6 +2056,10 @@ impl FnLowerer<'_> {
                 let imp = self.imports.instans_box();
                 Ok(self.call_rt_import_val(insts, imp, &[ptr], Ty::Ptr))
             }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Tensor,
+            } => Ok(self.emit_valor_tensor(insts, ptr)),
             LoweredValue::RuntimeArray { handle } => {
                 let imp = self.imports.value_array();
                 Ok(self.call_rt_import_val(insts, imp, &[handle], Ty::Ptr))
@@ -2081,6 +2102,7 @@ impl FnLowerer<'_> {
     ) -> Result<bool, LowerError> {
         if self.try_lower_instant_convert(destination, conv, args, cursor, completed)?
             || self.try_lower_witness_ranged_convert(destination, conv, args, cursor, completed)?
+            || self.try_lower_tensor_convert(destination, conv, args, cursor, completed)?
         {
             return Ok(true);
         }

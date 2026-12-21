@@ -582,6 +582,13 @@ impl FnLowerer<'_> {
                     kind: HandleKind::Set,
                 }
             }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Tensor,
+            } => LoweredValue::Handle {
+                ptr: self.emit_tensor_duplicate(insts, ptr),
+                kind: HandleKind::Tensor,
+            },
             LoweredValue::Handle { ptr, kind } => LoweredValue::Handle { ptr, kind },
             LoweredValue::RuntimeArray { handle } => {
                 let imp = self.imports.array_duplicate();
@@ -1190,6 +1197,14 @@ impl FnLowerer<'_> {
             ) => Ok(LoweredValue::Handle {
                 ptr: self.emit_bytes_deep_copy(ptr, &mut cursor.insts)?,
                 kind: HandleKind::Bytes,
+            }),
+            (
+                GraphOp::DeepCopy,
+                ValueRepr::Handle(HandleKind::Tensor),
+                LoweredValue::Handle { ptr, .. },
+            ) => Ok(LoweredValue::Handle {
+                ptr: self.emit_tensor_duplicate(&mut cursor.insts, ptr),
+                kind: HandleKind::Tensor,
             }),
             (
                 GraphOp::Promote { child },

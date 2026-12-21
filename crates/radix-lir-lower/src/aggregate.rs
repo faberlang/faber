@@ -78,6 +78,7 @@ pub(crate) enum ResolvedPlace {
         offset: i32,
         info: RuntimeArrayInfo,
     },
+    TensorElement(crate::tensor::TensorPlace),
     RuntimeArrayElem {
         handle: ValId,
         index: ValId,
@@ -568,6 +569,7 @@ impl FnLowerer<'_> {
                             radix_types::Type::Map(_, val) | radix_types::Type::Ledger(_, val) => {
                                 Some(*val)
                             }
+                            radix_types::Type::Tensor(elem, _) => Some(*elem),
                             radix_types::Type::Tuple(elems) => match idx_op {
                                 MirOperand::Constant(MirConstant::Int(n)) => {
                                     usize::try_from(*n).ok().and_then(|i| elems.get(i).copied())
@@ -833,6 +835,17 @@ impl FnLowerer<'_> {
                                 _ => return Err(refuse("place-projection-map-nested", &self.name)),
                             }
                         }
+                        ValueRepr::Handle(HandleKind::Tensor) => {
+                            return self.resolve_tensor_index_place(
+                                addr,
+                                static_offset,
+                                pre_proj_ty,
+                                idx_op,
+                                is_last,
+                                cursor,
+                                completed,
+                            );
+                        }
                         _ => return Err(refuse("place-projection-index-non-array", &self.name)),
                     }
                 }
@@ -1034,6 +1047,7 @@ impl FnLowerer<'_> {
                 });
                 LoweredValue::Handle { ptr, kind }
             }
+            ResolvedPlace::TensorElement(p) => self.read_tensor_element(p, cursor),
             ResolvedPlace::Computed(val) => val,
         }
     }
@@ -1133,6 +1147,7 @@ impl FnLowerer<'_> {
                     }
                     ResolvedPlace::RuntimeArrayElem { info, .. } => (*info.elem).clone(),
                     ResolvedPlace::MapEntry { val_repr, .. } => (**val_repr).clone(),
+                    ResolvedPlace::TensorElement(p) => (*p.elem_repr).clone(),
                     ResolvedPlace::HandleSlot { kind, .. } => ValueRepr::Handle(*kind),
                     ResolvedPlace::Computed(_) => {
                         return Err(refuse("place-write-repr-mismatch", &self.name));
@@ -1342,6 +1357,9 @@ impl FnLowerer<'_> {
                 self.emit_array_set(&mut cursor.insts, handle, index, encoded);
                 Ok(())
             }
+            (ResolvedPlace::TensorElement(p), v) => {
+                self.write_tensor_element(p, v, cursor, completed)
+            }
             _ => Err(refuse("place-write-repr-mismatch", &self.name)),
         }
     }
@@ -1509,6 +1527,9 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
         match aggregate.kind {
+            MirAggregateKind::Tensor => {
+                return self.lower_tensor_construct(destination, aggregate, cursor, completed);
+            }
             MirAggregateKind::SharedCell => {
                 return self.lower_construct_shared_cell(destination, aggregate, cursor, completed);
             }
@@ -1828,7 +1849,10 @@ impl FnLowerer<'_> {
             ) => {
                 self.lower_interval_construct(destination, aggregate, *inclusive, cursor, completed)
             }
-            (kind, _, _) => Err(refuse(unsupported_construct_feature(kind), &self.name)),
+            (kind, _, _) => Err(refuse(
+                crate::tensor::unsupported_construct_feature(kind),
+                &self.name,
+            )),
         }
     }
 
@@ -2137,27 +2161,6 @@ fn constant_tuple_index(
     };
     idx.filter(|&i| i < len)
         .ok_or_else(|| refuse("place-projection-tuple-oob", context))
-}
-
-const fn unsupported_construct_feature(kind: &MirAggregateKind) -> &'static str {
-    match kind {
-        MirAggregateKind::Map => "aggregate-construct-map",
-        MirAggregateKind::Set => "aggregate-construct-set",
-        MirAggregateKind::EnumVariant(_) => "aggregate-construct-enum",
-        MirAggregateKind::ClosureEnvironment(_) => "aggregate-construct-closure",
-        MirAggregateKind::SharedCell => "aggregate-construct-shared-cell",
-        MirAggregateKind::Tensor => "aggregate-construct-tensor",
-        MirAggregateKind::SparseTensor => "aggregate-construct-sparse-tensor",
-        MirAggregateKind::Interval { .. } => "aggregate-construct-interval",
-        MirAggregateKind::Vector => "aggregate-construct-vector",
-        MirAggregateKind::Matrix => "aggregate-construct-matrix",
-        MirAggregateKind::Complex => "aggregate-construct-complex",
-        MirAggregateKind::Pages => "aggregate-construct-pages",
-        MirAggregateKind::Tuple
-        | MirAggregateKind::Array
-        | MirAggregateKind::Record
-        | MirAggregateKind::Struct(_) => "aggregate-construct",
-    }
 }
 
 #[cfg(test)]

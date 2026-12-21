@@ -801,6 +801,9 @@ impl FnLowerer<'_> {
                 let zero = self.emit_const(&mut cursor.insts, Constant::I32(0));
                 Ok(self.emit_cmp(&mut cursor.insts, CmpOp::Eq, ord, zero))
             }
+            (HandleKind::Tensor, HandleKind::Tensor) => {
+                Ok(self.emit_tensor_whole_eq(&mut cursor.insts, lp, rp))
+            }
             (HandleKind::Inf, HandleKind::Decimal) => {
                 let imp = self.imports.inf_dec_compare();
                 let ord = self.call_rt_import_val(&mut cursor.insts, imp, &[lp, rp], Ty::I32);

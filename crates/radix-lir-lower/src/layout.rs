@@ -135,6 +135,10 @@ pub(crate) enum HandleKind {
     AtomicCell,
     /// Opaque runtime-owned timestamp (`instans` / `SizedInstant`).
     Instant,
+    /// Generational CPU tensor handle (`i64` bitcast as `Ty::Ptr`).
+    Tensor,
+    /// Built-in tensor edge policy code bitcast as `Ty::Ptr`.
+    TensorEdgePolicy,
 }
 
 /// Lowering-private representation classification for a MIR type.
@@ -359,6 +363,11 @@ impl DataTable {
     /// for `(ptr, len)` diagnostic suffixes passed to `faber-rt-v1` store traps.
     pub(crate) fn intern_raw_utf8(&mut self, text: &str) -> DataId {
         self.intern(DataKind::RawUtf8, 1, text.as_bytes().to_vec())
+    }
+
+    /// Intern raw unprefixed bytes (1-byte aligned) for `(ptr, len)` runtime descriptors.
+    pub(crate) fn intern_raw_bytes(&mut self, raw: &[u8]) -> DataId {
+        self.intern(DataKind::RawUtf8, 1, raw.to_vec())
     }
 
     fn intern_length_prefixed(&mut self, kind: DataKind, payload: &[u8]) -> DataId {
@@ -2021,6 +2030,8 @@ pub(crate) fn classify_type_id(
         Type::Map(_, _) => Ok(ValueRepr::Handle(HandleKind::Map)),
         Type::Ledger(_, _) => Ok(ValueRepr::Handle(HandleKind::Ledger)),
         Type::Set(_) => Ok(ValueRepr::Handle(HandleKind::Set)),
+        Type::Tensor(..) => Ok(ValueRepr::Handle(HandleKind::Tensor)),
+        Type::TensorEdgePolicy(_) => Ok(ValueRepr::Handle(HandleKind::TensorEdgePolicy)),
         Type::BoundedString { .. } => Ok(ValueRepr::Handle(HandleKind::Text)),
         Type::BoundedAscii { .. } => Ok(ValueRepr::Handle(HandleKind::Ascii)),
         Type::Func(sig) if !sig.is_generator => Ok(ValueRepr::Handle(HandleKind::Closure)),

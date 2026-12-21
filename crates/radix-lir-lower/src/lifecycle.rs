@@ -327,7 +327,9 @@ pub(crate) fn promote_kind_for_repr(repr: &ValueRepr) -> i32 {
             | HandleKind::Rational
             | HandleKind::Complex
             | HandleKind::Interval
-            | HandleKind::AtomicCell => PROMOTE_KIND_PASSTHROUGH,
+            | HandleKind::AtomicCell
+            | HandleKind::Tensor
+            | HandleKind::TensorEdgePolicy => PROMOTE_KIND_PASSTHROUGH,
         },
         ValueRepr::Physical(_) => PROMOTE_KIND_PASSTHROUGH,
     }
