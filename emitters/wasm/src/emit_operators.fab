@@ -298,7 +298,7 @@ fn emit_word_bit_reverse(mut es.FnState st, int word_w) → void {
     st.local_get(out_loc)
 }
 
-fn emit_word_rotate(mut es.FnState st, int word_w, bool left) → void {
+fn emit_word_rotate(mut es.FnState st, int word_w, bool left, bool is_unsigned) → void {
     if word_w ≡ 64 {
         st.op(when left then binary.OP_I64_ROTL else binary.OP_I64_ROTR)
         return
@@ -306,9 +306,10 @@ fn emit_word_rotate(mut es.FnState st, int word_w, bool left) → void {
 
     let int k_loc ← st.alloc_local(-1, binary.VAL_I64)
     let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
-    st.i64_const(word_w - 1)
-    st.op(binary.OP_I64_AND)
+    st.i64_const(word_w)
+    st.op(binary.OP_I64_REM_U)
     st.local_set(k_loc)
+    es.mask_word(mut st, word_w)
     st.local_set(x_loc)
     st.local_get(k_loc)
     st.op(binary.OP_I64_EQZ)
@@ -327,6 +328,14 @@ fn emit_word_rotate(mut es.FnState st, int word_w, bool left) → void {
     st.op(binary.OP_I64_OR)
     es.mask_word(mut st, word_w)
     st.op(binary.OP_END)
+
+    if ¬is_unsigned and word_w ≺ 64 {
+        let int sh ← 64 - word_w
+        st.i64_const(sh)
+        st.op(binary.OP_I64_SHL)
+        st.i64_const(sh)
+        st.op(binary.OP_I64_SHR_S)
+    }
 }
 
 fn emit_int_method_err(mut es.FnState st, mb.WasmModule mod) → void {
@@ -567,6 +576,10 @@ fn emit_int_method_op(
             es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
         }
         case "clz" {
+            if eff_w ≺ 64 {
+                es.mask_word(mut st, eff_w)
+            }
+
             st.op(binary.OP_I64_CLZ)
 
             if eff_w ≺ 64 {
@@ -575,6 +588,10 @@ fn emit_int_method_op(
             }
         }
         case "ctz" {
+            if eff_w ≺ 64 {
+                es.mask_word(mut st, eff_w)
+            }
+
             let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
             st.local_set(x_loc)
             st.local_get(x_loc)
@@ -588,10 +605,14 @@ fn emit_int_method_op(
             st.op(binary.OP_END)
         }
         case "ones" {
+            if eff_w ≺ 64 {
+                es.mask_word(mut st, eff_w)
+            }
+
             st.op(binary.OP_I64_POPCNT)
         }
-        case "rotl" { emit_word_rotate(mut st, eff_w, true) }
-        case "rotr" { emit_word_rotate(mut st, eff_w, false) }
+        case "rotl" { emit_word_rotate(mut st, eff_w, true, is_unsigned) }
+        case "rotr" { emit_word_rotate(mut st, eff_w, false, is_unsigned) }
         case "bswap" { emit_word_bswap(mut st, eff_w) }
         case "reverse", "retro", "inverte" { emit_word_bit_reverse(mut st, eff_w) }
         case "sinistrata" { emit_checked_shl(mut st, mod, is_unsigned) }

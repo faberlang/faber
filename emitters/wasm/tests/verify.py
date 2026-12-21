@@ -3545,6 +3545,69 @@ def test_decimal_and_wide():
     print(r.stdout.strip())
 
 
+def test_d64_ranged_and_fixes():
+    """Verify Wave 7 PR 1 exact d64, ranged-int, val_is, and scalar fixes."""
+    script = WASM_DIR / "tests" / "d64_ranged_and_fixes_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"d64_ranged_and_fixes test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_wave7_collections_loops():
+    """Verify Wave 7 PR 2 reverse ranges, strided slices, d64 collections, and unsigned traps."""
+    script = WASM_DIR / "tests" / "wave7_collections_loops_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"wave7_collections_loops test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_wave8_abi_aggregates():
+    """Verify Wave 8 PR 3 d64 option handles, val_test_desc unions, non-pow2 rotates, and genus schemas."""
+    script = WASM_DIR / "tests" / "wave8_abi_aggregates_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"wave8_abi_aggregates test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_wave7_pr3_regressions():
     """Verify Wave 7 PR 3 fixes: non-byte int aliases, non-native fields, d64 display, wide unsigned gating, and bits.inverte."""
     parity_cases = [
@@ -4478,7 +4541,10 @@ if __name__ == "__main__":
     test_slices_modular_conv()
     test_decimal_and_wide()
     test_wave6_shifts_divisa_and_bytes_display()
+    test_d64_ranged_and_fixes()
+    test_wave7_collections_loops()
     test_wave7_pr3_regressions()
+    test_wave8_abi_aggregates()
     test_radix_traps_wide()
     test_wave4_traps_coalesce_convassign_loops()
     test_wave5_generics_copy_conv_wrapping()
