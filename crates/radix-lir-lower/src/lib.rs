@@ -33,13 +33,11 @@ use radix_lir::{
     Function, Inst, IntBinOp, IntOvfOp, IntSatOp, MemFlags, Op, Program, Sig, SlotId, SlotKind,
     StackSlot, Term, TrapKind, Ty, ValId, ValidationError, sexp, validate,
 };
-#[cfg(test)]
-use radix_mir::MirPlaceBase;
 use radix_mir::{
     MirBinOp, MirBlockId, MirCallee, MirClosureEnvironment, MirClosureEnvironmentId, MirConstant,
-    MirFunction, MirFunctionId, MirLocalId, MirOperand, MirParamMode, MirPlace, MirStatementKind,
-    MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValidationContext, MirValue, MirValueId,
-    MirValueKind, ValidatedMir,
+    MirFunction, MirFunctionId, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase,
+    MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValidationContext,
+    MirValue, MirValueId, MirValueKind, ValidatedMir,
 };
 use radix_types::{BitsWidth, FloatPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 use std::collections::{HashMap, HashSet};
@@ -99,11 +97,15 @@ fn compute_reachable_functions(
     program: &radix_mir::MirProgram,
     root: MirFunctionId,
     def_index: &HashMap<DefId, Vec<MirFunctionId>>,
+    handler_targets: &HashMap<String, MirFunctionId>,
+    interner: Option<&radix_lexer::Interner>,
 ) -> HashSet<MirFunctionId> {
     use radix_mir::visit::{MirVisitor, walk_callee, walk_operand, walk_runtime_call, walk_value};
 
     struct ReachableEdges<'a> {
         def_index: &'a HashMap<DefId, Vec<MirFunctionId>>,
+        handler_targets: &'a HashMap<String, MirFunctionId>,
+        interner: Option<&'a radix_lexer::Interner>,
         found: Vec<MirFunctionId>,
     }
 
@@ -145,6 +147,16 @@ fn compute_reachable_functions(
             {
                 self.found.extend(ids.iter().copied());
             }
+            if matches!(call.intrinsic, radix_mir::MirIntrinsic::ChannelOpen)
+                && let [MirOperand::Constant(MirConstant::String(sym))] = call.args.as_slice()
+                && let Some(interner) = self.interner
+            {
+                let route =
+                    radix_lexer::string_literal::decode_textus_literal(interner.resolve(*sym));
+                if let Some(&handler_id) = self.handler_targets.get(&route) {
+                    self.found.push(handler_id);
+                }
+            }
             walk_runtime_call(self, call);
         }
     }
@@ -162,6 +174,8 @@ fn compute_reachable_functions(
         };
         let mut edges = ReachableEdges {
             def_index,
+            handler_targets,
+            interner,
             found: Vec::new(),
         };
         edges.visit_function(func);
@@ -635,9 +649,30 @@ pub fn lower_program_with_options(
             def_index.entry(source).or_default().push(func.id);
         }
     }
+    let handler_targets: HashMap<String, MirFunctionId> = mir_ctx
+        .ad_routes
+        .iter()
+        .filter_map(|(route, source)| {
+            let ids = def_index.get(source)?;
+            if ids.len() == 1 {
+                Some((route.clone(), ids[0]))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let handler_routes: HashSet<String> = mir_ctx.ad_routes.keys().cloned().collect();
     let explicit_main = runtime::find_explicit_main(mir.program(), types);
     let reachable = if options.prune_unreachable {
-        explicit_main.map(|main_id| compute_reachable_functions(mir.program(), main_id, &def_index))
+        explicit_main.map(|main_id| {
+            compute_reachable_functions(
+                mir.program(),
+                main_id,
+                &def_index,
+                &handler_targets,
+                interner,
+            )
+        })
     } else {
         None
     };
@@ -826,6 +861,8 @@ pub fn lower_program_with_options(
             recursive_fns.contains(&func.id),
             entry_prologue,
             &channel_handles,
+            &handler_targets,
+            &handler_routes,
             mir_ctx,
             types,
             interner,
@@ -885,6 +922,32 @@ pub(crate) struct BlockCursor {
     pub(crate) block_vals: HashMap<MirValueId, LoweredValue>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ChannelSlot {
+    Local(MirLocalId),
+    Temp(MirTempId),
+}
+
+impl ChannelSlot {
+    pub(crate) fn from_place(place: &MirPlace) -> Option<Self> {
+        if !place.projections.is_empty() {
+            return None;
+        }
+        match place.base {
+            MirPlaceBase::Local(id) => Some(Self::Local(id)),
+            MirPlaceBase::Temp(id) => Some(Self::Temp(id)),
+        }
+    }
+
+    pub(crate) fn from_operand(op: &MirOperand) -> Option<Self> {
+        match op {
+            MirOperand::Place(place) => Self::from_place(place),
+            MirOperand::Temp(id) => Some(Self::Temp(*id)),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) struct FnLowerer<'a> {
     pub(crate) name: String,
     pub(crate) mir_ctx: &'a MirValidationContext<'a>,
@@ -900,8 +963,15 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) lifecycle: lifecycle::LifecycleState,
     pub(crate) lifecycle_has_error: bool,
     pub(crate) lifecycle_err_reg_ty: Option<Ty>,
+    pub(crate) ret_repr: ValueRepr,
+    pub(crate) err_repr: Option<ValueRepr>,
+    pub(crate) err_out: bool,
+    pub(crate) is_generator: bool,
     pub(crate) thread_arena: bool,
     pub(crate) channel_handles: &'a HashSet<TypeId>,
+    pub(crate) handler_targets: &'a HashMap<String, MirFunctionId>,
+    pub(crate) handler_routes: &'a HashSet<String>,
+    pub(crate) channel_handlers: HashMap<ChannelSlot, MirFunctionId>,
     pub(crate) interner: Option<&'a radix_lexer::Interner>,
     pub(crate) data: &'a mut DataTable,
     pub(crate) imports: &'a mut ImportTable,
@@ -1043,6 +1113,132 @@ impl FnLowerer<'_> {
                 flags: MemFlags::natural(),
             },
         });
+    }
+
+    /// Emit the early error-return sequence for a failable function using an already-materialized
+    /// error value (mirroring `MirTerminatorKind::ReturnError`).
+    pub(crate) fn emit_failable_error_return(
+        &mut self,
+        err_val: LoweredValue,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<Term, LowerError> {
+        let mut vals = Vec::new();
+        let Some(err_repr) = self.err_repr.clone() else {
+            return Err(refuse("return-error-without-error-ty", &self.name));
+        };
+        if !self.is_generator {
+            match &self.ret_repr {
+                ValueRepr::Scalar(ret_info) => {
+                    let dummy = self.emit_const(&mut cursor.insts, zero_constant(ret_info.ty));
+                    vals.push(dummy);
+                }
+                ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
+                    let dummy = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+                    vals.push(dummy);
+                }
+                ValueRepr::Void | ValueRepr::Nil | ValueRepr::Never | ValueRepr::Physical(_) => {}
+            }
+        }
+        let mut err_child = None;
+        match &err_repr {
+            ValueRepr::Scalar(err_info) => {
+                let LoweredValue::Scalar(ev, ev_info) = err_val else {
+                    return Err(refuse("return-error-repr-mismatch", &self.name));
+                };
+                let ev = self.widen_scalar(&mut cursor.insts, ev, ev_info, err_info.ty);
+                if self.err_out {
+                    if let Some(ptr) = self.err_ptr {
+                        self.store_through(&mut cursor.insts, ptr, ev);
+                    }
+                } else {
+                    vals.push(ev);
+                }
+            }
+            ValueRepr::RuntimeArray(_) => {
+                let coerced = self.coerce_to_repr(err_val, &err_repr, cursor, completed)?;
+                let LoweredValue::RuntimeArray { handle } = coerced else {
+                    return Err(refuse("return-error-repr-mismatch", &self.name));
+                };
+                err_child = self.emit_arena_detach(&mut cursor.insts)?;
+                let handle = match err_child {
+                    Some(c) => {
+                        self.emit_arena_promote_ptr(&mut cursor.insts, c, handle, &err_repr)?
+                    }
+                    None => handle,
+                };
+                if self.err_out {
+                    if let Some(ptr) = self.err_ptr {
+                        self.store_through(&mut cursor.insts, ptr, handle);
+                    }
+                } else {
+                    vals.push(handle);
+                }
+            }
+            ValueRepr::Handle(kind) => {
+                let coerced = self.coerce_to_repr(err_val, &err_repr, cursor, completed)?;
+                let LoweredValue::Handle {
+                    ptr: handle,
+                    kind: val_kind,
+                } = coerced
+                else {
+                    return Err(refuse("return-error-repr-mismatch", &self.name));
+                };
+                if val_kind != *kind {
+                    return Err(refuse("return-error-repr-mismatch", &self.name));
+                }
+                err_child = self.emit_arena_detach(&mut cursor.insts)?;
+                let handle = match err_child {
+                    Some(c) => {
+                        self.emit_arena_promote_ptr(&mut cursor.insts, c, handle, &err_repr)?
+                    }
+                    None => handle,
+                };
+                if self.err_out {
+                    if let Some(ptr) = self.err_ptr {
+                        self.store_through(&mut cursor.insts, ptr, handle);
+                    }
+                } else {
+                    vals.push(handle);
+                }
+            }
+            ValueRepr::Physical(layout) => {
+                if let Some(err_ptr) = self.err_ptr {
+                    if matches!(layout.kind, AggregateLayoutKind::Option { .. }) {
+                        self.write_option_into_addr(
+                            err_ptr, None, layout, err_val, cursor, completed,
+                        )?;
+                    } else if matches!(layout.kind, AggregateLayoutKind::Union { .. }) {
+                        self.write_union_into_addr(
+                            err_ptr, None, layout, err_val, cursor, completed,
+                        )?;
+                    } else {
+                        let coerced = self.coerce_to_repr(err_val, &err_repr, cursor, completed)?;
+                        let LoweredValue::Physical { addr: src_addr, .. } = coerced else {
+                            return Err(refuse("return-error-repr-mismatch", &self.name));
+                        };
+                        self.emit_mem_copy(&mut cursor.insts, err_ptr, src_addr, layout.size);
+                    }
+                    err_child = self.emit_arena_detach(&mut cursor.insts)?;
+                    if let Some(c) = err_child {
+                        self.emit_arena_promote_physical_in_place(
+                            c, err_ptr, layout, cursor, completed,
+                        )?;
+                    }
+                }
+            }
+            ValueRepr::Void | ValueRepr::Nil | ValueRepr::Never => {
+                return Err(refuse("return-error-repr-mismatch", &self.name));
+            }
+        }
+        let tag = self.emit_const(&mut cursor.insts, Constant::I8(1));
+        vals.push(tag);
+        if err_child.is_none() {
+            err_child = self.emit_arena_detach(&mut cursor.insts)?;
+        }
+        self.emit_mut_ref_writebacks(err_child, cursor, completed)?;
+        self.emit_lifecycle_epilogue_finish(&mut cursor.insts, err_child)?;
+        Ok(Term::Return { vals })
     }
 
     /// Copy every `MutRef` parameter's final value back through its caller-supplied address.
@@ -2938,6 +3134,8 @@ fn lower_function(
     is_recursive: bool,
     entry_prologue: Option<EntryPrologue<'_>>,
     channel_handles: &HashSet<TypeId>,
+    handler_targets: &HashMap<String, MirFunctionId>,
+    handler_routes: &HashSet<String>,
     mir_ctx: &MirValidationContext<'_>,
     types: &TypeTable,
     interner: Option<&radix_lexer::Interner>,
@@ -2988,8 +3186,15 @@ fn lower_function(
             Some(ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_)) => Ty::Ptr,
             _ => Ty::I64,
         }),
+        ret_repr: sig_info.ret_repr.clone(),
+        err_repr: sig_info.err_repr.clone(),
+        err_out: sig_info.err_out,
+        is_generator: func.is_generator,
         thread_arena: config.thread_arena,
         channel_handles,
+        handler_targets,
+        handler_routes,
+        channel_handlers: HashMap::new(),
         interner,
         data,
         imports,
@@ -3238,6 +3443,21 @@ fn lower_function(
                         &mut cursor,
                         &mut completed_blocks,
                     )?;
+                    if let Some(dst_slot) = ChannelSlot::from_place(place) {
+                        let copied_handler = match &value.kind {
+                            MirValueKind::Operand(op) => {
+                                ChannelSlot::from_operand(op).and_then(|src_slot| {
+                                    lowerer.channel_handlers.get(&src_slot).copied()
+                                })
+                            }
+                            _ => None,
+                        };
+                        if let Some(handler_id) = copied_handler {
+                            lowerer.channel_handlers.insert(dst_slot, handler_id);
+                        } else {
+                            lowerer.channel_handlers.remove(&dst_slot);
+                        }
+                    }
                 }
                 MirStatementKind::Call {
                     destination,
