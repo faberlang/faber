@@ -224,6 +224,7 @@ def test_fixtures_parity():
             "patterns_optchain_assign",
             "tuples_and_extra_types",
             "copy_containers",
+            "defaults_spread_copyfrom",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -3410,6 +3411,93 @@ def test_host_diagnostics():
     print(r.stdout.strip())
 
 
+def test_bounded_array_capacity_traps():
+    """Verify bounded list<T, [N]> capacity traps for direct push, field push, and conversion."""
+    cases = [
+        (
+            "direct_push",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    mut list<int, [2]> xs ← [1, 2]
+    console.out ⇇ "before\\n"
+    xs.append(3)
+    console.out ⇇ "after\\n"
+}
+""",
+            "before\n",
+            "bounded collection push at capacity",
+        ),
+        (
+            "field_push",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+class Box {
+    mut list<int, [1]> values
+}
+main {
+    mut Box b ← Box { values ← [1] }
+    console.out ⇇ "before\\n"
+    b.values.append(2)
+    console.out ⇇ "after\\n"
+}
+""",
+            "before\n",
+            "bounded collection push at capacity",
+        ),
+        (
+            "conversion_overflow",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let list<int> raw ← [1, 2, 3]
+    let list<int, size 2> b ← raw ↦ list<int, size 2>
+    console.out ⇇ "§\\n"(b.length())
+}
+""",
+            "",
+            "list to bounded list conversion failed",
+        ),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for label, src, expected_out, expected_err in cases:
+            fab = tmp_dir / f"{label}.fab"
+            fab.write_text(src, encoding="utf-8")
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            assert em.returncode == 0, f"emit failed for {label}: {em.stderr.decode()}"
+            wasm_path = tmp_dir / f"{label}.wasm"
+            wasm_path.write_bytes(em.stdout)
+            for host_mjs in [RUNTIME_DIR / "host.mjs", RUNTIME_DIR / "browser.mjs"]:
+                script = f"""
+import fs from "node:fs";
+import {{ instantiateFaber }} from {json.dumps(host_mjs.as_uri())};
+const bytes = fs.readFileSync({json.dumps(str(wasm_path))});
+const lines = [];
+const {{ exports }} = instantiateFaber(bytes, {{ onDiagnostic: (l) => lines.push(l) }});
+try {{
+  (exports.incipit ?? exports.main)();
+  process.stdout.write(lines.join("\\n") + (lines.length ? "\\n" : ""));
+}} catch (e) {{
+  process.stdout.write(lines.join("\\n") + (lines.length ? "\\n" : ""));
+  process.stderr.write(String(e?.message ?? e) + "\\n");
+  process.exit(1);
+}}
+"""
+                r = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True, encoding="utf-8")
+                assert r.returncode != 0, f"{label} ({host_mjs.name}) expected trap, got rc=0"
+                assert r.stdout == expected_out, f"{label} ({host_mjs.name}) stdout mismatch: {r.stdout!r} != {expected_out!r}"
+                assert expected_err in r.stderr, f"{label} ({host_mjs.name}) stderr missing {expected_err!r}: {r.stderr!r}"
+    print(f"[PASS] bounded-array capacity traps ({len(cases)} cases × 2 hosts)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -3445,6 +3533,7 @@ if __name__ == "__main__":
     test_refusal_categories_source()
     test_capabilities()
     test_fixtures_parity()
+    test_bounded_array_capacity_traps()
     test_regex_replace_failable_closure()
     test_json_genus_corpus()
     test_extra_types_corpus()

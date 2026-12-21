@@ -1,0 +1,94 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Inner {
+    mut int score = 7
+    mut list<int> tags = [1, 2]
+}
+
+class Outer {
+    let string label = "base"
+    mut int count = 3
+    mut Inner inner = Inner {}
+    mut list<int> nums = [10, 20]
+    mut list<int, [4]> bounded = [5, 6]
+}
+
+fn combine3(int a, int b, int c) → int {
+    return a * 100 + b * 10 + c
+}
+
+fn with_defaults(int a, int b coalesce 10, string tag coalesce "def") → string {
+    return «§:§:§»(a, b, tag)
+}
+
+fn bump_copy(copy list<int> xs) → int {
+    xs.append(42)
+    return xs.length()
+}
+
+fn bump_box_copy(copy Inner box) → int {
+    box.score ← box.score + 10
+    return box.score
+}
+
+main {
+    # 1. Class field defaults (local and nested)
+    let Outer d ← Outer {}
+    console.out ⇇ "defaults: § § § §\n"(d.label, d.count, d.inner.score, d.inner.tags[1])
+
+    # 2. Default parameter values at call sites
+    console.out ⇇ "pdef: § | § | §\n"(with_defaults(1), with_defaults(2, 20), with_defaults(3, 30, "hi"))
+
+    # 3. Spread calls: whole-argument spread and list-literal spreads
+    let list<int> pair ← [1, 2]
+    let list<int> triple ← [4, 5, 6]
+    let list<int> empty_nums ← empty
+    console.out ⇇ "spread: § | § | §\n"(combine3(spread triple), [spread pair, spread pair], [0, spread empty_nums, 9])
+
+    # 4. Copy parameter isolation
+    let list<int> orig_list ← [1, 2]
+    let Inner orig_inner ← Inner { score ← 5, tags ← [9] }
+    console.out ⇇ "copyarg: § § § §\n"(bump_copy(copy orig_list), orig_list.length(), bump_box_copy(copy orig_inner), orig_inner.score)
+
+    # 5. Range-indexing on lists and strings (unit-step and strided)
+    let list<int> seq ← [10, 20, 30, 40, 50, 60]
+    let list<int> l_unit ← seq[1 ‥ 4]
+    let list<int> l_stride ← seq[0 … 4 step 2]
+    let string word ← "abcdef"
+    let string s_unit ← word[1 ‥ 4]
+    let string s_stride ← word[0 … 4 step 2]
+    console.out ⇇ "slice: § | § | § | §\n"(l_unit, l_stride, s_unit, s_stride)
+
+    # 6. Non-null ![i] index suffix
+    let list<int> ∪ none maybe_nums ← [11, 22, 33]
+    console.out ⇇ "nonnull: §\n"(maybe_nums![1])
+
+    # 7. for-range loop over infinity bound
+    mut int inf_acc ← 0
+
+    for range 1 ‥ ∞ let k while k ≼ 5 {
+        inf_acc ← inf_acc + k
+    }
+
+    console.out ⇇ "inf: §\n"(inf_acc)
+
+    # 8. Genus copy-with-changes independence (omitted list, nested class, bounded list)
+    mut Outer src ← Outer { count ← 1, inner ← Inner { score ← 8, tags ← [3, 4] }, nums ← [100, 200], bounded ← [7, 8] }
+    mut Outer cp ← Outer { count ← 2 } from src
+    cp.nums[0] ← 999
+    cp.bounded[0] ← 77
+    cp.inner.score ← 55
+    cp.inner.tags[0] ← 88
+    src.nums[1] ← 888
+    console.out ⇇ "copyfrom: § § § § § § § §\n"(src.label, cp.label, src.nums[0], cp.nums[0], src.nums[1], cp.nums[1], src.bounded[0], cp.bounded[0])
+    console.out ⇇ "copynested: § § § §\n"(src.inner.score, cp.inner.score, src.inner.tags[0], cp.inner.tags[0])
+
+    # 9. Record copy-with-changes
+    let record<a: int, b: string> rec0 ← record<a: int, b: string> { a ← 10, b ← "ok" }
+    let record<a: int, b: string> rec1 ← record<a: int, b: string> { a ← 20 } from rec0
+    console.out ⇇ "reccopy: § § § §\n"(rec0.a, rec0.b, rec1.a, rec1.b)
+}

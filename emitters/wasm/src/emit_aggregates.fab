@@ -804,7 +804,7 @@ fn ensure_type_structs(
                 )
             }
         }
-        case "array", "set", "option" {
+        case "array", "bounded-array", "set", "option" {
             if ks.length() ≽ 2 {
                 ensure_type_structs(
                     trees,

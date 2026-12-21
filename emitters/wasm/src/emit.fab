@@ -632,6 +632,16 @@ class WasmEmitter {
                 if ea.tree_contains_head(t, u.items_node, "spread") or ea.tree_contains_head(t, u.entry_node, "spread") {
                     need_word ← true
                 }
+                else {
+                    for from u.type_nodes let tn {
+                        let string th ← hir.head_sym(t, tn)
+
+                        if th ≡ "bounded-array" or th ≡ "bounded-bytes" {
+                            need_word ← true
+                            break
+                        }
+                    }
+                }
             }
 
             if need_closure and need_word then break
@@ -4123,6 +4133,27 @@ class WasmEmitter {
 
         if extra_done then return
 
+        if sk ≡ "array" and tk ≡ "array" {
+            let bool src_ba ← ecol.is_bounded_array(self.htree, self.type_nodes, mut self.resolved_types, src_ty)
+            let bool dst_ba ← ecol.is_bounded_array(self.htree, self.type_nodes, mut self.resolved_types, target_ty)
+
+            if dst_ba {
+                let int cap ← eet.index_literal_cap(self.htree, self.units[self.cur_unit].root_node, ecol.bounded_array_cap_idx(self.htree, self.type_nodes, mut self.resolved_types, target_ty))
+
+                if cap ≽ 0 {
+                    st.call(self.mod.imp_collection_copy)
+                    ecol.emit_bounded_array_set_cap(mut st, mut self.mod, cap, "list to bounded list conversion failed")
+                    return
+                }
+            }
+            elif src_ba and ¬et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, target_ty) {
+                st.call(self.mod.imp_collection_copy)
+                st.i32_const(-1)
+                st.call(self.mod.imp_array_set_cap)
+                return
+            }
+        }
+
         if ej.emit_json_or_value_conversion(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, src_ty, target_ty, sk, tk) then return
 
         if eet.emit_qstack_conversion(mut st, self.mod, sk, tk) then return
@@ -4205,7 +4236,36 @@ class WasmEmitter {
         }
 
         let es.FnDecl callee ← self.fn_decls[fi]
+        self.emit_call_args_and_defaults(mut st, callee, args_node)
+        let es.FnDecl fd ← self.fn_decls[fi]
+        self.emit_call_fn_decl(mut st, fd)
+
+        if fd.is_failable {
+            self.emit_post_failable_check(mut st, fd.ret_wasm_type)
+        }
+
+        self.emit_wrap_if_option(mut st, res_ty_id, fd.ret_kind)
+    }
+
+    fn emit_spread_arg_elem(mut es.FnState st, int arr_loc, int j, int pwty) → void {
+        st.local_get(arr_loc)
+        st.i64_const(j)
+
+        if pwty ≡ binary.VAL_F64 {
+            st.call(self.mod.imp_array_get_f64)
+        }
+        else {
+            st.call(self.mod.imp_array_get)
+
+            if pwty ≡ binary.VAL_I32 {
+                st.op(binary.OP_I32_WRAP_I64)
+            }
+        }
+    }
+
+    fn emit_call_args_and_defaults(mut es.FnState st, es.FnDecl callee, int args_node) → void {
         let int akn ← hir.kid_count(self.htree, args_node)
+        let int n_params ← callee.param_types.length()
         mut int emitted_params ← 0
 
         for range 1 ‥ akn let i {
@@ -4216,69 +4276,115 @@ class WasmEmitter {
             let bool is_spread ← hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, arg_node, 2))
 
             if is_spread {
+                mut int explicit_after ← 0
+
+                for range (i + 1) ‥ akn let k {
+                    let int next_arg ← hir.kid_at(self.htree, args_node, k)
+
+                    if hir.kid_count(self.htree, next_arg) ≺ 5 then continue
+
+                    if ¬hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, next_arg, 2)) {
+                        explicit_after ← explicit_after + 1
+                    }
+                }
+
+                mut int rem ← n_params - emitted_params - explicit_after
+
+                if rem ≺ 0 then rem ← 0
+
                 let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
                 self.emit_expr(mut st, hir.kid_at(self.htree, arg_node, 4))
                 st.local_set(arr_loc)
-                let int rem ← callee.param_types.length() - emitted_params
+                mut bool need_len ← false
+
+                for range 0 ‥ rem let j {
+                    let int pidx ← emitted_params + j
+                    let int def_expr ← ea.find_fn_param_default_expr(self.trees, self.units, callee.unit_id, callee.def_id, pidx)
+                    let int p_opt ← when pidx ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[pidx]) else 0
+
+                    if def_expr ≽ 0 or p_opt ≻ 0 {
+                        need_len ← true
+                        break
+                    }
+                }
+
+                mut int arr_len_loc ← -1
+
+                if need_len {
+                    arr_len_loc ← st.alloc_local(-1, binary.VAL_I64)
+                    st.local_get(arr_loc)
+                    st.call(self.mod.imp_array_length)
+                    st.local_set(arr_len_loc)
+                }
 
                 for range 0 ‥ rem let j {
                     let int pidx ← emitted_params + j
                     let int pwty ← callee.param_types[pidx]
-                    st.local_get(arr_loc)
-                    st.i64_const(j)
+                    let int def_expr ← ea.find_fn_param_default_expr(self.trees, self.units, callee.unit_id, callee.def_id, pidx)
+                    let int p_opt ← when pidx ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[pidx]) else 0
 
-                    if pwty ≡ binary.VAL_F64 {
-                        st.call(self.mod.imp_array_get_f64)
+                    if arr_len_loc ≽ 0 and (def_expr ≽ 0 or p_opt ≻ 0) {
+                        st.i64_const(j)
+                        st.local_get(arr_len_loc)
+                        st.op(binary.OP_I64_LT_S)
+                        st.op(binary.OP_IF)
+                        st.op(pwty)
+                        st.ctrl_depth ← st.ctrl_depth + 1
+                        self.emit_spread_arg_elem(mut st, arr_loc, j, pwty)
+                        st.op(binary.OP_ELSE)
+
+                        if def_expr ≽ 0 {
+                            let int prev_unit ← self.cur_unit
+                            self.select_unit(callee.unit_id)
+                            self.emit_expr_opt(mut st, def_expr, p_opt)
+                            self.select_unit(prev_unit)
+                        }
+                        else {
+                            st.i32_const(p_opt)
+                            st.call(self.mod.imp_option_none)
+                        }
+
+                        st.ctrl_depth ← st.ctrl_depth - 1
+                        st.op(binary.OP_END)
                     }
                     else {
-                        st.call(self.mod.imp_array_get)
-
-                        if pwty ≡ binary.VAL_I32 {
-                            st.op(binary.OP_I32_WRAP_I64)
-                        }
+                        self.emit_spread_arg_elem(mut st, arr_loc, j, pwty)
                     }
                 }
 
-                emitted_params ← callee.param_types.length()
+                emitted_params ← emitted_params + rem
             }
             else {
+                let int arg_expr ← hir.kid_at(self.htree, arg_node, 4)
                 let int p_opt ← when emitted_params ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[emitted_params]) else 0
-                self.emit_expr_opt(mut st, hir.kid_at(self.htree, arg_node, 4), p_opt)
+                self.emit_expr_opt(mut st, arg_expr, p_opt)
+
+                if hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy" {
+                    eet.emit_marked_expr_tail(self.htree, mut st, self.mod, "copy", self.type_kind(self.expr_type(arg_expr)))
+                }
+
                 emitted_params ← emitted_params + 1
             }
         }
 
-        for range emitted_params ‥ callee.param_types.length() let pidx {
+        for range emitted_params ‥ n_params let pidx {
             let int def_expr ← ea.find_fn_param_default_expr(self.trees, self.units, callee.unit_id, callee.def_id, pidx)
+            let int p_opt ← when pidx ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[pidx]) else 0
 
             if def_expr ≽ 0 {
-                let int p_opt ← when pidx ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[pidx]) else 0
                 let int prev_unit ← self.cur_unit
                 self.select_unit(callee.unit_id)
                 self.emit_expr_opt(mut st, def_expr, p_opt)
                 self.select_unit(prev_unit)
             }
+            elif p_opt ≻ 0 {
+                st.i32_const(p_opt)
+                st.call(self.mod.imp_option_none)
+            }
             else {
-                let int p_opt ← when pidx ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[pidx]) else 0
-
-                if p_opt ≻ 0 {
-                    st.i32_const(p_opt)
-                    st.call(self.mod.imp_option_none)
-                }
-                else {
-                    self.emit_zero_of_wty(mut st, callee.param_types[pidx])
-                }
+                self.emit_zero_of_wty(mut st, callee.param_types[pidx])
             }
         }
-
-        let es.FnDecl fd ← self.fn_decls[fi]
-        self.emit_call_fn_decl(mut st, fd)
-
-        if fd.is_failable {
-            self.emit_post_failable_check(mut st, fd.ret_wasm_type)
-        }
-
-        self.emit_wrap_if_option(mut st, res_ty_id, fd.ret_kind)
     }
 
     fn emit_variant_call(mut es.FnState st, int sidx, list<int> aks) → void {
@@ -4485,8 +4591,14 @@ class WasmEmitter {
             let int arg_node ← aks[i]
 
             if hir.kid_count(self.htree, arg_node) ≽ 5 {
+                let int arg_expr ← hir.kid_at(self.htree, arg_node, 4)
                 let int p_opt ← when emitted ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[emitted]) else 0
-                self.emit_expr_opt(mut st, hir.kid_at(self.htree, arg_node, 4), p_opt)
+                self.emit_expr_opt(mut st, arg_expr, p_opt)
+
+                if hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy" {
+                    eet.emit_marked_expr_tail(self.htree, mut st, self.mod, "copy", self.type_kind(self.expr_type(arg_expr)))
+                }
+
                 emitted ← emitted + 1
             }
         }
@@ -5095,72 +5207,7 @@ class WasmEmitter {
         }
 
         let es.FnDecl callee ← self.fn_decls[fi]
-        let int akn ← hir.kid_count(self.htree, args_node)
-        mut int emitted_params ← 0
-
-        for range 1 ‥ akn let i {
-            let int arg_node ← hir.kid_at(self.htree, args_node, i)
-
-            if hir.kid_count(self.htree, arg_node) ≺ 5 then continue
-
-            let bool is_spread ← hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, arg_node, 2))
-
-            if is_spread {
-                let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
-                self.emit_expr(mut st, hir.kid_at(self.htree, arg_node, 4))
-                st.local_set(arr_loc)
-                let int rem ← callee.param_types.length() - emitted_params
-
-                for range 0 ‥ rem let j {
-                    let int pidx ← emitted_params + j
-                    let int pwty ← callee.param_types[pidx]
-                    st.local_get(arr_loc)
-                    st.i64_const(j)
-
-                    if pwty ≡ binary.VAL_F64 {
-                        st.call(self.mod.imp_array_get_f64)
-                    }
-                    else {
-                        st.call(self.mod.imp_array_get)
-
-                        if pwty ≡ binary.VAL_I32 {
-                            st.op(binary.OP_I32_WRAP_I64)
-                        }
-                    }
-                }
-
-                emitted_params ← callee.param_types.length()
-            }
-            else {
-                let int p_opt ← when emitted_params ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[emitted_params]) else 0
-                self.emit_expr_opt(mut st, hir.kid_at(self.htree, arg_node, 4), p_opt)
-                emitted_params ← emitted_params + 1
-            }
-        }
-
-        for range emitted_params ‥ callee.param_types.length() let pidx {
-            let int def_expr ← ea.find_fn_param_default_expr(self.trees, self.units, callee.unit_id, callee.def_id, pidx)
-
-            if def_expr ≽ 0 {
-                let int p_opt ← when pidx ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[pidx]) else 0
-                let int prev_unit ← self.cur_unit
-                self.select_unit(callee.unit_id)
-                self.emit_expr_opt(mut st, def_expr, p_opt)
-                self.select_unit(prev_unit)
-            }
-            else {
-                let int p_opt ← when pidx ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[pidx]) else 0
-
-                if p_opt ≻ 0 {
-                    st.i32_const(p_opt)
-                    st.call(self.mod.imp_option_none)
-                }
-                else {
-                    self.emit_zero_of_wty(mut st, callee.param_types[pidx])
-                }
-            }
-        }
-
+        self.emit_call_args_and_defaults(mut st, callee, args_node)
         let es.FnDecl fd ← self.fn_decls[fi]
         self.emit_call_fn_decl(mut st, fd)
 
@@ -5722,12 +5769,52 @@ class WasmEmitter {
     fn emit_struct_ctor_call(mut es.FnState st, int sidx, int fields_node, int res_ty_id) → void {
         let mb.StructMeta sm ← self.mod.structs[sidx]
         let list<int> ordered_exprs ← eso.collect_ascribe_field_exprs(self.htree, sm, fields_node)
+        let int ekn ← hir.kid_count(self.htree, fields_node)
+        mut int src_expr ← -1
 
+        for range 1 ‥ ekn let i {
+            let int of_node ← hir.kid_at(self.htree, fields_node, i)
+
+            if hir.kid_count(self.htree, of_node) ≺ 2 then continue
+
+            let int id_node ← hir.kid_at(self.htree, of_node, 1)
+
+            if hir.head_sym(self.htree, id_node) ≡ "spread" and hir.kid_count(self.htree, id_node) ≽ 2 {
+                src_expr ← hir.kid_at(self.htree, id_node, 1)
+                break
+            }
+        }
+
+        mut int src_loc ← -1
+
+        if src_expr ≽ 0 {
+            src_loc ← st.alloc_local(-1, binary.VAL_I32)
+            self.emit_expr(mut st, src_expr)
+            st.local_set(src_loc)
+        }
+
+        let bool is_class ← sm.def_id ≽ 0
         st.i32_const(sm.genus_id)
 
         for range 0 ‥ ordered_exprs.length() let i {
             if ordered_exprs[i] ≽ 0 {
                 self.emit_expr_opt(mut st, ordered_exprs[i], sm.field_opt_codes[i])
+            }
+            elif src_loc ≽ 0 {
+                st.local_get(src_loc)
+                st.i32_const(i)
+                let string ? ← eso.emit_field_load_op(mut st, self.mod, sm.field_types[i])
+
+                if is_class and sm.field_types[i] ≡ binary.VAL_I32 {
+                    let int prev_unit ← self.cur_unit
+                    self.select_unit(sm.unit_id)
+                    let string fkind ← self.type_kind(sm.field_ty_ids[i])
+                    self.select_unit(prev_unit)
+
+                    if eet.is_copyable_kind(fkind) {
+                        st.call(self.mod.imp_collection_copy)
+                    }
+                }
             }
             else {
                 let int def_expr ← ea.struct_field_default_expr(self.trees, self.units, sm.unit_id, sm.def_id, sm.field_names[i])
@@ -5960,8 +6047,14 @@ class WasmEmitter {
             let int arg_node ← aks[i]
 
             if hir.kid_count(self.htree, arg_node) ≽ 5 {
+                let int arg_expr ← hir.kid_at(self.htree, arg_node, 4)
                 let int p_opt ← when emitted ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[emitted]) else 0
-                self.emit_expr_opt(mut st, hir.kid_at(self.htree, arg_node, 4), p_opt)
+                self.emit_expr_opt(mut st, arg_expr, p_opt)
+
+                if hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy" {
+                    eet.emit_marked_expr_tail(self.htree, mut st, self.mod, "copy", self.type_kind(self.expr_type(arg_expr)))
+                }
+
                 emitted ← emitted + 1
             }
         }
@@ -6166,6 +6259,14 @@ class WasmEmitter {
             st.i32_const(cap)
             st.call(self.mod.imp_array_set_cap)
         }
+        elif k ≡ "array" and ecol.is_bounded_array(self.htree, self.type_nodes, mut self.resolved_types, ty_id) {
+            let int cap ← eet.index_literal_cap(self.htree, self.units[self.cur_unit].root_node, ecol.bounded_array_cap_idx(self.htree, self.type_nodes, mut self.resolved_types, ty_id))
+
+            if cap ≽ 0 {
+                st.i32_const(cap)
+                st.call(self.mod.imp_array_set_cap)
+            }
+        }
     }
 
     fn emit_json_map(mut es.FnState st, int json_node, int ty_id) → void {
@@ -6332,6 +6433,13 @@ class WasmEmitter {
                 st.i32_const(cap)
                 st.call(self.mod.imp_bytes_to_bounded)
                 es.emit_post_failable_check(mut st, self.mod, binary.VAL_I32)
+            }
+        }
+        elif ecol.is_bounded_array(self.htree, self.type_nodes, mut self.resolved_types, ty_id) {
+            let int cap ← eet.index_literal_cap(self.htree, self.units[self.cur_unit].root_node, ecol.bounded_array_cap_idx(self.htree, self.type_nodes, mut self.resolved_types, ty_id))
+
+            if cap ≽ 0 {
+                ecol.emit_bounded_array_set_cap(mut st, mut self.mod, cap, "bounded collection push at capacity")
             }
         }
     }

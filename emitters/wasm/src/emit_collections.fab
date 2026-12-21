@@ -4,11 +4,68 @@ locale = "en"
 +++ faber
 # Classification, policy, and bytecode-tail helpers for list, map, and option lowering in `emit.fab`.
 
+import from "norma:sexp"
+
 import from "./binary"
 
 import from "./emit_state" let es
 
+import from "./emit_types" let et
+
+import from "./hir"
+
 import from "./module_builder" let mb
+
+@ public
+fn is_bounded_array(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    return nid ≽ 0 and hir.head_sym(htree, nid) ≡ "bounded-array"
+}
+
+@ public
+fn bounded_array_cap_idx(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "bounded-array" or hir.kid_count(htree, nid) ≺ 3 then return -1
+
+    return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
+}
+
+@ public
+fn emit_bounded_array_set_cap(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int cap,
+    string trap_msg
+) → void {
+    let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.local_set(h_loc)
+    st.local_get(h_loc)
+    st.call(mod.imp_array_length)
+    st.i64_const(cap)
+    st.op(binary.OP_I64_GT_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    es.emit_text_const(mut st, mut mod, trap_msg)
+    st.i32_const(0)
+    st.call(mod.imp_trap)
+    st.op(binary.OP_END)
+    st.local_get(h_loc)
+    st.i32_const(cap)
+    st.call(mod.imp_array_set_cap)
+}
 
 @ public
 fn is_bisect_upper(string policy) → bool {
