@@ -2094,3 +2094,266 @@ fn float_to_wrapping_saturating_and_half_even_int_conversions() {
         }
     );
 }
+
+#[test]
+fn ranged_int_trapping_saturating_and_wrapping_stores_match_clif_semantics() {
+    use radix_types::IntPolicy;
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let i64_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64)));
+    let u64_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)));
+    let i128_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(128),
+    )));
+
+    let run_ranged = |types: &TypeTable,
+                      interner: &mut Interner,
+                      src_ty: MirType,
+                      dst_ty: MirType,
+                      input: Scalar,
+                      with_store: bool|
+     -> (Outcome, Vec<CapturedTrap>) {
+        let mut prog = store_convert_program(interner, src_ty, dst_ty, "x");
+        if !with_store
+            && let MirStatementKind::RuntimeCall { call, .. } =
+                &mut prog.functions[0].blocks[0].statements[0].kind
+            && let MirIntrinsic::Convert(conv) = &mut call.intrinsic
+        {
+            conv.store = None;
+        }
+        let lir = lower_and_validate(types, interner, prog, LowerConfig::default());
+        let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode LIR");
+        let checked = validate(&decoded).expect("validate decoded LIR");
+        let mut host = TrapCaptureHost::default();
+        let out =
+            run(&checked, FuncId(0), &[Scalar::Ptr(0), input], &mut host).expect("oracle run");
+        (out, host.events)
+    };
+
+    // 1. Trapping u64 range above i64::MAX: exact marker `trapping<u64, lo‥hi+1>`.
+    let u64_hi_lo = i128::from(i64::MAX) + 1;
+    let u64_hi_hi = i128::from(u64::MAX);
+    let trap_u64_hi = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Trapping,
+        width: NumericWidth::U64,
+        lo: u64_hi_lo,
+        hi: u64_hi_hi,
+    }));
+    let (ok, events) = run_ranged(
+        &types,
+        &mut interner,
+        u64_ty,
+        trap_u64_hi,
+        Scalar::I64(u64::MAX.cast_signed()),
+        true,
+    );
+    assert_eq!(ok, Outcome::Returned(vec![Scalar::I64(-1)]));
+    assert!(events.is_empty());
+
+    let (oob_below, events_below) = run_ranged(
+        &types,
+        &mut interner,
+        i64_ty,
+        trap_u64_hi,
+        Scalar::I64(-1),
+        true,
+    );
+    assert_eq!(
+        oob_below,
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+    assert_eq!(events_below.len(), 1);
+    match &events_below[0] {
+        CapturedTrap::StoreWide {
+            value,
+            suffix,
+            unsigned_slot,
+            ..
+        } => {
+            assert_eq!(*value, -1);
+            assert_eq!(*unsigned_slot, 1);
+            assert!(
+                suffix.contains("trapping<u64, 9223372036854775808‥18446744073709551616>"),
+                "unexpected suffix: {suffix}"
+            );
+        }
+        other => panic!("expected StoreWide trap, got {other:?}"),
+    }
+
+    // Explicit `conv.store == None` traps with ConversionFailed (status 6).
+    let mut no_store_prog = store_convert_program(&mut interner, i64_ty, trap_u64_hi, "x");
+    if let MirStatementKind::RuntimeCall { call, .. } =
+        &mut no_store_prog.functions[0].blocks[0].statements[0].kind
+        && let MirIntrinsic::Convert(conv) = &mut call.intrinsic
+    {
+        conv.store = None;
+    }
+    let no_store_lir = lower_and_validate(&types, &interner, no_store_prog, LowerConfig::default());
+    let no_store_decoded =
+        sexp::decode(&sexp::encode(&no_store_lir).to_string_pretty()).expect("decode LIR");
+    let no_store_checked = validate(&no_store_decoded).expect("validate decoded LIR");
+    struct StatusHost {
+        statuses: Vec<i32>,
+    }
+    impl RuntimeHost for StatusHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            assert_eq!(import.name, radix_abi::SYMBOL_TRAP_CONVERSION_STATUS);
+            if let Some(Scalar::I32(code)) = args.get(1) {
+                self.statuses.push(*code);
+            }
+            Ok(None)
+        }
+    }
+    let mut status_host = StatusHost { statuses: vec![] };
+    let no_store_oob = run(
+        &no_store_checked,
+        FuncId(0),
+        &[Scalar::Ptr(0), Scalar::I64(5)],
+        &mut status_host,
+    )
+    .expect("oracle run");
+    assert_eq!(
+        no_store_oob,
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            site: 0,
+        }
+    );
+    assert_eq!(status_host.statuses, vec![6]);
+
+    // 2. Trapping i128 range ending at i128::MAX uses closed `…` fallback marker.
+    let trap_i128_max = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Trapping,
+        width: NumericWidth::SignedBits(128),
+        lo: 10,
+        hi: i128::MAX,
+    }));
+    let (oob_max, events_max) = run_ranged(
+        &types,
+        &mut interner,
+        i128_ty,
+        trap_i128_max,
+        Scalar::I128(9),
+        true,
+    );
+    assert_eq!(
+        oob_max,
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+    match &events_max[0] {
+        CapturedTrap::StoreWide { value, suffix, .. } => {
+            assert_eq!(*value, 9);
+            assert!(
+                suffix.contains(&format!("trapping<i128, 10…{}>", i128::MAX)),
+                "unexpected suffix: {suffix}"
+            );
+        }
+        other => panic!("expected StoreWide trap, got {other:?}"),
+    }
+
+    // 3. Saturating ranged u64 clamps below to lo and above to hi.
+    let sat_u64_mid = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Saturating,
+        width: NumericWidth::U64,
+        lo: u64_hi_lo,
+        hi: u64_hi_lo + 10,
+    }));
+    assert_eq!(
+        run_ranged(
+            &types,
+            &mut interner,
+            i64_ty,
+            sat_u64_mid,
+            Scalar::I64(-5),
+            true
+        )
+        .0,
+        Outcome::Returned(vec![Scalar::I64((u64_hi_lo as u64).cast_signed())])
+    );
+    assert_eq!(
+        run_ranged(
+            &types,
+            &mut interner,
+            u64_ty,
+            sat_u64_mid,
+            Scalar::I64(u64::MAX.cast_signed()),
+            true
+        )
+        .0,
+        Outcome::Returned(vec![Scalar::I64(((u64_hi_lo + 10) as u64).cast_signed())])
+    );
+
+    // 4. Wrapping ranged ints use exact Euclidean modulo for positive and negative inputs.
+    let wrap_cases = [
+        (
+            i64_ty,
+            0_i128,
+            u64_hi_lo,
+            u64_hi_hi,
+            Scalar::I64(u64_hi_lo as i64),
+        ),
+        (i64_ty, -1, 0, u64_hi_hi, Scalar::I64(-1)),
+        (
+            i64_ty,
+            -1,
+            1,
+            u64_hi_hi,
+            Scalar::I64(18_446_744_073_709_551_614_u64.cast_signed()),
+        ),
+        (
+            u64_ty,
+            i128::from(u64::MAX),
+            u64_hi_lo,
+            u64_hi_lo + 2,
+            Scalar::I64(9_223_372_036_854_775_809_u64.cast_signed()),
+        ),
+        (i64_ty, 6, -2, 2, Scalar::I64(1)),
+        (i64_ty, -3, -2, 2, Scalar::I64(2)),
+        (
+            i64_ty,
+            42,
+            u64_hi_hi,
+            u64_hi_hi,
+            Scalar::I64(u64::MAX.cast_signed()),
+        ),
+    ];
+    for (src_ty, input, lo, hi, expected) in wrap_cases {
+        let dst_ty = MirType::semantic(types.intern(Type::RangedInt {
+            policy: IntPolicy::Wrapping,
+            width: if lo < 0 {
+                NumericWidth::I64
+            } else {
+                NumericWidth::U64
+            },
+            lo,
+            hi,
+        }));
+        let in_scalar = if src_ty == u64_ty {
+            Scalar::I64((input as u64).cast_signed())
+        } else {
+            Scalar::I64(input as i64)
+        };
+        let (out, events) = run_ranged(&types, &mut interner, src_ty, dst_ty, in_scalar, true);
+        assert_eq!(
+            out,
+            Outcome::Returned(vec![expected]),
+            "wrap failed for input={input} in [{lo}, {hi}]"
+        );
+        assert!(events.is_empty());
+    }
+}

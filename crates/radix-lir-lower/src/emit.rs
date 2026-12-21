@@ -9,14 +9,14 @@ use crate::layout::{HandleKind, ValueRepr, peel_aliases};
 use radix_abi::TRAP_KIND_ABORT;
 use radix_hir::HirStoreSite;
 use radix_lir::{
-    BitOp, BlockHint, BlockId, CmpOp, Constant, ConvertOp, FloatBinOp, Inst, IntOvfOp, Op,
-    RoundingMode, SwitchCase, Term, TrapKind, Ty, ValId,
+    BitOp, BlockHint, BlockId, CmpOp, Constant, ConvertOp, FloatBinOp, Inst, IntBinOp, IntOvfOp,
+    Op, RoundingMode, SwitchCase, Term, TrapKind, Ty, ValId,
 };
 use radix_mir::{
     MirBinOp, MirBlockId, MirConstant, MirConversionFlavor, MirIntrinsic, MirOperand, MirPlace,
     MirRuntimeCall, MirSwitchCase,
 };
-use radix_types::{FloatFormat, FloatPolicy, NumericWidth, Primitive, Type, TypeId};
+use radix_types::{FloatFormat, FloatPolicy, IntPolicy, NumericWidth, Primitive, Type, TypeId};
 
 impl FnLowerer<'_> {
     pub(super) fn emit_tagged(&mut self, insts: &mut Vec<Inst>, ty: Ty, op: Op) -> ValId {
@@ -910,19 +910,32 @@ impl FnLowerer<'_> {
         {
             return Err(refuse("runtime-call-convert", &self.name));
         }
-        let Some(src_info) = super::classify_type(self.types, conv.source_ty, &self.name)? else {
+        let target_ty = conv.target_ty.semantic_id();
+        let resolved_target = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
+        let source_ty = conv.source_ty.semantic_id();
+        let resolved_source = peel_aliases(self.mir_ctx, source_ty).unwrap_or(source_ty);
+        let Some(src_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(resolved_source),
+            &self.name,
+        )?
+        else {
             return Err(refuse("runtime-call-convert", &self.name));
         };
-        let Some(dst_info) = super::classify_type(self.types, conv.target_ty, &self.name)? else {
+        let Some(dst_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(resolved_target),
+            &self.name,
+        )?
+        else {
             return Err(refuse("runtime-call-convert", &self.name));
         };
         let Some(arg) = args.first() else {
             return Err(refuse("runtime-call-convert", &self.name));
         };
         let (src, _) = self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
-        let target_ty = conv.target_ty.semantic_id();
         let store_trap_info = conv.store.as_ref().map(|site| StoreTrapInfo {
-            suffix: self.store_trap_suffix(site, target_ty, dst_info, true),
+            suffix: self.store_trap_suffix(site, resolved_target, dst_info, true),
             unsigned_slot: dst_info.is_unsigned(),
         });
         let overflow_trap = match store_trap_info.as_ref() {
@@ -930,40 +943,82 @@ impl FnLowerer<'_> {
             None => ScalarOverflowTrap::ConversionOutOfRange,
         };
         let val = if !src_info.ty.is_float() && !dst_info.ty.is_float() {
-            self.finish_scalar_to_dst_with_store(
-                cursor,
-                completed,
-                src,
-                src_info,
-                dst_info,
-                overflow_trap,
-            )
+            if let Type::RangedInt { policy, lo, hi, .. } = *self.types.get(resolved_target) {
+                self.finish_ranged_int_store(
+                    cursor,
+                    completed,
+                    src,
+                    src_info,
+                    dst_info,
+                    policy,
+                    lo,
+                    hi,
+                    overflow_trap,
+                )?
+            } else {
+                self.finish_scalar_to_dst_with_store(
+                    cursor,
+                    completed,
+                    src,
+                    src_info,
+                    dst_info,
+                    overflow_trap,
+                )
+            }
         } else {
-            let val = self.emit_scalar_convert(&mut cursor.insts, src, src_info, dst_info, conv)?;
-            if matches!(
-                dst_info.policy,
-                ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned
-            ) {
-                self.emit_range_trap_with_store(
+            if let Type::RangedInt { policy, lo, hi, .. } = *self.types.get(resolved_target) {
+                let intermediate_info =
+                    if matches!(policy, IntPolicy::Wrapping) && dst_info.bit_width < 64 {
+                        super::scalar(Ty::I64, ScalarPolicy::WrappingSigned, 64)
+                    } else {
+                        dst_info
+                    };
+                let val = self.emit_scalar_convert(
+                    &mut cursor.insts,
+                    src,
+                    src_info,
+                    intermediate_info,
+                    conv,
+                )?;
+                self.finish_ranged_int_store(
                     cursor,
                     completed,
                     val,
+                    intermediate_info,
                     dst_info,
-                    dst_info,
+                    policy,
+                    lo,
+                    hi,
                     overflow_trap,
-                );
-                val
-            } else if dst_info.ty.is_float() {
-                let (raw_val, raw_info) = if src_info.ty.is_float() {
-                    (src, src_info)
-                } else {
-                    (val, dst_info)
-                };
-                self.apply_float_policy_or_range(
-                    cursor, completed, raw_val, raw_info, val, dst_info, target_ty, conv,
                 )?
             } else {
-                val
+                let val =
+                    self.emit_scalar_convert(&mut cursor.insts, src, src_info, dst_info, conv)?;
+                if matches!(
+                    dst_info.policy,
+                    ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned
+                ) {
+                    self.emit_range_trap_with_store(
+                        cursor,
+                        completed,
+                        val,
+                        dst_info,
+                        dst_info,
+                        overflow_trap,
+                    );
+                    val
+                } else if dst_info.ty.is_float() {
+                    let (raw_val, raw_info) = if src_info.ty.is_float() {
+                        (src, src_info)
+                    } else {
+                        (val, dst_info)
+                    };
+                    self.apply_float_policy_or_range(
+                        cursor, completed, raw_val, raw_info, val, dst_info, target_ty, conv,
+                    )?
+                } else {
+                    val
+                }
             }
         };
         if let Some(dest) = destination {
@@ -978,6 +1033,210 @@ impl FnLowerer<'_> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn finish_ranged_int_store(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        src: ValId,
+        src_info: ScalarInfo,
+        dst_info: ScalarInfo,
+        policy: IntPolicy,
+        lo: i128,
+        hi: i128,
+        store_trap: ScalarOverflowTrap<'_>,
+    ) -> Result<ValId, LowerError> {
+        let v128 = self.widen_scalar(&mut cursor.insts, src, src_info, Ty::I128);
+        let src_u128 = src_info.ty == Ty::I128 && src_info.is_unsigned();
+        let val_info = super::scalar(
+            Ty::I128,
+            if src_u128 {
+                ScalarPolicy::TrappingUnsigned
+            } else {
+                ScalarPolicy::TrappingSigned
+            },
+            128,
+        );
+        let lo_c = self.emit_const(&mut cursor.insts, Constant::I128(lo));
+        let hi_c = self.emit_const(&mut cursor.insts, Constant::I128(hi));
+        let result_128 = match policy {
+            IntPolicy::Trapping => {
+                let (below, above) = if src_u128 {
+                    let b = if lo <= 0 {
+                        self.emit_const(&mut cursor.insts, Constant::I8(0))
+                    } else {
+                        self.emit_cmp(&mut cursor.insts, CmpOp::ULt, v128, lo_c)
+                    };
+                    let a = if hi < 0 {
+                        self.emit_const(&mut cursor.insts, Constant::I8(1))
+                    } else {
+                        self.emit_cmp(&mut cursor.insts, CmpOp::UGt, v128, hi_c)
+                    };
+                    (b, a)
+                } else {
+                    let b = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, v128, lo_c);
+                    let a = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, v128, hi_c);
+                    (b, a)
+                };
+                let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, below, above);
+                self.emit_store_trap_branch(cursor, completed, oob, v128, val_info, store_trap);
+                v128
+            }
+            IntPolicy::Saturating => {
+                let (below, above) = if src_u128 {
+                    let b = if lo <= 0 {
+                        self.emit_const(&mut cursor.insts, Constant::I8(0))
+                    } else {
+                        self.emit_cmp(&mut cursor.insts, CmpOp::ULt, v128, lo_c)
+                    };
+                    let a = if hi < 0 {
+                        self.emit_const(&mut cursor.insts, Constant::I8(1))
+                    } else {
+                        self.emit_cmp(&mut cursor.insts, CmpOp::UGt, v128, hi_c)
+                    };
+                    (b, a)
+                } else {
+                    let b = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, v128, lo_c);
+                    let a = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, v128, hi_c);
+                    (b, a)
+                };
+                let raised = self.emit_select(&mut cursor.insts, Ty::I128, below, lo_c, v128);
+                self.emit_select(&mut cursor.insts, Ty::I128, above, hi_c, raised)
+            }
+            IntPolicy::Wrapping => {
+                self.wrap_ranged_int_i128(&mut cursor.insts, v128, src_u128, lo, hi)
+            }
+        };
+        let narrowed = if dst_info.ty == Ty::I128 {
+            result_128
+        } else {
+            self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, result_128, dst_info.ty)
+        };
+        Ok(self.canonicalize(&mut cursor.insts, narrowed, dst_info))
+    }
+
+    fn wrap_ranged_int_i128(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        v128: ValId,
+        src_u128: bool,
+        lo: i128,
+        hi: i128,
+    ) -> ValId {
+        if hi < lo {
+            return v128;
+        }
+        let Some(uspan) = hi.abs_diff(lo).checked_add(1) else {
+            // Full 128-bit span `[i128::MIN, i128::MAX]`: every `i128` value is already in range.
+            return v128;
+        };
+        let lo_c = self.emit_const(insts, Constant::I128(lo));
+        if uspan == 1 {
+            return lo_c;
+        }
+        let span_c = self.emit_const(insts, Constant::I128(uspan.cast_signed()));
+        let zero_c = self.emit_const(insts, Constant::I128(0));
+        if let Ok(span) = i128::try_from(uspan)
+            && !src_u128
+        {
+            // Both `val_mod` and `lo_mod` lie in `[0, span - 1]`, so their difference
+            // cannot overflow `i128` for any `span ∈ [2, i128::MAX]`.
+            let val_mod = self.emit_tagged(
+                insts,
+                Ty::I128,
+                Op::IntBin {
+                    op: IntBinOp::SRemFloor,
+                    lhs: v128,
+                    rhs: span_c,
+                },
+            );
+            let lo_mod_c = self.emit_const(insts, Constant::I128(lo.rem_euclid(span)));
+            let diff = self.emit_tagged(
+                insts,
+                Ty::I128,
+                Op::IntBin {
+                    op: IntBinOp::Sub,
+                    lhs: val_mod,
+                    rhs: lo_mod_c,
+                },
+            );
+            let neg = self.emit_cmp(insts, CmpOp::SLt, diff, zero_c);
+            let adj = self.emit_select(insts, Ty::I128, neg, span_c, zero_c);
+            let rem = self.emit_tagged(
+                insts,
+                Ty::I128,
+                Op::IntBin {
+                    op: IntBinOp::Add,
+                    lhs: diff,
+                    rhs: adj,
+                },
+            );
+            return self.emit_tagged(
+                insts,
+                Ty::I128,
+                Op::IntBin {
+                    op: IntBinOp::Add,
+                    lhs: rem,
+                    rhs: lo_c,
+                },
+            );
+        }
+        // Full-width / wide-span or unsigned-128 input: reduce in order-preserving `u128`.
+        let (v_ord, lo_mod) = if src_u128 {
+            let lm = if lo >= 0 {
+                lo.cast_unsigned() % uspan
+            } else {
+                let r = lo.unsigned_abs() % uspan;
+                if r == 0 { 0 } else { uspan - r }
+            };
+            (v128, lm)
+        } else {
+            let sign_bit = self.emit_const(insts, Constant::I128(i128::MIN));
+            let shifted = self.emit_bit(insts, BitOp::Xor, Ty::I128, v128, sign_bit);
+            let lo_ord = (lo ^ i128::MIN).cast_unsigned();
+            (shifted, lo_ord % uspan)
+        };
+        let val_mod = self.emit_tagged(
+            insts,
+            Ty::I128,
+            Op::IntBin {
+                op: IntBinOp::URem,
+                lhs: v_ord,
+                rhs: span_c,
+            },
+        );
+        let lo_mod_c = self.emit_const(insts, Constant::I128(lo_mod.cast_signed()));
+        let needs_wrap = self.emit_cmp(insts, CmpOp::ULt, val_mod, lo_mod_c);
+        let wrap_adj = self.emit_select(insts, Ty::I128, needs_wrap, span_c, zero_c);
+        let rem_a = self.emit_tagged(
+            insts,
+            Ty::I128,
+            Op::IntBin {
+                op: IntBinOp::Sub,
+                lhs: val_mod,
+                rhs: lo_mod_c,
+            },
+        );
+        let rem = self.emit_tagged(
+            insts,
+            Ty::I128,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: rem_a,
+                rhs: wrap_adj,
+            },
+        );
+        self.emit_tagged(
+            insts,
+            Ty::I128,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: rem,
+                rhs: lo_c,
+            },
+        )
+    }
+
     pub(crate) fn store_target_marker(&self, target_ty: TypeId, dst_info: ScalarInfo) -> String {
         let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
         match self.types.get(resolved) {
@@ -985,6 +1244,18 @@ impl FnLowerer<'_> {
             | Type::ModularWord(width)
             | Type::SaturatingWord(width)
             | Type::PolicyFloat(_, width) => width.faber_marker().into_owned(),
+            Type::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+            } => {
+                if let Some(excl_hi) = hi.checked_add(1) {
+                    format!("{}<{}, {lo}‥{excl_hi}>", policy.word(), width.rust_type())
+                } else {
+                    format!("{}<{}, {lo}…{hi}>", policy.word(), width.rust_type())
+                }
+            }
             Type::Primitive(Primitive::Int) => NumericWidth::I64.faber_marker().into_owned(),
             Type::Primitive(Primitive::Float) => NumericWidth::F64.faber_marker().into_owned(),
             _ => match dst_info.ty {

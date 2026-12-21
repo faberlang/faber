@@ -1135,3 +1135,147 @@ fn option_classified_refusals() {
     let lowered = lower_program(&validated).expect("non-nullable union lowers cleanly");
     assert_eq!(lowered.functions[0].slots[0].size, 16);
 }
+
+#[test]
+fn coerce_to_repr_converts_ascii_to_text_and_boxes_scalars_and_text_to_value() {
+    use radix_abi::{SYMBOL_TEXT_FROM_ASCII, SYMBOL_VALOR_I64, SYMBOL_VALOR_TEXT};
+    use radix_lir::Import;
+    use radix_lir_oracle::{OracleMemory, RuntimeHost};
+
+    #[derive(Default)]
+    struct CoerceHost {
+        calls: Vec<String>,
+        i64_args: Vec<i64>,
+    }
+
+    impl RuntimeHost for CoerceHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            self.calls.push(import.name.clone());
+            match import.name.as_str() {
+                SYMBOL_TEXT_FROM_ASCII => Ok(Some(Scalar::Ptr(0x1000))),
+                SYMBOL_VALOR_I64 => {
+                    if let Some(Scalar::I64(v)) = args.get(1) {
+                        self.i64_args.push(*v);
+                    }
+                    Ok(Some(Scalar::Ptr(0x2000)))
+                }
+                SYMBOL_VALOR_TEXT => Ok(Some(Scalar::Ptr(0x3000))),
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let ascii_ty = MirType::semantic(types.primitive(Primitive::Ascii));
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let value_ty = MirType::semantic(types.primitive(Primitive::Value));
+    let i64t = i64_ty(&mut types);
+    let opt_ascii = MirType::semantic(types.intern(Type::Option(ascii_ty.semantic_id())));
+    let opt_i64 = MirType::semantic(types.intern(Type::Option(i64t.semantic_id())));
+    let opt_text = MirType::semantic(types.intern(Type::Option(text_ty.semantic_id())));
+
+    let run_unwrap_coerce = |types: &TypeTable,
+                             interner: &Interner,
+                             opt_ty: MirType,
+                             dst_ty: MirType,
+                             arg: MirOperand|
+     -> (Outcome, CoerceHost) {
+        let prog = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![],
+                locals: vec![local(0, opt_ty), local(1, dst_ty)],
+                temps: vec![],
+                blocks: vec![block(
+                    0,
+                    vec![
+                        assign(
+                            place(0),
+                            MirValue {
+                                id: MirValueId(0),
+                                ty: opt_ty,
+                                kind: MirValueKind::Option(MirOptionOp::Some(arg)),
+                                span: span(),
+                            },
+                        ),
+                        assign(
+                            place(1),
+                            MirValue {
+                                id: MirValueId(1),
+                                ty: dst_ty,
+                                kind: MirValueKind::Option(MirOptionOp::Unwrap {
+                                    value: MirOperand::Place(place(0)),
+                                    mode: MirOptionUnwrapMode::Assert,
+                                }),
+                                span: span(),
+                            },
+                        ),
+                    ],
+                    ret(1),
+                )],
+                return_ty: dst_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: span(),
+            }],
+        };
+        let mut ctx = MirValidationContext::new(types);
+        ctx.interner = MirInterner::Borrowed(interner);
+        let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+        let lir = lower_program(&validated).expect("LIR lowering succeeds");
+        let encoded1 = sexp::encode(&lir).to_string_pretty();
+        let decoded = sexp::decode(&encoded1).expect("LIR decode");
+        assert_eq!(encoded1, sexp::encode(&decoded).to_string_pretty());
+        let checked = validate(&decoded).expect("decoded LIR validates");
+        let mut host = CoerceHost::default();
+        let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle run");
+        (out, host)
+    };
+
+    // 1. Ascii -> Text must convert via SYMBOL_TEXT_FROM_ASCII (NUL-terminated -> len-prefixed).
+    let ascii_sym = interner.intern("hello");
+    let (out, host) = run_unwrap_coerce(
+        &types,
+        &interner,
+        opt_ascii,
+        text_ty,
+        MirOperand::Constant(MirConstant::Ascii(ascii_sym)),
+    );
+    assert_eq!(out, Outcome::Returned(vec![Scalar::Ptr(0x1000)]));
+    assert_eq!(host.calls, vec![SYMBOL_TEXT_FROM_ASCII]);
+
+    // 2. i64 -> Value boxes via SYMBOL_VALOR_I64.
+    let (out, host) = run_unwrap_coerce(
+        &types,
+        &interner,
+        opt_i64,
+        value_ty,
+        MirOperand::Constant(MirConstant::Int(42)),
+    );
+    assert_eq!(out, Outcome::Returned(vec![Scalar::Ptr(0x2000)]));
+    assert_eq!(host.calls, vec![SYMBOL_VALOR_I64]);
+    assert_eq!(host.i64_args, vec![42]);
+
+    // 3. Text -> Value boxes via SYMBOL_VALOR_TEXT.
+    let text_sym = interner.intern("world");
+    let (out, host) = run_unwrap_coerce(
+        &types,
+        &interner,
+        opt_text,
+        value_ty,
+        MirOperand::Constant(MirConstant::String(text_sym)),
+    );
+    assert_eq!(out, Outcome::Returned(vec![Scalar::Ptr(0x3000)]));
+    assert_eq!(host.calls, vec![SYMBOL_VALOR_TEXT]);
+}

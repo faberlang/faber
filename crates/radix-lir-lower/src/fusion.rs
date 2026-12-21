@@ -8,7 +8,7 @@
 //! `TrapKind::StoreOverflow` is mathematically exact and avoids `Ty::I128` completely.
 
 use crate::aggregate::LoweredValue;
-use crate::layout::{AggregateLayoutKind, PhysicalLayout, ValueRepr, classify_repr};
+use crate::layout::{AggregateLayoutKind, PhysicalLayout, ValueRepr, classify_repr, peel_aliases};
 use crate::{
     BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarOverflowTrap, ScalarPolicy,
     StoreTrapInfo, classify_scalar_type, scalar, widest_int_op_info, zero_constant,
@@ -372,6 +372,13 @@ fn try_match_pair(
         return None;
     };
 
+    let types = mir_ctx.types.as_table();
+    let target_resolved =
+        peel_aliases(mir_ctx, conv.target_ty.semantic_id()).unwrap_or(conv.target_ty.semantic_id());
+    if matches!(types.get(target_resolved), Type::RangedInt { .. }) {
+        return None;
+    }
+
     if let Some(pair) = try_match_list_sum_pair(
         first,
         conv,
@@ -384,7 +391,6 @@ fn try_match_pair(
         return Some(pair);
     }
 
-    let types = mir_ctx.types.as_table();
     let MirStatementKind::Assign { place, value } = &first.kind else {
         return None;
     };
@@ -449,10 +455,7 @@ fn try_match_pair(
             op: MirUnOp::Neg, ..
         } => matches!(
             dst_info.policy,
-            ScalarPolicy::TrappingSigned
-                | ScalarPolicy::TrappingUnsigned
-                | ScalarPolicy::WrappingSigned
-                | ScalarPolicy::WrappingUnsigned
+            ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned
         ),
         _ => false,
     };

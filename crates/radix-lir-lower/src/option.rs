@@ -2,7 +2,7 @@
 //! and short-circuiting coalesce lowering.
 
 use crate::aggregate::{LocalStorage, LoweredValue};
-use crate::layout::{AggregateLayoutKind, PhysicalLayout, ValueRepr};
+use crate::layout::{AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse, zero_constant};
 use radix_lir::{Block, BlockHint, CmpOp, Constant, Inst, MemFlags, Op, Term, TrapKind, Ty, ValId};
 use radix_mir::{MirConstant, MirOperand, MirOptionOp, MirPlaceBase, MirValueId};
@@ -190,17 +190,26 @@ impl FnLowerer<'_> {
             (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle }) => {
                 Ok(LoweredValue::RuntimeArray { handle })
             }
-            (ValueRepr::Handle(crate::layout::HandleKind::Value), LoweredValue::Nil) => {
-                let ptr = self.box_to_value(LoweredValue::Nil, &mut cursor.insts)?;
-                Ok(LoweredValue::Handle {
-                    ptr,
-                    kind: crate::layout::HandleKind::Value,
-                })
-            }
             (ValueRepr::Handle(dst_kind), LoweredValue::Handle { ptr, kind })
                 if *dst_kind == kind =>
             {
                 Ok(LoweredValue::Handle { ptr, kind })
+            }
+            (
+                ValueRepr::Handle(HandleKind::Text),
+                LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Ascii,
+                },
+            ) => {
+                // `HandleKind::Ascii` is NUL-terminated while `HandleKind::Text` is
+                // length-prefixed; convert through the runtime helper rather than aliasing.
+                let imp = self.imports.text_from_ascii();
+                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
+                Ok(LoweredValue::Handle {
+                    ptr: out,
+                    kind: HandleKind::Text,
+                })
             }
             (ValueRepr::Handle(dst_kind), LoweredValue::Physical { addr, layout, .. })
                 if Self::boxed_kind_matches_layout(*dst_kind, &layout) =>
@@ -304,6 +313,15 @@ impl FnLowerer<'_> {
                     completed,
                 )?;
                 self.coerce_to_repr(narrowed, dst_repr, cursor, completed)
+            }
+            (ValueRepr::Handle(HandleKind::Value), other) => {
+                let Ok(ptr) = self.box_to_value(other, &mut cursor.insts) else {
+                    return Err(refuse("value-repr-mismatch", &self.name));
+                };
+                Ok(LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Value,
+                })
             }
             (
                 ValueRepr::Physical(dst_layout),
