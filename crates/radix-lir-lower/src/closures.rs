@@ -1221,7 +1221,7 @@ impl FnLowerer<'_> {
         }
         let ret_val = results.first().map(|(v, _)| *v);
         self.emit_call_inst(cursor, target, results, lir_args);
-        self.apply_mut_ref_writebacks(args, &writebacks, cursor, completed)?;
+        self.apply_mut_ref_writebacks(&writebacks, cursor, completed)?;
         if let Some(dest_place) = destination {
             self.store_call_result(
                 dest_place,
@@ -1374,7 +1374,7 @@ impl FnLowerer<'_> {
         results.push((err_tag, Ty::I8));
 
         self.emit_call_inst(cursor, target, results, lir_args);
-        self.apply_mut_ref_writebacks(args, &writebacks, cursor, completed)?;
+        self.apply_mut_ref_writebacks(&writebacks, cursor, completed)?;
 
         let zero_tag = self.emit_const(&mut cursor.insts, zero_constant(Ty::I8));
         let is_err = self.alloc_val();

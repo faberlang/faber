@@ -22,7 +22,7 @@
 //!   to 2-value [`radix_lir::CallConv::FaberFast`] returns `(payload, err_val)` and
 //!   [`radix_mir::MirTerminatorKind::TryCall`] branches directly on the error lane.
 
-use crate::aggregate::{LocalStorage, LoweredValue, collect_referenced_value_ids};
+use crate::aggregate::{LocalStorage, LoweredValue, ResolvedPlace, collect_referenced_value_ids};
 use crate::layout::{
     AggregateLayoutKind, DataTable, ImportTable, ValueRepr, classify_repr_with_channels,
     collect_channel_handle_types,
@@ -1086,10 +1086,9 @@ impl FnLowerer<'_> {
         Ok(())
     }
 
-    /// Write caller `MutRef` scratch cells back to their original places or temporaries.
+    /// Write caller `MutRef` scratch cells back to their pre-call resolved destinations.
     pub(crate) fn apply_mut_ref_writebacks(
         &mut self,
-        args: &[MirOperand],
         writebacks: &[MutRefWriteback],
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -1120,13 +1119,7 @@ impl FnLowerer<'_> {
                     }
                 }
             };
-            let place = match &args[wb.arg_idx] {
-                MirOperand::Place(p) => p.clone(),
-                MirOperand::Temp(id) => MirPlace::temp(*id),
-                _ => continue,
-            };
-            let dest = self.resolve_place_typed(&place, cursor, completed)?;
-            self.write_resolved_place(dest, final_val, cursor, completed)?;
+            self.write_resolved_place(wb.dest.clone(), final_val, cursor, completed)?;
         }
         Ok(())
     }
@@ -3095,7 +3088,6 @@ fn lower_function(
                         },
                     });
                     lowerer.apply_mut_ref_writebacks(
-                        args,
                         &writebacks,
                         &mut cursor,
                         &mut completed_blocks,
@@ -3705,7 +3697,6 @@ fn lower_function(
                     },
                 });
                 lowerer.apply_mut_ref_writebacks(
-                    args,
                     &writebacks,
                     &mut cursor,
                     &mut completed_blocks,
@@ -3976,9 +3967,13 @@ pub(crate) fn alloc_storage(
 }
 
 /// Pending caller copy-out record for a `MutRef` call argument.
+///
+/// The destination [`ResolvedPlace`] is resolved strictly before the call so an
+/// earlier write-back cannot mutate an index or handle referenced by a later
+/// projected destination (e.g. `f(mut i, mut xs[i])`).
 #[derive(Debug, Clone)]
 pub(crate) struct MutRefWriteback {
-    pub(crate) arg_idx: usize,
+    pub(crate) dest: ResolvedPlace,
     pub(crate) cell_slot: SlotId,
     pub(crate) repr: ValueRepr,
 }
@@ -4003,7 +3998,20 @@ pub(crate) fn lower_call_args(
     }
     for (arg_idx, (arg, repr)) in args.iter().zip(param_reprs).enumerate() {
         let by_ref = param_by_ref.get(arg_idx).copied().unwrap_or(false);
-        let writes_back = by_ref && matches!(arg, MirOperand::Place(_) | MirOperand::Temp(_));
+        let resolved_dest =
+            if by_ref && !matches!(repr, ValueRepr::Void | ValueRepr::Nil | ValueRepr::Never) {
+                let place = match arg {
+                    MirOperand::Place(p) => Some(p.clone()),
+                    MirOperand::Temp(id) => Some(MirPlace::temp(*id)),
+                    _ => None,
+                };
+                match place {
+                    Some(p) => Some(lowerer.resolve_place_typed(&p, cursor, completed)?),
+                    None => None,
+                }
+            } else {
+                None
+            };
         match repr {
             ValueRepr::Void => {
                 // Validate the operand cleanly without emitting any LIR argument lane.
@@ -4024,17 +4032,35 @@ pub(crate) fn lower_call_args(
             }
             ValueRepr::Never => return Err(refuse("never-arg", &lowerer.name)),
             ValueRepr::Scalar(info) => {
-                let (v, v_info) =
-                    lowerer.lower_scalar_operand(arg, cursor, completed, Some(*info))?;
+                let (v, v_info) = match &resolved_dest {
+                    Some(dest) => {
+                        let raw = lowerer.read_resolved_place(dest.clone(), cursor);
+                        match raw {
+                            LoweredValue::Scalar(v, v_info) => (v, v_info),
+                            other => {
+                                match lowerer.coerce_to_repr(other, repr, cursor, completed)? {
+                                    LoweredValue::Scalar(v, v_info) => (v, v_info),
+                                    _ => {
+                                        return Err(refuse(
+                                            "call-arg-repr-mismatch",
+                                            &lowerer.name,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    None => lowerer.lower_scalar_operand(arg, cursor, completed, Some(*info))?,
+                };
                 let v = lowerer.widen_scalar(&mut cursor.insts, v, v_info, info.ty);
                 if by_ref {
                     let cell_slot = lowerer.alloc_slot(info.ty);
                     lowerer.store_slot(&mut cursor.insts, cell_slot, v);
                     let cell_addr = lowerer.emit_stack_addr(&mut cursor.insts, cell_slot);
                     lir_args.push(cell_addr);
-                    if writes_back {
+                    if let Some(dest) = resolved_dest {
                         writebacks.push(MutRefWriteback {
-                            arg_idx,
+                            dest,
                             cell_slot,
                             repr: repr.clone(),
                         });
@@ -4044,7 +4070,10 @@ pub(crate) fn lower_call_args(
                 }
             }
             ValueRepr::RuntimeArray(_) => {
-                let raw = lowerer.lower_typed_operand(arg, cursor, completed, Some(repr))?;
+                let raw = match &resolved_dest {
+                    Some(dest) => lowerer.read_resolved_place(dest.clone(), cursor),
+                    None => lowerer.lower_typed_operand(arg, cursor, completed, Some(repr))?,
+                };
                 let coerced = lowerer.coerce_to_repr(raw, repr, cursor, completed)?;
                 let LoweredValue::RuntimeArray { handle, .. } = coerced else {
                     return Err(refuse("call-arg-repr-mismatch", &lowerer.name));
@@ -4054,9 +4083,9 @@ pub(crate) fn lower_call_args(
                     lowerer.store_slot(&mut cursor.insts, cell_slot, handle);
                     let cell_addr = lowerer.emit_stack_addr(&mut cursor.insts, cell_slot);
                     lir_args.push(cell_addr);
-                    if writes_back {
+                    if let Some(dest) = resolved_dest {
                         writebacks.push(MutRefWriteback {
-                            arg_idx,
+                            dest,
                             cell_slot,
                             repr: repr.clone(),
                         });
@@ -4066,7 +4095,10 @@ pub(crate) fn lower_call_args(
                 }
             }
             ValueRepr::Handle(kind) => {
-                let raw = lowerer.lower_typed_operand(arg, cursor, completed, Some(repr))?;
+                let raw = match &resolved_dest {
+                    Some(dest) => lowerer.read_resolved_place(dest.clone(), cursor),
+                    None => lowerer.lower_typed_operand(arg, cursor, completed, Some(repr))?,
+                };
                 let coerced = lowerer.coerce_to_repr(raw, repr, cursor, completed)?;
                 let LoweredValue::Handle {
                     ptr,
@@ -4083,9 +4115,9 @@ pub(crate) fn lower_call_args(
                     lowerer.store_slot(&mut cursor.insts, cell_slot, ptr);
                     let cell_addr = lowerer.emit_stack_addr(&mut cursor.insts, cell_slot);
                     lir_args.push(cell_addr);
-                    if writes_back {
+                    if let Some(dest) = resolved_dest {
                         writebacks.push(MutRefWriteback {
-                            arg_idx,
+                            dest,
                             cell_slot,
                             repr: repr.clone(),
                         });
@@ -4095,7 +4127,10 @@ pub(crate) fn lower_call_args(
                 }
             }
             ValueRepr::Physical(layout) => {
-                let raw = lowerer.lower_typed_operand(arg, cursor, completed, Some(repr))?;
+                let raw = match &resolved_dest {
+                    Some(dest) => lowerer.read_resolved_place(dest.clone(), cursor),
+                    None => lowerer.lower_typed_operand(arg, cursor, completed, Some(repr))?,
+                };
                 let coerced = lowerer.coerce_to_repr(raw, repr, cursor, completed)?;
                 let LoweredValue::Physical { addr, .. } = coerced else {
                     return Err(refuse("call-arg-repr-mismatch", &lowerer.name));
@@ -4105,9 +4140,9 @@ pub(crate) fn lower_call_args(
                     let cell_addr = lowerer.emit_stack_addr(&mut cursor.insts, cell_slot);
                     lowerer.emit_mem_copy(&mut cursor.insts, cell_addr, addr, layout.size);
                     lir_args.push(cell_addr);
-                    if writes_back {
+                    if let Some(dest) = resolved_dest {
                         writebacks.push(MutRefWriteback {
-                            arg_idx,
+                            dest,
                             cell_slot,
                             repr: repr.clone(),
                         });

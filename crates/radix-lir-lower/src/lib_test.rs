@@ -2267,3 +2267,303 @@ fn mut_ref_scalar_mutated_across_branches() {
         Outcome::Returned(vec![Scalar::I64(7)])
     );
 }
+
+#[test]
+fn mut_ref_projected_index_preserved_across_earlier_writeback() {
+    use radix_mir::{
+        MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirProjection,
+        MirTerminator,
+    };
+    use radix_types::IndexExpr;
+
+    let mut types = TypeTable::new();
+    let int_id = types.primitive(Primitive::Int);
+    let int_ty = MirType::semantic(int_id);
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let cap2 = types.intern_index(IndexExpr::Literal(2));
+    let arr_ty = MirType::semantic(types.intern(Type::BoundedArray {
+        element: int_id,
+        capacity: cap2,
+    }));
+    let span = Span::default();
+
+    // fn bump_idx_and_elem(mut idx: int, mut elem: int) { idx = 1; elem = 99 }
+    let bump = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: int_ty,
+                mode: MirParamMode::MutRef,
+                span,
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: int_ty,
+                mode: MirParamMode::MutRef,
+                span,
+            },
+        ],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                            ty: int_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(1)),
+                        value: MirValue {
+                            id: MirValueId(1),
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(99))),
+                            ty: int_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+
+    let arr_idx = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![MirProjection::Index(MirOperand::Place(MirPlace::local(
+            MirLocalId(1),
+        )))],
+    };
+    let arr_0 = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![MirProjection::ProvenIndex(MirOperand::Constant(
+            MirConstant::Int(0),
+        ))],
+    };
+    let arr_1 = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![MirProjection::ProvenIndex(MirOperand::Constant(
+            MirConstant::Int(1),
+        ))],
+    };
+
+    // fn caller() -> int {
+    //   mut arr = [10, 20];
+    //   mut idx = 0;
+    //   bump_idx_and_elem(mut idx, mut arr[idx]);
+    //   return idx * 10000 + arr[0] * 100 + arr[1];
+    // }
+    // Expect idx == 1, arr[0] == 99, arr[1] == 20 => 19920 (NOT 11099).
+    let caller = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: arr_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: int_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: int_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
+                ty: int_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(4),
+                name: None,
+                ty: int_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(5),
+                name: None,
+                ty: int_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(0)),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: arr_ty,
+                            fields: MirAggregateFields::Ordered(vec![
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    10,
+                                ))),
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    20,
+                                ))),
+                            ]),
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(1)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                            ty: int_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: None,
+                        callee: MirCallee::Function(MirFunctionId(0)),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Place(arr_idx),
+                        ],
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(2)),
+                        value: MirValue {
+                            id: MirValueId(1),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Mul,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                rhs: MirOperand::Constant(MirConstant::Int(10_000)),
+                            },
+                            ty: int_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(3)),
+                        value: MirValue {
+                            id: MirValueId(2),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Mul,
+                                lhs: MirOperand::Place(arr_0),
+                                rhs: MirOperand::Constant(MirConstant::Int(100)),
+                            },
+                            ty: int_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(4)),
+                        value: MirValue {
+                            id: MirValueId(3),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                            },
+                            ty: int_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(5)),
+                        value: MirValue {
+                            id: MirValueId(4),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                                rhs: MirOperand::Place(arr_1),
+                            },
+                            ty: int_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(5),
+                )))),
+                span,
+            },
+            span,
+        }],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+
+    let program = MirProgram {
+        functions: vec![bump, caller],
+    };
+    let mir = ValidatedMir::new(program, MirValidationContext::new(&types)).expect("valid mir");
+    let lir = lower_program(&mir).expect("lower mut_ref projected index preservation");
+    let checked = validate(&lir).expect("valid lir");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(&checked, FuncId(1), &[Scalar::Ptr(0)], &mut host).expect("oracle run"),
+        Outcome::Returned(vec![Scalar::I64(19_920)])
+    );
+}
