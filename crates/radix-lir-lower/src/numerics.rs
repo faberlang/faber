@@ -20,13 +20,14 @@ use radix_abi::{
     SYMBOL_INF_FROM_DEC, SYMBOL_INF_FROM_FLOAT, SYMBOL_INF_INT, SYMBOL_INF_LIST_SUM,
     SYMBOL_INF_NEG, SYMBOL_INF_NEGATIVE, SYMBOL_INF_PARSE, SYMBOL_INF_SHIFT, SYMBOL_INF_TEXT,
     SYMBOL_INF_TO_BYTES, SYMBOL_INF_TO_FLOAT, SYMBOL_INF_TO_INT, SYMBOL_INF_TO_U64,
-    SYMBOL_INF_TRAP_STORE, SYMBOL_INF_UNBOX, SYMBOL_INF_WIDE, SYMBOL_INTERVAL_COMBINE,
-    SYMBOL_INTERVAL_MATERIALIZE_ARRAY, SYMBOL_INTERVAL_NEW, SYMBOL_INTERVAL_NEW_STEPPED,
-    SYMBOL_INTERVAL_QUERY, SYMBOL_INTERVAL_RELATION, SYMBOL_INTERVAL_TEXT,
-    SYMBOL_NUMERIC_PARSE_STATUS, SYMBOL_PARAM_FLOAT_FROM_BITS, SYMBOL_PARAM_FLOAT_ROUND,
-    SYMBOL_PARAM_FLOAT_SATURATING_ROUND, SYMBOL_PARAM_FLOAT_TO_BITS, SYMBOL_RATIONAL_BINARY,
-    SYMBOL_RATIONAL_COMPARE, SYMBOL_RATIONAL_FROM_INF, SYMBOL_RATIONAL_FROM_TEXTS,
-    SYMBOL_RATIONAL_PARSE, SYMBOL_RATIONAL_TEXT, SYMBOL_RATIONAL_TO_FLOAT, SYMBOL_RATIONAL_UNARY,
+    SYMBOL_INF_TRAP_STORE, SYMBOL_INF_UNBOX, SYMBOL_INF_WIDE, SYMBOL_INT_FLOAT_COMPARE,
+    SYMBOL_INTERVAL_COMBINE, SYMBOL_INTERVAL_MATERIALIZE_ARRAY, SYMBOL_INTERVAL_NEW,
+    SYMBOL_INTERVAL_NEW_STEPPED, SYMBOL_INTERVAL_QUERY, SYMBOL_INTERVAL_RELATION,
+    SYMBOL_INTERVAL_TEXT, SYMBOL_NUMERIC_PARSE_STATUS, SYMBOL_PARAM_FLOAT_FROM_BITS,
+    SYMBOL_PARAM_FLOAT_ROUND, SYMBOL_PARAM_FLOAT_SATURATING_ROUND, SYMBOL_PARAM_FLOAT_TO_BITS,
+    SYMBOL_RATIONAL_BINARY, SYMBOL_RATIONAL_COMPARE, SYMBOL_RATIONAL_FROM_INF,
+    SYMBOL_RATIONAL_FROM_TEXTS, SYMBOL_RATIONAL_PARSE, SYMBOL_RATIONAL_TEXT,
+    SYMBOL_RATIONAL_TO_FLOAT, SYMBOL_RATIONAL_UNARY,
 };
 use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, IntBinOp,
@@ -100,6 +101,13 @@ impl ImportTable {
         self.intern(
             SYMBOL_INF_FLOAT_COMPARE,
             vec![Ty::Ptr, Ty::F64],
+            vec![Ty::I32],
+        )
+    }
+    pub(crate) fn int_float_compare(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_INT_FLOAT_COMPARE,
+            vec![Ty::I64, Ty::F64],
             vec![Ty::I32],
         )
     }
@@ -828,7 +836,9 @@ impl FnLowerer<'_> {
                 let imp = self.imports.inf_wide();
                 Ok(self.call_rt_import_val(insts, imp, &[lo, hi], Ty::Ptr))
             }
-            LoweredValue::Scalar(v, info) if info.is_unsigned() && info.bit_width >= 64 => {
+            LoweredValue::Scalar(v, info)
+                if (info.is_unsigned() || info.is_raw_bits()) && info.bit_width >= 64 =>
+            {
                 let lo = self.widen_scalar(insts, v, info, Ty::I64);
                 let hi = self.emit_const(insts, Constant::I64(0));
                 let imp = self.imports.inf_wide();
@@ -1378,17 +1388,30 @@ impl FnLowerer<'_> {
         ord: ValId,
         cursor: &mut BlockCursor,
     ) -> Result<ValId, LowerError> {
-        let two = self.emit_const(&mut cursor.insts, Constant::I32(2));
-        let is_nan = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, ord, two);
+        self.cmp_order_result_unordered_insts(op, ord, &mut cursor.insts)
+    }
+
+    pub(crate) fn cmp_order_result_unordered_insts(
+        &mut self,
+        op: MirBinOp,
+        ord: ValId,
+        insts: &mut Vec<Inst>,
+    ) -> Result<ValId, LowerError> {
+        let Some(cc) = cmp_op_for_mir(op) else {
+            return Err(refuse("numeric-compare-op", &self.name));
+        };
+        let two = self.emit_const(insts, Constant::I32(2));
+        let is_nan = self.emit_cmp(insts, CmpOp::Eq, ord, two);
         if matches!(op, MirBinOp::NotEq) {
-            let zero = self.emit_const(&mut cursor.insts, Constant::I32(0));
-            let ne = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, ord, zero);
-            return Ok(self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, is_nan, ne));
+            let zero = self.emit_const(insts, Constant::I32(0));
+            let ne = self.emit_cmp(insts, CmpOp::Ne, ord, zero);
+            return Ok(self.emit_bit(insts, BitOp::Or, Ty::I8, is_nan, ne));
         }
-        let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
-        let ordered = self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, is_nan, one);
-        let cmp = self.cmp_order_result(op, ord, cursor)?;
-        Ok(self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, ordered, cmp))
+        let one = self.emit_const(insts, Constant::I8(1));
+        let ordered = self.emit_bit(insts, BitOp::Xor, Ty::I8, is_nan, one);
+        let zero = self.emit_const(insts, Constant::I32(0));
+        let cmp = self.emit_cmp(insts, cc, ord, zero);
+        Ok(self.emit_bit(insts, BitOp::And, Ty::I8, ordered, cmp))
     }
 
     // -----------------------------------------------------------------------

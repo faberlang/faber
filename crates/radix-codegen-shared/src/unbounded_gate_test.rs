@@ -8,6 +8,7 @@ fn exempt_targets_pass_and_non_exempt_refuse_shared_inf_gate() {
     types.sized_numeric(Primitive::Int, NumericWidth::Inf);
 
     assert!(reject_unbounded_integer(&types, Target::HirPython).is_ok());
+    assert!(reject_unbounded_integer(&types, Target::MirWasm).is_ok());
     assert!(reject_unbounded_integer(&types, Target::HirC).is_err());
 }
 
@@ -94,14 +95,19 @@ fn rational_route_matrix_refuses_named_targets() {
 }
 
 #[test]
-fn plugin_inf_admission_is_limited_to_rust_route() {
+fn plugin_inf_admission_is_limited_to_rust_and_wasm_routes() {
     use super::reject_unbounded_integer_for_plugin;
     let mut types = TypeTable::new();
     types.sized_numeric(Primitive::Int, NumericWidth::Inf);
     assert!(reject_unbounded_integer_for_plugin(&types, "rust", "faber-emit-rust").is_ok());
+    assert!(reject_unbounded_integer_for_plugin(&types, "wasm", "faber-emit-wasm").is_ok());
+    assert!(reject_unbounded_integer_for_plugin(&types, "wasm-text", "faber-emit-wasm").is_ok());
     for (target, plugin) in [
         ("rust", "other"),
+        ("wasm", "other"),
+        ("wasm-text", "other"),
         ("ts", "faber-emit-rust"),
+        ("ts", "faber-emit-wasm"),
         ("ts", "faber-emit-ts"),
         ("c", "faber-emit-c"),
         ("python", "faber-emit-python"),

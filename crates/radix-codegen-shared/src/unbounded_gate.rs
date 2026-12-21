@@ -31,6 +31,7 @@ fn target_admits_inf(target: Target) -> bool {
             | Target::HirPython
             | Target::HirTypeScript
             | Target::HirSwift
+            | Target::MirWasm
     )
 }
 
@@ -73,7 +74,7 @@ pub fn reject_unbounded_integer(types: &TypeTable, target: Target) -> Result<(),
     reject_unbounded_integer_for_plugin_or_target(types, target.as_str(), None)
 }
 
-/// Reject unbounded integers for external emitters except the Rust plugin route.
+/// Reject unbounded integers for external emitters except admitted plugin routes.
 ///
 /// # Errors
 /// Returns a named unsupported-target error if the arena contains an unbounded integer.
@@ -82,7 +83,9 @@ pub fn reject_unbounded_integer_for_plugin(
     target: &str,
     plugin: &str,
 ) -> Result<(), CodegenError> {
-    if target == "rust" && plugin == "faber-emit-rust" {
+    if (target == "rust" && plugin == "faber-emit-rust")
+        || (matches!(target, "wasm" | "wasm-text") && plugin == "faber-emit-wasm")
+    {
         return Ok(());
     }
     reject_unbounded_integer_for_plugin_or_target(types, target, Some(plugin))

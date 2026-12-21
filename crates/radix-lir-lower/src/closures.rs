@@ -301,13 +301,13 @@ fn compute_env_layout(
 
 /// Resolved call signature shared by closure direct calls and indirect calls.
 #[derive(Debug, Clone)]
-struct CallSig {
-    param_reprs: Vec<ValueRepr>,
-    param_by_ref: Vec<bool>,
-    ret_repr: ValueRepr,
-    err_repr: Option<ValueRepr>,
+pub(crate) struct CallSig {
+    pub(crate) param_reprs: Vec<ValueRepr>,
+    pub(crate) param_by_ref: Vec<bool>,
+    pub(crate) ret_repr: ValueRepr,
+    pub(crate) err_repr: Option<ValueRepr>,
     err_out: bool,
-    sig: Sig,
+    pub(crate) sig: Sig,
 }
 
 impl CallSig {
@@ -322,7 +322,7 @@ impl CallSig {
         }
     }
 
-    fn from_func_sig(
+    pub(crate) fn from_func_sig(
         func_sig: &radix_types::FuncSig,
         mir_ctx: &MirValidationContext<'_>,
         channel_handles: &HashSet<TypeId>,
@@ -449,7 +449,7 @@ impl CallSig {
     }
 }
 
-enum CallTarget {
+pub(crate) enum CallTarget {
     Direct { func: FuncId },
     Indirect { code: ValId, sig: Sig },
 }
@@ -630,7 +630,12 @@ impl FnLowerer<'_> {
         v
     }
 
-    fn emit_load_ptr(&mut self, insts: &mut Vec<Inst>, addr: ValId, offset: u32) -> ValId {
+    pub(crate) fn emit_load_ptr(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        addr: ValId,
+        offset: u32,
+    ) -> ValId {
         let (eff_addr, eff_off) = match i32::try_from(offset) {
             Ok(o) => (addr, o),
             Err(_) => (self.emit_ptr_offset(insts, addr, offset), 0),
@@ -1019,7 +1024,7 @@ impl FnLowerer<'_> {
         Some(cur)
     }
 
-    fn resolve_closure_target(
+    pub(crate) fn resolve_closure_target(
         &mut self,
         closure: &MirClosureCallee,
         cursor: &mut BlockCursor,
@@ -1127,7 +1132,7 @@ impl FnLowerer<'_> {
         ))
     }
 
-    fn build_env_call_args(
+    pub(crate) fn build_env_call_args(
         &mut self,
         env_ptr: ValId,
         args: &[MirOperand],
@@ -1144,7 +1149,7 @@ impl FnLowerer<'_> {
         Ok((user_args, writebacks))
     }
 
-    fn emit_call_inst(
+    pub(crate) fn emit_call_inst(
         &mut self,
         cursor: &mut BlockCursor,
         target: CallTarget,
