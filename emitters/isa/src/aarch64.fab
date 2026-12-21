@@ -355,7 +355,16 @@ class FuncEmitter {
     fn bl_symbol(int base_byte_off, string symbol) → void {
         let int reloc_off ← base_byte_off + self.words.length() * 4
         self.emit(0x94000000)
-        self.relocs.append(macho.TextReloc { offset ← reloc_off, symbol ← symbol })
+        self.relocs.append(macho.TextReloc { offset ← reloc_off, symbol ← symbol, kind ← macho.Arm64RelocKind.Branch26 })
+    }
+
+    fn adrp_add_symbol(int base_byte_off, int rd, string symbol) → void {
+        let int adrp_off ← base_byte_off + self.words.length() * 4
+        self.emit(0x90000000 ∨ (rd ∧ 31))
+        self.relocs.append(macho.TextReloc { offset ← adrp_off, symbol ← symbol, kind ← macho.Arm64RelocKind.Page21 })
+        let int add_off ← base_byte_off + self.words.length() * 4
+        self.emit(0x91000000 ∨ ((rd ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+        self.relocs.append(macho.TextReloc { offset ← add_off, symbol ← symbol, kind ← macho.Arm64RelocKind.PageOff12 })
     }
 
     fn blr(int rn) → void {
@@ -1367,7 +1376,7 @@ fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, int delta) �
     plan.frame_size ← lir.align_up(plan.frame_size + delta, 16)
 }
 
-fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, int base_byte_off, map<string, string> fn_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
+fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, int base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
             let string rv ← inst.res_names[0]
@@ -1393,6 +1402,22 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
             let int dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.add_offset(dst, SP, plan.slot_stack[inst.a], ADDR_SCRATCH0)
+            store_if_spilled(mut fe, plan, rv, dst)
+        }
+        case "data.addr" {
+            if ¬ (inst.a ∈ data_sym_map) then throw "unknown data object: " + inst.a
+
+            let string rv ← inst.res_names[0]
+            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            fe.adrp_add_symbol(base_byte_off, dst, data_sym_map[inst.a])
+            store_if_spilled(mut fe, plan, rv, dst)
+        }
+        case "func.addr" {
+            if ¬ (inst.a ∈ fn_sym_map) then throw "unknown function address target: " + inst.a
+
+            let string rv ← inst.res_names[0]
+            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            fe.adrp_add_symbol(base_byte_off, dst, fn_sym_map[inst.a])
             store_if_spilled(mut fe, plan, rv, dst)
         }
         case "load" {
@@ -1804,7 +1829,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
     }
 }
 
-fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<string, string> fn_sym_map, map<string, list<string>> fn_param_tys_map, mut list<int> all_words, mut list<macho.TextReloc> all_relocs) → void ⇥ string {
+fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map, mut list<int> all_words, mut list<macho.TextReloc> all_relocs) → void ⇥ string {
     lir.check_scalar_int_func(func)
 
     if func.ret_tys.length() ≻ 2 then throw "more than 2 returns not supported in AArch64"
@@ -2055,7 +2080,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 }
             }
 
-            lower_inst(mut fe, plan, imm_consts, blk.insts[ii], base_byte_off, fn_sym_map, fn_param_tys_map)
+            lower_inst(mut fe, plan, imm_consts, blk.insts[ii], base_byte_off, fn_sym_map, data_sym_map, fn_param_tys_map)
             ii ↑
         }
 
@@ -2355,6 +2380,72 @@ fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayToke
     }
 }
 
+fn bytes_all_zero(list<int> bytes) → bool {
+    for from bytes let b {
+        if (b ∧ 0xFF) ≢ 0 ∴ false
+    }
+
+    return true
+}
+
+class DataLayout {
+    mut list<int> const_data
+    mut int const_align
+    mut list<int> rw_data
+    mut int rw_data_align
+    mut int bss_size
+    mut int bss_align
+    mut map<string, string> data_sym_map
+}
+
+fn append_padded_bytes(mut list<int> buf, list<int> src, int align) → int {
+    let int padded ← lir.align_up(buf.length(), align)
+
+    for ∞ while buf.length() ≺ padded {
+        buf.append(0)
+    }
+
+    let int offset ← buf.length()
+
+    for from src let b {
+        buf.append(b ∧ 0xFF)
+    }
+
+    return offset
+}
+
+fn layout_data_objects(list<lir.LirData> data_objs, mut list<macho.DefinedSym> defined) → DataLayout {
+    mut DataLayout out ← DataLayout { const_data ← [], const_align ← 8, rw_data ← [], rw_data_align ← 8, bss_size ← 0, bss_align ← 8, data_sym_map ← {} }
+
+    for from data_objs let d {
+        let int align ← when d.align ≻ 1 then d.align else 1
+        let string sym ← "Lfaber_" + d.id
+        out.data_sym_map[d.id] ← sym
+
+        if d.readonly {
+            if align ≻ out.const_align then out.const_align ← align
+
+            let int offset ← append_padded_bytes(mut out.const_data, d.bytes, align)
+            defined.append(macho.DefinedSym { name ← sym, section ← macho.SectionKind.Const, offset ← offset, global ← false })
+        }
+        elif bytes_all_zero(d.bytes) {
+            if align ≻ out.bss_align then out.bss_align ← align
+
+            let int offset ← lir.align_up(out.bss_size, align)
+            out.bss_size ← offset + d.bytes.length()
+            defined.append(macho.DefinedSym { name ← sym, section ← macho.SectionKind.Bss, offset ← offset, global ← false })
+        }
+        else {
+            if align ≻ out.rw_data_align then out.rw_data_align ← align
+
+            let int offset ← append_padded_bytes(mut out.rw_data, d.bytes, align)
+            defined.append(macho.DefinedSym { name ← sym, section ← macho.SectionKind.Data, offset ← offset, global ← false })
+        }
+    }
+
+    return out
+}
+
 @ public
 fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.DisplayTokens tokens) → list<int> ⇥ string {
     mut lir.LirProgram prog ← lir.parse_program_sexp(payload)
@@ -2389,8 +2480,10 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         fn_is_global[f.id] ← true
     }
 
-    mut list<int> all_words ← []
     mut list<macho.DefinedSym> defined ← []
+    let DataLayout dlayout ← layout_data_objects(prog.data, mut defined)
+
+    mut list<int> all_words ← []
     mut list<macho.TextReloc> all_relocs ← []
     mut map<string, int> fn_offsets ← {}
 
@@ -2399,8 +2492,8 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         mut lir.LirFunc f ← prog.funcs[idx]
         let string sym ← fn_sym_map[f.id]
         fn_offsets[f.id] ← base_off
-        defined.append(macho.DefinedSym { name ← sym, offset ← base_off, global ← fn_is_global[f.id] })
-        lower_function(mut f, opt_basic, base_off, fn_sym_map, fn_param_tys_map, mut all_words, mut all_relocs)
+        defined.append(macho.DefinedSym { name ← sym, section ← macho.SectionKind.Text, offset ← base_off, global ← fn_is_global[f.id] })
+        lower_function(mut f, opt_basic, base_off, fn_sym_map, dlayout.data_sym_map, fn_param_tys_map, mut all_words, mut all_relocs)
     }
 
     for range 0 ‥ prog.entry_names.length() let idx {
@@ -2413,17 +2506,18 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         let string ename ← "_" + raw_ename
         let string fid ← prog.entry_fids[idx]
 
-        if fid ∈ fn_sym_map and ename ≢ fn_sym_map[fid] then defined.append(macho.DefinedSym { name ← ename, offset ← fn_offsets[fid], global ← true })
+        if fid ∈ fn_sym_map and ename ≢ fn_sym_map[fid] then defined.append(macho.DefinedSym { name ← ename, section ← macho.SectionKind.Text, offset ← fn_offsets[fid], global ← true })
     }
 
     if main_idx ≽ 0 {
         let int main_fidx ← lir.find_func_idx_by_id(prog, main_fid)
         let int adapter_off ← all_words.length() * 4
         emit_entry_adapter(prog.funcs[main_fidx], PRIVATE_ENTRY_BODY_SYM, tokens, adapter_off, mut all_words, mut all_relocs)
-        defined.append(macho.DefinedSym { name ← PROGRAM_ENTRY_SYM, offset ← adapter_off, global ← true })
+        defined.append(macho.DefinedSym { name ← PROGRAM_ENTRY_SYM, section ← macho.SectionKind.Text, offset ← adapter_off, global ← true })
     }
 
-    return macho.emit_arm64_object(all_words, defined, all_relocs)
+    let macho.MachOInput obj_in ← macho.MachOInput { text_words ← all_words, const_data ← dlayout.const_data, const_align ← dlayout.const_align, rw_data ← dlayout.rw_data, rw_data_align ← dlayout.rw_data_align, bss_size ← dlayout.bss_size, bss_align ← dlayout.bss_align, defined ← defined, text_relocs ← all_relocs, data_relocs ← [] }
+    return macho.emit_arm64_object(obj_in)
 }
 
 @ public
