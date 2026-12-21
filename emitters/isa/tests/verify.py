@@ -1480,6 +1480,12 @@ extern double f64_neg_inf(void);
 extern double f64_payload_nan(void);
 extern float f32_neg_inf(void);
 extern float f32_canon_nan(void);
+extern double f64_neg_one(void);
+extern double f64_neg_frac(void);
+extern double f64_neg_zero(void);
+extern double f64_neg_payload_nan(void);
+extern float f32_neg_payload_nan(void);
+extern int64_t cfg_ooo_live_in(int64_t a, int64_t b, int64_t c, int64_t d);
 
 static sigjmp_buf g_trap_env;
 static volatile int g_trap_armed = 0;
@@ -1659,12 +1665,24 @@ int main(void) {
 
     if (do_fences(0x123456789ABCDEF0LL) != 0x123456789ABCDEF0LL) return 86;
 
-    /* 7. Special IEEE-754 float constants */
+    /* 7. Special & negative IEEE-754 float constants */
     if (f64_bits(f64_pos_inf()) != 0x7FF0000000000000ULL) return 87;
     if (f64_bits(f64_neg_inf()) != 0xFFF0000000000000ULL) return 88;
     if (f64_bits(f64_payload_nan()) != 0x7FF8000000000123ULL) return 89;
     if (f32_bits(f32_neg_inf()) != 0xFF800000u) return 90;
     if (f32_bits(f32_canon_nan()) != 0x7FC00000u) return 91;
+    if (f64_bits(f64_neg_one()) != 0xBFF0000000000000ULL) return 92;
+    if (f64_bits(f64_neg_frac()) != 0xC004000000000000ULL) return 93;
+    if (f64_bits(f64_neg_zero()) != 0x8000000000000000ULL) return 94;
+    if (f64_bits(f64_neg_payload_nan()) != 0xFFF8000000000456ULL) return 95;
+    if (f32_bits(f32_neg_payload_nan()) != 0xFFC00000u) return 96;
+
+    /* 8. Out-of-order CFG live-in values surviving defs + call in earlier block */
+    /* v26=3, v27=7 -> cfg_clobber_call(3,7) = ((10 ^ 3) + 7) = 16; v28=11 -> v30=27 */
+    /* v10..v13 = (a+10)+(b+20)+(c+30)+(d+40) = a+b+c+d+100; total = a+b+c+d+127 */
+    if (cfg_ooo_live_in(100, 0, 300, 400) != 927) return 97;
+    if (cfg_ooo_live_in(100, 200, 300, 400) != 1127) return 98;
+    if (cfg_ooo_live_in(0, 200, 300, 400) != 0) return 99;
 
     return 0;
 }
