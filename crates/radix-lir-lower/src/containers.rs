@@ -1209,7 +1209,7 @@ impl FnLowerer<'_> {
             return Ok(true);
         }
 
-        // `String` / `BoundedString` -> `BoundedString { capacity }` length check
+        // `String` / `BoundedString` -> `BoundedString { capacity }` exact-length check
         if let Type::BoundedString { capacity } = self.types.get(dst_ty).clone()
             && matches!(
                 self.types.get(src_ty),
@@ -1222,28 +1222,21 @@ impl FnLowerer<'_> {
             let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[text_ptr], Ty::I64);
             let cap_i64 = i64::try_from(cap).unwrap_or(i64::MAX);
             let cap_val = self.emit_const(&mut cursor.insts, Constant::I64(cap_i64));
-            let too_long = self.emit_cmp(&mut cursor.insts, CmpOp::UGt, len, cap_val);
-            let out_ptr = if let Some(rec_op) = conv.recovery.as_ref() {
-                let rec_ptr = self.lower_text_arg(rec_op, cursor, completed)?;
-                let sel = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(sel, Ty::Ptr)],
-                    op: Op::Select {
-                        cond: too_long,
-                        when_true: rec_ptr,
-                        when_false: text_ptr,
-                    },
-                });
-                sel
-            } else {
-                self.emit_bounded_trap_if(
-                    too_long,
-                    radix_runtime_contract::trap::text::TEXTUS_TO_BOUNDED_TEXTUS_FAILED,
-                    cursor,
-                    completed,
-                );
-                text_ptr
-            };
+            // `string[N]` (`Type::BoundedString`) is an exact-length fixed-width type per
+            // `radix-mir-clif::lower::convert::sequence_bound_text` (`IntCC::NotEqual`), commit
+            // `4b222a4e`, and `corpus/behavior/bounded-textus/exact-length-widening-and-constant-slice/main.fab`.
+            // Shorter strings must fail/recover rather than silently passing.
+            let bad_len = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, len, cap_val);
+            let out_ptr = self.emit_bounded_conv_check(
+                bad_len,
+                text_ptr,
+                conv,
+                &dst_repr,
+                HandleKind::Text,
+                radix_runtime_contract::trap::text::TEXTUS_TO_BOUNDED_TEXTUS_FAILED,
+                cursor,
+                completed,
+            )?;
             self.write_opt_dest(
                 destination,
                 LoweredValue::Handle {
@@ -1256,7 +1249,7 @@ impl FnLowerer<'_> {
             return Ok(true);
         }
 
-        // `Ascii` / `BoundedAscii` -> `BoundedAscii { capacity }` length check
+        // `Ascii` / `BoundedAscii` -> `BoundedAscii { capacity }` exact-length check
         if let Type::BoundedAscii { capacity } = self.types.get(dst_ty).clone()
             && matches!(
                 self.types.get(src_ty),
@@ -1276,32 +1269,21 @@ impl FnLowerer<'_> {
             let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[text_ptr], Ty::I64);
             let cap_i64 = i64::try_from(cap).unwrap_or(i64::MAX);
             let cap_val = self.emit_const(&mut cursor.insts, Constant::I64(cap_i64));
-            let too_long = self.emit_cmp(&mut cursor.insts, CmpOp::UGt, len, cap_val);
-            let out_ptr = if let Some(rec_op) = conv.recovery.as_ref() {
-                let rec = self.lower_typed_operand(rec_op, cursor, completed, Some(dst_repr))?;
-                let rec_ptr = match rec {
-                    LoweredValue::Handle { ptr, .. } => ptr,
-                    _ => ascii_ptr,
-                };
-                let sel = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(sel, Ty::Ptr)],
-                    op: Op::Select {
-                        cond: too_long,
-                        when_true: rec_ptr,
-                        when_false: ascii_ptr,
-                    },
-                });
-                sel
-            } else {
-                self.emit_bounded_trap_if(
-                    too_long,
-                    "ascii to bounded ascii conversion failed",
-                    cursor,
-                    completed,
-                );
-                ascii_ptr
-            };
+            // `ascii[N]` (`Type::BoundedAscii`) is an exact-length fixed-width type per
+            // `radix-mir-clif::lower::convert::sequence_bound_text` (`IntCC::NotEqual`), commit
+            // `4b222a4e`, and `corpus/behavior/bounded-textus/exact-length-widening-and-constant-slice/main.fab`.
+            // Shorter ASCII values must fail/recover rather than silently passing.
+            let bad_len = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, len, cap_val);
+            let out_ptr = self.emit_bounded_conv_check(
+                bad_len,
+                ascii_ptr,
+                conv,
+                &dst_repr,
+                HandleKind::Ascii,
+                "ascii to bounded ascii conversion failed",
+                cursor,
+                completed,
+            )?;
             self.write_opt_dest(
                 destination,
                 LoweredValue::Handle {
@@ -1323,10 +1305,59 @@ impl FnLowerer<'_> {
             else {
                 return Err(refuse("runtime-call-convert", &self.name));
             };
-            self.emit_ranged_length_guard(handle, min, max, cursor, completed);
+            let out_handle = if conv.recovery_block.is_some()
+                || conv.recovery.is_some()
+                || (self.err_repr.is_some() && conv.store.is_none())
+            {
+                if min == 0 && max.is_none() {
+                    handle
+                } else {
+                    let len_imp = self.imports.array_length();
+                    let len =
+                        self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                    let mut oob: Option<ValId> = None;
+                    if min > 0 {
+                        let min_v = self.emit_const(
+                            &mut cursor.insts,
+                            Constant::I64(i64::try_from(min).unwrap_or(i64::MAX)),
+                        );
+                        oob = Some(self.emit_cmp(&mut cursor.insts, CmpOp::ULt, len, min_v));
+                    }
+                    if let Some(max_cap) = max {
+                        let max_v = self.emit_const(
+                            &mut cursor.insts,
+                            Constant::I64(i64::try_from(max_cap).unwrap_or(i64::MAX)),
+                        );
+                        let too_long = self.emit_cmp(&mut cursor.insts, CmpOp::UGt, len, max_v);
+                        oob = Some(match oob {
+                            Some(prev) => self.emit_bit(
+                                &mut cursor.insts,
+                                radix_lir::BitOp::Or,
+                                Ty::I8,
+                                prev,
+                                too_long,
+                            ),
+                            None => too_long,
+                        });
+                    }
+                    self.emit_bounded_conv_check(
+                        oob.unwrap(),
+                        handle,
+                        conv,
+                        &dst_repr,
+                        HandleKind::Text,
+                        "list length outside range bounds",
+                        cursor,
+                        completed,
+                    )?
+                }
+            } else {
+                self.emit_ranged_length_guard(handle, min, max, cursor, completed);
+                handle
+            };
             self.write_opt_dest(
                 destination,
-                LoweredValue::RuntimeArray { handle },
+                LoweredValue::RuntimeArray { handle: out_handle },
                 cursor,
                 completed,
             )?;
@@ -1463,6 +1494,146 @@ impl FnLowerer<'_> {
         cursor.insts = Vec::new();
         cursor.block_vals = old_vals;
         Ok(())
+    }
+
+    /// Handle a bounded conversion failure via `recovery_block` (highest priority),
+    /// inline `recovery` operand, failable error channel (when `conv.store.is_none()`),
+    /// or a cold `bounded_range_trap`.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_bounded_conv_check(
+        &mut self,
+        bad: ValId,
+        ok_ptr: ValId,
+        conv: &radix_mir::MirConversion,
+        dst_repr: &ValueRepr,
+        kind: HandleKind,
+        msg: &str,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        if let Some(rec_bb) = conv.recovery_block {
+            let target = self.resolve_block(rec_bb)?;
+            let ok_blk = self.alloc_block();
+            let old_id = cursor.cur_bb_id;
+            let old_params = std::mem::take(&mut cursor.cur_bb_params);
+            let old_insts = std::mem::take(&mut cursor.insts);
+            let old_vals = cursor.block_vals.clone();
+            completed.push(Block {
+                id: old_id,
+                hint: BlockHint::Normal,
+                params: old_params,
+                insts: old_insts,
+                term: Term::Branch {
+                    cond: bad,
+                    then_bb: target,
+                    then_args: vec![],
+                    else_bb: ok_blk,
+                    else_args: vec![],
+                },
+            });
+            cursor.cur_bb_id = ok_blk;
+            cursor.block_vals = old_vals;
+            return Ok(ok_ptr);
+        }
+        if let Some(rec_op) = conv.recovery.as_ref() {
+            let rec_ptr = if matches!(dst_repr, ValueRepr::RuntimeArray(_)) {
+                match self.lower_typed_operand(rec_op, cursor, completed, Some(dst_repr))? {
+                    LoweredValue::RuntimeArray { handle } => handle,
+                    _ => ok_ptr,
+                }
+            } else if kind == HandleKind::Text {
+                self.lower_text_arg(rec_op, cursor, completed)?
+            } else {
+                match self.lower_typed_operand(rec_op, cursor, completed, Some(dst_repr))? {
+                    LoweredValue::Handle { ptr, .. } => ptr,
+                    _ => ok_ptr,
+                }
+            };
+            let sel = self.alloc_val();
+            cursor.insts.push(Inst {
+                results: vec![(sel, Ty::Ptr)],
+                op: Op::Select {
+                    cond: bad,
+                    when_true: rec_ptr,
+                    when_false: ok_ptr,
+                },
+            });
+            return Ok(sel);
+        }
+        if conv.store.is_none()
+            && matches!(
+                self.err_repr,
+                Some(ValueRepr::Handle(HandleKind::Text | HandleKind::Value))
+            )
+        {
+            let fail_blk = self.alloc_block();
+            let ok_blk = self.alloc_block();
+            let old_id = cursor.cur_bb_id;
+            let old_params = std::mem::take(&mut cursor.cur_bb_params);
+            let old_insts = std::mem::take(&mut cursor.insts);
+            let old_vals = cursor.block_vals.clone();
+            completed.push(Block {
+                id: old_id,
+                hint: BlockHint::Normal,
+                params: old_params,
+                insts: old_insts,
+                term: Term::Branch {
+                    cond: bad,
+                    then_bb: fail_blk,
+                    then_args: vec![],
+                    else_bb: ok_blk,
+                    else_args: vec![],
+                },
+            });
+            let mut fail_cursor = BlockCursor {
+                cur_bb_id: fail_blk,
+                cur_bb_params: vec![],
+                insts: vec![],
+                block_vals: std::collections::HashMap::new(),
+            };
+            let msg_id = self.data.intern_text(msg);
+            let msg_ptr = self.emit_data_addr(&mut fail_cursor.insts, msg_id);
+            let term = match self.err_repr.clone() {
+                Some(ValueRepr::Handle(HandleKind::Text)) => self.emit_failable_error_return(
+                    LoweredValue::Handle {
+                        ptr: msg_ptr,
+                        kind: HandleKind::Text,
+                    },
+                    &mut fail_cursor,
+                    completed,
+                )?,
+                Some(ValueRepr::Handle(HandleKind::Value)) => {
+                    let box_imp = self.imports.value_text();
+                    let boxed = self.call_rt_import_val(
+                        &mut fail_cursor.insts,
+                        box_imp,
+                        &[msg_ptr],
+                        Ty::Ptr,
+                    );
+                    self.emit_failable_error_return(
+                        LoweredValue::Handle {
+                            ptr: boxed,
+                            kind: HandleKind::Value,
+                        },
+                        &mut fail_cursor,
+                        completed,
+                    )?
+                }
+                _ => unreachable!(),
+            };
+            completed.push(Block {
+                id: fail_cursor.cur_bb_id,
+                hint: BlockHint::Cold,
+                params: fail_cursor.cur_bb_params,
+                insts: fail_cursor.insts,
+                term,
+            });
+            cursor.cur_bb_id = ok_blk;
+            cursor.block_vals = old_vals;
+            return Ok(ok_ptr);
+        }
+        self.emit_bounded_trap_if(bad, msg, cursor, completed);
+        Ok(ok_ptr)
     }
 
     pub(crate) fn emit_bounded_trap_if(
