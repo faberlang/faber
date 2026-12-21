@@ -383,6 +383,467 @@ fn convert_tensor(mut state.Emitter em, int source, int target) → string ⇥ s
     return "_tensor(§, §)"(emit_expr(mut em, source), shape)
 }
 
+fn block_value_expr(state.Emitter em, int block_node) → int ⇥ string {
+    let _ parts ← em.kids(block_node)
+
+    if em.tag(block_node) ≢ "block" or parts.length() ≺ 3 then throw "malformed block"
+
+    let _ stmts ← em.kids(parts[1])
+
+    if stmts.length() ≡ 1 and ¬ hir.is_nil(em.tree, parts[2]) then return parts[2]
+
+    if stmts.length() ≡ 2 and hir.is_nil(em.tree, parts[2]) {
+        let _ st ← em.kids(stmts[1])
+
+        if st.length() ≽ 4 and em.tag(st[3]) ≡ "return" {
+            let _ ret ← em.kids(st[3])
+
+            if ret.length() ≡ 2 then return ret[1]
+        }
+    }
+
+    throw "unsupported expression block"
+}
+
+fn non_null_expr(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    if parts.length() ≢ 3 then throw "malformed non-null"
+
+    let _ base ← emit_expr(mut em, parts[1])
+    let _ access ← em.kids(parts[2])
+    let _ kind ← em.tag(parts[2])
+
+    if kind ≡ "value" and access.length() ≡ 1 {
+        return "(lambda _v: _trap('expected non-null value') if _v is None else _v)(§)"(base)
+    }
+
+    if kind ≡ "member" and access.length() ≡ 2 {
+        return "(lambda _v: _trap('expected non-null value') if _v is None else _v[§])(§)"(state.literal(em.atom(access[1])), base)
+    }
+
+    if kind ≡ "index" and access.length() ≡ 2 {
+        let _ base_kids ← em.kids(parts[1])
+
+        if base_kids.length() ≢ 5 then throw "invalid non-null index base"
+
+        let _ opt ← em.type_node(base_kids[3])
+        let _ opt_kids ← em.kids(opt)
+
+        if em.tag(opt) ≢ "option" or opt_kids.length() ≢ 2 then throw "invalid non-null option type"
+
+        let _ inner_id ← hir.parse_int_atom(em.tree, opt_kids[1])
+        let _ inner ← em.type_name(inner_id)
+        let _ idx ← emit_expr(mut em, access[1])
+
+        if ["array", "bounded-array"].contains(inner) {
+            return "(lambda _v: _trap('expected non-null value') if _v is None else _index(_v, §))(§)"(idx, base)
+        }
+
+        if ["string", "ascii"].contains(inner) {
+            return "(lambda _v: _trap('expected non-null value') if _v is None else _faber_char(_v, §))(§)"(idx, base)
+        }
+
+        if inner ≡ "tensor" {
+            let _ shape ← em.tensor_shape(opt_kids[1])
+            return "(lambda _v: _trap('expected non-null value') if _v is None else _get(_v, §, §))(§)"(shape, idx, base)
+        }
+
+        throw "unsupported non-null index type"
+    }
+
+    if kind ≡ "call" and access.length() ≡ 2 {
+        let _ args ← arguments(mut em, access[1])
+        return "(lambda _v: _trap('expected non-null value') if _v is None else _v(§))(§)"(args.join(", "), base)
+    }
+
+    throw "unsupported non-null access"
+}
+
+fn optional_chain_expr(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    if parts.length() ≢ 3 then throw "malformed optional chain"
+
+    let _ base ← emit_expr(mut em, parts[1])
+    let _ access ← em.kids(parts[2])
+    let _ kind ← em.tag(parts[2])
+
+    if kind ≡ "member" and access.length() ≡ 2 {
+        return "(lambda _v: None if _v is None else _v[§])(§)"(state.literal(em.atom(access[1])), base)
+    }
+
+    if kind ≡ "index" and access.length() ≡ 2 {
+        let _ base_kids ← em.kids(parts[1])
+
+        if base_kids.length() ≢ 5 then throw "invalid optional index base"
+
+        let _ opt ← em.type_node(base_kids[3])
+        let _ opt_kids ← em.kids(opt)
+
+        if em.tag(opt) ≢ "option" or opt_kids.length() ≢ 2 then throw "invalid optional option type"
+
+        let _ inner ← em.type_name(hir.parse_int_atom(em.tree, opt_kids[1]))
+        let _ idx ← emit_expr(mut em, access[1])
+
+        if ["array", "bounded-array"].contains(inner) {
+            return "(lambda _v: None if _v is None else _index(_v, §))(§)"(idx, base)
+        }
+
+        if ["string", "ascii"].contains(inner) {
+            return "(lambda _v: None if _v is None else _faber_char(_v, §))(§)"(idx, base)
+        }
+
+        throw "unsupported optional index type"
+    }
+
+    if kind ≡ "call" and access.length() ≡ 2 {
+        let _ args ← arguments(mut em, access[1])
+        return "(lambda _v: None if _v is None else _v(§))(§)"(args.join(", "), base)
+    }
+
+    throw "unsupported optional chain"
+}
+
+fn float_method(string float_kind, string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if operation ≡ "finite" then return "math.isfinite(§)"(base)
+
+        if operation ≡ "infinite" then return "math.isinf(§)"(base)
+
+        if operation ≡ "nan" then return "math.isnan(§)"(base)
+
+        mut string raw ← ""
+
+        if operation ≡ "abs" then raw ← "math.fabs(§)"(base)
+        elif operation ≡ "sqrt" then raw ← "(lambda _x: math.nan if _x < 0.0 else math.sqrt(_x))(§)"(base)
+        elif operation ≡ "cbrt" then raw ← "math.cbrt(§)"(base)
+        elif operation ≡ "rsqrt" then raw ← "(lambda _x: math.nan if _x < 0.0 else (math.copysign(math.inf, _x) if _x == 0.0 else 1.0 / math.sqrt(_x)))(§)"(base)
+        elif operation ≡ "exp" then raw ← "(lambda _x: math.inf if _x > 709.782712893384 else (0.0 if _x < -745.1332191019412 else math.exp(_x)))(§)"(base)
+        elif operation ≡ "exp2" then raw ← "(lambda _x: math.inf if _x >= 1024.0 else (0.0 if _x < -1075.0 else math.exp2(_x)))(§)"(base)
+        elif operation ≡ "expm1" then raw ← "(lambda _x: math.inf if _x > 709.782712893384 else math.expm1(_x))(§)"(base)
+        elif operation ≡ "ln" then raw ← "(lambda _x: math.nan if _x < 0.0 else (-math.inf if _x == 0.0 else math.log(_x)))(§)"(base)
+        elif operation ≡ "log2" then raw ← "(lambda _x: math.nan if _x < 0.0 else (-math.inf if _x == 0.0 else math.log2(_x)))(§)"(base)
+        elif operation ≡ "log10" then raw ← "(lambda _x: math.nan if _x < 0.0 else (-math.inf if _x == 0.0 else math.log10(_x)))(§)"(base)
+        elif operation ≡ "log1p" then raw ← "(lambda _x: math.nan if _x < -1.0 else (-math.inf if _x == -1.0 else math.log1p(_x)))(§)"(base)
+        elif operation ≡ "sin" then raw ← "(lambda _x: math.nan if math.isinf(_x) else math.sin(_x))(§)"(base)
+        elif operation ≡ "cos" then raw ← "(lambda _x: math.nan if math.isinf(_x) else math.cos(_x))(§)"(base)
+        elif operation ≡ "tan" then raw ← "(lambda _x: math.nan if math.isinf(_x) else math.tan(_x))(§)"(base)
+        elif operation ≡ "asin" then raw ← "(lambda _x: math.nan if not (-1.0 <= _x <= 1.0) else math.asin(_x))(§)"(base)
+        elif operation ≡ "acos" then raw ← "(lambda _x: math.nan if not (-1.0 <= _x <= 1.0) else math.acos(_x))(§)"(base)
+        elif operation ≡ "atan" then raw ← "math.atan(§)"(base)
+        elif operation ≡ "sinh" then raw ← "(lambda _x: math.copysign(math.inf, _x) if abs(_x) > 710.4758600739439 else math.sinh(_x))(§)"(base)
+        elif operation ≡ "cosh" then raw ← "(lambda _x: math.inf if abs(_x) > 710.4758600739439 else math.cosh(_x))(§)"(base)
+        elif operation ≡ "tanh" then raw ← "math.tanh(§)"(base)
+        elif operation ≡ "asinh" then raw ← "math.asinh(§)"(base)
+        elif operation ≡ "acosh" then raw ← "(lambda _x: math.nan if not (_x >= 1.0) else math.acosh(_x))(§)"(base)
+        elif operation ≡ "atanh" then raw ← "(lambda _x: math.copysign(math.inf, _x) if abs(_x) == 1.0 else (math.nan if not (-1.0 < _x < 1.0) else math.atanh(_x)))(§)"(base)
+        elif operation ≡ "sign" then raw ← "(lambda _x: math.nan if math.isnan(_x) else math.copysign(1.0, _x))(§)"(base)
+        elif operation ≡ "sigmoid" then raw ← "(lambda _x: 0.0 if _x < -745.1332191019412 else (1.0 if _x > 709.782712893384 else 1.0 / (1.0 + math.exp(-_x))))(§)"(base)
+        elif operation ≡ "silu" then raw ← "(lambda _x: math.copysign(0.0, _x) if _x < -709.782712893384 else _x / (1.0 + math.exp(-_x)))(§)"(base)
+        elif operation ≡ "gelu" then raw ← "(lambda _x: 0.5 * _x * (1.0 + math.tanh(math.sqrt(2.0 / math.pi) * (_x + 0.044715 * _x * _x * _x))))(§)"(base)
+        else {
+            throw "unsupported float method " + operation
+        }
+
+        return when float_kind ≡ "f32" then "_f32(§)"(raw) else raw
+    }
+
+    if args.length() ≡ 1 {
+        mut string raw ← ""
+
+        if operation ≡ "power" then raw ← "_float_power(§, §)"(base, args[0])
+        elif operation ≡ "atan2" then raw ← "math.atan2(§, §)"(base, args[0])
+        elif operation ≡ "hypot" then raw ← "math.hypot(§, §)"(base, args[0])
+        elif operation ≡ "minimus" then raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a < _b or (_a == _b and math.copysign(1.0, _a) < 0) else _b))(§, §)"(base, args[0])
+        elif operation ≡ "maximus" then raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a > _b or (_a == _b and math.copysign(1.0, _a) > 0) else _b))(§, §)"(base, args[0])
+        elif operation ≡ "ldexp" then raw ← "(lambda _x, _k: _x if not math.isfinite(_x) or _x == 0.0 else (math.copysign(math.inf, _x) if _k > 2100 else (math.copysign(0.0, _x) if _k < -2100 else math.ldexp(_x, _k))))(§, §)"(base, args[0])
+        else {
+            throw "unsupported float method " + operation
+        }
+
+        return when float_kind ≡ "f32" then "_f32(§)"(raw) else raw
+    }
+
+    if args.length() ≡ 2 and operation ≡ "lerp" {
+        let _ raw ← "(lambda _a, _b, _t: _a + (_b - _a) * _t)(§, §, §)"(base, args[0], args[1])
+        return when float_kind ≡ "f32" then "_f32(§)"(raw) else raw
+    }
+
+    throw "unsupported float method " + operation
+}
+
+fn reduction_source(mut state.Emitter em, int node) → string ⇥ string {
+    let _ source ← em.kids(node)
+
+    if source.length() ≢ 5 then throw "invalid reduction source"
+
+    if em.tag(source[4]) ≡ "range" {
+        let _ bounds ← em.kids(source[4])
+
+        if bounds.length() ≢ 8 or ¬ ["#true", "#false"].contains(em.atom(bounds[4])) or ¬ ["#true", "#false"].contains(em.atom(bounds[5])) or ¬ ["exclusive", "inclusive"].contains(em.atom(bounds[6])) then throw "unsupported reduction range"
+
+        if ¬ ["absent", "known-positive", "known-nonpositive", "unknown"].contains(em.atom(bounds[7])) then throw "invalid reduction step fact"
+
+        let _ limit ← em.kids(bounds[2])
+
+        if limit.length() ≢ 5 then throw "invalid reduction range limit"
+
+        let _ lit ← em.kids(limit[4])
+
+        if em.tag(limit[4]) ≡ "literal" and lit.length() ≡ 2 and em.tag(lit[1]) ≡ "infinity" then throw "unsupported infinite reduction bound"
+
+        let _ start ← emit_expr(mut em, bounds[1])
+        let _ end ← emit_expr(mut em, bounds[2])
+        let _ step ← when hir.is_nil(em.tree, bounds[3]) then "1" else emit_expr(mut em, bounds[3])
+        let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
+        let _ descending ← when em.atom(bounds[5]) ≡ "#true" then "True" else "False"
+        let _ inclusive ← when em.atom(bounds[6]) ≡ "inclusive" then "True" else "False"
+        return "_walk(§, §, §, §, §, §)"(start, end, step, inclusive, implied, descending)
+    }
+
+    if ["array", "bounded-array", "string", "ascii", "tensor"].contains(em.operand_type(node)) {
+        return emit_expr(mut em, node)
+    }
+
+    throw "unsupported reduction source"
+}
+
+fn reduction_expr(mut state.Emitter em, int expr_node, int type_atom, list<int> parts) → string ⇥ string {
+    if parts.length() ≢ 15 then throw "malformed reduction"
+
+    if em.kids(parts[3]).length() ≢ 1 or em.kids(parts[4]).length() ≢ 1 or em.kids(parts[5]).length() ≢ 1 then throw "unsupported multi-clause reduction"
+
+    if ¬ hir.is_nil(em.tree, parts[6]) or ¬ hir.is_nil(em.tree, parts[11]) or em.atom(parts[12]) ≢ "#false" then throw "unsupported reduction policy"
+
+    if em.kids(parts[13]).length() ≢ 1 or ¬ hir.is_nil(em.tree, parts[14]) then throw "unsupported reduction prelude"
+
+    let _ op ← em.tag(parts[1])
+
+    if ¬ ["sum", "product", "max", "min", "all", "any", "count", "first"].contains(op) then throw "unsupported reduction op " + op
+
+    let _ src ← reduction_source(mut em, parts[2])
+    mut string binder ← "_r_§"(expr_node)
+
+    if ¬ hir.is_nil(em.tree, parts[8]) {
+        let _ b_kids ← em.kids(parts[8])
+
+        if em.tag(parts[8]) ≢ "binding" or b_kids.length() ≺ 2 then throw "invalid reduction binding"
+
+        binder ← em.bind(b_kids[1])
+    }
+
+    mut string filter_expr ← ""
+    mut string filt ← ""
+
+    if ¬ hir.is_nil(em.tree, parts[9]) {
+        filter_expr ← emit_expr(mut em, parts[9])
+        filt ← " if (§)"(filter_expr)
+    }
+
+    let _ loop_clause ← "for § in §§"(binder, src, filt)
+    mut string body ← binder
+    mut string body_ty ← ""
+
+    if ¬ hir.is_nil(em.tree, parts[10]) {
+        let _ body_expr ← block_value_expr(em, parts[10])
+        body_ty ← em.expr_type(body_expr)
+        body ← emit_expr(mut em, body_expr)
+    }
+
+    let _ res_ty ← em.type_name(hir.parse_int_atom(em.tree, type_atom))
+
+    if op ≡ "first" {
+        if hir.is_nil(em.tree, parts[10]) then return "next((§ §), None)"(binder, loop_clause)
+
+        if body_ty ≢ "bool" then throw "unsupported first reduction body"
+
+        if filter_expr ≡ "" then return "next((§ for § in § if (§)), None)"(binder, binder, src, body)
+
+        return "next((§ for § in § if (§) and (§)), None)"(binder, binder, src, filter_expr, body)
+    }
+
+    if op ≡ "all" then return "all([§ §])"(body, loop_clause)
+
+    if op ≡ "any" then return "any([§ §])"(body, loop_clause)
+
+    if op ≡ "count" {
+        if hir.is_nil(em.tree, parts[10]) then return "sum(1 §)"(loop_clause)
+
+        if body_ty ≡ "bool" then return "sum(1 if (§) else 0 §)"(body, loop_clause)
+
+        throw "unsupported count reduction body"
+    }
+
+    if op ≡ "sum" {
+        if res_ty ≡ "f32" then return "_f32(sum([§ §]))"(body, loop_clause)
+
+        if res_ty ≡ "int" then return "_sum([§ §])"(body, loop_clause)
+
+        return "sum([§ §])"(body, loop_clause)
+    }
+
+    if op ≡ "product" {
+        if res_ty ≡ "f32" then return "_f32(math.prod([§ §]))"(body, loop_clause)
+
+        return "math.prod([§ §])"(body, loop_clause)
+    }
+
+    if op ≡ "max" then return "max([§ §], key=_order, default=None)"(body, loop_clause)
+
+    return "min([§ §], key=_order, default=None)"(body, loop_clause)
+}
+
+fn closure_expr(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    if parts.length() ≢ 5 or ¬ hir.is_nil(em.tree, parts[3]) then throw "unsupported closure"
+
+    if em.tag(parts[1]) ≢ "parameters" then throw "invalid closure parameters"
+
+    let _ params ← em.kids(parts[1])
+    mut list<string> names ← []
+
+    for range 1 ‥ params.length() let j {
+        let _ param ← em.kids(params[j])
+
+        if param.length() ≺ 8 or em.atom(param[5]) ≢ "#false" or em.atom(param[6]) ≢ "#false" or ¬ hir.is_nil(em.tree, param[7]) then throw "unsupported closure parameter policy"
+
+        if em.atom(param[4]) ≢ "owned" then throw "unsupported closure parameter mode"
+
+        names.append(em.bind(param[1]))
+    }
+
+    let _ body_kids ← em.kids(parts[4])
+
+    if body_kids.length() ≢ 5 then throw "invalid closure body"
+
+    mut int body_node ← parts[4]
+
+    if em.tag(body_kids[4]) ≡ "block-expr" {
+        let _ be ← em.kids(body_kids[4])
+
+        if be.length() ≢ 2 then throw "invalid closure block"
+
+        body_node ← block_value_expr(em, be[1])
+    }
+
+    return "(lambda §: §)"(names.join(", "), emit_expr(mut em, body_node))
+}
+
+fn if_expr(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    if parts.length() ≢ 5 or ¬ hir.is_nil(em.tree, parts[3]) or hir.is_nil(em.tree, parts[4]) then throw "unsupported conditional expression"
+
+    let _ cond ← emit_expr(mut em, parts[1])
+    let _ then_expr ← block_value_expr(em, parts[2])
+    let _ else_expr ← block_value_expr(em, parts[4])
+    return "(§ if § else §)"(emit_expr(mut em, then_expr), cond, emit_expr(mut em, else_expr))
+}
+
+fn list_method(string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if operation ≡ "longitudo" then return "len(§)"(base)
+
+        if operation ≡ "vacua" then return "(not §)"(base)
+
+        if operation ≡ "primus" then return "(lambda _xs: _xs[0] if _xs else None)(§)"(base)
+
+        if operation ≡ "ultimus" then return "(lambda _xs: _xs[-1] if _xs else None)(§)"(base)
+
+        if operation ≡ "inversa" then return "list(reversed(§))"(base)
+
+        if operation ≡ "inverte" then return "§.reverse()"(base)
+
+        if operation ≡ "ordinata" then return "sorted(§, key=_order)"(base)
+
+        if operation ≡ "ordina" then return "§.sort(key=_order)"(base)
+
+        if operation ≡ "detrahe" then return "(lambda _xs: _xs.pop() if _xs else None)(§)"(base)
+
+        if operation ≡ "decapita" then return "(lambda _xs: _xs.pop(0) if _xs else None)(§)"(base)
+
+        if operation ≡ "argmaxima" then return "(lambda _xs: max(enumerate(_xs), key=lambda _p: ((0, 0, -_p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (1, _p[1], -_p[0])))[0] if _xs else None)(§)"(base)
+
+        if operation ≡ "argminima" then return "(lambda _xs: min(enumerate(_xs), key=lambda _p: ((1, 0, _p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (0, _p[1], _p[0])))[0] if _xs else None)(§)"(base)
+    }
+
+    if args.length() ≡ 1 {
+        if operation ≡ "accipe" then return "_lookup(§, §)"(base, args[0])
+
+        if operation ≡ "apud" then return "_at(§, §)"(base, args[0])
+
+        if operation ≡ "appende" or operation ≡ "immerge" then return "§.append(§)"(base, args[0])
+
+        if operation ≡ "addita" then return "(§ + [§])"(base, args[0])
+
+        if operation ≡ "extende" then return "§.extend(§)"(base, args[0])
+
+        if operation ≡ "continet" then return "(lambda _xs, _v: any(_equal(_item, _v) for _item in _xs))(§, §)"(base, args[0])
+
+        if operation ≡ "conglutina" then return "§.join(§)"(args[0], base)
+
+        if operation ≡ "prima" then return "(lambda _xs, _n: _xs[:_n] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('take count out of range')))(§, §)"(base, args[0])
+
+        if operation ≡ "ultima" then return "(lambda _xs, _n: _xs[len(_xs) - _n:] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('take_last count out of range')))(§, §)"(base, args[0])
+
+        if operation ≡ "omissa" then return "(lambda _xs, _n: _xs[_n:] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('drop count out of range')))(§, §)"(base, args[0])
+
+        if operation ≡ "positio" then return "(lambda _xs, _f: next((_i for _i, _v in enumerate(_xs) if _f(_v)), None))(§, §)"(base, args[0])
+    }
+
+    if args.length() ≡ 2 and operation ≡ "sectio" then return "_slice(§, §, §)"(base, args[0], args[1])
+
+    throw "unsupported list method"
+}
+
+fn text_method(string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if operation ≡ "longitudo" then return "len(§)"(base)
+
+        if operation ≡ "vacua" then return "(not §)"(base)
+
+        if operation ≡ "maiuscula" then return "§.upper()"(base)
+
+        if operation ≡ "minuscula" then return "§.lower()"(base)
+
+        if operation ≡ "recide" then return "§.strip()"(base)
+
+        if operation ≡ "ascii" then return "(lambda _s: len(_s) == 1 and _s.isascii())(§)"(base)
+
+        if operation ≡ "digit" then return "(lambda _s: len(_s) == 1 and _s.isdigit() and __import__('unicodedata').category(_s) == 'Nd')(§)"(base)
+
+        if operation ≡ "control" then return "(lambda _s: len(_s) == 1 and __import__('unicodedata').category(_s) == 'Cc')(§)"(base)
+
+        if operation ≡ "space" then return "(lambda _s: len(_s) == 1 and _s.isspace() and _s not in '\\x1c\\x1d\\x1e\\x1f')(§)"(base)
+
+        if operation ≡ "upper" then return "(lambda _s: len(_s) == 1 and _s.isupper())(§)"(base)
+
+        if operation ≡ "lower" then return "(lambda _s: len(_s) == 1 and _s.islower())(§)"(base)
+
+        if operation ≡ "letter" then return "(lambda _s: len(_s) == 1 and _s.isalpha())(§)"(base)
+    }
+
+    if args.length() ≡ 1 {
+        if operation ≡ "accipe" then return "_lookup(§, §)"(base, args[0])
+
+        if operation ≡ "apud" then return "_at(§, §)"(base, args[0])
+
+        if operation ≡ "continet" then return "(§ in §)"(args[0], base)
+
+        if operation ≡ "initium" then return "§.startswith(§)"(base, args[0])
+
+        if operation ≡ "finis" then return "§.endswith(§)"(base, args[0])
+
+        if operation ≡ "divide" then return "§.split(§)"(base, args[0])
+
+        if operation ≡ "reperi" then return "(lambda _s, _p: None if (_i := _s.find(_p)) < 0 else _i)(§, §)"(base, args[0])
+    }
+
+    if args.length() ≡ 2 {
+        if operation ≡ "sectio" then return "_slice(§, §, §)"(base, args[0], args[1])
+
+        if operation ≡ "muta" then return "§.replace(§, §)"(base, args[0], args[1])
+
+        if operation ≡ "reperi" then return "(lambda _s, _p, _k: None if _k < 0 or (_i := _s.find(_p, _k)) < 0 else _i)(§, §, §)"(base, args[0], args[1])
+    }
+
+    throw "unsupported string method"
+}
+
 fn tensor_call(mut state.Emitter em, int type_atom, list<int> parts) → string ⇥ string {
     let _ operation ← em.atom(parts[2])
     let _ shape ← em.tensor_shape(type_atom)
@@ -418,7 +879,9 @@ fn tensor_call(mut state.Emitter em, int type_atom, list<int> parts) → string 
         if operation ≡ "mean" then return "_mean(§)"(base)
     }
 
-    if args.length() ≡ 1 and operation ≡ "accipe" then return "_get(§, §, §)"(base, shape, args[0])
+    if args.length() ≡ 1 and operation ≡ "accipe" {
+        return "(lambda _v, _s, _c: _v[sum((_i * math.prod(_s[_k + 1:]) for _k, _i in enumerate(_c)))] if len(_s) == len(_c) and all(0 <= _i < _e for _e, _i in zip(_s, _c)) else (_ for _ in ()).throw(_Failure('tensor get invalid index')))(§, §, §)"(base, shape, args[0])
+    }
 
     throw "unsupported tensor method"
 }
@@ -462,6 +925,21 @@ fn method_call(mut state.Emitter em, list<int> parts) → string ⇥ string {
         return when kind ≡ "f32" then "_f32(§)"(code) else code
     }
 
+    mut string float_kind ← ""
+
+    if ["float", "f32", "f64"].contains(kind) then float_kind ← kind
+    elif em.tag(em.type_node(underlying)) ≡ "policy-float" {
+        let _ pf ← em.kids(em.type_node(underlying))
+
+        if pf.length() ≡ 3 and ["f32", "f64"].contains(em.atom(pf[2])) then float_kind ← em.atom(pf[2])
+    }
+
+    if float_kind ≢ "" {
+        let _ args ← arguments(mut em, parts[4])
+        let _ base ← emit_expr(mut em, parts[1])
+        return float_method(float_kind, operation, base, args)
+    }
+
     if kind ≡ "sparse" and operation ≡ "count_nonzero" and em.kids(parts[4]).length() ≡ 1 then return "len(§)"(emit_expr(mut em, parts[1]))
 
     if kind ≡ "tensor" then return tensor_call(mut em, underlying, parts)
@@ -469,20 +947,15 @@ fn method_call(mut state.Emitter em, list<int> parts) → string ⇥ string {
     if ["string", "ascii"].contains(kind) {
         let _ args ← arguments(mut em, parts[4])
         let _ base ← emit_expr(mut em, parts[1])
-
-        if operation ≡ "accipe" and args.length() ≡ 1 then return "_lookup(§, §)"(base, args[0])
-
-        if operation ≡ "longitudo" and args.length() ≡ 0 then return "len(§)"(base)
-
-        if operation ≡ "sectio" and args.length() ≡ 2 then return "_slice(§, §, §)"(base, args[0], args[1])
-
-        throw "unsupported string method"
+        return text_method(operation, base, args)
     }
 
-    if kind ≡ "bounded-array" and em.kids(parts[4]).length() ≡ 1 {
-        if operation ≡ "longitudo" then return "len(§)"(emit_expr(mut em, parts[1]))
+    if kind ≡ "bounded-array" {
+        if ["appende", "immerge", "extende", "addita"].contains(operation) then throw "unsupported bounded list mutation"
 
-        if operation ≡ "vacua" then return "(not §)"(emit_expr(mut em, parts[1]))
+        let _ args ← arguments(mut em, parts[4])
+        let _ base ← emit_expr(mut em, parts[1])
+        return list_method(operation, base, args)
     }
 
     if kind ≡ "array" {
@@ -497,19 +970,7 @@ fn method_call(mut state.Emitter em, list<int> parts) → string ⇥ string {
             return "_sum(§)"(base)
         }
 
-        if operation ≡ "accipe" and args.length() ≡ 1 then return "_lookup(§, §)"(base, args[0])
-
-        if operation ≡ "longitudo" and args.length() ≡ 0 then return "len(§)"(base)
-
-        if operation ≡ "sectio" and args.length() ≡ 2 then return "_slice(§, §, §)"(base, args[0], args[1])
-
-        if operation ≡ "apud" and args.length() ≡ 1 then return "_at(§, §)"(base, args[0])
-
-        if operation ≡ "vacua" and args.length() ≡ 0 then return "(not §)"(base)
-
-        if operation ≡ "appende" and args.length() ≡ 1 then return "§.append(§)"(base, args[0])
-
-        throw "unsupported list method"
+        return list_method(operation, base, args)
     }
 
     if em.tag(receiver[4]) ≢ "path" then throw "unsupported receiver"
@@ -559,6 +1020,16 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
     let _ kind ← ks[4]
     let _ parts ← em.kids(kind)
     let _ tag ← em.tag(kind)
+
+    if tag ≡ "if" then return if_expr(mut em, parts)
+
+    if tag ≡ "non-null" then return non_null_expr(mut em, parts)
+
+    if tag ≡ "optional-chain" then return optional_chain_expr(mut em, parts)
+
+    if tag ≡ "reduction" then return reduction_expr(mut em, node, ks[3], parts)
+
+    if tag ≡ "closure" then return closure_expr(mut em, parts)
 
     if tag ≡ "return-await" {
         if ¬ em.async_context or parts.length() ≢ 2 then throw "invalid return await"
@@ -689,6 +1160,24 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
         }
 
         if ["string", "text", "ascii", "char"].contains(ty) then return state.literal(raw)
+
+        if ty ≡ "bytes" {
+            if raw ≡ "" then return "[]"
+
+            mut list<string> items ← []
+
+            for from raw.split(" ") let part {
+                if part.length() ≢ 2 then throw "invalid byte literal"
+
+                for from part let c {
+                    if ¬ "0123456789abcdefABCDEF".contains(c ↦ string) then throw "invalid hex byte digit"
+                }
+
+                items.append("_Byte(0x§)"(part))
+            }
+
+            return "[§]"(items.join(", "))
+        }
 
         if ty ≡ "bool" {
             if raw ≢ "#true" and raw ≢ "#false" then throw "invalid boolean"
