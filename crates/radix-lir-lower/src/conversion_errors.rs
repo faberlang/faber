@@ -15,12 +15,15 @@ use crate::layout::{
 use crate::{
     BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarOverflowTrap, ScalarPolicy, refuse,
 };
-use radix_abi::{SYMBOL_CHAR_CODE, TRAP_KIND_CONVERSION};
-use radix_lir::{
-    BitOp, Block, BlockHint, BlockId, CmpOp, Constant, ConvertOp, ImportId, Inst, MemFlags, Op,
-    RoundingMode, Term, TrapKind, Ty, ValId,
+use radix_abi::{
+    SYMBOL_CHAR_CODE, TRAP_KIND_CONVERSION, TRAP_KIND_PROGRAM_LOGIC, VALOR_CLASS_NIHIL,
+    VALUE_KIND_TEXT, VALUE_KIND_VALOR,
 };
-use radix_mir::{MirConversion, MirOperand, MirPlace};
+use radix_lir::{
+    BitOp, Block, BlockHint, BlockId, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp,
+    MemFlags, Op, RoundingMode, Term, TrapKind, Ty, ValId,
+};
+use radix_mir::{MirConversion, MirOperand, MirPlace, MirSermoOp};
 use radix_runtime_contract::trap::ConversionTrap;
 use radix_types::{Type, TypeId};
 
@@ -1285,6 +1288,679 @@ impl FnLowerer<'_> {
             completed,
         )?;
         Ok(true)
+    }
+
+    /// Lower all `MirIntrinsic::Channel(op)` operations over `faber-rt-v1`.
+    pub(crate) fn lower_channel_op_impl(
+        &mut self,
+        destination: &Option<MirPlace>,
+        op: &MirSermoOp,
+        args: &[MirOperand],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        use radix_runtime_contract::trap::text as trap_text;
+
+        match op {
+            MirSermoOp::ReleaseStorage => self.lower_channel_op(op, args, cursor, completed),
+            MirSermoOp::DrainCursor => {
+                let [cursor_op] = args else {
+                    return Err(refuse("runtime-call-channel", &self.name));
+                };
+                let LoweredValue::RuntimeArray { handle } =
+                    self.lower_typed_operand(cursor_op, cursor, completed, None)?
+                else {
+                    return Err(refuse("runtime-call-channel", &self.name));
+                };
+                let start = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                let end = self.emit_const(&mut cursor.insts, Constant::I64(i64::MAX));
+                let mode = self.emit_const(
+                    &mut cursor.insts,
+                    Constant::I32(crate::layout::RT_ARRAY_RANGE_SLICE as i32),
+                );
+                let imp = self.imports.array_range();
+                let copied = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    imp,
+                    &[handle, mode, start, end],
+                    Ty::Ptr,
+                );
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::RuntimeArray { handle: copied },
+                    cursor,
+                    completed,
+                )
+            }
+            MirSermoOp::SendView => {
+                let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Handle {
+                        ptr: channel_ptr,
+                        kind: HandleKind::Channel,
+                    },
+                    cursor,
+                    completed,
+                )
+            }
+            MirSermoOp::ReceiveView => {
+                let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
+                let id =
+                    self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, channel_ptr, Ty::I64);
+                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                let neg = self.emit_tagged(
+                    &mut cursor.insts,
+                    Ty::I64,
+                    Op::IntBin {
+                        op: IntBinOp::Sub,
+                        lhs: zero,
+                        rhs: id,
+                    },
+                );
+                let view_ptr =
+                    self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, neg, Ty::Ptr);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Handle {
+                        ptr: view_ptr,
+                        kind: HandleKind::Channel,
+                    },
+                    cursor,
+                    completed,
+                )
+            }
+            MirSermoOp::Cursor { .. } => {
+                let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
+                // Preserve the directional channel handle as the cursor carrier (CLIF parity).
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::RuntimeArray {
+                        handle: channel_ptr,
+                    },
+                    cursor,
+                    completed,
+                )
+            }
+            MirSermoOp::Send => {
+                let [recv_op, item_op] = args else {
+                    return Err(refuse("runtime-call-channel", &self.name));
+                };
+                let LoweredValue::Handle {
+                    ptr: channel_ptr,
+                    kind: HandleKind::Channel,
+                } = self.lower_typed_operand(recv_op, cursor, completed, None)?
+                else {
+                    return Err(refuse("runtime-call-channel", &self.name));
+                };
+                let item = self.lower_typed_operand(item_op, cursor, completed, None)?;
+                let boxed = match item {
+                    LoweredValue::Void => self.emit_const(&mut cursor.insts, Constant::NullPtr),
+                    other => self.box_to_value(other, &mut cursor.insts)?,
+                };
+                let imp = self.imports.channel_send();
+                let sent =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr, boxed], Ty::I8);
+                let open = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                let closed = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, sent, open);
+                self.emit_message_trap_branch(
+                    cursor,
+                    completed,
+                    closed,
+                    trap_text::SERMO_SEND_HALF_CLOSED,
+                    TRAP_KIND_PROGRAM_LOGIC,
+                    TrapKind::ProgramLogic,
+                );
+                self.write_opt_dest(destination, LoweredValue::Void, cursor, completed)
+            }
+            MirSermoOp::Flush => {
+                let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
+                let imp = self.imports.channel_flush();
+                let flushed =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::I8);
+                let open = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                let closed = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, flushed, open);
+                self.emit_message_trap_branch(
+                    cursor,
+                    completed,
+                    closed,
+                    trap_text::SERMO_FLUSH_AFTER_CLOSED_SEND_HALF,
+                    TRAP_KIND_PROGRAM_LOGIC,
+                    TrapKind::ProgramLogic,
+                );
+                self.write_opt_dest(destination, LoweredValue::Void, cursor, completed)
+            }
+            MirSermoOp::Finish => {
+                let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
+                let imp = self.imports.channel_finish();
+                let terminal =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::I32);
+                let Some(dst_place) = destination else {
+                    return Ok(());
+                };
+                let Some(dst_ty) = self.operand_type_id(&MirOperand::Place(dst_place.clone()))
+                else {
+                    return Err(refuse("runtime-call-channel", &self.name));
+                };
+                let dst_repr = crate::layout::classify_repr_with_channels(
+                    self.mir_ctx,
+                    radix_mir::MirType::semantic(dst_ty),
+                    &self.name,
+                    self.channel_handles,
+                )?;
+                let ValueRepr::Physical(layout) = dst_repr else {
+                    return Err(refuse("runtime-call-channel", &self.name));
+                };
+                let AggregateLayoutKind::Enum { variants, .. } = &layout.kind else {
+                    return Err(refuse("runtime-call-channel", &self.name));
+                };
+                if variants.len() < 7 {
+                    return Err(refuse("runtime-call-channel", &self.name));
+                }
+                let done_tag = self.emit_const(&mut cursor.insts, Constant::I32(variants[4].tag));
+                let err_tag = self.emit_const(&mut cursor.insts, Constant::I32(variants[5].tag));
+                let cancel_tag = self.emit_const(&mut cursor.insts, Constant::I32(variants[6].tag));
+                let zero = self.emit_const(&mut cursor.insts, Constant::I32(0));
+                let one = self.emit_const(&mut cursor.insts, Constant::I32(1));
+                let is_done = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, terminal, zero);
+                let is_err = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, terminal, one);
+                let err_or_cancel =
+                    self.emit_select(&mut cursor.insts, Ty::I32, is_err, err_tag, cancel_tag);
+                let tag_val =
+                    self.emit_select(&mut cursor.insts, Ty::I32, is_done, done_tag, err_or_cancel);
+                let slot = self.alloc_layout_slot(layout.size, layout.align);
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                self.store_through(&mut cursor.insts, addr, tag_val);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Physical {
+                        addr,
+                        layout,
+                        base_place: None,
+                    },
+                    cursor,
+                    completed,
+                )
+            }
+            MirSermoOp::Close => {
+                let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
+                let imp = self.imports.channel_close();
+                let closed =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::I8);
+                let info = crate::collections::bool_info();
+                let val = self.canonicalize(&mut cursor.insts, closed, info);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(val, info),
+                    cursor,
+                    completed,
+                )
+            }
+            MirSermoOp::CloseFailed => {
+                let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
+                let imp = self.imports.channel_close_failed();
+                let failed =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::I8);
+                let info = crate::collections::bool_info();
+                let val = self.canonicalize(&mut cursor.insts, failed, info);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(val, info),
+                    cursor,
+                    completed,
+                )
+            }
+            MirSermoOp::CloseError => {
+                let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
+                let imp = self.imports.channel_close_error();
+                let ptr = self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::Ptr);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Text,
+                    },
+                    cursor,
+                    completed,
+                )
+            }
+            MirSermoOp::Receive { .. } => {
+                self.lower_channel_receive(destination, args, cursor, completed)
+            }
+            _ => Err(refuse("runtime-call-channel", &self.name)),
+        }
+    }
+
+    fn lower_channel_receive(
+        &mut self,
+        destination: &Option<MirPlace>,
+        args: &[MirOperand],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
+        let Some(dst_place) = destination else {
+            let recv_imp = self.imports.channel_receive();
+            self.call_rt_import_val(&mut cursor.insts, recv_imp, &[channel_ptr], Ty::Ptr);
+            return Ok(());
+        };
+        let Some(dst_ty) = self.operand_type_id(&MirOperand::Place(dst_place.clone())) else {
+            return Err(refuse("runtime-call-channel", &self.name));
+        };
+        let dst_repr = crate::layout::classify_repr_with_channels(
+            self.mir_ctx,
+            radix_mir::MirType::semantic(dst_ty),
+            &self.name,
+            self.channel_handles,
+        )?;
+        let ValueRepr::Physical(opt_layout) = dst_repr else {
+            return Err(refuse("runtime-call-channel", &self.name));
+        };
+        let AggregateLayoutKind::Option {
+            payload_ty,
+            payload_offset,
+            payload,
+        } = &opt_layout.kind
+        else {
+            return Err(refuse("runtime-call-channel", &self.name));
+        };
+        let (frame_layout, boxed_frame) = match payload.as_ref() {
+            ValueRepr::Physical(l) => (l.clone(), false),
+            ValueRepr::Handle(HandleKind::BoxedStruct(def)) => (
+                crate::deep_copy::unbox_nominal_for_ty(
+                    self.mir_ctx,
+                    HandleKind::BoxedStruct(*def),
+                    Some(*payload_ty),
+                    &self.name,
+                    self.channel_handles,
+                )?,
+                true,
+            ),
+            _ => return Err(refuse("runtime-call-channel", &self.name)),
+        };
+        let AggregateLayoutKind::Struct { fields, .. } = &frame_layout.kind else {
+            return Err(refuse("runtime-call-channel", &self.name));
+        };
+        let Some(interner) = self.interner else {
+            return Err(refuse("runtime-call-channel", &self.name));
+        };
+
+        let recv_imp = self.imports.channel_receive();
+        let received =
+            self.call_rt_import_val(&mut cursor.insts, recv_imp, &[channel_ptr], Ty::Ptr);
+        let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+        let has_frame = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, received, null_ptr);
+
+        let opt_slot = self.alloc_layout_slot(opt_layout.size, opt_layout.align);
+        let opt_addr = self.emit_stack_addr(&mut cursor.insts, opt_slot);
+        let present_bb = self.alloc_block();
+        let absent_bb = self.alloc_block();
+        let join_bb = self.alloc_block();
+        let old_id = cursor.cur_bb_id;
+        let old_params = std::mem::take(&mut cursor.cur_bb_params);
+        let old_insts = std::mem::take(&mut cursor.insts);
+        let old_vals = std::mem::take(&mut cursor.block_vals);
+        completed.push(Block {
+            id: old_id,
+            hint: BlockHint::Normal,
+            params: old_params,
+            insts: old_insts,
+            term: Term::Branch {
+                cond: has_frame,
+                then_bb: present_bb,
+                then_args: vec![],
+                else_bb: absent_bb,
+                else_args: vec![],
+            },
+        });
+
+        let mut absent_insts = Vec::new();
+        let zero_tag = self.emit_const(&mut absent_insts, Constant::I8(0));
+        self.store_through(&mut absent_insts, opt_addr, zero_tag);
+        completed.push(Block {
+            id: absent_bb,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: absent_insts,
+            term: Term::Jump {
+                target: join_bb,
+                args: vec![],
+            },
+        });
+
+        let mut present_cursor = BlockCursor {
+            cur_bb_id: present_bb,
+            cur_bb_params: Vec::new(),
+            insts: Vec::new(),
+            block_vals: old_vals.clone(),
+        };
+        let one_tag = self.emit_const(&mut present_cursor.insts, Constant::I8(1));
+        self.store_through(&mut present_cursor.insts, opt_addr, one_tag);
+        let pay_slot = self.emit_ptr_offset(&mut present_cursor.insts, opt_addr, *payload_offset);
+        let frame_addr = if boxed_frame {
+            let sz = self.emit_const(
+                &mut present_cursor.insts,
+                Constant::I64(frame_layout.size.into()),
+            );
+            let al = self.emit_const(
+                &mut present_cursor.insts,
+                Constant::I64(frame_layout.align.max(1).into()),
+            );
+            let alloc = self.imports.arena_alloc();
+            let p = self.call_rt_import_val(&mut present_cursor.insts, alloc, &[sz, al], Ty::Ptr);
+            self.store_through(&mut present_cursor.insts, pay_slot, p);
+            p
+        } else {
+            pay_slot
+        };
+        for field in fields {
+            let field_name = interner.resolve(field.name).to_owned();
+            let field_addr =
+                self.emit_ptr_offset(&mut present_cursor.insts, frame_addr, field.offset);
+            match field_name.as_str() {
+                "data" => {
+                    let val = self.extract_received_present(
+                        received,
+                        &field.repr,
+                        &mut present_cursor,
+                        completed,
+                    )?;
+                    self.store_received_field(field_addr, val, &mut present_cursor.insts);
+                }
+                "call" => {
+                    let imp = self.imports.channel_route();
+                    let route_ptr = self.call_rt_import_val(
+                        &mut present_cursor.insts,
+                        imp,
+                        &[channel_ptr],
+                        Ty::Ptr,
+                    );
+                    self.store_through(&mut present_cursor.insts, field_addr, route_ptr);
+                }
+                "parent_id" => {
+                    let imp = self.imports.channel_id();
+                    let id_ptr = self.call_rt_import_val(
+                        &mut present_cursor.insts,
+                        imp,
+                        &[channel_ptr],
+                        Ty::Ptr,
+                    );
+                    self.store_through(&mut present_cursor.insts, field_addr, id_ptr);
+                }
+                "status" => {
+                    if let ValueRepr::Physical(status_layout) = &field.repr
+                        && let AggregateLayoutKind::Enum { variants, .. } = &status_layout.kind
+                        && let Some(item_var) = variants.get(1)
+                    {
+                        self.store_i32_tag(&mut present_cursor.insts, field_addr, item_var.tag);
+                    } else {
+                        return Err(refuse("runtime-call-channel", &self.name));
+                    }
+                }
+                _ => {
+                    if let ValueRepr::Physical(l) = &field.repr
+                        && matches!(l.kind, AggregateLayoutKind::Option { .. })
+                    {
+                        let zero = self.emit_const(&mut present_cursor.insts, Constant::I8(0));
+                        self.store_through(&mut present_cursor.insts, field_addr, zero);
+                    } else {
+                        return Err(refuse("runtime-call-channel", &self.name));
+                    }
+                }
+            }
+        }
+        completed.push(Block {
+            id: present_cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: present_cursor.cur_bb_params,
+            insts: present_cursor.insts,
+            term: Term::Jump {
+                target: join_bb,
+                args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = join_bb;
+        cursor.cur_bb_params = Vec::new();
+        cursor.insts = Vec::new();
+        cursor.block_vals = old_vals;
+        self.write_opt_dest(
+            destination,
+            LoweredValue::Physical {
+                addr: opt_addr,
+                layout: opt_layout,
+                base_place: None,
+            },
+            cursor,
+            completed,
+        )
+    }
+
+    fn store_received_field(&mut self, addr: ValId, val: LoweredValue, insts: &mut Vec<Inst>) {
+        match val {
+            LoweredValue::Void | LoweredValue::Nil => {}
+            LoweredValue::Scalar(v, _) => self.store_through(insts, addr, v),
+            LoweredValue::Handle { ptr, .. } => self.store_through(insts, addr, ptr),
+            LoweredValue::RuntimeArray { handle } => self.store_through(insts, addr, handle),
+            LoweredValue::Physical {
+                addr: src, layout, ..
+            } => self.emit_mem_copy(insts, addr, src, layout.size),
+        }
+    }
+
+    fn extract_received_present(
+        &mut self,
+        present_ptr: ValId,
+        target_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        match target_repr {
+            ValueRepr::Void => Ok(LoweredValue::Void),
+            ValueRepr::Nil => Ok(LoweredValue::Nil),
+            ValueRepr::Handle(HandleKind::Value) => Ok(LoweredValue::Handle {
+                ptr: present_ptr,
+                kind: HandleKind::Value,
+            }),
+            ValueRepr::Handle(HandleKind::Text) => {
+                let empty_id = self.data.intern_text("");
+                let empty = self.emit_data_addr(&mut cursor.insts, empty_id);
+                let imp = self.imports.value_get_text_or();
+                let ptr =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[present_ptr, empty], Ty::Ptr);
+                Ok(LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Text,
+                })
+            }
+            ValueRepr::Handle(HandleKind::Ascii) => {
+                let empty_id = self.data.intern_ascii("");
+                let empty = self.emit_data_addr(&mut cursor.insts, empty_id);
+                let imp = self.imports.value_get_ascii_or();
+                let ptr =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[present_ptr, empty], Ty::Ptr);
+                Ok(LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Ascii,
+                })
+            }
+            ValueRepr::Handle(HandleKind::Bytes) => {
+                let empty_id = self.data.intern_bytes(&[]);
+                let empty = self.emit_data_addr(&mut cursor.insts, empty_id);
+                let imp = self.imports.value_get_octeti_or();
+                let ptr =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[present_ptr, empty], Ty::Ptr);
+                Ok(LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Bytes,
+                })
+            }
+            ValueRepr::Handle(HandleKind::Map) => {
+                let k = self.emit_const(&mut cursor.insts, Constant::I32(VALUE_KIND_TEXT as i32));
+                let v = self.emit_const(&mut cursor.insts, Constant::I32(VALUE_KIND_VALOR as i32));
+                let m = self.imports.map_new();
+                let fb = self.call_rt_import_val(&mut cursor.insts, m, &[k, v], Ty::Ptr);
+                let imp = self.imports.value_get_map_or();
+                let ptr =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[present_ptr, fb], Ty::Ptr);
+                Ok(LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Map,
+                })
+            }
+            ValueRepr::RuntimeArray(info) => {
+                let fb = self.emit_array_new(&mut cursor.insts, info.value_kind);
+                let imp = self.imports.value_get_array_or();
+                let handle =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[present_ptr, fb], Ty::Ptr);
+                Ok(LoweredValue::RuntimeArray { handle })
+            }
+            ValueRepr::Scalar(info) => match info.policy {
+                ScalarPolicy::Bool => {
+                    let fb = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                    let imp = self.imports.value_get_i1_or();
+                    let v =
+                        self.call_rt_import_val(&mut cursor.insts, imp, &[present_ptr, fb], Ty::I8);
+                    Ok(LoweredValue::Scalar(
+                        self.canonicalize(&mut cursor.insts, v, *info),
+                        *info,
+                    ))
+                }
+                ScalarPolicy::Float => {
+                    let fb = self.emit_const(&mut cursor.insts, Constant::F64(0.0));
+                    let imp = self.imports.value_get_f64_or();
+                    let v64 = self.call_rt_import_val(
+                        &mut cursor.insts,
+                        imp,
+                        &[present_ptr, fb],
+                        Ty::F64,
+                    );
+                    let f64_info = ScalarInfo {
+                        ty: Ty::F64,
+                        policy: ScalarPolicy::Float,
+                        bit_width: 64,
+                    };
+                    let v = self.finish_scalar_to_dst(cursor, completed, v64, f64_info, *info);
+                    Ok(LoweredValue::Scalar(v, *info))
+                }
+                _ => {
+                    let fb = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                    let imp = self.imports.value_get_i64_or();
+                    let v64 = self.call_rt_import_val(
+                        &mut cursor.insts,
+                        imp,
+                        &[present_ptr, fb],
+                        Ty::I64,
+                    );
+                    let v = if info.ty == Ty::I64 {
+                        v64
+                    } else if info.ty == Ty::I128 {
+                        self.fit_extend(&mut cursor.insts, v64, i64_info(), Ty::I128)
+                    } else {
+                        self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, v64, info.ty)
+                    };
+                    Ok(LoweredValue::Scalar(
+                        self.canonicalize(&mut cursor.insts, v, *info),
+                        *info,
+                    ))
+                }
+            },
+            ValueRepr::Physical(opt_layout)
+                if matches!(opt_layout.kind, AggregateLayoutKind::Option { .. }) =>
+            {
+                let AggregateLayoutKind::Option {
+                    payload_offset,
+                    payload,
+                    ..
+                } = &opt_layout.kind
+                else {
+                    unreachable!();
+                };
+                let class =
+                    self.emit_const(&mut cursor.insts, Constant::I32(VALOR_CLASS_NIHIL as i32));
+                let zero_origin = self.emit_const(&mut cursor.insts, Constant::I32(0));
+                let is_imp = self.imports.value_is();
+                let is_nil = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    is_imp,
+                    &[present_ptr, class, zero_origin],
+                    Ty::I8,
+                );
+                let slot = self.alloc_layout_slot(opt_layout.size, opt_layout.align);
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                let zero_i8 = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                let nil_cond = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, is_nil, zero_i8);
+                let nil_bb = self.alloc_block();
+                let some_bb = self.alloc_block();
+                let join_bb = self.alloc_block();
+                let old_id = cursor.cur_bb_id;
+                let old_params = std::mem::take(&mut cursor.cur_bb_params);
+                let old_insts = std::mem::take(&mut cursor.insts);
+                let old_vals = std::mem::take(&mut cursor.block_vals);
+                completed.push(Block {
+                    id: old_id,
+                    hint: BlockHint::Normal,
+                    params: old_params,
+                    insts: old_insts,
+                    term: Term::Branch {
+                        cond: nil_cond,
+                        then_bb: nil_bb,
+                        then_args: vec![],
+                        else_bb: some_bb,
+                        else_args: vec![],
+                    },
+                });
+                let mut nil_insts = Vec::new();
+                let tag0 = self.emit_const(&mut nil_insts, Constant::I8(0));
+                self.store_through(&mut nil_insts, addr, tag0);
+                completed.push(Block {
+                    id: nil_bb,
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: nil_insts,
+                    term: Term::Jump {
+                        target: join_bb,
+                        args: vec![],
+                    },
+                });
+                let mut some_cursor = BlockCursor {
+                    cur_bb_id: some_bb,
+                    cur_bb_params: Vec::new(),
+                    insts: Vec::new(),
+                    block_vals: old_vals.clone(),
+                };
+                let tag1 = self.emit_const(&mut some_cursor.insts, Constant::I8(1));
+                self.store_through(&mut some_cursor.insts, addr, tag1);
+                let inner_val = self.extract_received_present(
+                    present_ptr,
+                    payload,
+                    &mut some_cursor,
+                    completed,
+                )?;
+                let pay_addr = self.emit_ptr_offset(&mut some_cursor.insts, addr, *payload_offset);
+                self.store_received_field(pay_addr, inner_val, &mut some_cursor.insts);
+                completed.push(Block {
+                    id: some_cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: some_cursor.cur_bb_params,
+                    insts: some_cursor.insts,
+                    term: Term::Jump {
+                        target: join_bb,
+                        args: vec![],
+                    },
+                });
+                cursor.cur_bb_id = join_bb;
+                cursor.cur_bb_params = Vec::new();
+                cursor.insts = Vec::new();
+                cursor.block_vals = old_vals;
+                Ok(LoweredValue::Physical {
+                    addr,
+                    layout: opt_layout.clone(),
+                    base_place: None,
+                })
+            }
+            _ => Err(refuse("runtime-call-channel", &self.name)),
+        }
     }
 }
 

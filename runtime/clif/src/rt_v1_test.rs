@@ -1041,3 +1041,122 @@ fn rt_v1_unhandled_io_fault_with_payload_uses_error_prefix() {
         "expected error: prefix for unhandled IoFault with payload, got {line:?}"
     );
 }
+
+#[test]
+fn rt_v1_sermo_materialize_strs_bytes_and_channel_ops() {
+    const ENV_KEY: &str = "FABER_RT_V1_SERMO_TEST_CHILD";
+    if std::env::var_os(ENV_KEY).is_none() {
+        let exe = std::env::current_exe().expect("current test binary");
+        let status = std::process::Command::new(exe)
+            .arg("--exact")
+            .arg("rt_v1::rt_v1_test::rt_v1_sermo_materialize_strs_bytes_and_channel_ops")
+            .arg("--nocapture")
+            .env(ENV_KEY, "1")
+            .status()
+            .expect("spawn isolated sermo rt_v1 child");
+        assert!(status.success(), "isolated sermo test child failed");
+        return;
+    }
+    use crate::list::{list_new_from, list_ref};
+    use crate::values::{Present, TAG_BITS, TAG_LIST, TAG_TEXT};
+
+    unsafe {
+        with_run_arena(Vec::new(), |arena_raw| {
+            let arena_ptr = arena_raw.cast::<Arena>();
+            // 1. `sermo_materialize_strs` wraps a handler's `list<text>` into `RtArray(TAG_TEXT)`.
+            let route = make_static_text(b"test:strs");
+            let ch = __faber_rt_v1_sermo_open_handler(arena_ptr, route);
+            assert!(!ch.is_null());
+            let a = make_static_text(b"alpha");
+            let b = make_static_text(b"beta");
+            let str_list = list_new_from(arena_ptr, &[(TAG_TEXT, a as i64), (TAG_TEXT, b as i64)]);
+            let boxed_strs = Present {
+                tag: TAG_LIST,
+                bits: str_list as i64,
+            };
+            __faber_rt_v1_sermo_set_handler_reply(arena_ptr, ch, &boxed_strs);
+            let arr_ptr = __faber_rt_v1_sermo_materialize_strs(arena_ptr, ch);
+            assert!(!arr_ptr.is_null());
+            assert_eq!((*arr_ptr).elem_tag, TAG_TEXT);
+            let list = list_ref((*arr_ptr).list);
+            assert_eq!(list.items.len(), 2);
+            let (t0, b0) = list.items.get(0).unwrap();
+            let (t1, b1) = list.items.get(1).unwrap();
+            assert_eq!(t0, TAG_TEXT);
+            assert_eq!(t1, TAG_TEXT);
+            assert_eq!(text_bytes(b0 as *const u8), b"alpha");
+            assert_eq!(text_bytes(b1 as *const u8), b"beta");
+            assert_eq!(__faber_rt_v1_sermo_failed(arena_ptr, ch), 0);
+
+            // 2. `sermo_materialize_bytes` packs bytes into `[len: i64 (LE), raw_bytes...]`.
+            let route_b = make_static_text(b"test:bytes");
+            let ch_b = __faber_rt_v1_sermo_open_handler(arena_ptr, route_b);
+            let byte_list = list_new_from(
+                arena_ptr,
+                &[(TAG_BITS, 0x41), (TAG_BITS, 0x42), (TAG_BITS, 0x43)],
+            );
+            let boxed_bytes = Present {
+                tag: TAG_LIST,
+                bits: byte_list as i64,
+            };
+            __faber_rt_v1_sermo_set_handler_reply(arena_ptr, ch_b, &boxed_bytes);
+            let raw_ptr = __faber_rt_v1_sermo_materialize_bytes(arena_ptr, ch_b);
+            assert!(!raw_ptr.is_null());
+            assert_eq!(raw_ptr.addr() % 8, 0);
+            let len = std::ptr::read_unaligned(raw_ptr.cast::<i64>());
+            assert_eq!(len, 3);
+            assert_eq!(std::slice::from_raw_parts(raw_ptr.add(8), 3), b"ABC");
+
+            // 3. Directional send/flush/finish/receive/route/id/close on `runtime:echo`.
+            let echo_route = make_static_text(b"runtime:echo");
+            let echo = __faber_rt_v1_sermo_open(arena_ptr, echo_route);
+            assert!(!echo.is_null());
+            let opener = Present {
+                tag: TAG_TEXT,
+                bits: make_static_text(b"salve") as i64,
+            };
+            __faber_rt_v1_sermo_set_opener(arena_ptr, echo, &opener);
+            let ping = Present {
+                tag: TAG_TEXT,
+                bits: make_static_text(b"ping") as i64,
+            };
+            assert_eq!(__faber_rt_v1_sermo_send(arena_ptr, echo, &ping), 1);
+            assert_eq!(__faber_rt_v1_sermo_flush(arena_ptr, echo), 1);
+            assert_eq!(__faber_rt_v1_sermo_finish(arena_ptr, echo), 0); // close send half
+            assert_eq!(__faber_rt_v1_sermo_flush(arena_ptr, echo), 0);
+            assert_eq!(__faber_rt_v1_sermo_send(arena_ptr, echo, &ping), 0);
+
+            // Negated handle = inbound `ReceiveView` (`tuus`).
+            let recv_view = id_to_channel(-channel_to_id(echo));
+            assert!(channel_to_id(recv_view) < 0);
+            assert_eq!(
+                text_bytes(__faber_rt_v1_sermo_route(arena_ptr, recv_view)),
+                b"runtime:echo"
+            );
+            let id_bytes = text_bytes(__faber_rt_v1_sermo_id(arena_ptr, recv_view));
+            assert!(!id_bytes.is_empty());
+
+            let f1 = __faber_rt_v1_sermo_receive(arena_ptr, recv_view);
+            assert!(!f1.is_null());
+            assert_eq!(text_bytes((*f1).bits as *const u8), b"salve");
+            let f2 = __faber_rt_v1_sermo_receive(arena_ptr, recv_view);
+            assert!(!f2.is_null());
+            assert_eq!(text_bytes((*f2).bits as *const u8), b"ping");
+            assert!(__faber_rt_v1_sermo_receive(arena_ptr, recv_view).is_null());
+
+            // Close mailbox reports handler failure.
+            let fail_route = make_static_text(b"test:fail");
+            let ch_f = __faber_rt_v1_sermo_open_handler(arena_ptr, fail_route);
+            let boom = make_static_text(b"defecit 7");
+            __faber_rt_v1_sermo_set_handler_error(arena_ptr, ch_f, boom);
+            assert_eq!(__faber_rt_v1_sermo_close(arena_ptr, ch_f), 1);
+            assert_eq!(__faber_rt_v1_sermo_close_failed(arena_ptr, ch_f), 1);
+            assert_eq!(
+                text_bytes(__faber_rt_v1_sermo_close_error(arena_ptr, ch_f)),
+                b"defecit 7"
+            );
+            assert_eq!(__faber_rt_v1_sermo_close_failed(arena_ptr, ch_f), 0);
+            assert_eq!(__faber_rt_v1_sermo_close(arena_ptr, ch_f), 0);
+        });
+    }
+}
