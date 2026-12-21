@@ -489,7 +489,7 @@ impl FnLowerer<'_> {
             _ => false,
         };
         let cloned = if !needs_graph {
-            self.lower_duplicate_fast(val, &mut cursor.insts)
+            self.lower_duplicate_fast(val, &mut cursor.insts)?
         } else {
             let memo_slot = self.emit_new_memo_slot(&mut cursor.insts);
             self.emit_deep_copy(val, opt_ty, &repr, memo_slot, cursor, completed)?
@@ -497,8 +497,48 @@ impl FnLowerer<'_> {
         self.write_opt_dest(destination, cloned, cursor, completed)
     }
 
-    fn lower_duplicate_fast(&mut self, val: LoweredValue, insts: &mut Vec<Inst>) -> LoweredValue {
-        match val {
+    fn emit_bytes_deep_copy(
+        &mut self,
+        ptr: ValId,
+        insts: &mut Vec<Inst>,
+    ) -> Result<ValId, LowerError> {
+        if self.arena_val.is_none() {
+            return Err(refuse("runtime-call-duplicate", &self.name));
+        }
+        let len = self.load_i64(insts, ptr);
+        let hdr = self.emit_const(insts, Constant::I64(8));
+        let total = self.emit_tagged(
+            insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: len,
+                rhs: hdr,
+            },
+        );
+        let align = self.emit_const(insts, Constant::I64(8));
+        let imp = self.imports.arena_alloc();
+        let new_ptr = self.call_rt_import_val(insts, imp, &[total, align], Ty::Ptr);
+        self.store_i64(insts, new_ptr, len);
+        let src_data = self.emit_ptr_offset(insts, ptr, 8);
+        let dst_data = self.emit_ptr_offset(insts, new_ptr, 8);
+        insts.push(Inst {
+            results: vec![],
+            op: Op::MemCopy {
+                dst: dst_data,
+                src: src_data,
+                len,
+            },
+        });
+        Ok(new_ptr)
+    }
+
+    fn lower_duplicate_fast(
+        &mut self,
+        val: LoweredValue,
+        insts: &mut Vec<Inst>,
+    ) -> Result<LoweredValue, LowerError> {
+        Ok(match val {
             LoweredValue::Void | LoweredValue::Nil | LoweredValue::Scalar(_, _) => val,
             LoweredValue::Physical { addr, layout, .. } => LoweredValue::Physical {
                 addr: self.snapshot_physical(insts, addr, &layout),
@@ -515,6 +555,13 @@ impl FnLowerer<'_> {
                     kind: HandleKind::Text,
                 }
             }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Bytes,
+            } => LoweredValue::Handle {
+                ptr: self.emit_bytes_deep_copy(ptr, insts)?,
+                kind: HandleKind::Bytes,
+            },
             LoweredValue::Handle {
                 ptr,
                 kind: kind @ (HandleKind::Map | HandleKind::Ledger),
@@ -542,7 +589,7 @@ impl FnLowerer<'_> {
                     handle: self.call_rt_import_val(insts, imp, &[handle], Ty::Ptr),
                 }
             }
-        }
+        })
     }
 
     pub(crate) fn emit_arena_promote_boxed(
@@ -1140,38 +1187,10 @@ impl FnLowerer<'_> {
                 GraphOp::DeepCopy,
                 ValueRepr::Handle(HandleKind::Bytes),
                 LoweredValue::Handle { ptr, .. },
-            ) => {
-                let len = self.load_i64(&mut cursor.insts, ptr);
-                let hdr = self.emit_const(&mut cursor.insts, Constant::I64(8));
-                let total = self.emit_tagged(
-                    &mut cursor.insts,
-                    Ty::I64,
-                    Op::IntBin {
-                        op: IntBinOp::Add,
-                        lhs: len,
-                        rhs: hdr,
-                    },
-                );
-                let align = self.emit_const(&mut cursor.insts, Constant::I64(8));
-                let imp = self.imports.arena_alloc();
-                let new_ptr =
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[total, align], Ty::Ptr);
-                self.store_i64(&mut cursor.insts, new_ptr, len);
-                let src_data = self.emit_ptr_offset(&mut cursor.insts, ptr, 8);
-                let dst_data = self.emit_ptr_offset(&mut cursor.insts, new_ptr, 8);
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::MemCopy {
-                        dst: dst_data,
-                        src: src_data,
-                        len,
-                    },
-                });
-                Ok(LoweredValue::Handle {
-                    ptr: new_ptr,
-                    kind: HandleKind::Bytes,
-                })
-            }
+            ) => Ok(LoweredValue::Handle {
+                ptr: self.emit_bytes_deep_copy(ptr, &mut cursor.insts)?,
+                kind: HandleKind::Bytes,
+            }),
             (
                 GraphOp::Promote { child },
                 ValueRepr::Handle(k),
