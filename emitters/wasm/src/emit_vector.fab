@@ -77,6 +77,10 @@ fn vec_elem_name(
         return p
     }
 
+    if head ≡ "complex" and hir.kid_count(htree, nid) ≽ 2 {
+        return when eet.is_cf32(htree, type_nodes, mut resolved_types, ety) then "cf32" else "cf64"
+    }
+
     if head ≡ "sized-numeric" and hir.kid_count(htree, nid) ≽ 3 {
         return hir.atom_text(htree, hir.kid_at(htree, nid, 2))
     }
@@ -155,6 +159,11 @@ fn emit_pack_arg(
         return 0
     }
 
+    if kind ≡ "complex" {
+        st.op(binary.OP_I64_EXTEND_I32_U)
+        return 5
+    }
+
     if kind ≡ "float" {
         st.op(binary.OP_I64_REINTERPRET_F64)
         return 2
@@ -174,7 +183,7 @@ fn emit_pack_arg(
 
 @ public
 fn emit_unpack_res(mut es.FnState st, string res_kind) → void {
-    if is_vec_kind(res_kind) or res_kind ≡ "bool" or res_kind ≡ "option" {
+    if is_vec_kind(res_kind) or res_kind ≡ "bool" or res_kind ≡ "option" or res_kind ≡ "complex" {
         st.op(binary.OP_I32_WRAP_I64)
         return
     }
@@ -182,6 +191,25 @@ fn emit_unpack_res(mut es.FnState st, string res_kind) → void {
     if res_kind ≡ "float" {
         st.op(binary.OP_F64_REINTERPRET_I64)
     }
+}
+
+@ public
+fn conv_endian_suffix(sexp.Tree htree, int conv_node) → string {
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 4 then return ""
+
+    let int pnode ← hir.kid_at(htree, conv_node, 3)
+
+    if hir.is_nil(htree, pnode) or hir.head_sym(htree, pnode) ≢ "parameters" then return ""
+
+    let list<int> pks ← hir.kids_or_empty(htree, pnode)
+
+    for range 1 ‥ pks.length() let i {
+        let string tok ← hir.string_atom_text(htree, pks[i])
+
+        if tok ≡ "le" or tok ≡ "be" then return «:§»(tok)
+    }
+
+    return ""
 }
 
 @ public
@@ -193,15 +221,18 @@ fn try_emit_conversion(
     mut es.FnState st,
     mut mb.WasmModule mod,
     int target_ty,
+    int conv_node,
     string sk,
     string tk
 ) → bool {
+    let string esuf ← conv_endian_suffix(htree, conv_node)
+
     if tk ≡ "vector" or tk ≡ "matrix" {
         let string ename ← vec_elem_name(htree, type_nodes, mut resolved_types, target_ty)
 
         if sk ≡ "array" {
             let list<int> dims ← vec_dims(htree, root_node, type_nodes, mut resolved_types, target_ty)
-            es.emit_text_const(mut st, mut mod, ename)
+            es.emit_text_const(mut st, mut mod, «§§»(ename, esuf))
             st.i32_const(dims[0])
             st.i32_const(dims[1])
             st.call(mod.imp_vec_from_list)
@@ -216,11 +247,168 @@ fn try_emit_conversion(
     }
 
     if (sk ≡ "vector" or sk ≡ "matrix") and tk ≡ "array" {
+        if esuf ≡ ":le" or esuf ≡ ":be" {
+            let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(h_loc)
+            es.emit_text_const(mut st, mut mod, when esuf ≡ ":le" then "to-bytes-le" else "to-bytes-be")
+            st.local_get(h_loc)
+            st.i64_const(0)
+            st.i64_const(0)
+            st.i32_const(0xff)
+            st.call(mod.imp_vec_unary)
+            st.op(binary.OP_I32_WRAP_I64)
+            return true
+        }
+
+        if sk ≡ "matrix" and et.is_nested_list_type(htree, type_nodes, mut resolved_types, target_ty) {
+            let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(h_loc)
+            es.emit_text_const(mut st, mut mod, "to-list-nested")
+            st.local_get(h_loc)
+            st.i64_const(0)
+            st.i64_const(0)
+            st.i32_const(0xff)
+            st.call(mod.imp_vec_unary)
+            st.op(binary.OP_I32_WRAP_I64)
+            return true
+        }
+
         st.call(mod.imp_vec_to_list)
         return true
     }
 
     return false
+}
+
+@ public
+fn emit_empty_vec(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int ty_id
+) → void {
+    let string ename ← vec_elem_name(htree, type_nodes, mut resolved_types, ty_id)
+    let list<int> dims ← vec_dims(htree, root_node, type_nodes, mut resolved_types, ty_id)
+    st.i32_const(0)
+    es.emit_text_const(mut st, mut mod, ename)
+    st.i32_const(dims[0])
+    st.i32_const(dims[1])
+    st.call(mod.imp_vec_from_list)
+}
+
+@ public
+fn emit_vec_range_slice_tail(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int vec_loc,
+    int range_loc
+) → void {
+    es.emit_text_const(mut st, mut mod, "slice")
+    st.local_get(vec_loc)
+    st.local_get(range_loc)
+    st.op(binary.OP_I64_EXTEND_I32_U)
+    st.i64_const(0)
+    st.i32_const(0xf0)
+    st.call(mod.imp_vec_unary)
+    st.op(binary.OP_I32_WRAP_I64)
+}
+
+@ public
+fn emit_matrix_slot_slice_tail(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int mat_loc,
+    int r_loc,
+    int r_kind,
+    int c_loc,
+    int c_kind
+) → void {
+    es.emit_text_const(mut st, mut mod, "mslice")
+    st.local_get(mat_loc)
+    st.local_get(r_loc)
+    st.local_get(c_loc)
+    st.i32_const(r_kind + c_kind * 16)
+    st.call(mod.imp_vec_unary)
+    st.op(binary.OP_I32_WRAP_I64)
+}
+
+@ public
+fn emit_for_from_vec_prep(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    string ikind,
+    int vec_loc,
+    int cols_loc,
+    int len_loc,
+    int idx_loc
+) → void {
+    st.local_set(vec_loc)
+    es.emit_text_const(mut st, mut mod, "len")
+    st.local_get(vec_loc)
+    st.i64_const(0)
+    st.i64_const(0)
+    st.i32_const(0xff)
+    st.call(mod.imp_vec_unary)
+    st.local_set(len_loc)
+
+    if ikind ≡ "matrix" {
+        es.emit_text_const(mut st, mut mod, "cols")
+        st.local_get(vec_loc)
+        st.i64_const(0)
+        st.i64_const(0)
+        st.i32_const(0xff)
+        st.call(mod.imp_vec_unary)
+        st.local_set(cols_loc)
+    }
+
+    st.i64_const(0)
+    st.local_set(idx_loc)
+}
+
+@ public
+fn emit_for_from_vec_load(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    string ikind,
+    int vec_loc,
+    int cols_loc,
+    int idx_loc,
+    int r_loc,
+    int c_loc,
+    int item_loc,
+    string ekind
+) → void {
+    if ikind ≡ "matrix" {
+        let int row_tmp ← when r_loc ≽ 0 then r_loc else st.alloc_local(-1, binary.VAL_I64)
+        let int col_tmp ← when c_loc ≽ 0 then c_loc else st.alloc_local(-1, binary.VAL_I64)
+        st.local_get(idx_loc)
+        st.local_get(cols_loc)
+        st.op(binary.OP_I64_DIV_U)
+        st.local_set(row_tmp)
+        st.local_get(idx_loc)
+        st.local_get(cols_loc)
+        st.op(binary.OP_I64_REM_U)
+        st.local_set(col_tmp)
+        st.local_get(vec_loc)
+        st.local_get(row_tmp)
+        st.local_get(col_tmp)
+    }
+    else {
+        if r_loc ≽ 0 {
+            st.local_get(idx_loc)
+            st.local_set(r_loc)
+        }
+
+        st.local_get(vec_loc)
+        st.i64_const(-1)
+        st.local_get(idx_loc)
+    }
+
+    emit_index_get_tail(mut st, mod, ekind)
+    st.local_set(item_loc)
 }
 
 @ public
@@ -406,7 +594,7 @@ fn emit_select_tail(
 @ public
 fn is_binary_method(string mname) → bool {
     switch mname {
-        case "dot", "cross", "matmul", "applica", "addita", "subtracta", "multiplicata", "divisa", "maximus", "minimus", "max", "min", "eq", "neq", "ne", "add", "sub", "mul", "div", "hadamard", "outer", "tensor-product" {
+        case "dot", "cross", "matmul", "applica", "addita", "subtracta", "multiplicata", "multiplied", "divisa", "divided", "maximus", "minimus", "max", "min", "eq", "neq", "ne", "add", "sub", "mul", "div", "hadamard", "outer", "tensor-product" {
             return true
         }
         default { return false }
@@ -419,6 +607,8 @@ fn map_method_binop(string mname) → string {
         case "eq" { return "lane-eq" }
         case "neq", "ne" { return "lane-ne" }
         case "outer" { return "tensor-product" }
+        case "multiplied" { return "mul" }
+        case "divided" { return "div" }
         default { return mname }
     }
 }

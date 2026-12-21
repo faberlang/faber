@@ -1,6 +1,8 @@
 // Unified zero-dependency JS host runtime for `faber-emit-wasm`.
 // Shared by `browser.mjs` and `host.mjs` so browser and Node hosts never drift.
 
+import { formatF32, fmaF64, createVectorRuntime } from "./vector.mjs";
+
 const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
 const BYTE_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const UTF8_ENCODER = new TextEncoder();
@@ -699,72 +701,6 @@ function formatFloat(v) {
   if (Object.is(v, -0)) return "-0.0";
   if (Number.isInteger(v)) return v.toFixed(1);
   return String(v);
-}
-
-const f32FmtBuf = new ArrayBuffer(4);
-const f32FmtDv = new DataView(f32FmtBuf);
-
-function formatF32(v) {
-  const f = Math.fround(v);
-  if (Number.isNaN(f)) return "NaN";
-  if (f === Infinity) return "inf";
-  if (f === -Infinity) return "-inf";
-  if (Object.is(f, -0)) return "-0.0";
-  if (Number.isInteger(f)) return f.toFixed(1);
-  f32FmtDv.setFloat32(0, f, true);
-  const bits = f32FmtDv.getUint32(0, true);
-  for (let p = 1; p <= 9; p += 1) {
-    const s = f.toPrecision(p);
-    f32FmtDv.setFloat32(0, Number(s), true);
-    if (f32FmtDv.getUint32(0, true) === bits) return String(Number(s));
-  }
-  return String(f);
-}
-
-function f64Decompose(x) {
-  const dv = new DataView(new ArrayBuffer(8));
-  dv.setFloat64(0, x, true);
-  const bits = dv.getBigUint64(0, true);
-  const sign = (bits >> 63n) ? -1n : 1n;
-  const exp = Number((bits >> 52n) & 0x7ffn);
-  const frac = bits & ((1n << 52n) - 1n);
-  if (exp === 0) return { m: sign * frac, e: -1074 };
-  return { m: sign * ((1n << 52n) | frac), e: exp - 1075 };
-}
-
-function fmaF64(a, b, c) {
-  if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c)) return a * b + c;
-  if (a === 0 || b === 0) return c === 0 ? (Object.is(a * b, -0) && Object.is(c, -0) ? -0 : 0) : c;
-  const da = f64Decompose(a);
-  const db = f64Decompose(b);
-  let pm = da.m * db.m;
-  let pe = da.e + db.e;
-  if (c === 0) {
-    return pm === 0n ? (Object.is(a * b, -0) && Object.is(c, -0) ? -0 : 0) : Number(pm) * Math.pow(2, pe);
-  }
-  const dc = f64Decompose(c);
-  const minE = Math.min(pe, dc.e);
-  const sumM = (pm << BigInt(pe - minE)) + (dc.m << BigInt(dc.e - minE));
-  if (sumM === 0n) return 0;
-  const neg = sumM < 0n;
-  let mag = neg ? -sumM : sumM;
-  const blen = mag.toString(2).length;
-  let e = minE;
-  const targetExp = blen + e - 1;
-  const shift = targetExp < -1022 ? (-1074 - e) : (blen - 53);
-  if (shift > 0) {
-    const sh = BigInt(shift);
-    const half = 1n << (sh - 1n);
-    const rem = mag & ((1n << sh) - 1n);
-    mag >>= sh;
-    if (rem > half || (rem === half && (mag & 1n) === 1n)) mag += 1n;
-    e += shift;
-  } else if (shift < 0) {
-    mag <<= BigInt(-shift);
-    e += shift;
-  }
-  const res = Number(mag) * Math.pow(2, e);
-  return neg ? -res : res;
 }
 
 function cmpFloatTotal(a, b) {
@@ -1653,13 +1589,7 @@ export function buildFaberHost({
       const obj = handles.tryGet(cur);
       if (!obj) return VAL_NULL;
       if (obj.kind === "value" || obj.kind === "json") return obj.v;
-      if (obj.kind === "vector" || obj.kind === "matrix") {
-      const out = { kind: obj.kind, rows: obj.rows, cols: obj.cols, elem: obj.elem, items: obj.items.slice() };
-      const newH = handles.alloc(out);
-      seen.set(h, newH);
-      return newH;
-    }
-    if (obj.kind === "option") {
+      if (obj.kind === "option") {
         if (!obj.present) return VAL_NULL;
         cur = Number(obj.value);
         continue;
@@ -2021,337 +1951,13 @@ export function buildFaberHost({
     return { ok: false, raw: 0n };
   }
 
-  function vecSpec(elem) {
-    switch (elem) {
-      case "f16": case "bf16": return { cls: "float", bits: 32, unsigned: false };
-      case "f32": return { cls: "float", bits: 32, unsigned: false };
-      case "f64": case "float": return { cls: "float", bits: 64, unsigned: false };
-      case "bool": return { cls: "bool", bits: 1, unsigned: true };
-      case "i8": return { cls: "int", bits: 8, unsigned: false };
-      case "i16": return { cls: "int", bits: 16, unsigned: false };
-      case "i32": return { cls: "int", bits: 32, unsigned: false };
-      case "i64": case "int": return { cls: "int", bits: 64, unsigned: false };
-      case "u8": return { cls: "int", bits: 8, unsigned: true };
-      case "u16": return { cls: "int", bits: 16, unsigned: true };
-      case "u32": return { cls: "int", bits: 32, unsigned: true };
-      case "u64": return { cls: "int", bits: 64, unsigned: true };
-      default: return { cls: "int", bits: 64, unsigned: false };
-    }
-  }
-
-  function vecCheckInt(v, spec, elem) {
-    const b = BigInt(v);
-    if (spec.bits < 64) {
-      const ok = spec.unsigned ? BigInt.asUintN(spec.bits, b) === b : BigInt.asIntN(spec.bits, b) === b;
-      if (!ok) {
-        const msg = `${b} does not fit in \`${elem}\``;
-        if (raiseHostError(msg)) return 0n;
-        throw faberRangeError(msg, `error: ${msg} (collection element)`, 70);
-      }
-    } else if (spec.unsigned) {
-      if (b < 0n || b > 18446744073709551615n) {
-        const msg = `${b} does not fit in \`${elem}\``;
-        if (raiseHostError(msg)) return 0n;
-        throw faberRangeError(msg, `error: ${msg} (collection element)`, 70);
-      }
-    } else {
-      if (BigInt.asIntN(64, b) !== b) {
-        const msg = `${b} does not fit in \`${elem}\``;
-        if (raiseHostError(msg)) return 0n;
-        throw faberRangeError(msg, `error: ${msg} (collection element)`, 70);
-      }
-    }
-    return b;
-  }
-
-  function vecCastVal(raw, spec, elem) {
-    if (spec.cls === "float") {
-      const n = Number(raw);
-      return spec.bits === 32 ? Math.fround(n) : n;
-    }
-    if (spec.cls === "bool") return typeof raw === "boolean" ? raw : BigInt(raw) !== 0n;
-    const b = typeof raw === "boolean" ? (raw ? 1n : 0n) : (typeof raw === "number" ? BigInt(Math.trunc(raw)) : BigInt(raw));
-    const norm = spec.unsigned && spec.bits === 64 && b < 0n ? BigInt.asUintN(64, b) : b;
-    return vecCheckInt(norm, spec, elem);
-  }
-
-  function vecIndex(v, r, c) {
-    if (v.kind === "vector") {
-      if (c < 0 || c >= v.cols) {
-        const msg = `vector index ${c} outside 0‥${v.cols}`;
-        if (raiseHostError(msg)) return -1;
-        throw faberError(msg, `error[ERR019]: ${msg}`, 70);
-      }
-      return c;
-    }
-    if (r < 0 || r >= v.rows || c < 0 || c >= v.cols) {
-      const msg = `matrix index [${r}, ${c}] outside [${v.rows}, ${v.cols}]`;
-      if (raiseHostError(msg)) return -1;
-      throw faberError(msg, `error[ERR019]: ${msg}`, 70);
-    }
-    return r * v.cols + c;
-  }
-
-  function vecSwizzleIdx(ch) {
-    switch (ch) {
-      case "x": case "r": return 0;
-      case "y": case "g": return 1;
-      case "z": case "b": return 2;
-      case "w": case "a": return 3;
-      default: return -1;
-    }
-  }
-
-  function vecFloorDiv(x, y) {
-    if (y === 0n) {
-      if (raiseHostError("integer division failed")) return 0n;
-      throw faberRangeError("integer division failed", "error[ERR032]: integer division failed", 70);
-    }
-    const q = x / y;
-    const r = x % y;
-    return r !== 0n && (r < 0n) !== (y < 0n) ? q - 1n : q;
-  }
-
-  function vecFloorRem(x, y) {
-    if (y === 0n) {
-      if (raiseHostError("integer division failed")) return 0n;
-      throw faberRangeError("integer division failed", "error[ERR032]: integer division failed", 70);
-    }
-    const r = x % y;
-    return r !== 0n && (r < 0n) !== (y < 0n) ? r + y : r;
-  }
-
-  function vecLaneBinop(op, x, y, outSpec, inSpec, elem) {
-    if (op === "and") return Boolean(x) && Boolean(y);
-    if (op === "or") return Boolean(x) || Boolean(y);
-    if (op === "lt" || op === "lt-eq" || op === "le" || op === "gt" || op === "gt-eq" || op === "ge" || op === "lane-eq" || op === "lane-ne") {
-      const a = inSpec.cls === "float" ? Number(x) : inSpec.cls === "bool" ? (x ? 1n : 0n) : BigInt(x);
-      const b = inSpec.cls === "float" ? Number(y) : inSpec.cls === "bool" ? (y ? 1n : 0n) : BigInt(y);
-      if (op === "lt") return a < b;
-      if (op === "lt-eq" || op === "le") return a <= b;
-      if (op === "gt") return a > b;
-      if (op === "gt-eq" || op === "ge") return a >= b;
-      if (op === "lane-eq") return a === b;
-      return a !== b;
-    }
-    if (op === "true-div") {
-      const r = Number(x) / Number(y);
-      return outSpec.bits === 32 ? Math.fround(r) : r;
-    }
-    if (outSpec.cls === "float") {
-      const a = Number(x), b = Number(y);
-      let r = 0;
-      if (op === "add" || op === "addita") r = a + b;
-      else if (op === "sub" || op === "subtracta") r = a - b;
-      else if (op === "mul" || op === "multiplicata" || op === "hadamard") r = a * b;
-      else if (op === "div" || op === "divisa" || op === "floor-div" || op === "hadamard-div") r = a / b;
-      else if (op === "mod" || op === "rem") {
-        const rest = a % b;
-        r = rest !== 0 && (rest < 0) !== (b < 0) ? rest + b : rest;
-      } else if (op === "maximus" || op === "max") r = a >= b ? a : b;
-      else if (op === "minimus" || op === "min") r = a <= b ? a : b;
-      return outSpec.bits === 32 ? Math.fround(r) : r;
-    }
-    const a = BigInt(x), b = BigInt(y);
-    if (op === "add" || op === "addita") return vecCheckInt(a + b, outSpec, elem);
-    if (op === "sub" || op === "subtracta") return vecCheckInt(a - b, outSpec, elem);
-    if (op === "mul" || op === "multiplicata" || op === "hadamard") return vecCheckInt(a * b, outSpec, elem);
-    if (op === "div" || op === "divisa" || op === "floor-div" || op === "hadamard-div") return vecCheckInt(vecFloorDiv(a, b), outSpec, elem);
-    if (op === "mod" || op === "rem") return vecCheckInt(vecFloorRem(a, b), outSpec, elem);
-    if (op === "maximus" || op === "max") return a >= b ? a : b;
-    if (op === "minimus" || op === "min") return a <= b ? a : b;
-    return a;
-  }
-
-  function vecLaneUnary(op, x, spec, elem) {
-    if (op === "not") return !Boolean(x);
-    if (spec.cls === "float") {
-      const a = Number(x);
-      let r = a;
-      switch (op) {
-        case "neg": r = -a; break;
-        case "abs": r = Math.abs(a); break;
-        case "sqrt": case "radix": r = Math.sqrt(a); break;
-        case "rsqrt": r = 1 / Math.sqrt(a); break;
-        case "exp": r = Math.exp(a); break;
-        case "exp2": r = Math.pow(2, a); break;
-        case "expm1": r = Math.expm1(a); break;
-        case "ln": case "log": r = Math.log(a); break;
-        case "log2": r = Math.log2(a); break;
-        case "log10": r = Math.log10(a); break;
-        case "log1p": r = Math.log1p(a); break;
-        case "sin": r = Math.sin(a); break;
-        case "cos": r = Math.cos(a); break;
-        case "tan": r = Math.tan(a); break;
-        case "asin": r = Math.asin(a); break;
-        case "acos": r = Math.acos(a); break;
-        case "atan": r = Math.atan(a); break;
-        case "sinh": r = Math.sinh(a); break;
-        case "cosh": r = Math.cosh(a); break;
-        case "tanh": r = Math.tanh(a); break;
-        case "asinh": r = Math.asinh(a); break;
-        case "acosh": r = Math.acosh(a); break;
-        case "atanh": r = Math.atanh(a); break;
-        case "floor": r = Math.floor(a); break;
-        case "ceiling": case "ceil": r = Math.ceil(a); break;
-        case "round": r = Math.round(a); break;
-        case "trunc": case "truncate": r = Math.trunc(a); break;
-        case "cbrt": r = Math.cbrt(a); break;
-        case "sign": case "signum": r = Math.sign(a); break;
-        default: break;
-      }
-      return spec.bits === 32 ? Math.fround(r) : r;
-    }
-    const a = BigInt(x);
-    if (op === "neg") return vecCheckInt(-a, spec, elem);
-    if (op === "abs") return vecCheckInt(a < 0n ? -a : a, spec, elem);
-    if (op === "sign" || op === "signum") return a < 0n ? -1n : a > 0n ? 1n : 0n;
-    return a;
-  }
-
-  function vecMatmul(a, b, outElem) {
-    if (!a || !b) {
-      const msg = "matmul requires vector or matrix operands";
-      if (raiseHostError(msg)) return 0n;
-      throw faberError(msg, `error[ERR019]: ${msg}`, 70);
-    }
-    const elem = outElem || a.elem;
-    const spec = vecSpec(elem);
-    const isF = spec.cls === "float";
-    const f32 = isF && spec.bits === 32;
-    if (a.kind === "matrix" && b.kind === "matrix") {
-      if (a.cols !== b.rows) {
-        const msg = `matrix dimension mismatch for matmul: [${a.rows}, ${a.cols}] * [${b.rows}, ${b.cols}]`;
-        if (raiseHostError(msg)) return 0n;
-        throw faberError(msg, `error[ERR019]: ${msg}`, 70);
-      }
-      const M = a.rows, K = a.cols, N = b.cols;
-      const items = new Array(M * N);
-      for (let r = 0; r < M; r += 1) {
-        for (let c = 0; c < N; c += 1) {
-          if (isF) {
-            let acc = 0;
-            for (let k = 0; k < K; k += 1) acc += Number(a.items[r * K + k]) * Number(b.items[k * N + c]);
-            items[r * N + c] = f32 ? Math.fround(acc) : acc;
-          } else {
-            let acc = 0n;
-            for (let k = 0; k < K; k += 1) acc += BigInt(a.items[r * K + k]) * BigInt(b.items[k * N + c]);
-            items[r * N + c] = vecCheckInt(acc, spec, elem);
-          }
-        }
-      }
-      return BigInt(handles.alloc({ kind: "matrix", rows: M, cols: N, elem, items }));
-    }
-    if (a.kind === "matrix" && b.kind === "vector") {
-      if (a.cols !== b.cols) {
-        const msg = `matrix-vector dimension mismatch for matmul: [${a.rows}, ${a.cols}] * [${b.cols}]`;
-        if (raiseHostError(msg)) return 0n;
-        throw faberError(msg, `error[ERR019]: ${msg}`, 70);
-      }
-      const M = a.rows, K = a.cols;
-      const items = new Array(M);
-      for (let r = 0; r < M; r += 1) {
-        if (isF) {
-          let acc = 0;
-          for (let k = 0; k < K; k += 1) acc += Number(a.items[r * K + k]) * Number(b.items[k]);
-          items[r] = f32 ? Math.fround(acc) : acc;
-        } else {
-          let acc = 0n;
-          for (let k = 0; k < K; k += 1) acc += BigInt(a.items[r * K + k]) * BigInt(b.items[k]);
-          items[r] = vecCheckInt(acc, spec, elem);
-        }
-      }
-      return BigInt(handles.alloc({ kind: "vector", rows: 0, cols: M, elem, items }));
-    }
-    if (a.kind === "vector" && b.kind === "matrix") {
-      if (a.cols !== b.rows) {
-        const msg = `vector-matrix dimension mismatch for matmul: [${a.cols}] * [${b.rows}, ${b.cols}]`;
-        if (raiseHostError(msg)) return 0n;
-        throw faberError(msg, `error[ERR019]: ${msg}`, 70);
-      }
-      const K = a.cols, N = b.cols;
-    const items = new Array(N);
-    for (let c = 0; c < N; c += 1) {
-      if (isF) {
-        let acc = 0;
-        for (let k = 0; k < K; k += 1) acc += Number(a.items[k]) * Number(b.items[k * N + c]);
-        items[c] = f32 ? Math.fround(acc) : acc;
-      } else {
-        let acc = 0n;
-        for (let k = 0; k < K; k += 1) acc += BigInt(a.items[k]) * BigInt(b.items[k * N + c]);
-        items[c] = vecCheckInt(acc, spec, elem);
-      }
-    }
-      return BigInt(handles.alloc({ kind: "vector", rows: 0, cols: N, elem, items }));
-    }
-    const msg = `invalid operands for matmul: ${a.kind} * ${b.kind}`;
-    if (raiseHostError(msg)) return 0n;
-    throw faberError(msg, `error[ERR019]: ${msg}`, 70);
-  }
-
-  function vecDet(m) {
-    const n = m.rows;
-    const a = m.items.map(Number);
-    if (n === 1) return a[0];
-    if (n === 2) return a[0] * a[3] - a[1] * a[2];
-    const mat = [];
-    for (let r = 0; r < n; r += 1) mat.push(a.slice(r * n, (r + 1) * n));
-    let det = 1;
-    for (let i = 0; i < n; i += 1) {
-      let piv = i;
-      for (let r = i + 1; r < n; r += 1) if (Math.abs(mat[r][i]) > Math.abs(mat[piv][i])) piv = r;
-      if (Math.abs(mat[piv][i]) === 0) return 0;
-      if (piv !== i) { [mat[i], mat[piv]] = [mat[piv], mat[i]]; det = -det; }
-      det *= mat[i][i];
-      for (let r = i + 1; r < n; r += 1) {
-        const f = mat[r][i] / mat[i][i];
-        for (let c = i; c < n; c += 1) mat[r][c] -= f * mat[i][c];
-      }
-    }
-    return det;
-  }
-
-  function vecInverseOption(m) {
-    const n = m.rows;
-    const aug = [];
-    for (let r = 0; r < n; r += 1) {
-      const row = new Array(2 * n).fill(0);
-      for (let c = 0; c < n; c += 1) row[c] = Number(m.items[r * n + c]);
-      row[n + r] = 1;
-      aug.push(row);
-    }
-    for (let i = 0; i < n; i += 1) {
-      let piv = i;
-      for (let r = i + 1; r < n; r += 1) if (Math.abs(aug[r][i]) > Math.abs(aug[piv][i])) piv = r;
-      if (Math.abs(aug[piv][i]) < 1e-12) {
-        return handles.alloc({ kind: "option", elemKind: 3, present: false, value: 0n });
-      }
-      if (piv !== i) [aug[i], aug[piv]] = [aug[piv], aug[i]];
-      const diag = aug[i][i];
-      for (let c = 0; c < 2 * n; c += 1) aug[i][c] /= diag;
-      for (let r = 0; r < n; r += 1) {
-        if (r === i) continue;
-        const f = aug[r][i];
-        for (let c = 0; c < 2 * n; c += 1) aug[r][c] -= f * aug[i][c];
-      }
-    }
-    const spec = vecSpec(m.elem);
-    const items = new Array(n * n);
-    for (let r = 0; r < n; r += 1) {
-      for (let c = 0; c < n; c += 1) {
-        items[r * n + c] = spec.bits === 32 ? Math.fround(aug[r][n + c]) : aug[r][n + c];
-      }
-    }
-    const invH = handles.alloc({ kind: "matrix", rows: n, cols: n, elem: m.elem, items });
-    return handles.alloc({ kind: "option", elemKind: 3, present: true, value: BigInt(invH) });
-  }
-
   function formatDisplayDesc(raw, desc, quoteStrings) {
     if (desc === "d64") return d64FormatPlain(handles.get(Number(raw)));
     if (desc === "none") {
       if (raw !== 0n && raw !== 0) {
         const h = handles.tryGet(Number(raw));
         if (h?.kind === "d64") return d64FormatPlain(h);
+        if (h?.kind === "vector" || h?.kind === "matrix") return texts.read(vecRt.vecText(Number(raw)));
       }
       return displayTokens.none;
     }
@@ -2360,7 +1966,8 @@ export function buildFaberHost({
       const s = texts.read(Number(raw));
       return quoteStrings ? jsonEscapeString(s) : s;
     }
-    if (desc === "f64" || desc === "f32") return formatFloat(i64BitsToF64(raw));
+    if (desc === "f32") return formatF32(i64BitsToF64(raw));
+    if (desc === "f64") return formatFloat(i64BitsToF64(raw));
     if (desc === "inf") return handles.get(Number(raw)).value.toString();
     if (desc === "ins" || desc.startsWith("ins:")) {
       const ins = handles.get(Number(raw));
@@ -2390,6 +1997,10 @@ export function buildFaberHost({
       }
       if (!opt.present) return displayTokens.none;
       const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(opt.value)) : opt.value;
+      if (opt.present && inner === "none" && valBits !== 0n && valBits !== 0) {
+        const h = handles.tryGet(Number(valBits));
+        if (h?.kind === "vector" || h?.kind === "matrix") return texts.read(vecRt.vecText(Number(valBits)));
+      }
       return formatDisplayDesc(valBits, inner, quoteStrings);
     }
     if (desc.startsWith("arr:")) {
@@ -2599,6 +2210,7 @@ export function buildFaberHost({
     if (a?.kind === "instant" && b?.kind === "instant") return a.nanos === b.nanos && a.precision === b.precision ? 1 : 0;
     if (a?.kind === "value" && b?.kind === "value") return valEqual(a.v, b.v) ? 1 : 0;
     if (a?.kind === "json" && b?.kind === "json") return valEqual(a.v, b.v) ? 1 : 0;
+    if (a?.kind === "inf" && b?.kind === "inf") return a.value === b.value ? 1 : 0;
     if (a?.kind === "complex" && b?.kind === "complex") {
       return a.re === b.re && a.im === b.im ? 1 : 0;
     }
@@ -3071,6 +2683,46 @@ export function buildFaberHost({
 
   function unpackWide(bits) {
     return bits & 1n ? handles.get(Number(bits >> 1n)).value : bits >> 1n;
+  }
+
+  const vecRt = createVectorRuntime({
+    handles,
+    texts,
+    displayTokens,
+    formatFloat,
+    f64ToI64Bits,
+    i64BitsToF64,
+    aggregateEq,
+    raiseHostError,
+    faberError,
+    faberRangeError,
+  });
+
+  function mapFindKey(m, k) {
+    if (m.entries.has(k)) return { found: true, key: k };
+    if (m.keyKind !== 3 && m.keyKind !== 5) return { found: false, key: k };
+    for (const ek of m.entries.keys()) {
+      if (elemEq(m.keyKind, ek, k)) return { found: true, key: ek };
+    }
+    return { found: false, key: k };
+  }
+
+  function setHasVal(s, val) {
+    if (s.elemKind !== 3 && s.elemKind !== 5) return s.items.has(val);
+    for (const x of s.items) if (elemEq(s.elemKind, x, val)) return true;
+    return false;
+  }
+
+  function setAddVal(s, val) {
+    if (!setHasVal(s, val)) s.items.add(val);
+  }
+
+  function setDelVal(s, val) {
+    if (s.elemKind !== 3 && s.elemKind !== 5) return s.items.delete(val);
+    for (const x of s.items) {
+      if (elemEq(s.elemKind, x, val)) { s.items.delete(x); return true; }
+    }
+    return false;
   }
 
   const rtV1 = {
@@ -4164,33 +3816,41 @@ export function buildFaberHost({
       return handles.alloc({ kind: "map", keyKind, valKind, entries: new Map() });
     },
     __faber_rt_v1_map_set(h, k, v) {
-      handles.get(h).entries.set(k, v);
+      const m = handles.get(h);
+      const fk = mapFindKey(m, k);
+      m.entries.set(fk.found ? fk.key : k, v);
       return h;
     },
     // ABI spelling; same as map_set (emit/host keep both).
     __faber_rt_v1_map_put(h, k, v) {
-      handles.get(h).entries.set(k, v);
+      const m = handles.get(h);
+      const fk = mapFindKey(m, k);
+      m.entries.set(fk.found ? fk.key : k, v);
       return h;
     },
     __faber_rt_v1_map_put_f64(h, k, v) {
-      handles.get(h).entries.set(k, v);
+      const m = handles.get(h);
+      const fk = mapFindKey(m, k);
+      m.entries.set(fk.found ? fk.key : k, v);
       return h;
     },
     __faber_rt_v1_map_get(h, k) {
-      const m = handles.get(h).entries;
-      if (!m.has(k)) {
+      const m = handles.get(h);
+      const fk = mapFindKey(m, k);
+      if (!fk.found) {
         if (raiseHostError("map key not found")) return 0n;
         throw faberError("map key not found", "error[ERR025]: map missing key", 70);
       }
-      return m.get(k);
+      return m.entries.get(fk.key);
     },
     __faber_rt_v1_map_get_f64(h, k) {
-      const m = handles.get(h).entries;
-      if (!m.has(k)) {
+      const m = handles.get(h);
+      const fk = mapFindKey(m, k);
+      if (!fk.found) {
         if (raiseHostError("map key not found")) return 0.0;
         throw faberError("map key not found", "error[ERR025]: map missing key", 70);
       }
-      return Number(m.get(k));
+      return Number(m.entries.get(fk.key));
     },
     __faber_rt_v1_map_keys(h) {
       const m = handles.get(h);
@@ -4201,7 +3861,8 @@ export function buildFaberHost({
       return handles.alloc({ kind: "array", elemKind: m.valKind, items: Array.from(m.entries.values()) });
     },
     __faber_rt_v1_map_contains(h, k) {
-      return handles.get(h).entries.has(k) ? 1 : 0;
+      const m = handles.get(h);
+      return mapFindKey(m, k).found ? 1 : 0;
     },
     __faber_rt_v1_map_length(h) {
       return BigInt(handles.get(h).entries.size);
@@ -4210,24 +3871,28 @@ export function buildFaberHost({
       return handles.get(h).entries.size === 0 ? 1 : 0;
     },
     __faber_rt_v1_map_delete(h, k) {
-      return handles.get(h).entries.delete(k) ? 1 : 0;
+      const m = handles.get(h);
+      const fk = mapFindKey(m, k);
+      return fk.found && m.entries.delete(fk.key) ? 1 : 0;
     },
     __faber_rt_v1_set_new(elemKind) {
       return handles.alloc({ kind: "set", elemKind, items: new Set() });
     },
     __faber_rt_v1_set_from_array(arrH) {
       const arr = handles.get(arrH);
-      return handles.alloc({ kind: "set", elemKind: arr.elemKind, items: new Set(arr.items) });
+      const s = { kind: "set", elemKind: arr.elemKind, items: new Set() };
+      for (const x of arr.items) setAddVal(s, x);
+      return handles.alloc(s);
     },
     __faber_rt_v1_set_add(h, val) {
-      handles.get(h).items.add(val);
+      setAddVal(handles.get(h), val);
       return h;
     },
     __faber_rt_v1_set_contains(h, val) {
-      return handles.get(h).items.has(val) ? 1 : 0;
+      return setHasVal(handles.get(h), val) ? 1 : 0;
     },
     __faber_rt_v1_set_delete(h, val) {
-      return handles.get(h).items.delete(val) ? 1 : 0;
+      return setDelVal(handles.get(h), val) ? 1 : 0;
     },
     __faber_rt_v1_set_length(h) {
       return BigInt(handles.get(h).items.size);
@@ -4242,42 +3907,42 @@ export function buildFaberHost({
     __faber_rt_v1_set_union(aH, bH) {
       const a = handles.get(aH);
       const b = handles.get(bH);
-      const items = new Set(a.items);
-      for (const x of b.items) items.add(x);
-      return handles.alloc({ kind: "set", elemKind: a.elemKind, items });
+      const out = { kind: "set", elemKind: a.elemKind, items: new Set(a.items) };
+      for (const x of b.items) setAddVal(out, x);
+      return handles.alloc(out);
     },
     __faber_rt_v1_set_intersection(aH, bH) {
       const a = handles.get(aH);
       const b = handles.get(bH);
       const items = new Set();
-      for (const x of a.items) if (b.items.has(x)) items.add(x);
+      for (const x of a.items) if (setHasVal(b, x)) items.add(x);
       return handles.alloc({ kind: "set", elemKind: a.elemKind, items });
     },
     __faber_rt_v1_set_difference(aH, bH) {
       const a = handles.get(aH);
       const b = handles.get(bH);
       const items = new Set();
-      for (const x of a.items) if (!b.items.has(x)) items.add(x);
+      for (const x of a.items) if (!setHasVal(b, x)) items.add(x);
       return handles.alloc({ kind: "set", elemKind: a.elemKind, items });
     },
     __faber_rt_v1_set_symmetric_difference(aH, bH) {
       const a = handles.get(aH);
       const b = handles.get(bH);
       const items = new Set();
-      for (const x of a.items) if (!b.items.has(x)) items.add(x);
-      for (const x of b.items) if (!a.items.has(x)) items.add(x);
+      for (const x of a.items) if (!setHasVal(b, x)) items.add(x);
+      for (const x of b.items) if (!setHasVal(a, x)) items.add(x);
       return handles.alloc({ kind: "set", elemKind: a.elemKind, items });
     },
     __faber_rt_v1_set_is_subset(aH, bH) {
       const a = handles.get(aH).items;
-      const b = handles.get(bH).items;
-      for (const x of a) if (!b.has(x)) return 0;
+      const b = handles.get(bH);
+      for (const x of a) if (!setHasVal(b, x)) return 0;
       return 1;
     },
     __faber_rt_v1_set_is_superset(aH, bH) {
-      const a = handles.get(aH).items;
+      const a = handles.get(aH);
       const b = handles.get(bH).items;
-      for (const x of b) if (!a.has(x)) return 0;
+      for (const x of b) if (!setHasVal(a, x)) return 0;
       return 1;
     },
     __faber_rt_v1_interval_new(start, end, step, inclusive, hasStep) {
@@ -4691,9 +4356,21 @@ export function buildFaberHost({
       else if (srcKind === 4) v = d64QuantizeScale(handles.get(Number(val)), 0, 3);
       else v = BigInt(val);
       const loRaw = texts.read(loPtr);
-      const colonIdx = loRaw.indexOf(":");
-      const carrier = colonIdx >= 0 ? loRaw.slice(0, colonIdx) : "";
-      const lo = BigInt(colonIdx >= 0 ? loRaw.slice(colonIdx + 1) : loRaw);
+      let isWordCarrier = false;
+      let carrier = "";
+      let loStr = loRaw;
+      if (loRaw.startsWith("w:")) {
+        isWordCarrier = true;
+        const rest = loRaw.slice(2);
+        const c2 = rest.indexOf(":");
+        carrier = c2 >= 0 ? rest.slice(0, c2) : rest;
+        loStr = c2 >= 0 ? rest.slice(c2 + 1) : "0";
+      } else {
+        const colonIdx = loRaw.indexOf(":");
+        carrier = colonIdx >= 0 ? loRaw.slice(0, colonIdx) : "";
+        loStr = colonIdx >= 0 ? loRaw.slice(colonIdx + 1) : loRaw;
+      }
+      const lo = BigInt(loStr);
       const hi = BigInt(texts.read(hiPtr));
       let res = v;
       if (policy === 1) {
@@ -4704,8 +4381,8 @@ export function buildFaberHost({
         res = lo + (((res - lo) % span) + span) % span;
       } else if (res < lo || res > hi) {
         const site = texts.read(sitePtr);
-        const target = carrier ? `\`trapping<${carrier}, ${lo}‥${hi + 1n}>\`` : `range ${lo}…${hi}`;
-        const msg = `${v} does not fit in ${target}${site}`;
+        const target = isWordCarrier ? `\`${carrier}\`` : (carrier ? `\`trapping<${carrier}, ${lo}‥${hi + 1n}>\`` : `range ${lo}…${hi}`);
+        const msg = `${v} does not fit in ${target}${site}${isWordCarrier && site ? " (integer overflow)" : ""}`;
         if (raiseHostError(msg)) return 0n;
         throw faberRangeError(msg, `error: ${msg}`, 70);
       }
@@ -5832,297 +5509,18 @@ export function buildFaberHost({
       });
     },
 
-    // --- Fixed-size vectors & matrices ---
-    __faber_rt_v1_vec_from_list(listH, elemH, rows, cols) {
-      const elem = texts.read(elemH);
-      const isMat = rows > 0;
-      const count = isMat ? rows * cols : cols;
-      const items = new Array(count);
-      const spec = vecSpec(elem);
-      if (listH === 0) {
-        const z = spec.cls === "float" ? 0 : spec.cls === "bool" ? false : 0n;
-        items.fill(z);
-        return handles.alloc({ kind: isMat ? "matrix" : "vector", rows: isMat ? rows : 0, cols, elem, items });
-      }
-      const arr = handles.get(listH);
-      if (!isMat) {
-        if (arr.items.length !== cols) {
-          const msg = `expected vector length ${cols}, got ${arr.items.length}`;
-          if (raiseHostError(msg)) return 0;
-          throw faberError(msg, `error: ${msg}`, 70);
-        }
-        for (let i = 0; i < cols; i += 1) items[i] = vecCastVal(arr.items[i], spec, elem);
-      } else {
-        if (arr.items.length !== rows) {
-          const msg = `expected matrix rows ${rows}, got ${arr.items.length}`;
-          if (raiseHostError(msg)) return 0;
-          throw faberError(msg, `error: ${msg}`, 70);
-        }
-        for (let r = 0; r < rows; r += 1) {
-          const rowArr = handles.get(Number(arr.items[r]));
-          if (rowArr.items.length !== cols) {
-            const msg = `expected matrix cols ${cols}, got ${rowArr.items.length}`;
-            if (raiseHostError(msg)) return 0;
-            throw faberError(msg, `error: ${msg}`, 70);
-          }
-          for (let c = 0; c < cols; c += 1) items[r * cols + c] = vecCastVal(rowArr.items[c], spec, elem);
-        }
-      }
-      return handles.alloc({ kind: isMat ? "matrix" : "vector", rows: isMat ? rows : 0, cols, elem, items });
-    },
-    __faber_rt_v1_vec_to_list(h) {
-      const v = handles.get(h);
-      const spec = vecSpec(v.elem);
-      const ek = spec.cls === "float" ? 2 : spec.cls === "bool" ? 4 : 1;
-      const pack = (x) => spec.cls === "float" ? Number(x) : spec.cls === "bool" ? (x ? 1n : 0n) : BigInt(x);
-      if (v.kind === "vector") {
-        return handles.alloc({ kind: "array", elemKind: ek, items: v.items.map(pack) });
-      }
-      const rows = [];
-      for (let r = 0; r < v.rows; r += 1) {
-        const rowItems = [];
-        for (let c = 0; c < v.cols; c += 1) rowItems.push(pack(v.items[r * v.cols + c]));
-        rows.push(BigInt(handles.alloc({ kind: "array", elemKind: ek, items: rowItems })));
-      }
-      return handles.alloc({ kind: "array", elemKind: 3, items: rows });
-    },
-    __faber_rt_v1_vec_get_f64(h, r, c) {
-      const v = handles.get(h);
-      const idx = vecIndex(v, Number(r), Number(c));
-      if (idx < 0) return 0;
-      return Number(v.items[idx]);
-    },
-    __faber_rt_v1_vec_get_i64(h, r, c) {
-      const v = handles.get(h);
-      const idx = vecIndex(v, Number(r), Number(c));
-      if (idx < 0) return 0n;
-      const val = v.items[idx];
-      if (typeof val === "boolean") return val ? 1n : 0n;
-      return BigInt.asIntN(64, BigInt(val));
-    },
-    __faber_rt_v1_vec_set_f64(h, r, c, val) {
-      const v = handles.get(h);
-      const idx = vecIndex(v, Number(r), Number(c));
-      if (idx < 0) return;
-      v.items[idx] = v.elem === "f32" ? Math.fround(val) : val;
-    },
-    __faber_rt_v1_vec_set_i64(h, r, c, val) {
-      const v = handles.get(h);
-      const idx = vecIndex(v, Number(r), Number(c));
-      if (idx < 0) return;
-      const spec = vecSpec(v.elem);
-      v.items[idx] = vecCastVal(val, spec, v.elem);
-    },
-    __faber_rt_v1_vec_binop(opH, aRaw, aKind, bRaw, bKind, outElemH) {
-      const op = texts.read(opH);
-      const outElem = outElemH ? texts.read(outElemH) : "";
-      const aVec = aKind === 0 ? handles.get(Number(aRaw)) : null;
-      const bVec = bKind === 0 ? handles.get(Number(bRaw)) : null;
-      const unpackScalar = (raw, kind) => {
-        if (kind === 2) return i64BitsToF64(raw);
-        if (kind === 3) return Number(raw) !== 0;
-        if (kind === 4) return BigInt.asUintN(64, BigInt(raw));
-        return BigInt(raw);
-      };
-      if (op === "eq" || op === "not-eq" || op === "ne" || op === "strict-eq" || op === "strict-not-eq" || op === "approx-eq" || op === "approx-not-eq") {
-        const eq = aVec && bVec && aggregateEq(Number(aRaw), Number(bRaw)) === 1;
-        const neg = op === "not-eq" || op === "ne" || op === "strict-not-eq" || op === "approx-not-eq";
-        return (neg ? !eq : eq) ? 1n : 0n;
-      }
-      if (op === "dot") {
-        if (aVec && bVec && aVec.kind === "vector" && bVec.kind === "vector") {
-          const spec = vecSpec(outElem || aVec.elem);
-          if (spec.cls === "float") {
-            let acc = 0;
-            for (let i = 0; i < aVec.cols; i += 1) acc += Number(aVec.items[i]) * Number(bVec.items[i]);
-            return f64ToI64Bits(spec.bits === 32 ? Math.fround(acc) : acc);
-          }
-          let acc = 0n;
-          for (let i = 0; i < aVec.cols; i += 1) acc += BigInt(aVec.items[i]) * BigInt(bVec.items[i]);
-          return BigInt.asIntN(64, vecCheckInt(acc, spec, aVec.elem));
-        }
-        return vecMatmul(aVec, bVec, outElem);
-      }
-      if (op === "matmul" || op === "applica") return vecMatmul(aVec, bVec, outElem);
-      if (op === "cross") {
-        const elem = outElem || aVec.elem;
-        const spec = vecSpec(elem);
-        const ax = aVec.items, bx = bVec.items;
-        const items = spec.cls === "float"
-          ? [ax[1] * bx[2] - ax[2] * bx[1], ax[2] * bx[0] - ax[0] * bx[2], ax[0] * bx[1] - ax[1] * bx[0]].map((x) => spec.bits === 32 ? Math.fround(x) : x)
-          : [ax[1] * bx[2] - ax[2] * bx[1], ax[2] * bx[0] - ax[0] * bx[2], ax[0] * bx[1] - ax[1] * bx[0]].map((x) => vecCheckInt(x, spec, elem));
-        return BigInt(handles.alloc({ kind: "vector", rows: 0, cols: 3, elem, items }));
-      }
-      if (op === "tensor-product") {
-        const elem = outElem || aVec.elem;
-        const spec = vecSpec(elem);
-        const R = aVec.cols, C = bVec.cols;
-        const items = new Array(R * C);
-        for (let r = 0; r < R; r += 1) {
-          for (let c = 0; c < C; c += 1) {
-            items[r * C + c] = spec.cls === "float"
-              ? (spec.bits === 32 ? Math.fround(Number(aVec.items[r]) * Number(bVec.items[c])) : Number(aVec.items[r]) * Number(bVec.items[c]))
-              : vecCheckInt(BigInt(aVec.items[r]) * BigInt(bVec.items[c]), spec, elem);
-          }
-        }
-        return BigInt(handles.alloc({ kind: "matrix", rows: R, cols: C, elem, items }));
-      }
-      const ref = aVec || bVec;
-      const isCmp = op === "lt" || op === "lt-eq" || op === "le" || op === "gt" || op === "gt-eq" || op === "ge" || op === "lane-eq" || op === "lane-ne";
-      const isLogic = op === "and" || op === "or";
-      const isTrueDiv = op === "true-div";
-      const elem = isCmp || isLogic ? "bool" : isTrueDiv ? (outElem || "f64") : (outElem || ref.elem);
-      const spec = vecSpec(elem);
-      const inSpec = vecSpec(ref.elem);
-      const aScalar = aVec ? null : unpackScalar(aRaw, aKind);
-      const bScalar = bVec ? null : unpackScalar(bRaw, bKind);
-      const n = ref.items.length;
-      const items = new Array(n);
-      for (let i = 0; i < n; i += 1) {
-        const x = aVec ? aVec.items[i] : aScalar;
-        const y = bVec ? bVec.items[i] : bScalar;
-        items[i] = vecLaneBinop(op, x, y, spec, inSpec, elem);
-      }
-      return BigInt(handles.alloc({ kind: ref.kind, rows: ref.rows, cols: ref.cols, elem, items }));
-    },
-    __faber_rt_v1_vec_unary(opH, aH, arg1Raw, arg2Raw, argKinds) {
-      const op = texts.read(opH);
-      const a = handles.get(aH);
-      const k1 = argKinds & 0xf;
-      const k2 = (argKinds >> 4) & 0xf;
-      const unpack = (raw, k) => {
-        if (k === 0) return handles.get(Number(raw));
-        if (k === 2) return i64BitsToF64(raw);
-        if (k === 3) return Number(raw) !== 0;
-        if (k === 4) return BigInt.asUintN(64, BigInt(raw));
-        return BigInt(raw);
-      };
-      if (op.startsWith("swizzle:")) {
-        const pat = op.slice(8);
-        const lanes = [];
-        for (let i = 0; i < pat.length; i += 1) {
-          const idx = vecSwizzleIdx(pat[i]);
-          if (idx < 0 || idx >= a.cols) {
-            const msg = `invalid swizzle lane '${pat[i]}'`;
-            if (raiseHostError(msg)) return 0n;
-            throw faberError(msg, `error[ERR019]: ${msg}`, 70);
-          }
-          lanes.push(a.items[idx]);
-        }
-        if (lanes.length === 1) {
-          const v = lanes[0];
-          const spec = vecSpec(a.elem);
-          if (spec.cls === "float") return f64ToI64Bits(Number(v));
-          if (spec.cls === "bool") return v ? 1n : 0n;
-          return BigInt.asIntN(64, BigInt(v));
-        }
-        return BigInt(handles.alloc({ kind: "vector", rows: 0, cols: lanes.length, elem: a.elem, items: lanes }));
-      }
-      if (op === "rows") return BigInt(a.rows);
-      if (op === "cols") return BigInt(a.cols);
-      if (op === "len" || op === "length" || op === "longitudo") return BigInt(a.items.length);
-      if (op === "sum" || op === "summa" || op === "mean" || op === "norm") {
-        const spec = vecSpec(a.elem);
-        if (spec.cls === "float") {
-          let acc = 0;
-          for (const x of a.items) acc += op === "norm" ? Number(x) * Number(x) : Number(x);
-          if (op === "mean") acc /= a.items.length;
-          if (op === "norm") acc = Math.sqrt(acc);
-          return f64ToI64Bits(spec.bits === 32 ? Math.fround(acc) : acc);
-        }
-        let acc = 0n;
-        for (const x of a.items) acc += BigInt(x);
-        return BigInt.asIntN(64, acc);
-      }
-      if (op === "transpose") {
-        const R = a.rows, C = a.cols;
-        const items = new Array(R * C);
-        for (let r = 0; r < R; r += 1) for (let c = 0; c < C; c += 1) items[c * R + r] = a.items[r * C + c];
-        return BigInt(handles.alloc({ kind: "matrix", rows: C, cols: R, elem: a.elem, items }));
-      }
-      if (op === "inversa") return BigInt(vecInverseOption(a));
-      if (op === "determinans") return f64ToI64Bits(vecDet(a));
-      if (op === "normalize") {
-        let s = 0;
-        for (const x of a.items) s += Number(x) * Number(x);
-        const len = Math.sqrt(s);
-        const spec = vecSpec(a.elem);
-        const items = a.items.map((x) => spec.bits === 32 ? Math.fround(Number(x) / len) : Number(x) / len);
-        return BigInt(handles.alloc({ kind: a.kind, rows: a.rows, cols: a.cols, elem: a.elem, items }));
-      }
-      const spec = vecSpec(a.elem);
-      const b = k1 !== 15 ? unpack(arg1Raw, k1) : null;
-      const c = k2 !== 15 ? unpack(arg2Raw, k2) : null;
-      const items = new Array(a.items.length);
-      for (let i = 0; i < a.items.length; i += 1) {
-        const x = a.items[i];
-        if (op === "fma") {
-          const y = k1 === 0 ? b.items[i] : b;
-          const z = k2 === 0 ? c.items[i] : c;
-          const res = fmaF64(Number(x), Number(y), Number(z));
-          items[i] = spec.bits === 32 ? Math.fround(res) : res;
-        } else if (op === "lerp") {
-          const y = k1 === 0 ? b.items[i] : b;
-          const t = k2 === 0 ? c.items[i] : c;
-          const res = Number(x) + (Number(y) - Number(x)) * Number(t);
-          items[i] = spec.bits === 32 ? Math.fround(res) : res;
-        } else if (op === "clamp") {
-          const lo = k1 === 0 ? b.items[i] : b;
-          const hi = k2 === 0 ? c.items[i] : c;
-          items[i] = spec.cls === "float"
-            ? (spec.bits === 32 ? Math.fround(Math.min(Math.max(Number(x), Number(lo)), Number(hi))) : Math.min(Math.max(Number(x), Number(lo)), Number(hi)))
-            : (x < lo ? lo : x > hi ? hi : x);
-        } else {
-          items[i] = vecLaneUnary(op, x, spec, a.elem);
-        }
-      }
-      return BigInt(handles.alloc({ kind: a.kind, rows: a.rows, cols: a.cols, elem: a.elem, items }));
-    },
-    __faber_rt_v1_vec_select(maskH, aRaw, aKind, bRaw, bKind) {
-      const m = handles.get(maskH);
-      const aVec = aKind === 0 ? handles.get(Number(aRaw)) : null;
-      const bVec = bKind === 0 ? handles.get(Number(bRaw)) : null;
-      const ref = aVec || bVec;
-      const elem = ref ? ref.elem : (aKind === 2 || bKind === 2 ? "f64" : aKind === 3 || bKind === 3 ? "bool" : "i64");
-      const spec = vecSpec(elem);
-      const unpack = (raw, k) => {
-        if (k === 2) return i64BitsToF64(raw);
-        if (k === 3) return Number(raw) !== 0;
-        if (k === 4) return BigInt.asUintN(64, BigInt(raw));
-        return BigInt(raw);
-      };
-      const aSc = aVec ? null : vecCastVal(unpack(aRaw, aKind), spec, elem);
-      const bSc = bVec ? null : vecCastVal(unpack(bRaw, bKind), spec, elem);
-      const items = new Array(m.items.length);
-      for (let i = 0; i < m.items.length; i += 1) {
-        items[i] = m.items[i] ? (aVec ? aVec.items[i] : aSc) : (bVec ? bVec.items[i] : bSc);
-      }
-      return handles.alloc({ kind: m.kind, rows: m.rows, cols: m.cols, elem, items });
-    },
-    __faber_rt_v1_vec_cast(h, targetElemH) {
-      const v = handles.get(h);
-      const elem = texts.read(targetElemH);
-      const spec = vecSpec(elem);
-      const items = v.items.map((x) => vecCastVal(x, spec, elem));
-      return handles.alloc({ kind: v.kind, rows: v.rows, cols: v.cols, elem, items });
-    },
-    __faber_rt_v1_vec_text(h) {
-      const v = handles.get(h);
-      const fmt = (x) => {
-        if (v.elem === "bool") return x ? displayTokens.true : displayTokens.false;
-        if (v.elem === "f32") return formatF32(Number(x));
-        if (v.elem === "f64" || v.elem === "float" || v.elem === "f16" || v.elem === "bf16") return formatFloat(Number(x));
-        return BigInt(x).toString();
-      };
-      if (v.kind === "vector") return texts.intern("[" + v.items.map(fmt).join(", ") + "]");
-      const rowStrs = [];
-      for (let r = 0; r < v.rows; r += 1) {
-        const cols = [];
-        for (let c = 0; c < v.cols; c += 1) cols.push(fmt(v.items[r * v.cols + c]));
-        rowStrs.push("[" + cols.join(", ") + "]");
-      }
-      return texts.intern("[" + rowStrs.join(", ") + "]");
-    },
+    // --- Fixed-size vectors & matrices (delegated to ./vector.mjs) ---
+    __faber_rt_v1_vec_from_list(listH, elemH, rows, cols) { return vecRt.vecFromList(listH, elemH, rows, cols); },
+    __faber_rt_v1_vec_to_list(h) { return vecRt.vecToList(h); },
+    __faber_rt_v1_vec_get_f64(h, r, c) { return vecRt.vecGetF64(h, r, c); },
+    __faber_rt_v1_vec_get_i64(h, r, c) { return vecRt.vecGetI64(h, r, c); },
+    __faber_rt_v1_vec_set_f64(h, r, c, val) { vecRt.vecSetF64(h, r, c, val); },
+    __faber_rt_v1_vec_set_i64(h, r, c, val) { vecRt.vecSetI64(h, r, c, val); },
+    __faber_rt_v1_vec_binop(opH, aRaw, aKind, bRaw, bKind, outElemH) { return vecRt.vecBinop(opH, aRaw, aKind, bRaw, bKind, outElemH); },
+    __faber_rt_v1_vec_unary(opH, aH, arg1Raw, arg2Raw, argKinds) { return vecRt.vecUnary(opH, aH, arg1Raw, arg2Raw, argKinds); },
+    __faber_rt_v1_vec_select(maskH, aRaw, aKind, bRaw, bKind) { return vecRt.vecSelect(maskH, aRaw, aKind, bRaw, bKind); },
+    __faber_rt_v1_vec_cast(h, targetElemH) { return vecRt.vecCast(h, targetElemH); },
+    __faber_rt_v1_vec_text(h) { return vecRt.vecText(h); },
 
     // --- Heap (priority queue) ---
     __faber_rt_v1_heap_new(elemKind, cap, descAndCmp) {
@@ -6307,7 +5705,7 @@ export function buildFaberHost({
   }
 
   function buildImportsForModule(mod) {
-    const imports = {};
+  const imports = {};
     for (const desc of WebAssembly.Module.imports(mod)) {
       if (desc.kind !== "function") {
         throw new Error(`host does not support non-function import: ${desc.module}::${desc.name}`);
