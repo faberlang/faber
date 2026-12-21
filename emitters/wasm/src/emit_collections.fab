@@ -24,6 +24,12 @@ import from "./module_builder" let mb
 
 import from "./units" let ug
 
+fn handle_kind_code(string k) → int {
+    if k ≡ "d64" then return 3
+
+    return es.host_kind_code(k)
+}
+
 @ public
 fn is_bounded_array(
     sexp.Tree htree,
@@ -249,7 +255,7 @@ fn emit_bounded_array_conv_tail(
             st.op(binary.OP_END)
         }
 
-        let int out_kcode ← es.host_kind_code(dst_ek)
+        let int out_kcode ← handle_kind_code(dst_ek)
         st.i32_const(out_kcode)
         st.call(mod.imp_array_new)
         st.local_set(out_loc)
@@ -709,7 +715,7 @@ fn is_map_has_method(string mname) → bool {
 @ public
 fn emit_array_extremum_opt(mut es.FnState st, mb.WasmModule mod, string ekind, bool is_last) → void {
     let bool is_f64 ← ekind ≡ "float"
-    let int kcode ← es.host_kind_code(ekind)
+    let int kcode ← handle_kind_code(ekind)
     let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(arr_loc)
     st.local_get(arr_loc)
@@ -746,7 +752,7 @@ fn emit_array_method_call(
     int argc,
     string policy
 ) → void {
-    let bool narrow ← es.is_i32_handle_kind(ekind)
+    let bool narrow ← et.is_handle_kind(ekind)
     let bool is_f64 ← ekind ≡ "float"
 
     if is_array_join_method(mname) {
@@ -889,7 +895,7 @@ fn emit_map_get_option_tail(
     int key_loc,
     string vkind
 ) → void {
-    let int vcode ← es.host_kind_code(vkind)
+    let int vcode ← handle_kind_code(vkind)
     st.local_get(map_loc)
     st.local_get(key_loc)
     st.call(mod.imp_map_contains)
@@ -932,7 +938,7 @@ fn emit_map_method_tail(
             st.call(mod.imp_map_get)
             es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
 
-            if es.is_i32_handle_kind(vkind) {
+            if et.is_handle_kind(vkind) {
                 st.op(binary.OP_I32_WRAP_I64)
             }
         }
@@ -963,7 +969,7 @@ fn emit_index_map_get_tail(mut es.FnState st, mb.WasmModule mod, string rk) → 
     st.call(mod.imp_map_get)
     es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
 
-    if es.is_i32_handle_kind(rk) {
+    if et.is_handle_kind(rk) {
         st.op(binary.OP_I32_WRAP_I64)
     }
 }
@@ -977,7 +983,7 @@ fn emit_index_array_get_tail(mut es.FnState st, mb.WasmModule mod, string rk) �
 
     st.call(mod.imp_array_get)
 
-    if es.is_i32_handle_kind(rk) {
+    if et.is_handle_kind(rk) {
         st.op(binary.OP_I32_WRAP_I64)
     }
 }
@@ -990,7 +996,7 @@ fn emit_index_map_put_tail(mut es.FnState st, mb.WasmModule mod, string vkind) �
         return
     }
 
-    if es.is_i32_handle_kind(vkind) {
+    if et.is_handle_kind(vkind) {
         st.op(binary.OP_I64_EXTEND_I32_S)
     }
 
@@ -1005,7 +1011,7 @@ fn emit_index_array_set_tail(mut es.FnState st, mb.WasmModule mod, string ekind)
         return
     }
 
-    if es.is_i32_handle_kind(ekind) {
+    if et.is_handle_kind(ekind) {
         st.op(binary.OP_I64_EXTEND_I32_S)
     }
 
@@ -1048,7 +1054,7 @@ fn check_membership_elem_kind(mut es.EmitErr err, string op, string rkind, strin
 @ public
 fn emit_array_new_local(mut es.FnState st, mb.WasmModule mod, string ekind) → int {
     let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
-    st.i32_const(es.host_kind_code(ekind))
+    st.i32_const(handle_kind_code(ekind))
     st.call(mod.imp_array_new)
     st.local_set(h_loc)
     return h_loc
@@ -1060,7 +1066,7 @@ fn emit_array_push_elem(mut es.FnState st, mb.WasmModule mod, string ekind, bool
         st.call(mod.imp_array_push_f64)
     }
     else {
-        if es.is_i32_handle_kind(ekind) {
+        if et.is_handle_kind(ekind) {
             st.op(binary.OP_I64_EXTEND_I32_S)
         }
 
