@@ -1138,3 +1138,155 @@ fn json_value(state.Emitter em, int node) → string ⇥ string {
 
     throw "unsupported json literal " + tag
 }
+
+fn find_binding_name_in(state.Emitter em, int node, int target_def) → string {
+    if target_def ≺ 0 or hir.is_nil(em.tree, node) then return ""
+
+    let _ tag ← em.tag(node)
+    let _ ks ← em.kids(node)
+
+    if ["local", "parameter"].contains(tag) and ks.length() ≽ 3 {
+        if hir.decode_def_id(em.tree, ks[1]) ≡ target_def then return em.atom(ks[2])
+    }
+
+    for range 1 ‥ ks.length() let i {
+        let _ hit ← find_binding_name_in(em, ks[i], target_def)
+
+        if hit ≢ "" then return hit
+    }
+
+    return ""
+}
+
+@ public
+fn find_shadowed_namespace(state.Emitter em, int target_def, string operation) → string {
+    if target_def ≺ 0 then return ""
+
+    let _ mod_node ← hir.find_child_by_tag(em.tree, em.tree.root, "module")
+
+    if mod_node ≺ 0 then return ""
+
+    let _ bind_name ← find_binding_name_in(em, mod_node, target_def)
+
+    if bind_name ≡ "" then return ""
+
+    let _ mks ← em.kids(mod_node)
+
+    if mks.length() ≺ 2 then return ""
+
+    let _ items ← em.kids(mks[1])
+
+    for range 1 ‥ items.length() let i {
+        let _ item ← em.kids(items[i])
+
+        if item.length() ≺ 5 or em.tag(item[4]) ≢ "import" then continue
+
+        let _ imp ← em.kids(item[4])
+
+        if imp.length() ≺ 4 then continue
+
+        let _ imp_items ← em.kids(imp[3])
+
+        for range 1 ‥ imp_items.length() let j {
+            let _ entry ← em.kids(imp_items[j])
+
+            if entry.length() ≺ 4 or em.tag(imp_items[j]) ≢ "import-item" then continue
+
+            let _ local_name ← when hir.is_nil(em.tree, entry[3]) then em.atom(entry[2]) else em.atom(entry[3])
+
+            if local_name ≢ bind_name then continue
+
+            let _ imp_def ← hir.decode_def_id(em.tree, entry[1])
+            let _ key ← "§"(imp_def)
+
+            if em.namespaces.has(key) {
+                let _ member ← em.namespaces[key] + operation
+
+                if em.exports.has(member) then return em.exports[member]
+            }
+        }
+    }
+
+    return ""
+}
+
+@ public
+fn find_enum_ordering(state.Emitter em, int expr_id) → string ⇥ string {
+    let _ tep ← hir.find_child_by_tag(em.tree, em.tree.root, "tensor-edge-policies")
+
+    if tep ≺ 0 then return ""
+
+    let _ oc ← hir.find_child_by_tag(em.tree, tep, "ordering-comparisons")
+
+    if oc ≺ 0 then return ""
+
+    let _ rows ← em.kids(oc)
+
+    for range 1 ‥ rows.length() let i {
+        let _ row ← em.kids(rows[i])
+
+        if row.length() ≺ 3 or em.tag(rows[i]) ≢ "comparison" then continue
+
+        if hir.parse_int_atom(em.tree, row[1]) ≢ expr_id then continue
+
+        let _ vars ← em.kids(row[2])
+
+        if em.tag(row[2]) ≢ "variants" then continue
+
+        mut list<string> pairs ← []
+
+        for range 1 ‥ vars.length() let j {
+            let _ v ← em.kids(vars[j])
+
+            if v.length() ≢ 3 or em.tag(vars[j]) ≢ "variant" then continue
+
+            let _ vname ← em.name(v[1])
+            let _ raw ← em.atom(v[2])
+            let _ clean ← when raw.starts_with("+") then raw[1 ‥ raw.length()] else raw
+            pairs.append("§: §"(state.literal(vname), clean))
+        }
+
+        return "{§}"(pairs.join(", "))
+    }
+
+    return ""
+}
+
+@ public
+fn is_seq_type(string ty) → bool {
+    return ["array", "bounded-array", "queue", "stack", "bounded-queue", "bounded-stack"].contains(ty)
+}
+
+@ public
+fn complex_elem(state.Emitter em, int type_atom) → string ⇥ string {
+    mut int ty ← em.type_node(type_atom)
+
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+
+    let _ ks ← em.kids(ty)
+
+    if em.tag(ty) ≢ "complex" or ks.length() ≢ 2 then throw "invalid complex type"
+
+    let _ name ← em.type_name(hir.parse_int_atom(em.tree, ks[1]))
+
+    if ["f16", "bf16", "f32", "f64", "float"].contains(name) then return name
+
+    return "f64"
+}
+
+@ public
+fn complex_wrap(string el, string expr) → string {
+    if el ≡ "f16" then return "(lambda _z: complex(_f16(_z.real), _f16(_z.imag)))(§)"(expr)
+
+    if el ≡ "bf16" then return "(lambda _z: complex(_bf16(_z.real), _bf16(_z.imag)))(§)"(expr)
+
+    if el ≡ "f32" then return "(lambda _z: complex(_f32(_z.real), _f32(_z.imag)))(§)"(expr)
+
+    return "(lambda _z: complex(float(_z.real), float(_z.imag)))(§)"(expr)
+}
+
+@ public
+fn format_expr(string val, string spec) → string {
+    let _ helper ← «lambda _v, _sp: (lambda _m: (lambda _fill, _align, _sign, _zero, _w, _prec, _kind: (lambda _pad: (_pad(_v[:int(_prec)] if _prec is not None else _v, _w, _fill, _align) if isinstance(_v, str) else (_pad('NaN', _w, _fill, _align) if isinstance(_v, float) and math.isnan(_v) else ((lambda _d: (lambda _sgn, _ad: (lambda _fmt: _pad(_fmt, _w, _fill, _align))((_sgn + ('0' if _prec is None else '0.' + '0' * int(_prec)) + 'e0') if _ad == 0 else (lambda _e0: (lambda _q: (lambda _t: _sgn + _t[1] + 'e' + str(_t[0]))((_e0 + 1, ('1' + ('.' + '0' * int(_prec) if _prec is not None and int(_prec) > 0 else '')) if _prec is not None else '1') if Decimal(_q) >= 10 else (_e0, _q.rstrip('0').rstrip('.') if _prec is None and '.' in _q else _q)))(format(_ad.scaleb(-_e0), f'.{int(_prec)}f') if _prec is not None else format(_ad.scaleb(-_e0), 'f')))(_ad.adjusted())))(('-' if _d.is_signed() and _d != 0 else ('+' if _sign == '+' else (' ' if _sign == ' ' else ''))), abs(_d)))(_v) if isinstance(_v, Decimal) and _kind == 'e' else ((lambda _s: (lambda _p: _pad(_p[0] + 'e' + str(int(_p[1])), _w, _fill, _align))(_s.split('e')) if 'e' in _s and _prec is None and isinstance(_v, int) else _pad(format(_v, _sp), _w, _fill, _align))(format(float(_v), '.15e').replace('e+00', 'e0').replace('e+', 'e')) if isinstance(_v, int) and _kind == 'e' else (format(_v, f'{_fill if _align else ""}{_align}{_sign}{_zero}{_w}.{_prec}f') if _kind == '' and _prec is not None and isinstance(_v, (Decimal, float)) else format(_v, _sp)))))))(lambda _s, _ww, _ff, _al: _s if not _ww or len(_s) >= int(_ww) else ((_ff * (int(_ww) - len(_s)) + _s) if _al == '>' or not _al else ((_s + _ff * (int(_ww) - len(_s))) if _al == '<' else ((_ff * ((int(_ww) - len(_s)) // 2)) + _s + (_ff * (int(_ww) - len(_s) - (int(_ww) - len(_s)) // 2)))))))(_m.group(1) or ' ', _m.group(2) or '', _m.group(3) or '', _m.group(4) or '', _m.group(5) or '', _m.group(6), _m.group(7) or '') if _m else format(_v, _sp))(__import__('re').fullmatch(r'(?:(.)?([<>^]))?([+ -])?(0)?(\d+)?(?:\.(\d+))?([a-zA-Z]?)', _sp))»
+    return "(§)(§, §)"(helper, val, spec)
+}
