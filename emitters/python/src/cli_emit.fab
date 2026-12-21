@@ -16,6 +16,123 @@ fn cli_text(state.Emitter em, int node) → string ⇥ string {
     return state.literal(em.atom(node))
 }
 
+fn cli_default(state.Emitter em, int node) → string ⇥ string {
+    let _ parts ← em.kids(node)
+
+    if parts.length() ≢ 2 then throw "unsupported CLI default"
+
+    let _ tag ← em.tag(node)
+
+    if tag ≡ "text" and sexp.is_string(em.tree, parts[1]) then return state.literal(em.atom(parts[1]))
+
+    if tag ≡ "int" {
+        mut string raw ← em.atom(parts[1])
+
+        if raw.starts_with("+") then raw ← raw[1 ‥ raw.length()]
+
+        do {
+            let int parsed ↤ raw
+            return "§"(parsed)
+        }
+        catch err {
+            throw "unsupported CLI default"
+        }
+    }
+
+    if tag ≡ "bool" and ["#true", "#false"].contains(em.atom(parts[1])) then return when em.atom(parts[1]) ≡ "#true" then "True" else "False"
+
+    throw "unsupported CLI default"
+}
+
+fn cli_flags_needs_ext(state.Emitter em, int node) → bool {
+    let _ options ← em.kids(node)
+
+    for range 1 ‥ options.length() let i {
+        let _ option ← em.kids(options[i])
+
+        if option.length() ≢ 10 then return true
+
+        let _ kind ← em.atom(option[3])
+        let _ is_flag ← em.atom(option[9])
+
+        if kind ≡ "text" and hir.is_nil(em.tree, option[8]) and is_flag ≡ "#false" then continue
+
+        if kind ≡ "bool" and is_flag ≡ "#true" {
+            let _ initial ← em.kids(option[8])
+
+            if initial.length() ≡ 2 and em.atom(initial[1]) ≡ "#false" then continue
+        }
+
+        return true
+    }
+
+    return false
+}
+
+fn cli_operands_needs_ext(state.Emitter em, int node) → bool {
+    let _ operands ← em.kids(node)
+
+    for range 1 ‥ operands.length() let i {
+        let _ arg ← em.kids(operands[i])
+
+        if arg.length() ≢ 8 or em.atom(arg[3]) ≢ "text" or em.atom(arg[4]) ≢ "#false" or ¬ hir.is_nil(em.tree, arg[7]) then return true
+    }
+
+    return false
+}
+
+fn cli_flags_ext(state.Emitter em, int node) → string ⇥ string {
+    let _ options ← em.kids(node)
+
+    if em.tag(node) ≢ "options" then throw "invalid CLI options"
+
+    mut list<string> values ← []
+
+    for range 1 ‥ options.length() let i {
+        let _ option ← em.kids(options[i])
+
+        if option.length() ≢ 10 then throw "unsupported CLI option"
+
+        let _ kind ← em.atom(option[3])
+
+        if ¬ ["text", "bool", "int", "bytes"].contains(kind) then throw "unsupported CLI option"
+
+        if (kind ≡ "bool") ≢ (em.atom(option[9]) ≡ "#true") then throw "unsupported CLI option"
+
+        let _ has_default ← ¬ hir.is_nil(em.tree, option[8])
+        let _ default_expr ← when has_default then cli_default(em, option[8]) else "None"
+        let _ has_default_py ← when has_default then "True" else "False"
+        values.append("(§, §, §, §, §, §, §)"(cli_text(em, option[1]), cli_text(em, option[4]), cli_text(em, option[5]), cli_text(em, option[6]), state.literal(kind), has_default_py, default_expr))
+    }
+
+    return "[§]"(values.join(", "))
+}
+
+fn cli_operands_ext(state.Emitter em, int node) → string ⇥ string {
+    if em.tag(node) ≢ "operands" then throw "invalid CLI operands"
+
+    let _ operands ← em.kids(node)
+    mut list<string> values ← []
+
+    for range 1 ‥ operands.length() let i {
+        let _ arg ← em.kids(operands[i])
+
+        if arg.length() ≢ 8 then throw "unsupported CLI operand"
+
+        let _ kind ← em.atom(arg[3])
+
+        if ¬ ["text", "int", "int-list", "bytes"].contains(kind) then throw "unsupported CLI operand"
+
+        let _ is_rest ← when em.atom(arg[4]) ≡ "#true" then "True" else "False"
+        let _ has_default ← ¬ hir.is_nil(em.tree, arg[7])
+        let _ default_expr ← when has_default then cli_default(em, arg[7]) else "None"
+        let _ has_default_py ← when has_default then "True" else "False"
+        values.append("(§, §, §, §, §, §)"(cli_text(em, arg[1]), cli_text(em, arg[5]), state.literal(kind), is_rest, has_default_py, default_expr))
+    }
+
+    return "[§]"(values.join(", "))
+}
+
 fn cli_flags(state.Emitter em, int node) → string ⇥ string {
     let _ options ← em.kids(node)
 
@@ -110,13 +227,20 @@ fn cli_plan(mut state.Emitter em, int node, map<string, string> functions) → s
 
     if subcommands ≢ (commands.length() ≻ 1) then throw "invalid CLI mode"
 
-    mut list<string> routes ← []
+    mut bool use_ext ← cli_flags_needs_ext(em, plan[6]) or cli_flags_needs_ext(em, plan[8]) or cli_operands_needs_ext(em, plan[7]) or cli_operands_needs_ext(em, plan[9])
 
     for range 1 ‥ commands.length() let i {
         let _ cmd ← em.kids(commands[i])
 
         if cmd.length() ≢ 10 then throw "invalid command"
 
+        if cli_flags_needs_ext(em, cmd[8]) or cli_operands_needs_ext(em, cmd[9]) then use_ext ← true
+    }
+
+    mut list<string> routes ← []
+
+    for range 1 ‥ commands.length() let i {
+        let _ cmd ← em.kids(commands[i])
         let _ route ← em.kids(cmd[1])
         let _ target ← command_target(em, cmd, functions)
 
@@ -138,7 +262,17 @@ fn cli_plan(mut state.Emitter em, int node, map<string, string> functions) → s
         }
 
         let _ binding ← when hir.is_nil(em.tree, cmd[5]) then "False" else "True"
-        routes.append("([§], [§], §, §, §, §, § + §)"(path.join(", "), labels.join(", "), cli_text(em, cmd[7]), target, binding, cli_flags(em, cmd[8]), cli_operands(em, plan[7]), cli_operands(em, cmd[9])))
+
+        if use_ext {
+            routes.append("([§], [§], §, §, §, §, § + §)"(path.join(", "), labels.join(", "), cli_text(em, cmd[7]), target, binding, cli_flags_ext(em, cmd[8]), cli_operands_ext(em, plan[7]), cli_operands_ext(em, cmd[9])))
+        }
+        else {
+            routes.append("([§], [§], §, §, §, §, § + §)"(path.join(", "), labels.join(", "), cli_text(em, cmd[7]), target, binding, cli_flags(em, cmd[8]), cli_operands(em, plan[7]), cli_operands(em, cmd[9])))
+        }
+    }
+
+    if use_ext {
+        return "_cli_ext(§, §, §, §, §, §, [§])"(cli_text(em, plan[1]), cli_text(em, plan[4]), cli_text(em, plan[5]), cli_flags_ext(em, plan[6]), cli_flags_ext(em, plan[8]), cli_operands_ext(em, plan[9]), routes.join(", "))
     }
 
     return "_cli(§, §, §, §, §, §, [§])"(cli_text(em, plan[1]), cli_text(em, plan[4]), cli_text(em, plan[5]), cli_flags(em, plan[6]), cli_flags(em, plan[8]), cli_operands(em, plan[9]), routes.join(", "))

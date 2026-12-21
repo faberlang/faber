@@ -3411,6 +3411,267 @@ def test_host_diagnostics():
     print(r.stdout.strip())
 
 
+def test_radix_traps_wide():
+    """Verify radix integer parsing, rounding modes, store traps, negative shifts, and wide_op width=0."""
+    script = WASM_DIR / "tests" / "radix_traps_wide_test.mjs"
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"radix/traps/wide test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_wave4_traps_coalesce_convassign_loops():
+    """Regression tests for lazy coalesce, !/? chains, conversion-assign, store/shift traps, inc-dec policy, stepped ranges, wide extrema/reductions, and checked list conversions."""
+    cases = [
+        (
+            "lazy_coalesce",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+fn fb() → int {
+    console.out ⇇ "fb\\n"
+    return 7
+}
+main {
+    let list<int> xs ← [1]
+    console.out ⇇ "§\\n"(xs.get(0) coalesce fb())
+    console.out ⇇ "§\\n"(xs.get(9) coalesce fb())
+}
+""",
+            0,
+            "1\nfb\n7\n",
+            "",
+        ),
+        (
+            "nonnull_and_optchain",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+class P {
+    mut string name
+    mut string city optional
+}
+main {
+    let P ∪ none p ← P { name = "Marcus", city = "Roma" }
+    console.out ⇇ "§ §\\n"(p!name, p!city)
+    let list<string, [2]> ls ← ["a", "b"]
+    console.out ⇇ "§ § §\\n"(ls![0], ls?[1], ls?[9])
+}
+""",
+            0,
+            "Marcus Roma\na b none\n",
+            "",
+        ),
+        (
+            "conv_assign_places_and_recovery",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+class C {
+    mut int n
+}
+main {
+    mut C c ← C { n = 0 }
+    c.n ↤ "37"
+    mut list<int> xs ← [0]
+    xs[0] ↤ "bad" ⊥ 9
+    mut int h ← 0
+    h ↤ "ff" via hex
+    mut int a ← 0
+    mut int b ← 0
+    a ↤ (b ↤ "42")
+    console.out ⇇ "§ § § § §\\n"(c.n, xs[0], h, a, b)
+}
+""",
+            0,
+            "37 9 255 42 42\n",
+            "",
+        ),
+        (
+            "store_site_trap_decl",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let list<trapping<u8>> ts ← [100, 100, 100]
+    console.out ⇇ "§\\n"(ts.sum())
+    let trapping<u8> stored ← ts.sum()
+    console.out ⇇ "§\\n"(stored)
+}
+""",
+            70,
+            "300\n",
+            "300 does not fit in `u8` (declaration of `stored`)",
+        ),
+        (
+            "neg_bits_and_int_shift",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let int n ← 0 - 1
+    let int a ← 5
+    console.out ⇇ "§\\n"(a ⇒ n)
+}
+""",
+            70,
+            "",
+            "error[ERR035]: negative shift count",
+        ),
+        (
+            "neg_bits_shift",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let b8 a ← 243
+    let int n ← 0 - 1
+    console.out ⇇ "§\\n"(a ⇐ n)
+}
+""",
+            70,
+            "",
+            "error[ERR035]: negative shift count",
+        ),
+        (
+            "wrapping_u64_div_rem",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let wrapping<u64> h ← 16294208416658607535
+    console.out ⇇ "§ §\\n"(h % 200000001 ↦ int, h / 4000000000000 ↦ int)
+}
+""",
+            0,
+            "187565860 4073552\n",
+            "",
+        ),
+        (
+            "inc_dec_policy",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+class Cell {
+    mut wrapping<u8> w
+    mut saturating<u8> s
+}
+main {
+    mut Cell p ← Cell { w = 255, s = 255 }
+    p.w ↑
+    p.s ↑
+    mut list<saturating<u8>> ys ← [0]
+    ys[0] ↓
+    console.out ⇇ "§ § §\\n"(p.w, p.s, ys[0])
+}
+""",
+            0,
+            "0 255 0\n",
+            "",
+        ),
+        (
+            "inc_dec_trap_field",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+class Cell {
+    mut i8 k
+}
+main {
+    mut Cell p ← Cell { k = -128 }
+    p.k ↓
+}
+""",
+            70,
+            "",
+            "-129 does not fit in `i8` (assignment to `k`)",
+        ),
+        (
+            "stepped_range_and_wide_extrema",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+fn small(int a, int b) → int {
+    return (a + 1).minimum(b)
+}
+main {
+    mut int c1 ← 0
+    for range 9223372036854775806 … 9223372036854775807 step 2 let x {
+        c1 ← c1 + 1
+    }
+    mut int c2 ← 0
+    for reverse 0 ‥ -9223372036854775808 step 1 let x {
+        c2 ← c2 + 1
+    }
+    console.out ⇇ "§ § §\\n"(c1, c2, small(10, 20))
+}
+""",
+            0,
+            "1 0 11\n",
+            "",
+        ),
+        (
+            "checked_list_conv_and_inf",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+type Pair = list<int, [2]>
+main {
+    let list<int> vals ← [1, 127, 128]
+    let list<i8> narrow ← vals ↦ list<i8> ⊥ [0]
+    let Pair over ← [1, 2, 3] ↦ Pair ⊥ [7, 8]
+    let list<b8> raw ← |ff 80 7f 01|
+    let list<i8> signed ← raw ↦ list<i8>
+    let list<inf> wide ← [-2.9, 3.8] ↦ list<inf>
+    console.out ⇇ "§ § § §\\n"(narrow, over, signed, wide)
+}
+""",
+            0,
+            "[0] [7, 8] [-1, -128, 127, 1] [-2, 3]\n",
+            "",
+        ),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for label, src, exp_rc, exp_out, exp_err in cases:
+            fab = tmp_dir / f"{label}.fab"
+            fab.write_text(src, encoding="utf-8")
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            assert em.returncode == 0, f"emit failed for {label}: {em.stderr.decode()}"
+            wasm_path = tmp_dir / f"{label}.wasm"
+            wasm_path.write_bytes(em.stdout)
+            r = subprocess.run(
+                [NODE, str(RUNTIME_DIR / "host.mjs"), str(wasm_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=5,
+            )
+            assert r.returncode == exp_rc, f"{label}: rc {r.returncode} != {exp_rc}, err={r.stderr!r}"
+            assert r.stdout == exp_out, f"{label}: stdout {r.stdout!r} != {exp_out!r}"
+            if exp_err:
+                assert exp_err in r.stderr, f"{label}: stderr {r.stderr!r} missing {exp_err!r}"
+    print(f"[PASS] wave 4 regressions ({len(cases)} cases)")
+
+
 def test_bounded_array_capacity_traps():
     """Verify bounded list<T, [N]> capacity traps for direct push, field push, and conversion."""
     cases = [
@@ -3647,6 +3908,8 @@ if __name__ == "__main__":
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_host_diagnostics()
+    test_radix_traps_wide()
+    test_wave4_traps_coalesce_convassign_loops()
     test_call_answer_routes()
     test_console_io()
     test_pair_elision()

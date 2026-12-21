@@ -58,6 +58,10 @@ fn prelude() → string {
                 self.kind = kind
                 self.name = name
                 self.variant = variant
+                if not variant:
+                    creo = _METHODS.get((kind, 'creo'))
+                    if creo is not None:
+                        creo(self)
 
             def __deepcopy__(self, memo):
                 copied = dict.__new__(_Object)
@@ -78,6 +82,9 @@ fn prelude() → string {
             def __ne__(self, other):
                 return not self.__eq__(other)
 
+            def __hash__(self):
+                return hash(_freeze(self))
+
             def __getitem__(self, key):
                 if key == 'nuntius' and self.variant and key not in self:
                     fault = _fault_display(self)
@@ -86,6 +93,25 @@ fn prelude() → string {
                             return fault.split('] ', 1)[1]
                         return fault
                 return super().__getitem__(key)
+
+        def _freeze(value):
+            if value is None:
+                return None
+            if isinstance(value, bool):
+                return (bool, value)
+            if isinstance(value, (_Byte, _Bits)):
+                return int(value)
+            if isinstance(value, _Object):
+                return (_Object, value.kind, frozenset((k, _freeze(v)) for k, v in value.items()))
+            if isinstance(value, list):
+                return (list, tuple(_freeze(x) for x in value))
+            if isinstance(value, tuple):
+                return (tuple, tuple(_freeze(x) for x in value))
+            if isinstance(value, dict):
+                return (dict, frozenset((_freeze(k), _freeze(v)) for k, v in value.items()))
+            if isinstance(value, set):
+                return (set, frozenset(_freeze(x) for x in value))
+            return value
 
         def _equal(left, right):
             if left is None or right is None:
@@ -816,5 +842,178 @@ fn prelude() → string {
             if isinstance(value, str) and nested:
                 return '"' + value + '"'
             return str(value)
+
+        def _cli_ext(name, version, summary, shared, options, operands, commands):
+            mounted = any(len(row[0]) > 1 for row in commands)
+
+            def usage(command, flags, args, root):
+                line = 'Usage: ' + command
+                if flags or (mounted and root):
+                    line += ' [OPTIONS]'
+                if root and commands:
+                    line += ' <COMMAND>'
+                for key, _, _, is_rest, has_default, _ in args:
+                    if is_rest:
+                        line += f' [{key}...]'
+                    elif has_default:
+                        line += f' [{key}]'
+                    else:
+                        line += f' <{key}>'
+                return line
+
+            def fail(message, command=name, flags=shared, args=(), root=True):
+                print('error: ' + message, file=sys.stderr)
+                print(usage(command, flags, args, root), file=sys.stderr)
+                raise SystemExit(64 if mounted else 2)
+
+            def spellings(flag):
+                _, short, long, _, _, _, _ = flag
+                return (['-' + short] if short else []) + (['--' + long] if long else [])
+
+            def help_for(command, text, flags, args, root):
+                print(usage(command, flags, args, root))
+                if text:
+                    print('\n' + text)
+                if flags:
+                    print('\nGlobal Options:' if root and commands else '\nOptions:')
+                    for flag in flags:
+                        kind = flag[4]
+                        metavar = ''
+                        if kind == 'text':
+                            metavar = ' <TEXTUS>'
+                        elif kind == 'int':
+                            metavar = ' <NUMERUS>'
+                        elif kind == 'bytes':
+                            metavar = ' <BYTES>'
+                        label = ', '.join(spellings(flag)) + metavar
+                        print('  ' + label.ljust(24) + (flag[3] or ''))
+                if args:
+                    print('\nOperands:')
+                    for key, description, *_ in args:
+                        print('  ' + key.ljust(24) + (description or ''))
+                if root and commands:
+                    print('\nCommands:')
+                    for route, aliases, description, *_ in commands:
+                        suffix = ' (alias: ' + ', '.join(aliases) + ')' if aliases else ''
+                        print('  ' + ' '.join(route).ljust(24) + (description or '') + suffix)
+                print('\n  -h, --help              Print help')
+                if root and version:
+                    print('      --version           Print version')
+
+            def is_negative_number(token):
+                return len(token) >= 2 and token[0] == '-' and token[1:].isascii() and token[1:].isdecimal()
+
+            def parse_int(raw, label, kind_word, reject):
+                digits = raw[1:] if raw.startswith(('+', '-')) else raw
+                if not digits or not digits.isascii() or not digits.isdecimal():
+                    reject(f"invalid numerus value '{raw}' for {kind_word} '{label}'")
+                value = int(raw)
+                if not -(1 << 63) <= value < (1 << 63):
+                    reject(f"invalid numerus value '{raw}' for {kind_word} '{label}'")
+                return value
+
+            def convert_value(raw, kind, label, kind_word, reject):
+                if kind == 'text':
+                    return raw
+                if kind == 'int':
+                    return parse_int(raw, label, kind_word, reject)
+                if kind == 'bytes':
+                    return [_Byte(b) for b in raw.encode('utf-8')]
+                return raw
+
+            values = {}
+
+            def parse(raw, command, text, flags, args, root):
+                def reject(message):
+                    fail(message, command, flags, args, root)
+                keys = {word: flag for flag in flags for word in spellings(flag)}
+                for flag in flags:
+                    binding, _, _, _, kind, has_default, default_val = flag
+                    if binding not in values:
+                        if has_default:
+                            values[binding] = copy.deepcopy(default_val)
+                        elif kind == 'bool':
+                            values[binding] = False
+                        else:
+                            values[binding] = None
+                positional = []
+                tokens = iter(enumerate(raw))
+                for i, item in tokens:
+                    if item in ('--help', '-h'):
+                        help_for(command, text, flags, args, root)
+                        raise SystemExit(0)
+                    if item == '--version' and root and version:
+                        print(version)
+                        raise SystemExit(0)
+                    if item == '--':
+                        if root and commands:
+                            return raw[i+1:]
+                        positional.extend(raw[i+1:])
+                        break
+                    if item.startswith('-') and len(item) > 1 and not (not (root and commands) and args and is_negative_number(item) and item.partition('=')[0] not in keys):
+                        key = item.partition('=')[0]
+                        if key not in keys:
+                            reject(f"unknown option '{item}'")
+                        flag = keys[key]
+                        binding, _, _, _, kind, _, _ = flag
+                        if kind != 'bool':
+                            if '=' in item:
+                                val = item.partition('=')[2]
+                            else:
+                                _, val = next(tokens, (None, None))
+                                if val is None:
+                                    reject(f"missing value for {key}")
+                            values[binding] = convert_value(val, kind, key, 'option', reject)
+                        else:
+                            values[binding] = True
+                    elif root and commands:
+                        return raw[i:]
+                    else:
+                        positional.append(item)
+                pos = 0
+                for key, _, kind, is_rest, has_default, default_val in args:
+                    if is_rest or kind == 'int-list':
+                        item_kind = 'int' if kind == 'int-list' else kind
+                        values[key] = [convert_value(tok, item_kind, key, 'operand', reject) for tok in positional[pos:]]
+                        pos = len(positional)
+                    elif pos < len(positional):
+                        values[key] = convert_value(positional[pos], kind, key, 'operand', reject)
+                        pos += 1
+                    elif has_default:
+                        values[key] = copy.deepcopy(default_val)
+                    else:
+                        reject(f"missing operand '{key}'")
+                if pos < len(positional):
+                    reject(f"unexpected operand '{positional[pos]}'")
+                return []
+
+            tail = parse(sys.argv[1:], name, summary, shared + options, operands, True)
+            if not commands:
+                return values
+            if tail:
+                candidates = []
+                for entry in commands:
+                    route, aliases = entry[0], entry[1]
+                    candidates.append((route, entry))
+                    for alias in aliases:
+                        parts = [part for part in alias.split('/') if part]
+                        if parts:
+                            candidates.append((parts, entry))
+                candidates.sort(key=lambda item: -len(item[0]))
+                for pattern, (route, aliases, text, function, takes_args, flags, args) in candidates:
+                    size = len(pattern)
+                    if tail[:size] == pattern:
+                        parse(tail[size:], name + ' ' + ' '.join(route), text, shared + flags, args, False)
+                        function(values) if takes_args else function()
+                        raise SystemExit(0)
+                if mounted:
+                    depth = max(len(row[0]) for row in commands)
+                    unknown = ' '.join(tail[:depth])
+                    fail(f"unknown command '{unknown}'")
+                print(f"error: unknown command '{tail[0]}'", file=sys.stderr)
+            if mounted:
+                fail("unknown command ''")
+            help_for(name, summary, shared, [], True)
+            raise SystemExit(2)
         »
 }

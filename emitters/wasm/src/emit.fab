@@ -86,6 +86,8 @@ class WasmEmitter {
     mut string err_issue
     mut string err_shape
     mut string err_msg
+    mut list<int> local_name_defs
+    mut list<string> local_name_strs
 
     fn select_unit(int uid) → void {
         self.cur_unit ← uid
@@ -1171,6 +1173,11 @@ class WasmEmitter {
         let int lidx ← st.alloc_local(def_id, when is_boxed then binary.VAL_I32 else wty)
         st.set_local_ty_id(def_id, ty_id)
 
+        if def_id ≽ 0 {
+            self.local_name_defs.append(def_id)
+            self.local_name_strs.append(hir.atom_text(self.htree, hir.kid_at(self.htree, local_node, 2)))
+        }
+
         if is_boxed {
             st.set_local_type(def_id, wty)
             st.i32_const(ec.box_elem_kind_code(wty))
@@ -1425,6 +1432,7 @@ class WasmEmitter {
         let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
         let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
         let int asc_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let int done_loc ← st.alloc_local(-1, binary.VAL_I32)
 
         if descending and is_inf_end {
             self.set_err("wasm_unsupported_range", "reverse-infinity", "descending ranges require a finite upper bound")
@@ -1441,11 +1449,17 @@ class WasmEmitter {
 
         self.emit_range_step_and_dir(mut st, rks, descending, step_loc, asc_loc)
 
-        el.emit_for_range_init_idx(mut st, descending, inclusive, lower_loc, end_loc, idx_loc)
+        if is_inf_end {
+            el.emit_for_range_init_idx(mut st, descending, inclusive, lower_loc, end_loc, idx_loc)
+        }
+        else {
+            el.emit_range_init_with_done(mut st, descending, inclusive, lower_loc, end_loc, idx_loc, done_loc)
+        }
+
         let int break_d ← el.emit_block_loop_open(mut st)
 
         if ¬is_inf_end {
-            self.emit_range_exit_check(mut st, inclusive, idx_loc, lower_loc, end_loc, asc_loc)
+            el.emit_range_done_exit_check(mut st, done_loc)
         }
 
         if wide_var {
@@ -1464,7 +1478,13 @@ class WasmEmitter {
         st.carry_leave_loop()
         el.emit_cont_close(mut st)
 
-        self.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
+        if is_inf_end {
+            self.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
+        }
+        else {
+            el.emit_range_advance_checked(mut st, inclusive, idx_loc, lower_loc, end_loc, step_loc, asc_loc, done_loc)
+        }
+
         el.emit_loop_back_close(mut st)
     }
 
@@ -1763,29 +1783,101 @@ class WasmEmitter {
         self.set_err("wasm_unsupported_assign_not_yet", lkind, «unsupported assignment target: §»(lkind))
     }
 
+    fn find_local_name(int def_id) → string {
+        mut int i ← self.local_name_defs.length() - 1
+
+        for ∞ {
+            if i ≺ 0 then break
+
+            if self.local_name_defs[i] ≡ def_id then return self.local_name_strs[i]
+
+            i ← i - 1
+        }
+
+        return ""
+    }
+
     fn emit_inc_dec(mut es.FnState st, int target_expr, string op) → void {
         if hir.kid_count(self.htree, target_expr) ≺ 5 then return
 
         let int ty_id ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, target_expr, 3))
-        let int lhs_body ← hir.kid_at(self.htree, target_expr, 4)
-        let string lkind ← hir.head_sym(self.htree, lhs_body)
+        let int lb ← hir.kid_at(self.htree, target_expr, 4)
+        let string lk ← hir.head_sym(self.htree, lb)
+        let string pol ← eso.inc_dec_type_policy(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+        let list<int> ws ← eso.inc_dec_type_width_sign(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+        let int ww ← self.wide_width(ty_id)
 
-        if lkind ≡ "field" {
-            self.emit_field_inc_dec(mut st, lhs_body, ty_id, op)
+        if lk ≡ "field" {
+            let list<int> fks ← hir.kids_or_empty(self.htree, lb)
+            let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(self.expr_type(fks[1])))
+
+            if sidx ≺ 0 {
+                self.set_err("wasm_unknown_struct", "inc-dec", "field inc-dec on unknown struct")
+                return
+            }
+
+            let mb.StructMeta sm ← self.mod.structs[sidx]
+            let string fname ← hir.atom_text(self.htree, fks[2])
+            let int slot ← es.find_string_idx(sm.field_names, fname)
+
+            if slot ≺ 0 {
+                self.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
+                return
+            }
+
+            if sm.field_types[slot] ≢ binary.VAL_I64 {
+                self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported non-integer field inc-dec: §»(fname))
+                return
+            }
+
+            self.emit_expr(mut st, fks[1])
+            let int obj_tmp ← st.alloc_local(-1, binary.VAL_I32)
+            el.emit_inc_dec_field_tail_policy(mut st, mut self.mod, obj_tmp, slot, pol, ws[0], ws[1], ww, op, «assignment to `§`»(fname))
             return
         }
 
-        if lkind ≡ "index" {
-            self.emit_index_inc_dec(mut st, lhs_body, ty_id, op)
+        if lk ≡ "index" {
+            let list<int> iks ← hir.kids_or_empty(self.htree, lb)
+
+            if iks.length() ≺ 3 then return
+
+            let int cty ← self.expr_type(iks[1])
+            let string ck ← self.type_kind(cty)
+
+            if ck ≡ "map" {
+                let int map_loc ← st.alloc_local(-1, binary.VAL_I32)
+                self.emit_expr(mut st, iks[1])
+                st.local_set(map_loc)
+                self.emit_expr(mut st, iks[2])
+
+                if es.is_i32_handle_kind(self.map_key_kind(cty)) then st.op(binary.OP_I64_EXTEND_I32_S)
+
+                let int key_loc ← st.alloc_local(-1, binary.VAL_I64)
+                el.emit_inc_dec_map_tail_policy(mut st, mut self.mod, map_loc, key_loc, pol, ws[0], ws[1], ww, op, "assignment")
+                return
+            }
+
+            if ck ≢ "array" {
+                self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported index inc-dec container: §»(ck))
+                return
+            }
+
+            let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+            let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+            self.emit_expr(mut st, iks[1])
+            st.local_set(arr_loc)
+            self.emit_int_operand(mut st, iks[2])
+            st.local_set(idx_loc)
+            el.emit_inc_dec_list_tail_policy(mut st, mut self.mod, arr_loc, idx_loc, pol, ws[0], ws[1], ww, op, "assignment")
             return
         }
 
-        if lkind ≢ "path" {
-            self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported inc-dec target: §»(lkind))
+        if lk ≢ "path" {
+            self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported inc-dec target: §»(lk))
             return
         }
 
-        let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, lhs_body, 1))
+        let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, lb, 1))
         let int lidx ← st.find_local(def_id)
 
         if lidx ≺ 0 {
@@ -1793,78 +1885,9 @@ class WasmEmitter {
             return
         }
 
-        el.emit_inc_dec_local_ex(mut st, self.mod, def_id, lidx, self.word_width(ty_id), self.wide_width(ty_id), op)
-    }
-
-    fn emit_field_inc_dec(mut es.FnState st, int field_body, int ty_id, string op) → void {
-        let list<int> fks ← hir.kids_or_empty(self.htree, field_body)
-        let list<int> oks ← hir.kids_or_empty(self.htree, fks[1])
-        let int obj_ty ← hir.parse_int_atom(self.htree, oks[3])
-        let string fname ← hir.atom_text(self.htree, fks[2])
-        let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(obj_ty))
-
-        if sidx ≺ 0 {
-            self.set_err("wasm_unknown_struct", "inc-dec", "field inc-dec on unknown struct")
-            return
-        }
-
-        let mb.StructMeta sm ← self.mod.structs[sidx]
-        let int slot ← es.find_string_idx(sm.field_names, fname)
-
-        if slot ≺ 0 {
-            self.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
-            return
-        }
-
-        if sm.field_types[slot] ≢ binary.VAL_I64 {
-            self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported non-integer field inc-dec: §»(fname))
-            return
-        }
-
-        let int obj_tmp ← st.alloc_local(-1, binary.VAL_I32)
-        self.emit_expr(mut st, fks[1])
-        el.emit_inc_dec_field_tail_ex(mut st, self.mod, obj_tmp, slot, self.word_width(ty_id), self.wide_width(ty_id), op)
-    }
-
-    fn emit_index_inc_dec(mut es.FnState st, int idx_body, int ty_id, string op) → void {
-        let list<int> iks ← hir.kids_or_empty(self.htree, idx_body)
-
-        if iks.length() ≺ 3 then return
-
-        let list<int> cks ← hir.kids_or_empty(self.htree, iks[1])
-        let int cty ← when cks.length() ≽ 4 then hir.parse_int_atom(self.htree, cks[3]) else -1
-        let string ckind ← self.type_kind(cty)
-        let int word_w ← self.word_width(ty_id)
-        let int wide_w ← self.wide_width(ty_id)
-
-        if ckind ≡ "map" {
-            let string kkind ← self.map_key_kind(cty)
-            let int map_loc ← st.alloc_local(-1, binary.VAL_I32)
-            let int key_loc ← st.alloc_local(-1, binary.VAL_I64)
-            self.emit_expr(mut st, iks[1])
-            st.local_set(map_loc)
-            self.emit_expr(mut st, iks[2])
-
-            if es.is_i32_handle_kind(kkind) {
-                st.op(binary.OP_I64_EXTEND_I32_S)
-            }
-
-            el.emit_inc_dec_map_tail(mut st, self.mod, map_loc, key_loc, word_w, wide_w, op)
-            return
-        }
-
-        if ckind ≢ "array" {
-            self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported index inc-dec container: §»(ckind))
-            return
-        }
-
-        let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
-        let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
-        self.emit_expr(mut st, iks[1])
-        st.local_set(arr_loc)
-        self.emit_int_operand(mut st, iks[2])
-        st.local_set(idx_loc)
-        el.emit_inc_dec_list_tail(mut st, self.mod, arr_loc, idx_loc, word_w, wide_w, op)
+        let string lname ← self.find_local_name(def_id)
+        let string site ← when lname.length() ≻ 0 then «assignment to `§`»(lname) else "assignment"
+        el.emit_inc_dec_local_policy(mut st, mut self.mod, def_id, lidx, pol, ws[0], ws[1], ww, op, site)
     }
 
     fn emit_guard(mut es.FnState st, int guard_node) → void {
@@ -2451,14 +2474,7 @@ class WasmEmitter {
             case "range" { self.emit_range_value(mut st, body) }
             case "index" { self.emit_index(mut st, body, ty_id) }
             case "empty" { self.emit_empty(mut st, ty_id) }
-            case "conversion-assign" {
-                let list<int> parts ← hir.kids_or_empty(self.htree, body)
-
-                if ¬self.try_emit_checked_i64_narrow(mut st, parts[2], ty_id) {
-                    self.emit_expr(mut st, parts[2])
-                    self.emit_conversion_cast(mut st, self.expr_type(parts[2]), ty_id)
-                }
-            }
+            case "conversion-assign" { self.emit_conversion_assign(mut st, body, ty_id) }
             case "conversion" { self.emit_conversion(mut st, body, ty_id) }
             case "widen" { self.emit_widen(mut st, body) }
             case "assign" { self.emit_assign(mut st, body, true) }
@@ -2617,30 +2633,9 @@ class WasmEmitter {
 
         if ks.length() ≺ 2 then return
 
-        let list<int> eks ← hir.kids_or_empty(self.htree, ks[1])
-        let int ety ← when eks.length() ≽ 4 then hir.parse_int_atom(self.htree, eks[3]) else -1
-        let string ekind ← self.type_kind(ety)
-        let int ewty ← self.wasm_val_type(ety)
+        let int ety ← self.expr_type(ks[1])
         self.emit_expr(mut st, ks[1])
-
-        if ekind ≡ "string" {
-            st.call(self.mod.imp_err_throw_text)
-            self.emit_err_unwind(mut st)
-            return
-        }
-
-        if ewty ≡ binary.VAL_F64 {
-            st.op(binary.OP_I64_REINTERPRET_F64)
-        }
-        elif ewty ≡ binary.VAL_I32 {
-            st.op(binary.OP_I64_EXTEND_I32_S)
-        }
-        elif ewty ≡ 0 {
-            st.i64_const(0)
-        }
-
-        st.call(self.mod.imp_err_throw)
-        self.emit_err_unwind(mut st)
+        eso.emit_throw_tail(mut st, self.mod, self.type_kind(ety), self.wasm_val_type(ety))
     }
 
     fn emit_handled(mut es.FnState st, int handled_node) → void {
@@ -2670,31 +2665,16 @@ class WasmEmitter {
 
         let int res_wty ← self.wasm_val_type(res_ty)
         let int res_loc ← when res_wty ≢ 0 then st.alloc_local(-1, res_wty) else -1
-        st.call(self.mod.imp_err_enter)
-        st.op(binary.OP_BLOCK)
-        st.op(binary.BLOCK_VOID)
-        st.ctrl_depth ← st.ctrl_depth + 1
-        st.catch_depths.append(st.ctrl_depth)
+        eso.emit_try_catch_open(mut st, self.mod)
 
         if res_loc ≽ 0 {
             self.emit_block_value(mut st, ks[1], res_ty)
-            st.local_set(res_loc)
         }
         else {
             self.emit_block(mut st, ks[1])
         }
 
-        st.catch_depths ← es.pop_last(st.catch_depths)
-        st.ctrl_depth ← st.ctrl_depth - 1
-        st.op(binary.OP_END)
-        st.call(self.mod.imp_err_leave)
-
-        st.call(self.mod.imp_err_is_set)
-        st.op(binary.OP_IF)
-        st.op(binary.BLOCK_VOID)
-        st.ctrl_depth ← st.ctrl_depth + 1
-        st.call(self.mod.imp_err_take)
-        st.op(binary.OP_DROP)
+        eso.emit_try_catch_mid(mut st, self.mod, res_loc)
 
         if res_loc ≽ 0 {
             self.emit_expr_join(mut st, ks[2], res_ty)
@@ -2704,12 +2684,7 @@ class WasmEmitter {
             self.emit_expr_stmt(mut st, ks[2])
         }
 
-        st.ctrl_depth ← st.ctrl_depth - 1
-        st.op(binary.OP_END)
-
-        if res_loc ≽ 0 {
-            st.local_get(res_loc)
-        }
+        eso.emit_try_catch_end(mut st, res_loc)
     }
 
     fn emit_match(mut es.FnState st, int match_node, int res_ty) → void {
@@ -2869,9 +2844,32 @@ class WasmEmitter {
             eso.emit_option_unwrap_kind(mut st, self.mod, ekind)
         }
 
-        if ks.length() ≽ 3 and hir.head_sym(self.htree, ks[2]) ≡ "index" and hir.kid_count(self.htree, ks[2]) ≽ 2 {
-            let int idx_expr ← hir.kid_at(self.htree, ks[2], 1)
-            self.emit_index_on_loaded(mut st, inner_ty, idx_expr, res_ty)
+        if ks.length() ≽ 3 {
+            let string sk ← hir.head_sym(self.htree, ks[2])
+
+            if sk ≡ "index" and hir.kid_count(self.htree, ks[2]) ≽ 2 {
+                self.emit_index_on_loaded(mut st, inner_ty, hir.kid_at(self.htree, ks[2], 1), res_ty)
+            }
+            elif sk ≡ "member" and hir.kid_count(self.htree, ks[2]) ≽ 2 {
+                let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(inner_ty))
+
+                if sidx ≺ 0 {
+                    self.set_err("wasm_unknown_struct", "non-null", "field access on unknown struct")
+                    return
+                }
+
+                let mb.StructMeta sm ← self.mod.structs[sidx]
+                let string fname ← hir.string_atom_text(self.htree, hir.kid_at(self.htree, ks[2], 1))
+                let int slot ← es.find_string_idx(sm.field_names, fname)
+
+                if slot ≺ 0 {
+                    self.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
+                    return
+                }
+
+                st.i32_const(slot)
+                self.emit_field_load(mut st, sm.field_types[slot], sm.field_opt_codes[slot], res_ty)
+            }
         }
     }
 
@@ -3275,26 +3273,12 @@ class WasmEmitter {
                 let int width ← self.word_width(lty)
 
                 if width ≻ 0 and (op ≡ "shl" or op ≡ "shr") {
-                    # Wasm masks shift counts to six bits. Preserve the original count.
-                    let int count ← st.alloc_local(-1, binary.VAL_I64)
-                    st.local_set(count)
-                    st.local_get(count)
-                    st.i64_const(0)
-                    st.op(binary.OP_I64_LT_S)
-                    st.op(binary.OP_IF)
-                    st.op(binary.BLOCK_VOID)
-                    st.op(binary.OP_UNREACHABLE)
-                    st.op(binary.OP_END)
-                    st.local_get(count)
-                    st.op(when op ≡ "shr" then binary.OP_I64_SHR_U else binary.OP_I64_SHL)
-                    st.local_get(count)
-                    st.i64_const(width)
-                    st.op(binary.OP_I64_LT_U)
-                    st.op(binary.OP_I64_EXTEND_I32_S)
-                    st.op(binary.OP_I64_MUL)
+                    eso.emit_bits_shift_tail(mut st, mut self.mod, op, width)
                 }
                 else {
-                    self.emit_i64_binop(mut st, op)
+                    mut es.EmitErr err ← es.new_emit_err()
+                    eso.emit_i64_binop_ex(mut st, mut self.mod, mut err, op, width ≡ 64)
+                    self.sync_err(err)
                 }
 
                 if ¬es.is_comparison_op(op) then self.mask_word(mut st, self.word_width(res_ty_id))
@@ -3546,23 +3530,16 @@ class WasmEmitter {
 
     fn emit_option_coalesce(mut es.FnState st, int left, int right, int left_ty, int res_ty) → void {
         let string ekind ← self.option_elem_kind(left_ty)
+        let string rkind ← self.type_kind(res_ty)
+        let bool res_is_opt ← rkind ≡ "option"
+        let int res_wty ← self.wasm_val_type(res_ty)
+        let bool tag_wide ← rkind ≡ "wide" and ekind ≢ "wide"
+        let int opt_loc ← st.alloc_local(-1, binary.VAL_I32)
         self.emit_expr(mut st, left)
-        self.emit_expr(mut st, right)
-
-        if ekind ≡ "float" {
-            st.call(self.mod.imp_option_get_or_f64)
-            return
-        }
-
-        if es.is_i32_handle_kind(ekind) {
-            st.op(binary.OP_I64_EXTEND_I32_S)
-        }
-
-        st.call(self.mod.imp_option_get_or)
-
-        if es.is_i32_handle_kind(self.type_kind(res_ty)) or es.is_i32_handle_kind(ekind) {
-            st.op(binary.OP_I32_WRAP_I64)
-        }
+        eoc.emit_opt_coalesce_open(mut st, self.mod, opt_loc, res_is_opt, res_wty, ekind, tag_wide)
+        eoc.emit_opt_coalesce_else(mut st)
+        self.emit_expr_join(mut st, right, res_ty)
+        eoc.emit_opt_coalesce_close(mut st)
     }
 
     fn emit_i64_binop(mut es.FnState st, string op) → void {
@@ -3614,6 +3591,99 @@ class WasmEmitter {
         self.set_err("wasm_unsupported_inf_not_yet", «§→§»(fk, tk), «widen `§` → `§` is not supported by faber-emit-wasm»(fk, tk))
     }
 
+    fn emit_conversion_assign(mut es.FnState st, int body, int ty_id) → void {
+        let list<int> parts ← hir.kids_or_empty(self.htree, body)
+        let int lhs ← parts[1]
+        let int rhs ← parts[2]
+        let int fb ← when parts.length() ≽ 4 then parts[3] else -1
+        let int params ← when parts.length() ≽ 5 then parts[4] else -1
+        let int t_ty ← when self.expr_type(lhs) ≽ 0 then self.expr_type(lhs) else ty_id
+        let int lb ← hir.kid_at(self.htree, lhs, 4)
+        let string lk ← hir.head_sym(self.htree, lb)
+        let int val_wty ← self.wasm_val_type(t_ty)
+        let int val_loc ← when val_wty ≢ 0 then st.alloc_local(-1, val_wty) else -1
+        let bool has_fb ← fb ≽ 0 and ¬hir.is_nil(self.htree, fb)
+        let int s_ty ← self.expr_type(rhs)
+        let string d_opt ← when self.type_kind(t_ty) ≡ "option" and self.type_kind(s_ty) ≢ "option" then self.option_elem_kind(t_ty) else ""
+        mut int obj_loc ← -1
+        mut int key_loc ← -1
+        mut int def_id ← -1
+        mut int slot ← -1
+        mut int fty ← 0
+        mut string ck ← ""
+        mut string ek ← ""
+
+        if lk ≡ "path" {
+            def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, lb, 1))
+        }
+        elif lk ≡ "field" {
+            let list<int> fks ← hir.kids_or_empty(self.htree, lb)
+            let int rot ← self.expr_type(fks[1])
+            let int oty ← when self.type_kind(rot) ≡ "option" then self.option_elem_ty(rot) else rot
+            let mb.StructMeta sm ← self.mod.structs[self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(oty))]
+            slot ← es.find_string_idx(sm.field_names, hir.atom_text(self.htree, fks[2]))
+            fty ← sm.field_types[slot]
+            obj_loc ← st.alloc_local(-1, binary.VAL_I32)
+            self.emit_expr(mut st, fks[1])
+
+            if self.type_kind(rot) ≡ "option" {
+                st.call(self.mod.imp_option_get)
+                st.op(binary.OP_I32_WRAP_I64)
+            }
+
+            st.local_set(obj_loc)
+        }
+        elif lk ≡ "index" {
+            let list<int> iks ← hir.kids_or_empty(self.htree, lb)
+            let int cty ← self.expr_type(iks[1])
+            ck ← self.type_kind(cty)
+            obj_loc ← st.alloc_local(-1, binary.VAL_I32)
+            key_loc ← st.alloc_local(-1, binary.VAL_I64)
+            self.emit_expr(mut st, iks[1])
+            st.local_set(obj_loc)
+
+            if ck ≡ "map" {
+                ek ← self.map_val_kind(cty)
+                self.emit_expr(mut st, iks[2])
+
+                if es.is_i32_handle_kind(self.map_key_kind(cty)) then st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+            else {
+                ek ← self.array_elem_kind(cty)
+                self.emit_int_operand(mut st, iks[2])
+            }
+
+            st.local_set(key_loc)
+        }
+
+        if has_fb then eso.emit_try_catch_open(mut st, self.mod)
+
+        if ¬self.try_emit_checked_i64_narrow(mut st, rhs, t_ty, -1) {
+            self.emit_expr(mut st, rhs)
+            let string sk ← self.type_kind(s_ty)
+            let string tk ← self.type_kind(t_ty)
+            mut es.EmitErr err ← es.new_emit_err()
+            ecol.emit_conv_assign_dispatch(self.htree, self.units, self.cur_unit, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, mut err, s_ty, t_ty, params, sk, tk, d_opt)
+            self.sync_err(err)
+        }
+
+        if has_fb {
+            eso.emit_try_catch_mid(mut st, self.mod, val_loc)
+
+            if val_loc ≽ 0 {
+                self.emit_expr_join(mut st, fb, t_ty)
+                st.local_set(val_loc)
+            }
+
+            eso.emit_try_catch_end(mut st, -1)
+        }
+        elif val_loc ≽ 0 {
+            st.local_set(val_loc)
+        }
+
+        eso.emit_conv_assign_store(mut st, self.mod, lk, def_id, obj_loc, key_loc, val_loc, slot, fty, ck, ek)
+    }
+
     fn emit_conversion(mut es.FnState st, int conv_node, int target_ty) → void {
         let int kn ← hir.kid_count(self.htree, conv_node)
 
@@ -3642,7 +3712,7 @@ class WasmEmitter {
             }
         }
 
-        if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty) {
+        if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty, conv_node) {
             self.emit_expr(mut st, src_expr)
             self.emit_conversion_cast_mode(mut st, src_ty, target_ty, conv_node)
         }
@@ -3651,44 +3721,21 @@ class WasmEmitter {
     fn emit_conversion_with_default(mut es.FnState st, int src_expr, int target_ty, int fallback_expr, int conv_node) → void {
         let int res_wty ← self.wasm_val_type(target_ty)
         let int res_loc ← when res_wty ≢ 0 then st.alloc_local(-1, res_wty) else -1
-        st.call(self.mod.imp_err_enter)
-        st.op(binary.OP_BLOCK)
-        st.op(binary.BLOCK_VOID)
-        st.ctrl_depth ← st.ctrl_depth + 1
-        st.catch_depths.append(st.ctrl_depth)
+        eso.emit_try_catch_open(mut st, self.mod)
 
-        if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty) {
+        if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty, conv_node) {
             self.emit_expr(mut st, src_expr)
             self.emit_conversion_cast_mode(mut st, self.expr_type(src_expr), target_ty, conv_node)
         }
 
-        if res_loc ≽ 0 {
-            st.local_set(res_loc)
-        }
-
-        st.catch_depths ← es.pop_last(st.catch_depths)
-        st.ctrl_depth ← st.ctrl_depth - 1
-        st.op(binary.OP_END)
-        st.call(self.mod.imp_err_leave)
-
-        st.call(self.mod.imp_err_is_set)
-        st.op(binary.OP_IF)
-        st.op(binary.BLOCK_VOID)
-        st.ctrl_depth ← st.ctrl_depth + 1
-        st.call(self.mod.imp_err_take)
-        st.op(binary.OP_DROP)
+        eso.emit_try_catch_mid(mut st, self.mod, res_loc)
 
         if res_loc ≽ 0 {
             self.emit_expr_join(mut st, fallback_expr, target_ty)
             st.local_set(res_loc)
         }
 
-        st.ctrl_depth ← st.ctrl_depth - 1
-        st.op(binary.OP_END)
-
-        if res_loc ≽ 0 {
-            st.local_get(res_loc)
-        }
+        eso.emit_try_catch_end(mut st, res_loc)
     }
 
     fn route_opener_kind_code(string ok, int ty_id) → int {
@@ -4013,7 +4060,7 @@ class WasmEmitter {
         return et.is_plain_i64_int(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
     }
 
-    fn try_emit_checked_i64_narrow(mut es.FnState st, int src_expr, int target_ty) → bool {
+    fn try_emit_checked_i64_narrow(mut es.FnState st, int src_expr, int target_ty, int conv_node) → bool {
         if ¬self.is_plain_i64_int(target_ty) then return false
 
         if hir.kid_count(self.htree, src_expr) ≺ 5 then return false
@@ -4042,7 +4089,7 @@ class WasmEmitter {
         st.local_set(lhs_loc)
         self.emit_expr(mut st, rhs_node)
         st.local_set(rhs_loc)
-        eso.emit_checked_i64_narrow_tail(mut st, self.mod, op, width, lhs_loc, rhs_loc, res_loc)
+        eso.emit_checked_i64_narrow_tail(self.htree, mut st, mut self.mod, op, width, lhs_loc, rhs_loc, res_loc, conv_node)
         return true
     }
 
@@ -4874,6 +4921,12 @@ class WasmEmitter {
 
         for range 1 ‥ aks.length() let i {
             self.emit_arg_value(mut st, aks[i])
+
+            if hir.kid_count(self.htree, aks[i]) ≽ 5 {
+                let int aty ← self.expr_type(hir.kid_at(self.htree, aks[i], 4))
+
+                if self.type_kind(aty) ≡ "int" then st.call(self.mod.imp_wide_int)
+            }
         }
 
         mut es.EmitErr err ← es.new_emit_err()
@@ -5838,13 +5891,8 @@ class WasmEmitter {
         let int kcode ← when res_is_void then 0 else self.host_kind_code(self.option_elem_kind(res_ty_id))
         let int opt_loc ← st.alloc_local(-1, binary.VAL_I32)
         self.emit_expr(mut st, ks[1])
-        st.local_set(opt_loc)
-        st.local_get(opt_loc)
-        st.call(self.mod.imp_option_is_present)
-        st.op(binary.OP_IF)
-        st.op(when res_is_void then binary.BLOCK_VOID else binary.VAL_I32)
-        st.ctrl_depth ← st.ctrl_depth + 1
-        let int recv_loc ← eoc.emit_unwrap_i32_handle(mut st, self.mod, opt_loc)
+        let int recv_loc ← eoc.emit_optchain_recv(mut st, self.mod, recv_is_opt, opt_loc, res_is_void)
+
         let mb.StructMeta sm ← self.mod.structs[sidx]
         let int fslot ← es.find_string_idx(sm.field_names, mname)
         let int fn_ty_id ← when fslot ≽ 0 then self.find_struct_fn_ty_id(sidx, fslot) else -1
@@ -5856,7 +5904,9 @@ class WasmEmitter {
             st.call(self.mod.imp_field_get_i32)
             st.local_set(fn_loc)
             self.emit_indirect_sig_call(mut st, fn_loc, fn_ty_id, args_node, res_ty_id)
-            eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
+
+            if recv_is_opt then eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
+
             return
         }
 
@@ -5924,7 +5974,7 @@ class WasmEmitter {
             }
         }
 
-        eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
+        if recv_is_opt then eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
     }
 
     fn emit_optional_chain(mut es.FnState st, int chain_node, int ty_id) → void {
@@ -5985,13 +6035,7 @@ class WasmEmitter {
             let string ikind ← self.type_kind(inner_ty)
             let int opt_loc ← st.alloc_local(-1, binary.VAL_I32)
             self.emit_expr(mut st, ks[1])
-            st.local_set(opt_loc)
-            st.local_get(opt_loc)
-            st.call(self.mod.imp_option_is_present)
-            st.op(binary.OP_IF)
-            st.op(binary.VAL_I32)
-            st.ctrl_depth ← st.ctrl_depth + 1
-            let int recv_loc ← eoc.emit_unwrap_i32_handle(mut st, self.mod, opt_loc)
+            let int recv_loc ← eoc.emit_optchain_recv(mut st, self.mod, recv_is_opt, opt_loc, false)
 
             if ikind ≡ "map" {
                 let string kkind ← self.map_key_kind(inner_ty)
@@ -6018,7 +6062,8 @@ class WasmEmitter {
                 return
             }
 
-            eoc.emit_optchain_call_else(mut st, self.mod, false, kcode)
+            if recv_is_opt then eoc.emit_optchain_call_else(mut st, self.mod, false, kcode)
+
             return
         }
 
@@ -6027,15 +6072,12 @@ class WasmEmitter {
 
             let int opt_loc ← st.alloc_local(-1, binary.VAL_I32)
             self.emit_expr(mut st, ks[1])
-            st.local_set(opt_loc)
-            st.local_get(opt_loc)
-            st.call(self.mod.imp_option_is_present)
-            st.op(binary.OP_IF)
-            st.op(when res_is_void then binary.BLOCK_VOID else binary.VAL_I32)
-            st.ctrl_depth ← st.ctrl_depth + 1
-            let int fn_loc ← eoc.emit_unwrap_i32_handle(mut st, self.mod, opt_loc)
+            let int fn_loc ← eoc.emit_optchain_recv(mut st, self.mod, recv_is_opt, opt_loc, res_is_void)
+
             self.emit_indirect_sig_call(mut st, fn_loc, inner_ty, sks[1], ty_id)
-            eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
+
+            if recv_is_opt then eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
+
             return
         }
 
@@ -6476,15 +6518,20 @@ class WasmEmitter {
         let int term_loc ← st.alloc_local(-1, term_wty)
         let int binding ← ks[8]
         let int var_def ← when ¬hir.is_nil(self.htree, binding) and hir.kid_count(self.htree, binding) ≽ 2 then hir.decode_def_id(self.htree, hir.kid_at(self.htree, binding, 1)) else -1
-        let int idx_loc ← st.alloc_local(var_def, binary.VAL_I64)
-        let int lower_loc ← st.alloc_local(-1, binary.VAL_I64)
-        let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
-        let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
-        let int asc_loc ← st.alloc_local(-1, binary.VAL_I32)
         let list<int> rks ← hir.kids_or_empty(self.htree, seks[4])
         let bool descending ← rks.length() ≽ 6 and hir.parse_bool_atom(self.htree, rks[5])
         let bool inclusive ← rks.length() ≽ 7 and hir.atom_text(self.htree, rks[6]) ≡ "inclusive"
         let bool is_inf_end ← self.is_infinity_literal_expr(rks[2])
+        let bool wide_var ← var_def ≽ 0 and (self.type_kind(self.expr_type(rks[1])) ≡ "wide" or (¬is_inf_end and self.type_kind(self.expr_type(rks[2])) ≡ "wide"))
+        let int idx_loc ← st.alloc_local(when wide_var then -1 else var_def, binary.VAL_I64)
+        let int var_loc ← when wide_var then st.alloc_local(var_def, binary.VAL_I64) else idx_loc
+        let int lower_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int asc_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let int done_loc ← st.alloc_local(-1, binary.VAL_I32)
+
+        if wide_var then self.mod.register_word_imports()
 
         if descending and is_inf_end {
             self.set_err("wasm_unsupported_range", "reverse-infinity", "descending ranges require a finite upper bound")
@@ -6509,19 +6556,11 @@ class WasmEmitter {
             eho.emit_reduction_init(mut st, self.mod, op, acc_loc, has_loc, rkind)
         }
 
-        if descending {
-            st.local_get(end_loc)
-
-            if ¬inclusive {
-                st.i64_const(1)
-                st.op(binary.OP_I64_SUB)
-            }
-
-            st.local_set(idx_loc)
+        if is_inf_end {
+            el.emit_for_range_init_idx(mut st, descending, inclusive, lower_loc, end_loc, idx_loc)
         }
         else {
-            st.local_get(lower_loc)
-            st.local_set(idx_loc)
+            el.emit_range_init_with_done(mut st, descending, inclusive, lower_loc, end_loc, idx_loc, done_loc)
         }
 
         st.op(binary.OP_BLOCK)
@@ -6533,7 +6572,13 @@ class WasmEmitter {
         st.ctrl_depth ← st.ctrl_depth + 1
 
         if ¬is_inf_end {
-            self.emit_range_exit_check(mut st, inclusive, idx_loc, lower_loc, end_loc, asc_loc)
+            el.emit_range_done_exit_check(mut st, done_loc)
+        }
+
+        if wide_var {
+            st.local_get(idx_loc)
+            st.call(self.mod.imp_wide_int)
+            st.local_set(var_loc)
         }
 
         st.op(binary.OP_BLOCK)
@@ -6576,7 +6621,14 @@ class WasmEmitter {
         eho.emit_reduction_combine(mut st, self.mod, op, acc_loc, has_loc, term_loc, idx_loc, rkind, wide_w, has_body, break_d)
         st.ctrl_depth ← st.ctrl_depth - 1
         st.op(binary.OP_END)
-        self.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
+
+        if is_inf_end {
+            self.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
+        }
+        else {
+            el.emit_range_advance_checked(mut st, inclusive, idx_loc, lower_loc, end_loc, step_loc, asc_loc, done_loc)
+        }
+
         st.op(binary.OP_BR)
         binary.write_u32(mut st.code, 0)
         st.ctrl_depth ← st.ctrl_depth - 2
@@ -6712,6 +6764,8 @@ fn new_package_emitter(pkg.LoadedPackage loaded) → WasmEmitter {
         policy_key ← "",
         err_issue ← graph.err_issue,
         err_shape ← graph.err_shape,
-        err_msg ← graph.err_msg
+        err_msg ← graph.err_msg,
+        local_name_defs ← [],
+        local_name_strs ← []
     }
 }

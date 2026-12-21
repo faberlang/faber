@@ -544,6 +544,7 @@ impl FnLowerer<'_> {
                         | HandleKind::Map
                         | HandleKind::Ledger
                         | HandleKind::Set
+                        | HandleKind::Instant
                 ) =>
             {
                 k
@@ -609,6 +610,12 @@ impl FnLowerer<'_> {
             }
             (k @ (HandleKind::Map | HandleKind::Ledger | HandleKind::Set), eq_op) => {
                 let Some(res) = self.lower_container_eq(eq_op, k, lp, rp, &mut cursor.insts) else {
+                    return Ok(None);
+                };
+                res
+            }
+            (HandleKind::Instant, cmp_op) => {
+                let Some(res) = self.lower_instant_cmp(cmp_op, lp, rp, &mut cursor.insts) else {
                     return Ok(None);
                 };
                 res
@@ -802,6 +809,13 @@ impl FnLowerer<'_> {
                 let dyn_flag = self.emit_const(&mut cursor.insts, Constant::I32(1));
                 let import = self.imports.valor_display();
                 Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr, dyn_flag], Ty::Ptr))
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Instant,
+            } => {
+                let import = self.imports.instans_display();
+                Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
             }
             LoweredValue::Handle {
                 ptr,
@@ -1965,6 +1979,10 @@ impl FnLowerer<'_> {
         };
         let ptr = if raw_spec.is_empty() || decoded_spec.is_empty() {
             self.render_operand_to_text(arg, cursor, completed)?
+        } else if let Some(ins_txt) =
+            self.try_render_instant_with_spec(arg, &decoded_spec, cursor, completed)?
+        {
+            ins_txt
         } else {
             self.render_operand_with_spec(arg, &decoded_spec, cursor, completed)?
         };
@@ -2048,6 +2066,13 @@ impl FnLowerer<'_> {
                 let imp = self.imports.value_map();
                 Ok(self.call_rt_import_val(insts, imp, &[ptr], Ty::Ptr))
             }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Instant,
+            } => {
+                let imp = self.imports.instans_box();
+                Ok(self.call_rt_import_val(insts, imp, &[ptr], Ty::Ptr))
+            }
             LoweredValue::RuntimeArray { handle } => {
                 let imp = self.imports.value_array();
                 Ok(self.call_rt_import_val(insts, imp, &[handle], Ty::Ptr))
@@ -2088,6 +2113,11 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
+        if self.try_lower_instant_convert(destination, conv, args, cursor, completed)?
+            || self.try_lower_witness_ranged_convert(destination, conv, args, cursor, completed)?
+        {
+            return Ok(true);
+        }
         if conv.recovery_block.is_some() || !conv.struct_defaults.is_empty() {
             return Ok(false);
         }

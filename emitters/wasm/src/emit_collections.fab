@@ -104,29 +104,294 @@ fn emit_array_lit_cap_tail(
 }
 
 @ public
+fn emit_bounded_array_set_cap_throw(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int cap,
+    string err_msg
+) → void {
+    let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.local_set(h_loc)
+    st.local_get(h_loc)
+    st.call(mod.imp_array_length)
+    st.i64_const(cap)
+    st.op(binary.OP_I64_GT_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    es.emit_text_const(mut st, mut mod, err_msg)
+    st.call(mod.imp_err_throw_text)
+    es.emit_err_unwind(mut st)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(h_loc)
+    st.i32_const(cap)
+    st.call(mod.imp_array_set_cap)
+}
+
+fn emit_checked_int_range_throw(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int val_loc,
+    int src_uns,
+    int dst_w,
+    int dst_uns
+) → void {
+    if dst_w ≼ 0 or dst_w ≻ 64 then return
+
+    mut bool need_lo ← false
+    mut int lo_v ← 0
+    mut bool need_hi ← false
+    mut int hi_v ← 0
+
+    if dst_uns ≢ 0 {
+        if src_uns ≡ 0 {
+            need_lo ← true
+            lo_v ← 0
+        }
+
+        if dst_w ≺ 64 {
+            need_hi ← true
+            hi_v ← (1 ⇐ dst_w) - 1
+        }
+    }
+    else {
+        if src_uns ≢ 0 and dst_w ≼ 64 {
+            need_hi ← true
+            hi_v ← when dst_w ≡ 64 then 9223372036854775807 else (1 ⇐ (dst_w - 1)) - 1
+        }
+        elif dst_w ≺ 64 {
+            need_lo ← true
+            lo_v ← -(1 ⇐ (dst_w - 1))
+            need_hi ← true
+            hi_v ← (1 ⇐ (dst_w - 1)) - 1
+        }
+    }
+
+    if ¬need_lo and ¬need_hi then return
+
+    if need_lo {
+        st.local_get(val_loc)
+        st.i64_const(lo_v)
+        st.op(binary.OP_I64_LT_S)
+    }
+
+    if need_hi {
+        st.local_get(val_loc)
+        st.i64_const(hi_v)
+        st.op(when src_uns ≢ 0 then binary.OP_I64_GT_U else binary.OP_I64_GT_S)
+
+        if need_lo {
+            st.op(binary.OP_I32_OR)
+        }
+    }
+
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    es.emit_text_const(mut st, mut mod, "integer out of range")
+    st.call(mod.imp_err_throw_text)
+    es.emit_err_unwind(mut st)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
+@ public
 fn emit_bounded_array_conv_tail(
     sexp.Tree htree,
     int root_node,
     list<int> type_nodes,
     mut list<int> resolved_types,
+    mut list<string> type_kinds,
     mut es.FnState st,
     mut mb.WasmModule mod,
     int src_ty,
-    int target_ty
+    int target_ty,
+    int conv_node
 ) → bool {
     let bool src_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, src_ty)
     let bool dst_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, target_ty)
+    let bool src_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty)
+    let bool dst_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty)
+    let int src_elem_ty ← when src_bb then -1 else et.array_elem_type(htree, type_nodes, mut resolved_types, src_ty)
+    let int dst_elem_ty ← when dst_bb then -1 else et.array_elem_type(htree, type_nodes, mut resolved_types, target_ty)
+    let string src_ek ← when src_bb then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_elem_ty)
+    let string dst_ek ← when dst_bb then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, dst_elem_ty)
+    let int src_bw ← when src_bb then 8 else et.bits_width(htree, type_nodes, mut resolved_types, src_elem_ty)
+    let int dst_bw ← when dst_bb then 8 else et.bits_width(htree, type_nodes, mut resolved_types, dst_elem_ty)
+    let list<int> src_ws ← when src_bb then [8, 1] else et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_elem_ty)
+    let list<int> dst_ws ← when dst_bb then [8, 1] else et.int_target_width_sign(htree, type_nodes, mut resolved_types, dst_elem_ty)
+    let bool numeric_pair ← (src_ek ≡ "int" or src_ek ≡ "float") and (dst_ek ≡ "int" or dst_ek ≡ "float" or dst_ek ≡ "inf")
+    let bool elem_diff ← numeric_pair and (src_ek ≢ dst_ek or src_bw ≢ dst_bw or src_ws[0] ≢ dst_ws[0] or src_ws[1] ≢ dst_ws[1] or (src_ek ≡ "float" and et.sized_float_kind(htree, type_nodes, mut resolved_types, dst_elem_ty) ≡ "f32"))
+    let int cap ← when dst_ba then eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, target_ty)) else -1
 
-    if dst_ba {
-        let int cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, target_ty))
+    if elem_diff {
+        let int src_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int out_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+        st.local_set(src_loc)
+        st.local_get(src_loc)
+        st.call(mod.imp_array_length)
+        st.local_set(len_loc)
 
         if cap ≽ 0 {
+            st.local_get(len_loc)
+            st.i64_const(cap)
+            st.op(binary.OP_I64_GT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.BLOCK_VOID)
+            st.ctrl_depth ← st.ctrl_depth + 1
+            es.emit_text_const(mut st, mut mod, "list to bounded list conversion failed")
+            st.call(mod.imp_err_throw_text)
+            es.emit_err_unwind(mut st)
+            st.ctrl_depth ← st.ctrl_depth - 1
+            st.op(binary.OP_END)
+        }
+
+        let int out_kcode ← es.host_kind_code(dst_ek)
+        st.i32_const(out_kcode)
+        st.call(mod.imp_array_new)
+        st.local_set(out_loc)
+        st.i64_const(0)
+        st.local_set(idx_loc)
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        st.op(binary.OP_LOOP)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        st.local_get(idx_loc)
+        st.local_get(len_loc)
+        st.op(binary.OP_I64_GE_S)
+        st.op(binary.OP_BR_IF)
+        binary.write_u32(mut st.code, 1)
+        st.local_get(out_loc)
+        st.local_get(src_loc)
+        st.local_get(idx_loc)
+
+        if dst_ek ≡ "inf" {
+            if src_ek ≡ "float" {
+                st.call(mod.imp_array_get_f64)
+                st.i32_const(et.conv_round_mode(htree, conv_node))
+                st.call(mod.imp_inf_from_f64)
+                es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+            }
+            else {
+                st.call(mod.imp_array_get)
+                st.call(when src_ws[0] ≡ 64 and src_ws[1] ≢ 0 then mod.imp_inf_u64 else mod.imp_inf_int)
+            }
+
+            st.op(binary.OP_I64_EXTEND_I32_S)
+            st.call(mod.imp_array_push)
+        }
+        elif src_ek ≡ "float" and dst_ek ≡ "int" {
+            st.call(mod.imp_array_get_f64)
+
+            if dst_bw ≡ 64 {
+                st.op(binary.OP_I64_REINTERPRET_F64)
+            }
+            elif dst_bw ≡ 32 {
+                st.op(binary.OP_F32_DEMOTE_F64)
+                st.op(binary.OP_I32_REINTERPRET_F32)
+                st.op(binary.OP_I64_EXTEND_I32_U)
+            }
+            else {
+                let int rmode ← et.conv_round_mode(htree, conv_node)
+                st.i32_const(rmode)
+                st.i32_const(dst_ws[0])
+                st.i32_const(dst_ws[1])
+                st.call(mod.imp_f64_to_int)
+                es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+            }
+
+            st.call(mod.imp_array_push)
+        }
+        elif src_ek ≡ "int" and dst_ek ≡ "float" {
+            st.call(mod.imp_array_get)
+
+            if src_bw ≡ 32 {
+                st.op(binary.OP_I32_WRAP_I64)
+                st.op(binary.OP_F32_REINTERPRET_I32)
+                st.op(binary.OP_F64_PROMOTE_F32)
+            }
+            elif src_bw ≡ 64 {
+                st.op(binary.OP_F64_REINTERPRET_I64)
+            }
+            else {
+                st.op(when src_ws[0] ≡ 64 and src_ws[1] ≢ 0 then binary.OP_F64_CONVERT_I64_U else binary.OP_F64_CONVERT_I64_S)
+            }
+
+            st.call(mod.imp_array_push_f64)
+        }
+        elif src_ek ≡ "float" and dst_ek ≡ "float" {
+            st.call(mod.imp_array_get_f64)
+
+            if et.sized_float_kind(htree, type_nodes, mut resolved_types, dst_elem_ty) ≡ "f32" {
+                st.op(binary.OP_F32_DEMOTE_F64)
+                st.op(binary.OP_F64_PROMOTE_F32)
+            }
+
+            st.call(mod.imp_array_push_f64)
+        }
+        else {
+            let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
+            st.call(mod.imp_array_get)
+            st.local_set(val_loc)
+
+            if src_bw ≻ 0 and dst_bw ≡ 0 and src_bw ≡ dst_ws[0] {
+                st.local_get(val_loc)
+
+                if dst_ws[1] ≡ 0 and src_bw ≺ 64 {
+                    let int sh ← 64 - src_bw
+                    st.i64_const(sh)
+                    st.op(binary.OP_I64_SHL)
+                    st.i64_const(sh)
+                    st.op(binary.OP_I64_SHR_S)
+                }
+                elif src_bw ≺ 64 {
+                    es.mask_word(mut st, src_bw)
+                }
+            }
+            elif src_bw ≡ 0 and dst_bw ≻ 0 and dst_bw ≡ src_ws[0] {
+                st.local_get(val_loc)
+
+                if dst_bw ≺ 64 {
+                    es.mask_word(mut st, dst_bw)
+                }
+            }
+            else {
+                emit_checked_int_range_throw(mut st, mut mod, val_loc, src_ws[1], dst_ws[0], dst_ws[1])
+                st.local_get(val_loc)
+            }
+
+            st.call(mod.imp_array_push)
+        }
+
+        st.op(binary.OP_DROP)
+        st.local_get(idx_loc)
+        st.i64_const(1)
+        st.op(binary.OP_I64_ADD)
+        st.local_set(idx_loc)
+        st.op(binary.OP_BR)
+        binary.write_u32(mut st.code, 0)
+        st.ctrl_depth ← st.ctrl_depth - 2
+        st.op(binary.OP_END)
+        st.op(binary.OP_END)
+        st.local_get(out_loc)
+        st.i32_const(cap)
+        st.call(mod.imp_array_set_cap)
+        return true
+    }
+
+    if dst_ba {
+        if cap ≽ 0 {
             st.call(mod.imp_collection_copy)
-            emit_bounded_array_set_cap(mut st, mut mod, cap, "list to bounded list conversion failed")
+            emit_bounded_array_set_cap_throw(mut st, mut mod, cap, "list to bounded list conversion failed")
             return true
         }
     }
-    elif src_ba and ¬et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty) {
+    elif src_ba and ¬dst_bb {
         st.call(mod.imp_collection_copy)
         st.i32_const(-1)
         st.call(mod.imp_array_set_cap)
@@ -134,6 +399,37 @@ fn emit_bounded_array_conv_tail(
     }
 
     return false
+}
+
+@ public
+fn emit_conv_assign_dispatch(
+    sexp.Tree htree,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int src_ty,
+    int target_ty,
+    int params_node,
+    string sk,
+    string tk,
+    string dst_opt_ek
+) → void {
+    let int root_node ← units[cur_unit].root_node
+
+    if eet.emit_extra_conversion(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, params_node) then return
+
+    if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, src_ty, target_ty, params_node) then return
+
+    if ej.emit_json_or_value_conversion(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, src_ty, target_ty, sk, tk) then return
+
+    if eet.emit_qstack_conversion(mut st, mod, sk, tk) then return
+
+    eso.emit_conv_assign_cast(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, params_node, dst_opt_ek)
 }
 
 @ public
@@ -158,13 +454,13 @@ fn emit_conversion_cast_dispatch(
 
     if eet.emit_extra_conversion(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, conv_node) then return
 
-    if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty) then return
+    if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, src_ty, target_ty, conv_node) then return
 
     if ej.emit_json_or_value_conversion(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, src_ty, target_ty, sk, tk) then return
 
     if eet.emit_qstack_conversion(mut st, mod, sk, tk) then return
 
-    eso.emit_conversion_cast_full(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, mut err, src_ty, target_ty, conv_node, dst_opt_ek)
+    eso.emit_conversion_cast_full(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, conv_node, dst_opt_ek)
 }
 
 @ public
