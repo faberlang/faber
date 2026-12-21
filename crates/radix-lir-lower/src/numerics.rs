@@ -605,7 +605,7 @@ impl FnLowerer<'_> {
         self.emit_data_addr(insts, data_id)
     }
 
-    fn emit_parse_status_trap(
+    pub(crate) fn emit_parse_status_trap(
         &mut self,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -615,12 +615,16 @@ impl FnLowerer<'_> {
         let status = self.call_rt_import_val(&mut cursor.insts, imp, &[], Ty::I32);
         let zero = self.emit_const(&mut cursor.insts, Constant::I32(0));
         let failed = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, status, zero);
-        self.emit_trap_branch(cursor, completed, failed, trap_kind);
+        if trap_kind == TrapKind::ConversionFailed {
+            self.emit_conversion_status_trap_branch(cursor, completed, failed, status);
+        } else {
+            self.emit_trap_branch(cursor, completed, failed, trap_kind);
+        }
     }
 
     /// Resolve a conversion's rounding-mode hint (`floor`/`ceil`/`half_even`/`trunc`).
     /// Mode codes match the runtime ABI: 0 floor, 1 ceil, 2 half-even, 3 toward zero.
-    fn conversion_rounding_mode(&self, conv: &MirConversion, default: i32) -> i32 {
+    pub(crate) fn conversion_rounding_mode(&self, conv: &MirConversion, default: i32) -> i32 {
         let Some(interner) = self.interner else {
             return default;
         };
@@ -1857,7 +1861,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn emit_float_bin(
+    pub(crate) fn emit_float_bin(
         &mut self,
         insts: &mut Vec<Inst>,
         op: FloatBinOp,
@@ -1872,7 +1876,7 @@ impl FnLowerer<'_> {
         out
     }
 
-    fn emit_fabs(&mut self, insts: &mut Vec<Inst>, val: ValId) -> ValId {
+    pub(crate) fn emit_fabs(&mut self, insts: &mut Vec<Inst>, val: ValId) -> ValId {
         let bits = self.emit_convert(insts, ConvertOp::Bitcast, val, Ty::I64);
         let mask = self.emit_const(insts, Constant::I64(i64::MAX));
         let cleared = self.emit_bit(insts, BitOp::And, Ty::I64, bits, mask);
@@ -1880,7 +1884,7 @@ impl FnLowerer<'_> {
     }
 
     /// Ignore a single NaN operand when selecting maximum (matches CLIF `rust_fmax`).
-    fn emit_rust_fmax(&mut self, insts: &mut Vec<Inst>, a: ValId, b: ValId) -> ValId {
+    pub(crate) fn emit_rust_fmax(&mut self, insts: &mut Vec<Inst>, a: ValId, b: ValId) -> ValId {
         let greater = self.emit_cmp(insts, CmpOp::FGt, a, b);
         let picked = self.emit_select(insts, Ty::F64, greater, a, b);
         let b_nan = self.emit_cmp(insts, CmpOp::FNe, b, b);
@@ -2011,7 +2015,7 @@ impl FnLowerer<'_> {
         Ok(true)
     }
 
-    fn write_optional_dest(
+    pub(crate) fn write_optional_dest(
         &mut self,
         destination: &Option<MirPlace>,
         val: LoweredValue,
@@ -3104,324 +3108,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn try_lower_decimal_convert(
-        &mut self,
-        destination: &Option<MirPlace>,
-        conv: &MirConversion,
-        src_val: LoweredValue,
-        src_ty: TypeId,
-        dst_ty: TypeId,
-        dst_repr: &ValueRepr,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<bool, LowerError> {
-        let out = match (src_val, dst_repr) {
-            // Decimal -> Decimal (including store check & parameterized decimal[W, S])
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                },
-                ValueRepr::Handle(HandleKind::Decimal),
-            ) => {
-                let fmt = decimal_format_of_type(self.types, dst_ty).unwrap_or(DecimalFormat::D64);
-                let checked = if fmt == DecimalFormat::D64 {
-                    let imp = self.imports.dec_store();
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr)
-                } else {
-                    let bits =
-                        self.emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.bits())));
-                    let scale =
-                        self.emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.scale())));
-                    let imp = self.imports.dec_store_ws();
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, bits, scale], Ty::Ptr)
-                };
-                let null = self.emit_const(&mut cursor.insts, Constant::NullPtr);
-                let failed = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, checked, null);
-                self.emit_dec_store_trap_branch(cursor, completed, failed, ptr, conv, fmt);
-                LoweredValue::Handle {
-                    ptr: checked,
-                    kind: HandleKind::Decimal,
-                }
-            }
-            // Int / Float / Text / Inf -> Decimal
-            (src, ValueRepr::Handle(HandleKind::Decimal)) => {
-                let fmt = decimal_format_of_type(self.types, dst_ty).unwrap_or(DecimalFormat::D64);
-                let is_default = fmt == DecimalFormat::D64;
-                let ptr = match src {
-                    LoweredValue::Scalar(v, info) if info.ty.is_float() => {
-                        let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
-                        let out = if is_default {
-                            let imp = self.imports.dec_from_float();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[v64], Ty::Ptr)
-                        } else {
-                            let bits = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.bits())),
-                            );
-                            let scale = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.scale())),
-                            );
-                            let imp = self.imports.dec_from_float_ws();
-                            self.call_rt_import_val(
-                                &mut cursor.insts,
-                                imp,
-                                &[v64, bits, scale],
-                                Ty::Ptr,
-                            )
-                        };
-                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                        out
-                    }
-                    LoweredValue::Scalar(v, info) if matches!(info.policy, ScalarPolicy::Bits) => {
-                        let raw = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
-                        let bits = self
-                            .emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.bits())));
-                        let scale = self
-                            .emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.scale())));
-                        let imp = self.imports.dec_from_bits_ws();
-                        self.call_rt_import_val(
-                            &mut cursor.insts,
-                            imp,
-                            &[raw, bits, scale],
-                            Ty::Ptr,
-                        )
-                    }
-                    LoweredValue::Scalar(v, info) => {
-                        let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
-                        let out = if is_default {
-                            let imp = self.imports.dec_from_int();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[v64], Ty::Ptr)
-                        } else {
-                            let bits = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.bits())),
-                            );
-                            let scale = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.scale())),
-                            );
-                            let imp = self.imports.dec_from_int_ws();
-                            self.call_rt_import_val(
-                                &mut cursor.insts,
-                                imp,
-                                &[v64, bits, scale],
-                                Ty::Ptr,
-                            )
-                        };
-                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                        out
-                    }
-                    LoweredValue::Handle {
-                        ptr: txt,
-                        kind: HandleKind::Text,
-                    } => {
-                        let out = if is_default {
-                            let imp = self.imports.dec_from_text();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[txt], Ty::Ptr)
-                        } else {
-                            let bits = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.bits())),
-                            );
-                            let scale = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.scale())),
-                            );
-                            let imp = self.imports.dec_from_text_ws();
-                            self.call_rt_import_val(
-                                &mut cursor.insts,
-                                imp,
-                                &[txt, bits, scale],
-                                Ty::Ptr,
-                            )
-                        };
-                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                        out
-                    }
-                    LoweredValue::Handle {
-                        ptr: inf,
-                        kind: HandleKind::Inf,
-                    } => {
-                        let txt_imp = self.imports.inf_text();
-                        let txt =
-                            self.call_rt_import_val(&mut cursor.insts, txt_imp, &[inf], Ty::Ptr);
-                        let out = if is_default {
-                            let imp = self.imports.dec_from_text();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[txt], Ty::Ptr)
-                        } else {
-                            let bits = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.bits())),
-                            );
-                            let scale = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.scale())),
-                            );
-                            let imp = self.imports.dec_from_text_ws();
-                            self.call_rt_import_val(
-                                &mut cursor.insts,
-                                imp,
-                                &[txt, bits, scale],
-                                Ty::Ptr,
-                            )
-                        };
-                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                        out
-                    }
-                    _ => return Err(refuse("decimal-convert-src", &self.name)),
-                };
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                }
-            }
-            // Decimal -> Text
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                },
-                ValueRepr::Handle(HandleKind::Text),
-            ) => {
-                let imp = self.imports.dec_text();
-                let txt = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
-                LoweredValue::Handle {
-                    ptr: txt,
-                    kind: HandleKind::Text,
-                }
-            }
-            // Decimal -> Inf
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                },
-                ValueRepr::Handle(HandleKind::Inf),
-            ) => {
-                let mode = self.emit_const(
-                    &mut cursor.insts,
-                    Constant::I32(self.conversion_rounding_mode(conv, 2)),
-                );
-                let imp = self.imports.inf_from_dec();
-                let inf = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, mode], Ty::Ptr);
-                self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                LoweredValue::Handle {
-                    ptr: inf,
-                    kind: HandleKind::Inf,
-                }
-            }
-            // Decimal -> Bits / Int / Float
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                },
-                ValueRepr::Scalar(dst_info),
-            ) => {
-                if matches!(dst_info.policy, ScalarPolicy::Bits) {
-                    let fmt =
-                        decimal_format_of_type(self.types, src_ty).unwrap_or(DecimalFormat::D64);
-                    let bits =
-                        self.emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.bits())));
-                    let scale =
-                        self.emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.scale())));
-                    let imp = self.imports.dec_to_bits_ws();
-                    let raw = self.call_rt_import_val(
-                        &mut cursor.insts,
-                        imp,
-                        &[ptr, bits, scale],
-                        Ty::I64,
-                    );
-                    let out =
-                        self.finish_scalar_to_dst(cursor, completed, raw, i64_info(), *dst_info);
-                    LoweredValue::Scalar(out, *dst_info)
-                } else if dst_info.ty.is_float() {
-                    let dst_fmt = any_float_format(self.types, dst_ty);
-                    let is_non_native =
-                        dst_fmt.is_some_and(|f| f != FloatFormat::F32 && f != FloatFormat::F64);
-                    let rounded = if is_non_native {
-                        let narrow = self.emit_const(&mut cursor.insts, Constant::I32(0));
-                        let imp = self.imports.dec_to_float();
-                        let f64_val = self.call_rt_import_val(
-                            &mut cursor.insts,
-                            imp,
-                            &[ptr, narrow],
-                            Ty::F64,
-                        );
-                        let fmt = dst_fmt.unwrap_or(FloatFormat::F64);
-                        let pf = self
-                            .emit_const(&mut cursor.insts, Constant::I32(pack_float_format(fmt)));
-                        let policy = float_policy_of_type(self.types, dst_ty);
-                        if matches!(policy, Some(FloatPolicy::Saturating)) {
-                            let imp = self.imports.param_float_saturating_round();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[f64_val, pf], Ty::F64)
-                        } else {
-                            let imp = self.imports.param_float_round();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[f64_val, pf], Ty::F64)
-                        }
-                    } else {
-                        let narrow = self.emit_const(
-                            &mut cursor.insts,
-                            Constant::I32(i32::from(dst_info.ty == Ty::F32)),
-                        );
-                        let imp = self.imports.dec_to_float();
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, narrow], Ty::F64)
-                    };
-                    let checked = self.apply_float_policy_or_range(
-                        cursor,
-                        completed,
-                        rounded,
-                        f64_info(),
-                        rounded,
-                        f64_info(),
-                        dst_ty,
-                        conv,
-                    )?;
-                    let out = self.finish_scalar_to_dst(
-                        cursor,
-                        completed,
-                        checked,
-                        f64_info(),
-                        *dst_info,
-                    );
-                    LoweredValue::Scalar(out, *dst_info)
-                } else {
-                    let (lo_i, hi_i) =
-                        dst_info.int_range().map_or((i64::MIN, i64::MAX), |(l, h)| {
-                            (
-                                i64::try_from(l).unwrap_or(i64::MIN),
-                                i64::try_from(h).unwrap_or(i64::MAX),
-                            )
-                        });
-                    let mode = self.emit_const(
-                        &mut cursor.insts,
-                        Constant::I32(self.conversion_rounding_mode(conv, 2)),
-                    );
-                    let lo = self.emit_const(&mut cursor.insts, Constant::I64(lo_i));
-                    let hi = self.emit_const(&mut cursor.insts, Constant::I64(hi_i));
-                    let imp = self.imports.dec_to_int();
-                    let raw = self.call_rt_import_val(
-                        &mut cursor.insts,
-                        imp,
-                        &[ptr, mode, lo, hi],
-                        Ty::I64,
-                    );
-                    self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                    let out =
-                        self.finish_scalar_to_dst(cursor, completed, raw, i64_info(), *dst_info);
-                    LoweredValue::Scalar(out, *dst_info)
-                }
-            }
-            _ => return Err(refuse("decimal-convert", &self.name)),
-        };
-        self.write_optional_dest(destination, out, cursor, completed)?;
-        Ok(true)
-    }
-
-    fn emit_dec_store_trap_branch(
+    pub(crate) fn emit_dec_store_trap_branch(
         &mut self,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
