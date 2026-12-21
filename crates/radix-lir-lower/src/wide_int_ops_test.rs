@@ -490,9 +490,51 @@ fn float_mod_executes_f64_and_f32_via_float_rem() {
             &[Scalar::Ptr(0), Scalar::F64(-7.5), Scalar::F64(2.0)],
             &mut host
         ),
+        Outcome::Returned(vec![Scalar::F64(0.5)])
+    );
+    assert_eq!(
+        eval(
+            &lir64,
+            &[Scalar::Ptr(0), Scalar::F64(7.5), Scalar::F64(-2.0)],
+            &mut host
+        ),
+        Outcome::Returned(vec![Scalar::F64(-0.5)])
+    );
+    assert_eq!(
+        eval(
+            &lir64,
+            &[Scalar::Ptr(0), Scalar::F64(-7.5), Scalar::F64(-2.0)],
+            &mut host
+        ),
         Outcome::Returned(vec![Scalar::F64(-1.5)])
     );
-    assert_eq!(host.rem_calls, vec![(-7.5, 2.0)]);
+    assert_eq!(
+        eval(
+            &lir64,
+            &[Scalar::Ptr(0), Scalar::F64(7.5), Scalar::F64(2.0)],
+            &mut host
+        ),
+        Outcome::Returned(vec![Scalar::F64(1.5)])
+    );
+    assert_eq!(
+        host.rem_calls,
+        vec![(-7.5, 2.0), (7.5, -2.0), (-7.5, -2.0), (7.5, 2.0)]
+    );
+    // Exact zero remainder takes the sign of the divisor (`copysign(0.0, b)`).
+    let neg_zero_out = eval(
+        &lir64,
+        &[Scalar::Ptr(0), Scalar::F64(4.0), Scalar::F64(-2.0)],
+        &mut host,
+    );
+    match neg_zero_out {
+        Outcome::Returned(vals) if vals.len() == 1 => {
+            let Scalar::F64(v) = vals[0] else {
+                panic!("expected f64, got {vals:?}");
+            };
+            assert!(v == 0.0 && v.is_sign_negative(), "expected -0.0, got {v:?}");
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
 
     let (lir32, _) = lower_decode_validate(make(f32_ty), &types, &interner);
     let mut host = WideOpsHost::default();
@@ -502,7 +544,7 @@ fn float_mod_executes_f64_and_f32_via_float_rem() {
             &[Scalar::Ptr(0), Scalar::F32(-7.5), Scalar::F32(2.0)],
             &mut host
         ),
-        Outcome::Returned(vec![Scalar::F32(-1.5)])
+        Outcome::Returned(vec![Scalar::F32(0.5)])
     );
 }
 
@@ -1274,4 +1316,106 @@ fn wide_exact_arithmetic_propagation_avoids_premature_i64_trap() {
         ),
         Outcome::Returned(vec![Scalar::I128(u64_max_i128)])
     );
+}
+
+#[test]
+fn wide_constant_shl_and_ranged_u64_sum_temp_promote_to_i128() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let i64_ty = MirType::semantic(types.intern(Type::Primitive(Primitive::Int)));
+    let i128_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let u64_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)));
+    let ranged_u64_ty = MirType::semantic(types.intern(Type::RangedInt {
+        policy: radix_types::IntPolicy::Trapping,
+        width: NumericWidth::U64,
+        lo: 1,
+        hi: i128::from(u64::MAX),
+    }));
+    let list_ranged_u64 = MirType::semantic(types.intern(Type::Array(ranged_u64_ty.semantic_id())));
+
+    // 1. Constant `1 << 63` in `Primitive::Int` promotes to `Ty::I128` -> `9223372036854775808`.
+    let shl_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![local(0, i64_ty)],
+        temps: vec![],
+        blocks: vec![block(
+            0,
+            vec![assign_place(
+                MirPlace::local(MirLocalId(0)),
+                0,
+                i64_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Shl,
+                    lhs: MirOperand::Constant(MirConstant::Int(1)),
+                    rhs: MirOperand::Constant(MirConstant::Int(63)),
+                },
+            )],
+            MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(0))))),
+        )],
+        return_ty: i128_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let (lir_shl, _) = lower_decode_validate(shl_fn, &types, &interner);
+    let mut host = WideOpsHost::default();
+    assert_eq!(
+        eval(&lir_shl, &[Scalar::Ptr(0)], &mut host),
+        Outcome::Returned(vec![Scalar::I128(1i128 << 63)])
+    );
+
+    // 2. `list<trapping<u64, 1..=u64::MAX>>.sum()` into a `u64` temp promotes to `Ty::I128`
+    // and routes through `array_sum_wide` instead of trapping in `array_sum_u64`.
+    let sum_temp_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, list_ranged_u64)],
+        locals: vec![local(0, list_ranged_u64)],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: u64_ty,
+            span: span(),
+        }],
+        blocks: vec![block(
+            0,
+            vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Sum),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: u64_ty,
+                    },
+                },
+                span: span(),
+            }],
+            MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        )],
+        return_ty: i128_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let (lir_sum, _) = lower_decode_validate(sum_temp_fn, &types, &interner);
+    let mut host = WideOpsHost {
+        arrays: vec![vec![u64::MAX, u64::MAX]],
+        ..Default::default()
+    };
+    assert_eq!(
+        eval(&lir_sum, &[Scalar::Ptr(0), Scalar::Ptr(1)], &mut host),
+        Outcome::Returned(vec![Scalar::I128(i128::from(u64::MAX) * 2)])
+    );
+    assert_eq!(host.sum_wide_modes, vec![1]);
 }

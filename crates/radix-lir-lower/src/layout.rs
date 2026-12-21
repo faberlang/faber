@@ -79,7 +79,7 @@ use radix_mir::generic::{
     instantiate_existing_generic_type_with_index,
 };
 use radix_mir::{MirType, MirValidationContext, resolve_struct_layout};
-use radix_types::{AppliedArg, IndexExpr, NumericWidth, Primitive, Type, TypeId};
+use radix_types::{AppliedArg, NumericWidth, Primitive, Type, TypeId};
 use std::collections::{HashMap, HashSet};
 
 /// Safety ceiling for a single inline physical stack layout (1 MiB).
@@ -1560,11 +1560,13 @@ pub(crate) fn classify_repr_with_channels(
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let mut visiting = Vec::new();
+    let mut memo = crate::extra_types::ClassifyMemo::default();
     classify_type_id(
         ctx,
         mir_ty.semantic_id(),
         context,
         &mut visiting,
+        &mut memo,
         channel_handles,
         false,
     )
@@ -1777,6 +1779,7 @@ pub(crate) fn classify_struct_unboxed(
         None,
         context,
         &mut Vec::new(),
+        &mut crate::extra_types::ClassifyMemo::default(),
         channel_handles,
     )
 }
@@ -1797,6 +1800,7 @@ pub(crate) fn classify_struct_unboxed_applied(
         Some(applied_args),
         context,
         &mut Vec::new(),
+        &mut crate::extra_types::ClassifyMemo::default(),
         channel_handles,
     )
 }
@@ -1809,6 +1813,7 @@ pub(crate) fn classify_enum_unboxed(
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let mut visiting = Vec::new();
+    let mut memo = crate::extra_types::ClassifyMemo::default();
     classify_enum(
         ctx,
         None,
@@ -1816,6 +1821,7 @@ pub(crate) fn classify_enum_unboxed(
         None,
         context,
         &mut visiting,
+        &mut memo,
         channel_handles,
         false,
     )
@@ -1831,6 +1837,7 @@ pub(crate) fn classify_enum_unboxed_applied(
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let mut visiting = Vec::new();
+    let mut memo = crate::extra_types::ClassifyMemo::default();
     classify_enum(
         ctx,
         Some(ty_id),
@@ -1838,69 +1845,13 @@ pub(crate) fn classify_enum_unboxed_applied(
         Some(applied_args),
         context,
         &mut visiting,
+        &mut memo,
         channel_handles,
         false,
     )
 }
 
-/// Return `true` when nominal `struct`/`enum` `target` participates in a recursive type cycle
-/// through aggregate fields, options, tuples, unions, or arrays (order-independent).
-fn is_nominal_in_cycle(ctx: &MirValidationContext<'_>, target: DefId) -> bool {
-    let mut stack = Vec::new();
-    let mut visited = HashSet::new();
-    push_nominal_deps(ctx, target, &mut stack);
-    while let Some(ty_id) = stack.pop() {
-        let Some(peeled) = peel_aliases(ctx, ty_id) else {
-            continue;
-        };
-        if !visited.insert(peeled) {
-            continue;
-        }
-        match ctx.types.as_table().get(peeled) {
-            Type::Struct(def) if *def == target => return true,
-            Type::Enum(def) if *def == target => return true,
-            Type::Struct(def) | Type::Enum(def) => push_nominal_deps(ctx, *def, &mut stack),
-            Type::Applied(base, args) => {
-                stack.push(*base);
-                for arg in args {
-                    if let AppliedArg::Type(t) = arg {
-                        stack.push(*t);
-                    }
-                }
-            }
-            Type::Record(fields) => {
-                for &f in fields.values() {
-                    stack.push(f);
-                }
-            }
-            Type::Tuple(elems) => stack.extend(elems.iter().copied()),
-            Type::BoundedArray { element, .. }
-            | Type::RangedArray { element, .. }
-            | Type::Array(element)
-            | Type::Option(element) => stack.push(*element),
-            Type::Union(members) => stack.extend(members.iter().copied()),
-            _ => {}
-        }
-    }
-    false
-}
-
-fn push_nominal_deps(ctx: &MirValidationContext<'_>, def: DefId, stack: &mut Vec<TypeId>) {
-    if let Some(fields) = ctx.struct_fields.get(&def) {
-        for &ft in fields.values() {
-            stack.push(ft.semantic_id());
-        }
-    }
-    if let Some(variants) = ctx.enum_variants.get(&def) {
-        for &v in variants {
-            if let Some(fields) = ctx.variant_fields.get(&v) {
-                for &ft in fields.values() {
-                    stack.push(ft.semantic_id());
-                }
-            }
-        }
-    }
-}
+// Cycle detection lives in `extra_types::is_nominal_in_cycle`.
 
 /// Align `offset` up to `align` (power of two), returning `None` on overflow.
 pub(crate) fn align_up(offset: u32, align: u32) -> Option<u32> {
@@ -1922,11 +1873,12 @@ pub(crate) fn peel_aliases(ctx: &MirValidationContext<'_>, mut ty: TypeId) -> Op
     None
 }
 
-fn classify_type_id(
+pub(crate) fn classify_type_id(
     ctx: &MirValidationContext<'_>,
     raw_ty: TypeId,
     context: &str,
     visiting: &mut Vec<TypeId>,
+    memo: &mut crate::extra_types::ClassifyMemo,
     channel_handles: &HashSet<TypeId>,
     in_aggregate: bool,
 ) -> Result<ValueRepr, LowerError> {
@@ -1943,10 +1895,12 @@ fn classify_type_id(
         Type::Primitive(Primitive::Never) => Ok(ValueRepr::Never),
         Type::Primitive(Primitive::String) => Ok(ValueRepr::Handle(HandleKind::Text)),
         Type::Primitive(Primitive::Ascii) => Ok(ValueRepr::Handle(HandleKind::Ascii)),
-        Type::Primitive(Primitive::Bytes) => Ok(ValueRepr::Handle(HandleKind::Bytes)),
+        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
+            Ok(ValueRepr::Handle(HandleKind::Bytes))
+        }
         Type::Primitive(Primitive::Regex) => Ok(ValueRepr::Handle(HandleKind::Regex)),
         Type::Primitive(Primitive::Match) => Ok(ValueRepr::Handle(HandleKind::Match)),
-        Type::Primitive(Primitive::Value | Primitive::Json) => {
+        Type::Primitive(Primitive::Value | Primitive::Json | Primitive::Unknown) => {
             Ok(ValueRepr::Handle(HandleKind::Value))
         }
         Type::Primitive(Primitive::Decimal) => Ok(ValueRepr::Handle(HandleKind::Decimal)),
@@ -1959,7 +1913,13 @@ fn classify_type_id(
         Type::Rational => Ok(ValueRepr::Handle(HandleKind::Rational)),
         Type::Complex(_) => Ok(ValueRepr::Handle(HandleKind::Complex)),
         Type::Range(_, _) => Ok(ValueRepr::Handle(HandleKind::Interval)),
-        Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
+        Type::Primitive(
+            Primitive::Int
+            | Primitive::Signed
+            | Primitive::Unsigned
+            | Primitive::Float
+            | Primitive::Bool,
+        )
         | Type::SizedNumeric(_, _)
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
@@ -1975,26 +1935,44 @@ fn classify_type_id(
             }
         }
         Type::Record(fields) => {
-            classify_record(ctx, ty_id, fields, context, visiting, channel_handles)
+            classify_record(ctx, ty_id, fields, context, visiting, memo, channel_handles)
         }
-        Type::Struct(def) => {
-            classify_struct(ctx, ty_id, *def, None, context, visiting, channel_handles)
-        }
-        Type::Tuple(elems) => classify_tuple(ctx, elems, context, visiting, channel_handles),
-        Type::BoundedArray { element, capacity } => {
-            classify_bounded_array(ctx, *element, *capacity, context, visiting, channel_handles)
-        }
+        Type::Struct(def) => classify_struct(
+            ctx,
+            ty_id,
+            *def,
+            None,
+            context,
+            visiting,
+            memo,
+            channel_handles,
+        ),
+        Type::Tuple(elems) => classify_tuple(ctx, elems, context, visiting, memo, channel_handles),
+        Type::BoundedArray { element, capacity } => crate::extra_types::classify_bounded_array(
+            ctx,
+            *element,
+            *capacity,
+            context,
+            visiting,
+            memo,
+            channel_handles,
+        ),
         Type::Array(elem)
         | Type::RangedArray { element: elem, .. }
         | Type::Cursor(elem)
-        | Type::AsyncCursor(elem, _) => {
-            classify_runtime_array(ctx, *elem, context, visiting, channel_handles)
+        | Type::AsyncCursor(elem, _)
+        | Type::Queue(elem)
+        | Type::Stack(elem)
+        | Type::BoundedQueue { element: elem, .. }
+        | Type::BoundedStack { element: elem, .. } => {
+            classify_runtime_array(ctx, *elem, context, visiting, memo, channel_handles)
         }
         Type::Promise(inner) => classify_type_id(
             ctx,
             *inner,
             context,
             visiting,
+            memo,
             channel_handles,
             in_aggregate,
         ),
@@ -2003,15 +1981,22 @@ fn classify_type_id(
             classify_scalar_type(types, *elem, context)?;
             Ok(ValueRepr::Handle(HandleKind::AtomicCell))
         }
-        Type::Ref(radix_types::SemanticMutability::Immutable, inner) if matches!(types.get(*inner), Type::Array(elem) if matches!(types.get(*elem), Type::Bits(radix_types::BitsWidth::B8))) =>
-        {
-            let Type::Array(elem) = types.get(*inner) else {
-                return Err(refuse("non-scalar-type", context));
-            };
-            classify_runtime_array(ctx, *elem, context, visiting, channel_handles)
+        Type::Ref(mutability, inner) => crate::extra_types::classify_ref(
+            ctx,
+            *mutability,
+            *inner,
+            context,
+            visiting,
+            memo,
+            channel_handles,
+            in_aggregate,
+        ),
+        Type::Option(inner) => {
+            classify_option(ctx, *inner, context, visiting, memo, channel_handles)
         }
-        Type::Option(inner) => classify_option(ctx, *inner, context, visiting, channel_handles),
-        Type::Union(members) => classify_union(ctx, members, context, visiting, channel_handles),
+        Type::Union(members) => {
+            classify_union(ctx, members, context, visiting, memo, channel_handles)
+        }
         Type::Enum(def) => classify_enum(
             ctx,
             Some(ty_id),
@@ -2019,6 +2004,7 @@ fn classify_type_id(
             None,
             context,
             visiting,
+            memo,
             channel_handles,
             in_aggregate,
         ),
@@ -2040,6 +2026,7 @@ fn classify_type_id(
                     Some(args),
                     context,
                     visiting,
+                    memo,
                     channel_handles,
                 ),
                 Type::Enum(def) => classify_enum(
@@ -2049,6 +2036,7 @@ fn classify_type_id(
                     Some(args),
                     context,
                     visiting,
+                    memo,
                     channel_handles,
                     in_aggregate,
                 ),
@@ -2065,8 +2053,12 @@ fn classify_record<S>(
     fields: &HashMap<Symbol, TypeId, S>,
     context: &str,
     visiting: &mut Vec<TypeId>,
+    memo: &mut crate::extra_types::ClassifyMemo,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
+    if let Some(cached) = memo.records.get(&ty_id) {
+        return Ok(cached.clone());
+    }
     let Some(interner) = ctx.interner.as_interner() else {
         return Err(refuse("record-needs-interner", context));
     };
@@ -2080,7 +2072,15 @@ fn classify_record<S>(
     let shared = resolve_struct_layout(MirType::semantic(ty_id), ctx).ok();
     let mut resolved_fields = Vec::with_capacity(ordered.len());
     for (sym, _, field_ty) in ordered {
-        let repr = classify_type_id(ctx, field_ty, context, visiting, channel_handles, true)?;
+        let repr = classify_type_id(
+            ctx,
+            field_ty,
+            context,
+            visiting,
+            memo,
+            channel_handles,
+            true,
+        )?;
         if matches!(repr, ValueRepr::Never) {
             return Err(refuse("never-field", context));
         }
@@ -2129,11 +2129,13 @@ fn classify_record<S>(
         (padded, max_align)
     };
 
-    Ok(ValueRepr::Physical(PhysicalLayout {
+    let repr = ValueRepr::Physical(PhysicalLayout {
         size,
         align,
         kind: AggregateLayoutKind::Record(field_layouts),
-    }))
+    });
+    memo.records.insert(ty_id, repr.clone());
+    Ok(repr)
 }
 
 fn classify_struct(
@@ -2143,12 +2145,13 @@ fn classify_struct(
     applied_args: Option<&[AppliedArg]>,
     context: &str,
     visiting: &mut Vec<TypeId>,
+    memo: &mut crate::extra_types::ClassifyMemo,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     if ctx.opaque_structs.contains(&def) {
         return Ok(ValueRepr::Handle(HandleKind::Channel));
     }
-    if !visiting.contains(&ty_id) {
+    if !visiting.contains(&ty_id) && !memo.validated_structs.contains(&ty_id) {
         classify_struct_layout(
             ctx,
             ty_id,
@@ -2156,8 +2159,10 @@ fn classify_struct(
             applied_args,
             context,
             visiting,
+            memo,
             channel_handles,
         )?;
+        memo.validated_structs.insert(ty_id);
     }
     Ok(ValueRepr::Handle(HandleKind::BoxedStruct(def)))
 }
@@ -2169,6 +2174,7 @@ fn classify_struct_layout(
     applied_args: Option<&[AppliedArg]>,
     context: &str,
     visiting: &mut Vec<TypeId>,
+    memo: &mut crate::extra_types::ClassifyMemo,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     if ctx.opaque_structs.contains(&def) {
@@ -2223,9 +2229,17 @@ fn classify_struct_layout(
             None => field_ty.semantic_id(),
         };
         let repr = if crate::deep_copy::is_nullable_struct_field(ctx, def, sym, resolved_ty) {
-            classify_option(ctx, resolved_ty, context, visiting, channel_handles)
+            classify_option(ctx, resolved_ty, context, visiting, memo, channel_handles)
         } else {
-            classify_type_id(ctx, resolved_ty, context, visiting, channel_handles, true)
+            classify_type_id(
+                ctx,
+                resolved_ty,
+                context,
+                visiting,
+                memo,
+                channel_handles,
+                true,
+            )
         };
         let repr = match repr {
             Ok(r) => r,
@@ -2251,6 +2265,7 @@ fn classify_tuple(
     elems: &[TypeId],
     context: &str,
     visiting: &mut Vec<TypeId>,
+    memo: &mut crate::extra_types::ClassifyMemo,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let mut members = Vec::with_capacity(elems.len());
@@ -2258,7 +2273,7 @@ fn classify_tuple(
     let mut max_align: u32 = 1;
 
     for &elem_ty in elems {
-        let repr = classify_type_id(ctx, elem_ty, context, visiting, channel_handles, true)?;
+        let repr = classify_type_id(ctx, elem_ty, context, visiting, memo, channel_handles, true)?;
         if matches!(repr, ValueRepr::Never) {
             return Err(refuse("never-field", context));
         }
@@ -2290,70 +2305,26 @@ fn classify_tuple(
     }))
 }
 
-fn classify_bounded_array(
-    ctx: &MirValidationContext<'_>,
-    element: TypeId,
-    capacity: radix_types::IndexId,
-    context: &str,
-    visiting: &mut Vec<TypeId>,
-    channel_handles: &HashSet<TypeId>,
-) -> Result<ValueRepr, LowerError> {
-    let IndexExpr::Literal(raw_cap) = ctx.types.as_table().get_index(capacity) else {
-        return Err(refuse("bounded-array-non-literal-capacity", context));
-    };
-    let cap =
-        u32::try_from(*raw_cap).map_err(|_| refuse("bounded-array-capacity-overflow", context))?;
-
-    let elem_repr = classify_type_id(ctx, element, context, visiting, channel_handles, true)?;
-    if matches!(elem_repr, ValueRepr::Never) {
-        return Err(refuse("never-element", context));
-    }
-    let elem_align = elem_repr.storage_align();
-    let elem_size = elem_repr.storage_size();
-    let elem_stride = align_up(elem_size, elem_align)
-        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
-
-    // Header: 8-byte `i64` live length at offset 0 so capacity and live length stay distinct.
-    let len_size: u32 = 8;
-    let len_align: u32 = 8;
-    let data_offset = align_up(len_size, elem_align)
-        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
-    let elem_bytes = cap
-        .checked_mul(elem_stride)
-        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
-    let raw_size = data_offset
-        .checked_add(elem_bytes)
-        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
-    let align = len_align.max(elem_align);
-    let size =
-        align_up(raw_size, align).ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
-    if size > MAX_PHYSICAL_LAYOUT_BYTES {
-        return Err(refuse("aggregate-layout-overflow", context));
-    }
-
-    Ok(ValueRepr::Physical(PhysicalLayout {
-        size,
-        align,
-        kind: AggregateLayoutKind::BoundedArray {
-            elem: Box::new(elem_repr),
-            capacity: cap,
-            elem_stride,
-            data_offset,
-        },
-    }))
-}
-
 fn classify_option(
     ctx: &MirValidationContext<'_>,
     inner_raw: TypeId,
     context: &str,
     visiting: &mut Vec<TypeId>,
+    memo: &mut crate::extra_types::ClassifyMemo,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let Some(payload_ty) = peel_aliases(ctx, inner_raw) else {
         return Err(refuse("recursive-type-alias", context));
     };
-    let payload = classify_type_id(ctx, payload_ty, context, visiting, channel_handles, true)?;
+    let payload = classify_type_id(
+        ctx,
+        payload_ty,
+        context,
+        visiting,
+        memo,
+        channel_handles,
+        true,
+    )?;
     match &payload {
         ValueRepr::Never => return Err(refuse("never-option", context)),
         ValueRepr::Nil => return Err(refuse("nil-option", context)),
@@ -2394,15 +2365,21 @@ fn classify_enum(
     applied_args: Option<&[AppliedArg]>,
     context: &str,
     visiting: &mut Vec<TypeId>,
+    memo: &mut crate::extra_types::ClassifyMemo,
     channel_handles: &HashSet<TypeId>,
     in_aggregate: bool,
 ) -> Result<ValueRepr, LowerError> {
     let already_visiting = ty_id.is_some_and(|id| visiting.contains(&id));
-    if in_aggregate && (already_visiting || is_nominal_in_cycle(ctx, def)) {
+    if in_aggregate && (already_visiting || crate::extra_types::is_nominal_in_cycle(ctx, def)) {
         return Ok(ValueRepr::Handle(HandleKind::BoxedEnum(def)));
     }
     if already_visiting {
         return Ok(ValueRepr::Handle(HandleKind::BoxedEnum(def)));
+    }
+    if let Some(id) = ty_id
+        && let Some(cached) = memo.enums.get(&(id, in_aggregate))
+    {
+        return Ok(cached.clone());
     }
     if visiting.len() >= MAX_ALIAS_DEPTH {
         return Err(refuse("applied-type", context));
@@ -2476,6 +2453,7 @@ fn classify_enum(
                 resolved_ty,
                 context,
                 visiting,
+                memo,
                 channel_handles,
                 true,
             ) {
@@ -2543,7 +2521,7 @@ fn classify_enum(
     if size > MAX_PHYSICAL_LAYOUT_BYTES {
         return Err(refuse("aggregate-layout-overflow", context));
     }
-    Ok(ValueRepr::Physical(PhysicalLayout {
+    let repr = ValueRepr::Physical(PhysicalLayout {
         size,
         align,
         kind: AggregateLayoutKind::Enum {
@@ -2551,7 +2529,11 @@ fn classify_enum(
             payload_offset,
             variants,
         },
-    }))
+    });
+    if let Some(id) = ty_id {
+        memo.enums.insert((id, in_aggregate), repr.clone());
+    }
+    Ok(repr)
 }
 
 fn flatten_union_members(
@@ -2599,6 +2581,7 @@ fn classify_union(
     members: &[TypeId],
     context: &str,
     visiting: &mut Vec<TypeId>,
+    memo: &mut crate::extra_types::ClassifyMemo,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let types = ctx.types.as_table();
@@ -2617,7 +2600,7 @@ fn classify_union(
         }
     }
     if has_none && non_none.len() == 1 {
-        return classify_option(ctx, non_none[0], context, visiting, channel_handles);
+        return classify_option(ctx, non_none[0], context, visiting, memo, channel_handles);
     }
     if flat.is_empty() {
         return Err(refuse("empty-union", context));
@@ -2625,7 +2608,9 @@ fn classify_union(
     if flat.len() == 1 {
         return match flat[0] {
             None => Ok(ValueRepr::Nil),
-            Some(ty_id) => classify_type_id(ctx, ty_id, context, visiting, channel_handles, false),
+            Some(ty_id) => {
+                classify_type_id(ctx, ty_id, context, visiting, memo, channel_handles, false)
+            }
         };
     }
     if i32::try_from(flat.len()).is_err() {
@@ -2639,7 +2624,9 @@ fn classify_union(
     for (idx, entry) in flat.into_iter().enumerate() {
         let repr = match entry {
             None => ValueRepr::Nil,
-            Some(ty_id) => classify_type_id(ctx, ty_id, context, visiting, channel_handles, true)?,
+            Some(ty_id) => {
+                classify_type_id(ctx, ty_id, context, visiting, memo, channel_handles, true)?
+            }
         };
         if matches!(repr, ValueRepr::Never) {
             return Err(refuse("never-union-member", context));
@@ -2681,9 +2668,18 @@ fn classify_runtime_array(
     elem_raw: TypeId,
     context: &str,
     visiting: &mut Vec<TypeId>,
+    memo: &mut crate::extra_types::ClassifyMemo,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
-    let elem = classify_type_id(ctx, elem_raw, context, visiting, channel_handles, true)?;
+    let elem = classify_type_id(
+        ctx,
+        elem_raw,
+        context,
+        visiting,
+        memo,
+        channel_handles,
+        true,
+    )?;
     if matches!(elem, ValueRepr::Never) {
         return Err(refuse("never-element", context));
     }

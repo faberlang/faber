@@ -11,11 +11,13 @@ use crate::layout::{
     ValueRepr, classify_repr_with_channels,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, refuse};
+use radix_abi::TRAP_KIND_PROGRAM_LOGIC;
 use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Term, TrapKind, Ty,
     ValId,
 };
 use radix_mir::{MirOperand, MirPlace, MirType};
+use radix_runtime_contract::trap::text::INTEGER_INDEX_OUT_OF_RANGE;
 
 /// Continuation returned when a projection either terminates as a [`ResolvedPlace`]
 /// or materializes a chained pointer slot for subsequent projections.
@@ -163,16 +165,31 @@ impl<'a> FnLowerer<'a> {
         let import = self.imports.array_length();
         let live_len = self.call_rt_import_val(&mut cursor.insts, import, &[handle], Ty::I64);
         let (oob, idx_i64) = if idx_info.ty == Ty::I128 {
-            let len128 = self.emit_convert(&mut cursor.insts, ConvertOp::ZExt, live_len, Ty::I128);
-            let oob = if idx_info.is_signed_int() {
-                let zero = self.emit_const(&mut cursor.insts, Constant::I128(0));
-                let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_val, zero);
-                let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_val, len128);
-                self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi)
+            // Match CLIF `operand.rs`: reject wide indices outside signed `i64` carrier first
+            // with `integer index out of range` before checking live array length.
+            let max_i64 = self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
+            let out_of_i64 = if idx_info.is_signed_int() {
+                let min_i64 =
+                    self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MIN)));
+                let below = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_val, min_i64);
+                let above = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, idx_val, max_i64);
+                self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, below, above)
             } else {
-                self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_val, len128)
+                self.emit_cmp(&mut cursor.insts, CmpOp::UGt, idx_val, max_i64)
             };
+            self.emit_message_trap_branch(
+                cursor,
+                completed,
+                out_of_i64,
+                INTEGER_INDEX_OUT_OF_RANGE,
+                TRAP_KIND_PROGRAM_LOGIC,
+                TrapKind::ProgramLogic,
+            );
             let idx_i64 = self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, idx_val, Ty::I64);
+            let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+            let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
+            let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
+            let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
             (oob, idx_i64)
         } else {
             let idx_i64 = self.fit_extend(&mut cursor.insts, idx_val, idx_info, Ty::I64);

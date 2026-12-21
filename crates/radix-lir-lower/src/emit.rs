@@ -716,7 +716,11 @@ impl FnLowerer<'_> {
             {
                 continue;
             }
-            let value = i64::try_from(raw).unwrap_or(i64::MAX);
+            let value = if (0..=i128::from(u64::MAX)).contains(&raw) && raw > i128::from(i64::MAX) {
+                i64::from_ne_bytes(u64::try_from(raw).unwrap_or(0).to_ne_bytes())
+            } else {
+                i64::try_from(raw).unwrap_or(i64::MAX)
+            };
             lir_cases.push(SwitchCase {
                 value,
                 target: self.resolve_block(case.target)?,
@@ -1082,6 +1086,15 @@ impl FnLowerer<'_> {
             return Ok(());
         }
         if self.try_lower_handle_convert(destination, conv, args, cursor, completed)? {
+            return Ok(());
+        }
+        if self.try_lower_ranged_or_policy_float_convert(
+            destination,
+            conv,
+            args,
+            cursor,
+            completed,
+        )? {
             return Ok(());
         }
         if conv.recovery.is_some()
