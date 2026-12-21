@@ -32,9 +32,13 @@ use crate::list::{
 };
 use crate::map::{__faber_clif_v1_map_get, __faber_clif_v1_map_new, __faber_clif_v1_map_set, Map};
 use crate::sermo::{
-    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_materialize_text,
+    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_failed, __faber_clif_v1_sermo_fault_message,
+    __faber_clif_v1_sermo_fault_record, __faber_clif_v1_sermo_integer_status,
+    __faber_clif_v1_sermo_materialize_integer, __faber_clif_v1_sermo_materialize_text,
     __faber_clif_v1_sermo_materialize_valor, __faber_clif_v1_sermo_open,
-    __faber_clif_v1_sermo_set_opener_valor, __faber_clif_v1_sermo_text,
+    __faber_clif_v1_sermo_open_handler, __faber_clif_v1_sermo_set_handler_error,
+    __faber_clif_v1_sermo_set_handler_reply, __faber_clif_v1_sermo_set_opener_valor,
+    __faber_clif_v1_sermo_text,
 };
 use crate::text::{
     __faber_clif_v1_text_concat, __faber_clif_v1_text_debug, __faber_clif_v1_text_eq,
@@ -43,7 +47,7 @@ use crate::text::{
 use crate::values::{
     __faber_clif_v1_text_from_opt, Present, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_FLOAT32, TAG_INF,
     TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TEXT, TAG_U64,
-    TAG_WIDE_INT, is_bits_tag, is_float_tag,
+    TAG_UNIT, TAG_WIDE_INT, is_bits_tag, is_float_tag,
 };
 use crate::{
     __faber_clif_v1_conversion_fault_text, __faber_clif_v1_main,
@@ -1004,6 +1008,106 @@ pub extern "C" fn __faber_rt_v1_sermo_materialize_valor(
     channel: *mut u8,
 ) -> *mut Present {
     __faber_clif_v1_sermo_materialize_valor(arena, channel_to_id(channel), std::ptr::null_mut())
+}
+
+/// Open a `sermo` conversation handle for a local `@answer` / `@ad` handler route.
+/// Returns null on a null, invalid, or non-UTF-8 route text handle.
+///
+/// # Safety
+///
+/// `arena` is live and `route_text` is null or addresses a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_sermo_open_handler(
+    arena: *const Arena,
+    route_text: *const u8,
+) -> *mut u8 {
+    if route_text.is_null() {
+        return std::ptr::null_mut();
+    }
+    let bytes = unsafe { text_bytes(route_text) };
+    let Ok(len) = i64::try_from(bytes.len()) else {
+        return std::ptr::null_mut();
+    };
+    let id = unsafe { __faber_clif_v1_sermo_open_handler(arena, bytes.as_ptr(), len) };
+    id_to_channel(id)
+}
+
+/// Cache a statically executed local handler's boxed `Present` reply on `channel`.
+/// A null `payload` records a unit reply.
+///
+/// # Safety
+///
+/// `arena` is live and `payload` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_sermo_set_handler_reply(
+    arena: *const Arena,
+    channel: *mut u8,
+    payload: *const Present,
+) {
+    let (tag, bits) = match unsafe { payload.as_ref() } {
+        Some(present) => (present.tag, present.bits),
+        None => (TAG_UNIT, 0),
+    };
+    __faber_clif_v1_sermo_set_handler_reply(arena, channel_to_id(channel), tag, bits);
+}
+
+/// Cache a statically executed local handler's textual alternate exit on `channel`.
+///
+/// # Safety
+///
+/// `message` is null or addresses a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_sermo_set_handler_error(
+    arena: *const Arena,
+    channel: *mut u8,
+    message: *const u8,
+) {
+    unsafe { __faber_clif_v1_sermo_set_handler_error(arena, channel_to_id(channel), message) };
+}
+
+/// Return `1` when `channel` is in a failed state (or unknown), else `0`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_failed(arena: *const Arena, channel: *mut u8) -> i8 {
+    __faber_clif_v1_sermo_failed(arena, channel_to_id(channel))
+}
+
+/// Return the recorded fault of `channel` as a boxed `{kind, path}` `Present`,
+/// or null when no fault is recorded or the handle is unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_fault_record(
+    arena: *const Arena,
+    channel: *mut u8,
+) -> *mut Present {
+    __faber_clif_v1_sermo_fault_record(arena, channel_to_id(channel))
+}
+
+/// Return the recorded fault message of `channel` as an arena text handle
+/// (empty text when no fault is recorded or the handle is unknown).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_fault_message(
+    arena: *const Arena,
+    channel: *mut u8,
+) -> *const u8 {
+    __faber_clif_v1_sermo_fault_message(arena, channel_to_id(channel))
+}
+
+/// Materialize a conversation reply into the inclusive integer range `[low, high]`.
+/// Conversion status is recorded for [`__faber_rt_v1_sermo_integer_status`].
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_materialize_integer(
+    arena: *const Arena,
+    channel: *mut u8,
+    fallback: i64,
+    low: i64,
+    high: i64,
+) -> i64 {
+    __faber_clif_v1_sermo_materialize_integer(arena, channel_to_id(channel), fallback, low, high)
+}
+
+/// Return the last scalar integer conversion status recorded on `channel`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_integer_status(arena: *const Arena, channel: *mut u8) -> i32 {
+    __faber_clif_v1_sermo_integer_status(arena, channel_to_id(channel))
 }
 
 /// Close a conversation and release any attached storage.

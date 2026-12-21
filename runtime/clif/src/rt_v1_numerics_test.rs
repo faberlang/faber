@@ -245,3 +245,78 @@ fn rt_v1_conversion_status_codes_for_failing_inf_dec_and_complex() {
         });
     }
 }
+
+#[test]
+fn rt_v1_math_f64_multi_arg_and_approx_int() {
+    unsafe {
+        with_run_arena(Vec::new(), |arena| {
+            let arena = arena.cast::<Arena>();
+            let cases: &[(i32, f64, f64)] = &[
+                (0, 1.0, 1.0_f64.exp()),
+                (1, std::f64::consts::E, 1.0),
+                (2, 100.0, 2.0),
+                (3, 0.5, 0.5_f64.sin()),
+                (4, 0.5, 0.5_f64.cos()),
+                (5, 0.5, 0.5_f64.tan()),
+                (6, 27.0, 3.0),
+                (7, 0.5, 0.5_f64.asin()),
+                (8, 0.5, 0.5_f64.acos()),
+                (9, 1.0, 1.0_f64.atan()),
+                (10, 0.5, 0.5_f64.sinh()),
+                (11, 0.5, 0.5_f64.cosh()),
+                (12, 0.5, 0.5_f64.tanh()),
+                (13, 0.5, 0.5_f64.asinh()),
+                (14, 1.5, 1.5_f64.acosh()),
+                (15, 0.5, 0.5_f64.atanh()),
+                (16, 3.0, 8.0),
+                (17, 8.0, 3.0),
+                (18, 0.5, 0.5_f64.exp_m1()),
+                (19, 0.5, 0.5_f64.ln_1p()),
+                (20, 9.0, 3.0),
+                (21, 4.0, 0.5),
+                (22, -3.5, -1.0),
+                (23, 2.7, 2.0),
+                (24, 2.1, 3.0),
+                (25, 2.5, 2.0),
+                (26, -2.9, -2.0),
+            ];
+            for &(op, x, expected) in cases {
+                let got = __faber_rt_v1_math_f64(arena, op, x);
+                assert!(
+                    (got - expected).abs() < 1e-12,
+                    "math_f64 op={op} x={x}: got={got} expected={expected}"
+                );
+            }
+            // GELU(0) == 0, GELU(1) ~= 0.8411919906082768.
+            let g0 = __faber_rt_v1_math_f64(arena, 27, 0.0);
+            assert_eq!(g0, 0.0);
+            let scale = (2.0_f64 / std::f64::consts::PI).sqrt();
+            let g1_expected = 0.5 * 1.0 * (1.0 + (scale * (1.0 + 0.044715)).tanh());
+            assert!((__faber_rt_v1_math_f64(arena, 27, 1.0) - g1_expected).abs() < 1e-12);
+            // Unknown op returns NaN.
+            assert!(__faber_rt_v1_math_f64(arena, 99, 1.0).is_nan());
+            // NaN signum stays NaN.
+            assert!(__faber_rt_v1_math_f64(arena, 22, f64::NAN).is_nan());
+
+            assert!(
+                (__faber_rt_v1_float_atan2(arena, 1.0, 1.0) - std::f64::consts::FRAC_PI_4).abs()
+                    < 1e-12
+            );
+            assert!((__faber_rt_v1_float_hypot(arena, 3.0, 4.0) - 5.0).abs() < 1e-12);
+            assert!((__faber_rt_v1_float_rem(arena, -7.5, 2.0) - (-1.5)).abs() < 1e-12);
+
+            let mut cos_out = 0.0_f64;
+            let s = __faber_rt_v1_float_sincos(arena, 0.7, &mut cos_out);
+            assert!((s - 0.7_f64.sin()).abs() < 1e-12);
+            assert!((cos_out - 0.7_f64.cos()).abs() < 1e-12);
+            let s_null = __faber_rt_v1_float_sincos(arena, 0.7, std::ptr::null_mut());
+            assert!((s_null - 0.7_f64.sin()).abs() < 1e-12);
+
+            assert_eq!(
+                __faber_rt_v1_approx_int(arena, 1_000_000_000, 1_000_000_001),
+                1
+            );
+            assert_eq!(__faber_rt_v1_approx_int(arena, 100, 101), 0);
+        });
+    }
+}

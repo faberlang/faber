@@ -197,3 +197,70 @@ fn text_split_join_slice_replace_format_spec_and_char_class() {
         });
     }
 }
+
+#[test]
+fn array_window_sum_u64_and_text_range_cover_intervals_and_null_guards() {
+    use crate::rt_v1_numerics::{__faber_rt_v1_interval_new, __faber_rt_v1_interval_new_stepped};
+
+    unsafe {
+        with_run_arena(Vec::new(), |arena| {
+            let arena = arena.cast::<Arena>();
+
+            // Checked u64 array sum handles values above i64::MAX without trapping.
+            let uarr = __faber_rt_v1_array_new(arena, 12); // VALUE_KIND_U64
+            let big = (i64::MAX as u64) + 1;
+            __faber_rt_v1_array_push(arena, uarr, big.cast_signed());
+            __faber_rt_v1_array_push(arena, uarr, 5);
+            let u_sum = __faber_rt_v1_array_sum_u64(arena, uarr).cast_unsigned();
+            assert_eq!(u_sum, big + 5);
+
+            // Array window: half-open, inclusive, stepped, and null guards.
+            let arr = __faber_rt_v1_array_new(arena, 4); // VALUE_KIND_I64
+            for v in [10, 20, 30, 40, 50] {
+                __faber_rt_v1_array_push(arena, arr, v);
+            }
+            assert!(
+                __faber_rt_v1_array_window(arena, std::ptr::null(), std::ptr::null()).is_null()
+            );
+            assert!(__faber_rt_v1_array_window(arena, arr, std::ptr::null()).is_null());
+
+            let iv_half = __faber_rt_v1_interval_new(arena, 1, 4, 0);
+            let w_half = __faber_rt_v1_array_window(arena, arr, iv_half);
+            assert_eq!(__faber_rt_v1_array_length(arena, w_half), 3);
+            assert_eq!(__faber_rt_v1_array_get(arena, w_half, 0), 20);
+            assert_eq!(__faber_rt_v1_array_get(arena, w_half, 2), 40);
+
+            let iv_step = __faber_rt_v1_interval_new_stepped(arena, 0, 4, 1, 2);
+            let w_step = __faber_rt_v1_array_window(arena, arr, iv_step);
+            assert_eq!(__faber_rt_v1_array_length(arena, w_step), 3);
+            assert_eq!(__faber_rt_v1_array_get(arena, w_step, 0), 10);
+            assert_eq!(__faber_rt_v1_array_get(arena, w_step, 1), 30);
+            assert_eq!(__faber_rt_v1_array_get(arena, w_step, 2), 50);
+
+            // Text range: ASCII, UTF-8, inclusive, stepped, and null guards.
+            assert!(__faber_rt_v1_text_range(arena, std::ptr::null(), iv_half).is_null());
+            let ascii = mk_text(arena, "abcdef");
+            assert!(__faber_rt_v1_text_range(arena, ascii, std::ptr::null()).is_null());
+            assert_eq!(
+                read_text(__faber_rt_v1_text_range(arena, ascii, iv_half)),
+                "bcd"
+            );
+            assert_eq!(
+                read_text(__faber_rt_v1_text_range(arena, ascii, iv_step)),
+                "ace"
+            );
+
+            let utf8 = mk_text(arena, "αβγδε");
+            let iv_utf8 = __faber_rt_v1_interval_new(arena, 1, 3, 1);
+            assert_eq!(
+                read_text(__faber_rt_v1_text_range(arena, utf8, iv_utf8)),
+                "βγδ"
+            );
+            let iv_utf8_step = __faber_rt_v1_interval_new_stepped(arena, 0, 4, 1, 2);
+            assert_eq!(
+                read_text(__faber_rt_v1_text_range(arena, utf8, iv_utf8_step)),
+                "αγε"
+            );
+        });
+    }
+}

@@ -11,10 +11,11 @@ use crate::format_rt::{
 use crate::list::{
     __faber_clif_v1_list_appended, __faber_clif_v1_list_arg_extremum,
     __faber_clif_v1_list_contains, __faber_clif_v1_list_eq, __faber_clif_v1_list_extend,
-    __faber_clif_v1_list_len, __faber_clif_v1_list_reverse_in_place, __faber_clif_v1_list_reversed,
-    __faber_clif_v1_list_slice, __faber_clif_v1_list_sorted, __faber_clif_v1_list_sorted_by_keys,
-    __faber_clif_v1_list_sum_f64, __faber_clif_v1_list_sum_i64, __faber_clif_v1_list_sum_wide,
-    __faber_clif_v1_list_window, list_mut, list_new_from, list_ref,
+    __faber_clif_v1_list_len, __faber_clif_v1_list_range, __faber_clif_v1_list_reverse_in_place,
+    __faber_clif_v1_list_reversed, __faber_clif_v1_list_slice, __faber_clif_v1_list_sorted,
+    __faber_clif_v1_list_sorted_by_keys, __faber_clif_v1_list_sum_f64,
+    __faber_clif_v1_list_sum_i64, __faber_clif_v1_list_sum_u64, __faber_clif_v1_list_sum_wide,
+    __faber_clif_v1_list_window, List, list_mut, list_new_from, list_ref,
 };
 use crate::map::{
     __faber_clif_v1_map_has, __faber_clif_v1_map_keys, __faber_clif_v1_map_len,
@@ -32,9 +33,9 @@ use crate::text::{
     __faber_clif_v1_char_is_upper, __faber_clif_v1_text_byte_len, __faber_clif_v1_text_chars,
     __faber_clif_v1_text_cmp, __faber_clif_v1_text_find, __faber_clif_v1_text_index,
     __faber_clif_v1_text_index_opt, __faber_clif_v1_text_join_list, __faber_clif_v1_text_len,
-    __faber_clif_v1_text_map, __faber_clif_v1_text_replace, __faber_clif_v1_text_slice,
-    __faber_clif_v1_text_slice_bytes, __faber_clif_v1_text_slice_from, __faber_clif_v1_text_split,
-    __faber_clif_v1_text_test, text_bytes, text_new, text_str,
+    __faber_clif_v1_text_map, __faber_clif_v1_text_range, __faber_clif_v1_text_replace,
+    __faber_clif_v1_text_slice, __faber_clif_v1_text_slice_bytes, __faber_clif_v1_text_slice_from,
+    __faber_clif_v1_text_split, __faber_clif_v1_text_test, text_bytes, text_new, text_str,
 };
 use crate::values::{Present, TAG_BITS, TAG_TEXT};
 use crate::{__faber_clif_v1_read_all, exit_contract_trap};
@@ -317,6 +318,44 @@ pub unsafe extern "C" fn __faber_rt_v1_array_sort_by_keys(
         elem_tag: arr.elem_tag,
         list,
     })
+}
+
+/// Return the copied interval-selected window of `handle` as a new [`RtArray`].
+/// Returns null if `handle` or `interval` is null.
+///
+/// # Safety
+///
+/// `arena` is live, `handle` is null or addresses a live [`RtArray`], and `interval`
+/// is null or addresses a live interval [`List`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_array_window(
+    arena: *const Arena,
+    handle: *const RtArray,
+    interval: *const List,
+) -> *mut RtArray {
+    if handle.is_null() || interval.is_null() {
+        return std::ptr::null_mut();
+    }
+    let arr = unsafe { &*handle };
+    let list = unsafe { __faber_clif_v1_list_range(arena, arr.list, interval) };
+    arena.put(RtArray {
+        elem_tag: arr.elem_tag,
+        list,
+    })
+}
+
+/// Return the checked `u64` sum of `handle`, trapping on overflow.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` addresses a live unsigned 64-bit integer [`RtArray`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_array_sum_u64(
+    arena: *const Arena,
+    handle: *const RtArray,
+) -> i64 {
+    let arr = unsafe { &*handle };
+    unsafe { __faber_clif_v1_list_sum_u64(arena, arr.list) }
 }
 
 /// Return the checked `i64` sum of `handle`.
@@ -693,6 +732,25 @@ pub unsafe extern "C" fn __faber_rt_v1_text_trim(
     handle: *const u8,
 ) -> *const u8 {
     unsafe { __faber_clif_v1_text_map(arena, handle, 2) }
+}
+
+/// Return the interval-selected character window of `handle` (supporting inclusive,
+/// half-open, and stepped intervals). Returns null if `handle` or `interval` is null.
+///
+/// # Safety
+///
+/// `arena` is live, `handle` is null or addresses a well-formed text handle, and
+/// `interval` is null or addresses a live interval [`List`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_text_range(
+    arena: *const Arena,
+    handle: *const u8,
+    interval: *const List,
+) -> *const u8 {
+    if handle.is_null() || interval.is_null() {
+        return std::ptr::null();
+    }
+    unsafe { __faber_clif_v1_text_range(arena, handle, interval) }
 }
 
 /// Character-indexed slice `start..end` of `handle`.
