@@ -10,10 +10,13 @@ use crate::layout::{AggregateLayoutKind, HandleKind, ValueRepr};
 use crate::{lower_program, sexp, validate};
 use radix_abi::{
     SYMBOL_ARENA_ALLOC, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH,
-    SYMBOL_FORMAT_FLOAT_SPEC, SYMBOL_LEDGER_NEW, SYMBOL_MAP_PUT, SYMBOL_TEXT_BITS,
-    SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_DEBUG, SYMBOL_TEXT_I64, SYMBOL_TRAP, SYMBOL_VALOR_ARRAY,
-    SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP,
-    SYMBOL_VALOR_NIHIL, VALOR_CLASS_NUMERUS,
+    SYMBOL_FORMAT_FLOAT_SPEC, SYMBOL_INSTANS_FROM_TEXT, SYMBOL_INSTANS_GET_TEXT, SYMBOL_LEDGER_NEW,
+    SYMBOL_MAP_CONTAINS, SYMBOL_MAP_GET, SYMBOL_MAP_KEYS, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT,
+    SYMBOL_MAP_VALUES, SYMBOL_TEXT_BITS, SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_DEBUG, SYMBOL_TEXT_I64,
+    SYMBOL_TRAP, SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_GET_ARRAY_OR, SYMBOL_VALOR_GET_I64_OR,
+    SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP,
+    SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_TEXT, VALOR_CLASS_LISTA, VALOR_CLASS_NUMERUS,
+    VALOR_CLASS_TABULA,
 };
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
@@ -227,6 +230,18 @@ impl RuntimeHost for InterfaceHost {
             SYMBOL_VALOR_I64 => Ok(Some(Scalar::Ptr(
                 self.alloc_val_ptr(MockVal::Int(s_i64(args[1]))),
             ))),
+            SYMBOL_INSTANS_FROM_TEXT => {
+                let s = Self::read_rt_text(mem, s_ptr(args[1]));
+                Ok(Some(Scalar::Ptr(Self::write_rt_text(mem, &s))))
+            }
+            SYMBOL_INSTANS_GET_TEXT => {
+                let s = Self::read_rt_text(mem, s_ptr(args[1]));
+                Ok(Some(Scalar::Ptr(Self::write_rt_text(mem, &s))))
+            }
+            SYMBOL_VALOR_TEXT => {
+                let s = Self::read_rt_text(mem, s_ptr(args[1]));
+                Ok(Some(Scalar::Ptr(self.alloc_val_ptr(MockVal::Text(s)))))
+            }
             SYMBOL_VALOR_NIHIL => Ok(Some(Scalar::Ptr(self.alloc_val_ptr(MockVal::Nil)))),
             SYMBOL_VALOR_GET_I64_OR => {
                 let vp = s_ptr(args[1]);
@@ -243,6 +258,8 @@ impl RuntimeHost for InterfaceHost {
                 self.valor_is_calls.push(cls);
                 let hit = match (self.values.get(&vp), cls) {
                     (Some(MockVal::Int(_) | MockVal::BigInt), VALOR_CLASS_NUMERUS) => 1,
+                    (Some(MockVal::Array(_)), VALOR_CLASS_LISTA) => 1,
+                    (Some(MockVal::Ledger(_)), VALOR_CLASS_TABULA) => 1,
                     _ => 0,
                 };
                 Ok(Some(Scalar::I8(hit)))
@@ -292,6 +309,83 @@ impl RuntimeHost for InterfaceHost {
                     "finite"
                 };
                 Ok(Some(Scalar::Ptr(Self::write_rt_text(mem, rendered))))
+            }
+            SYMBOL_MAP_KEYS => {
+                let id = Self::handle_id(mem, s_ptr(args[1]));
+                let entries = self.ledgers.get(&id).cloned().unwrap_or_default();
+                let words = entries
+                    .into_iter()
+                    .map(|(k, _)| Self::write_rt_text(mem, &k) as i64)
+                    .collect();
+                let (aid, ptr) = self.alloc_handle(mem);
+                self.arrays.insert(aid, words);
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            SYMBOL_MAP_VALUES => {
+                let id = Self::handle_id(mem, s_ptr(args[1]));
+                let words = self
+                    .ledgers
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(_, v)| v)
+                    .collect();
+                let (aid, ptr) = self.alloc_handle(mem);
+                self.arrays.insert(aid, words);
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            SYMBOL_MAP_NEW => {
+                let (id, ptr) = self.alloc_handle(mem);
+                self.ledgers.insert(id, Vec::new());
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            SYMBOL_MAP_CONTAINS => {
+                let id = Self::handle_id(mem, s_ptr(args[1]));
+                let k_ptr = u64::from_ne_bytes(s_i64(args[2]).to_ne_bytes());
+                let key = Self::read_rt_text(mem, k_ptr);
+                let hit = self
+                    .ledgers
+                    .get(&id)
+                    .is_some_and(|es| es.iter().any(|(k, _)| k == &key));
+                Ok(Some(Scalar::I8(i8::from(hit))))
+            }
+            SYMBOL_MAP_GET => {
+                let id = Self::handle_id(mem, s_ptr(args[1]));
+                let k_ptr = u64::from_ne_bytes(s_i64(args[2]).to_ne_bytes());
+                let key = Self::read_rt_text(mem, k_ptr);
+                let val = self
+                    .ledgers
+                    .get(&id)
+                    .and_then(|es| es.iter().find(|(k, _)| k == &key).map(|(_, v)| *v))
+                    .unwrap_or(0);
+                Ok(Some(Scalar::I64(val)))
+            }
+            SYMBOL_VALOR_GET_MAP_OR => {
+                let vp = s_ptr(args[1]);
+                let fb = s_ptr(args[2]);
+                let out = match self.values.get(&vp).cloned() {
+                    Some(MockVal::Ledger(entries)) => {
+                        let (id, ptr) = self.alloc_handle(mem);
+                        self.ledgers.insert(id, entries);
+                        ptr
+                    }
+                    _ => fb,
+                };
+                Ok(Some(Scalar::Ptr(out)))
+            }
+            SYMBOL_VALOR_GET_ARRAY_OR => {
+                let vp = s_ptr(args[1]);
+                let fb = s_ptr(args[2]);
+                let out = match self.values.get(&vp).cloned() {
+                    Some(MockVal::Array(items)) => {
+                        let (id, ptr) = self.alloc_handle(mem);
+                        self.arrays.insert(id, items);
+                        ptr
+                    }
+                    _ => fb,
+                };
+                Ok(Some(Scalar::Ptr(out)))
             }
             SYMBOL_LEDGER_NEW => {
                 let (id, ptr) = self.alloc_handle(mem);
@@ -1140,4 +1234,346 @@ fn bytes_handle_display_formats_hex_bytes_and_empty() {
 
     assert_eq!(run_display(&[0x00, 0x0a, 0xff]), "[0x00, 0x0a, 0xff]");
     assert_eq!(run_display(&[]), "[]");
+}
+
+#[test]
+fn box_struct_uses_json_wire_keys_and_formats_instant_as_text() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let event_def = DefId(910);
+    let at_sym = interner.intern("at");
+    let count_sym = interner.intern("count");
+    let event_ty = MirType::semantic(types.intern(Type::Struct(event_def)));
+    let ins_ty = MirType::semantic(types.primitive(Primitive::Instant));
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let str_ty = MirType::semantic(types.primitive(Primitive::String));
+    let json_ty = MirType::semantic(types.primitive(Primitive::Json));
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![
+            local(0, str_ty),
+            local(1, event_ty),
+            local(2, json_ty),
+            local(3, ins_ty),
+        ],
+        temps: vec![],
+        blocks: vec![blk(
+            0,
+            vec![
+                assign(
+                    0,
+                    0,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::String(
+                        interner.intern("1979-05-27T07:32:00Z"),
+                    ))),
+                    str_ty,
+                ),
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(3))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                source_ty: str_ty,
+                                target_ty: ins_ty,
+                                params: vec![],
+                                recovery: None,
+                                recovery_block: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                struct_defaults: vec![],
+                                store: None,
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: ins_ty,
+                        },
+                    },
+                    span: span(),
+                },
+                construct(
+                    1,
+                    MirAggregate {
+                        kind: MirAggregateKind::Struct(event_def),
+                        ty: event_ty,
+                        fields: MirAggregateFields::Named(vec![
+                            MirNamedOperand {
+                                name: at_sym,
+                                value: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                            },
+                            MirNamedOperand {
+                                name: count_sym,
+                                value: MirOperand::Constant(MirConstant::Int(7)),
+                            },
+                        ]),
+                    },
+                ),
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(2))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                source_ty: event_ty,
+                                target_ty: json_ty,
+                                params: vec![],
+                                recovery: None,
+                                recovery_block: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                struct_defaults: vec![],
+                                store: None,
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                            return_ty: json_ty,
+                        },
+                    },
+                    span: span(),
+                },
+            ],
+            ret(Some(MirOperand::Place(MirPlace::local(MirLocalId(2))))),
+        )],
+        return_ty: json_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_fields.insert(
+        event_def,
+        [(at_sym, ins_ty), (count_sym, int_ty)]
+            .into_iter()
+            .collect(),
+    );
+    ctx.struct_field_order
+        .insert(event_def, vec![at_sym, count_sym]);
+    ctx.json_struct_field_keys.insert(
+        event_def,
+        [(at_sym, "occurred \"at\"".to_owned())]
+            .into_iter()
+            .collect(),
+    );
+
+    let mut host = InterfaceHost::default();
+    let (dec, out) = lower_decode_run(
+        MirProgram {
+            functions: vec![func],
+        },
+        ctx,
+        &[],
+        &mut host,
+    );
+    assert!(
+        dec.imports
+            .iter()
+            .any(|i| i.name == SYMBOL_INSTANS_GET_TEXT),
+        "expected instans_get_text import for instant field boxing"
+    );
+    assert!(
+        dec.imports.iter().any(|i| i.name == SYMBOL_VALOR_TEXT),
+        "expected valor_text import for instant wire text"
+    );
+    let Outcome::Returned(vals) = out else {
+        panic!("expected Returned, got {out:?}");
+    };
+    let ptr = s_ptr(vals[0]);
+    let Some(MockVal::Ledger(entries)) = host.values.get(&ptr) else {
+        panic!("expected Ledger value, got {:?}", host.values.get(&ptr));
+    };
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].0, "occurred \"at\"");
+    assert_eq!(
+        host.values.get(&(entries[0].1 as u64)),
+        Some(&MockVal::Text("1979-05-27T07:32:00Z".to_owned()))
+    );
+    assert_eq!(entries[1].0, "count");
+    assert_eq!(
+        host.values.get(&(entries[1].1 as u64)),
+        Some(&MockVal::Int(7))
+    );
+}
+
+#[test]
+fn json_nested_missing_field_in_list_and_map_triggers_recovery() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let leaf_def = DefId(920);
+    let cfg_def = DefId(921);
+    let ratio_sym = interner.intern("ratio");
+    let leaves_sym = interner.intern("leaves");
+    let index_sym = interner.intern("index");
+    let ok_sym = interner.intern("ok");
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let str_ty = MirType::semantic(types.primitive(Primitive::String));
+    let json_ty = MirType::semantic(types.primitive(Primitive::Json));
+    let leaf_ty = MirType::semantic(types.intern(Type::Struct(leaf_def)));
+    let list_leaf_ty = MirType::semantic(types.intern(Type::Array(leaf_ty.semantic_id())));
+    let map_leaf_ty =
+        MirType::semantic(types.intern(Type::Map(str_ty.semantic_id(), leaf_ty.semantic_id())));
+    let cfg_ty = MirType::semantic(types.intern(Type::Struct(cfg_def)));
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, json_ty, MirParamMode::Owned)],
+        locals: vec![
+            local(0, json_ty),
+            local(1, cfg_ty),
+            local(2, cfg_ty),
+            local(3, int_ty),
+            local(4, list_leaf_ty),
+            local(5, map_leaf_ty),
+        ],
+        temps: vec![],
+        blocks: vec![blk(
+            0,
+            vec![
+                construct(
+                    4,
+                    MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: list_leaf_ty,
+                        fields: MirAggregateFields::Ordered(vec![]),
+                    },
+                ),
+                construct(
+                    5,
+                    MirAggregate {
+                        kind: MirAggregateKind::Map,
+                        ty: map_leaf_ty,
+                        fields: MirAggregateFields::Keyed(vec![]),
+                    },
+                ),
+                construct(
+                    1,
+                    MirAggregate {
+                        kind: MirAggregateKind::Struct(cfg_def),
+                        ty: cfg_ty,
+                        fields: MirAggregateFields::Named(vec![
+                            MirNamedOperand {
+                                name: ok_sym,
+                                value: MirOperand::Constant(MirConstant::Int(99)),
+                            },
+                            MirNamedOperand {
+                                name: leaves_sym,
+                                value: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                            },
+                            MirNamedOperand {
+                                name: index_sym,
+                                value: MirOperand::Place(MirPlace::local(MirLocalId(5))),
+                            },
+                        ]),
+                    },
+                ),
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(2))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                source_ty: json_ty,
+                                target_ty: cfg_ty,
+                                params: vec![],
+                                recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                                recovery_block: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                struct_defaults: vec![],
+                                store: None,
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: cfg_ty,
+                        },
+                    },
+                    span: span(),
+                },
+                assign(
+                    3,
+                    0,
+                    MirValueKind::Operand(MirOperand::Place(MirPlace {
+                        base: radix_mir::MirPlaceBase::Local(MirLocalId(2)),
+                        projections: vec![radix_mir::MirProjection::Field(ok_sym)],
+                    })),
+                    int_ty,
+                ),
+            ],
+            ret(Some(MirOperand::Place(MirPlace::local(MirLocalId(3))))),
+        )],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let make_ctx = || {
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.struct_fields
+            .insert(leaf_def, [(ratio_sym, int_ty)].into_iter().collect());
+        ctx.struct_field_order.insert(leaf_def, vec![ratio_sym]);
+        ctx.struct_fields.insert(
+            cfg_def,
+            [
+                (ok_sym, int_ty),
+                (leaves_sym, list_leaf_ty),
+                (index_sym, map_leaf_ty),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        ctx.struct_field_order
+            .insert(cfg_def, vec![ok_sym, leaves_sym, index_sym]);
+        ctx
+    };
+
+    let run_case = |missing_in_list: bool, missing_in_map: bool| -> i64 {
+        let mut host = InterfaceHost::default();
+        let ratio_ptr = host.alloc_val_ptr(MockVal::Int(5));
+        let good_leaf = host.alloc_val_ptr(MockVal::Ledger(vec![(
+            "ratio".to_owned(),
+            ratio_ptr as i64,
+        )]));
+        let empty_leaf = host.alloc_val_ptr(MockVal::Ledger(vec![]));
+        let list_ptr = host.alloc_val_ptr(MockVal::Array(vec![if missing_in_list {
+            empty_leaf as i64
+        } else {
+            good_leaf as i64
+        }]));
+        let map_ptr = host.alloc_val_ptr(MockVal::Ledger(vec![(
+            "k".to_owned(),
+            if missing_in_map {
+                empty_leaf as i64
+            } else {
+                good_leaf as i64
+            },
+        )]));
+        let ok_ptr = host.alloc_val_ptr(MockVal::Int(1));
+        let root_ptr = host.alloc_val_ptr(MockVal::Ledger(vec![
+            ("ok".to_owned(), ok_ptr as i64),
+            ("leaves".to_owned(), list_ptr as i64),
+            ("index".to_owned(), map_ptr as i64),
+        ]));
+        let (_, out) = lower_decode_run(
+            MirProgram {
+                functions: vec![func.clone()],
+            },
+            make_ctx(),
+            &[Scalar::Ptr(root_ptr)],
+            &mut host,
+        );
+        let Outcome::Returned(vals) = out else {
+            panic!("expected Returned, got {out:?}");
+        };
+        s_i64(vals[0])
+    };
+
+    assert_eq!(run_case(false, false), 1);
+    assert_eq!(run_case(true, false), 99);
+    assert_eq!(run_case(false, true), 99);
 }

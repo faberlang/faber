@@ -1393,51 +1393,41 @@ impl FnLowerer<'_> {
         let range = info.int_range();
         let mut next = default_bb;
         for case in cases.iter().rev() {
-            let bits: i128 = match &case.value {
+            let bits: Option<i128> = match &case.value {
                 MirConstant::Int(n) => {
                     let v = i128::from(*n);
-                    if is_unsigned && v < 0 {
-                        continue;
+                    if (is_unsigned && v < 0) || range.is_some_and(|(lo, hi)| v < lo || v > hi) {
+                        None
+                    } else {
+                        Some(v)
                     }
-                    if let Some((lo, hi)) = range
-                        && (v < lo || v > hi)
-                    {
-                        continue;
-                    }
-                    v
                 }
                 MirConstant::UInt(n) => {
                     let v = i128::from(*n);
-                    if let Some((lo, hi)) = range
-                        && (v < lo || v > hi)
-                    {
-                        continue;
+                    if range.is_some_and(|(lo, hi)| v < lo || v > hi) {
+                        None
+                    } else {
+                        Some(v)
                     }
-                    v
                 }
-                MirConstant::Bool(b) => i128::from(*b),
+                MirConstant::Bool(b) => Some(i128::from(*b)),
                 MirConstant::Magnus(digits) => {
                     if is_unsigned {
-                        let Ok(u) = digits.parse::<u128>() else {
-                            continue;
-                        };
-                        if let Some((lo, hi)) = range
-                            && (u < u128::try_from(lo.max(0)).unwrap_or(0)
-                                || !i128::try_from(u).is_ok_and(|v| v <= hi))
-                        {
-                            continue;
-                        }
-                        u.cast_signed()
+                        digits.parse::<u128>().ok().and_then(|u| {
+                            if let Some((lo, hi)) = range
+                                && (u < u128::try_from(lo.max(0)).unwrap_or(0)
+                                    || !i128::try_from(u).is_ok_and(|v| v <= hi))
+                            {
+                                None
+                            } else {
+                                Some(u.cast_signed())
+                            }
+                        })
                     } else {
-                        let Ok(v) = digits.parse::<i128>() else {
-                            continue;
-                        };
-                        if let Some((lo, hi)) = range
-                            && (v < lo || v > hi)
-                        {
-                            continue;
-                        }
-                        v
+                        digits
+                            .parse::<i128>()
+                            .ok()
+                            .filter(|&v| !range.is_some_and(|(lo, hi)| v < lo || v > hi))
                     }
                 }
                 MirConstant::Float(_) => return Err(refuse("non-int-switch-case", &self.name)),
@@ -1445,8 +1435,14 @@ impl FnLowerer<'_> {
             };
             let bb = self.alloc_block();
             let mut insts = Vec::new();
-            let case_val = self.emit_const(&mut insts, Constant::I128(bits));
-            let eq = self.emit_cmp(&mut insts, CmpOp::Eq, scrut, case_val);
+            // Keep out-of-range case targets connected via a constant-false branch so
+            // dominance validation stays sound without pruning function-level CFG blocks.
+            let eq = if let Some(bits) = bits {
+                let case_val = self.emit_const(&mut insts, Constant::I128(bits));
+                self.emit_cmp(&mut insts, CmpOp::Eq, scrut, case_val)
+            } else {
+                self.emit_const(&mut insts, Constant::I8(0))
+            };
             let target = self.resolve_block(case.target)?;
             self.extra_blocks.push(Block {
                 id: bb,
