@@ -441,6 +441,11 @@ fn emit_conv_assign_dispatch(
 
     if eet.emit_qstack_conversion(mut st, mod, sk, tk) then return
 
+    if sk ≡ "string" and tk ≡ "bool" {
+        eso.emit_text_to_bool(mut st, mut mod, units[cur_unit].display_true, units[cur_unit].display_false)
+        return
+    }
+
     eso.emit_conv_assign_cast(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, params_node, dst_opt_ek)
 }
 
@@ -473,6 +478,11 @@ fn emit_conversion_cast_dispatch(
     if ej.emit_json_or_value_conversion(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, src_ty, target_ty, sk, tk) then return
 
     if eet.emit_qstack_conversion(mut st, mod, sk, tk) then return
+
+    if sk ≡ "string" and tk ≡ "bool" {
+        eso.emit_text_to_bool(mut st, mut mod, units[cur_unit].display_true, units[cur_unit].display_false)
+        return
+    }
 
     eso.emit_conversion_cast_full(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, conv_node, dst_opt_ek)
 }
@@ -741,6 +751,55 @@ fn emit_array_extremum_opt(mut es.FnState st, mb.WasmModule mod, string ekind, b
     st.op(binary.OP_END)
 }
 
+fn emit_array_contains_aggregate(mut es.FnState st, mb.WasmModule mod) → void {
+    let int needle_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int found_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.op(binary.OP_I32_WRAP_I64)
+    st.local_set(needle_loc)
+    st.local_set(arr_loc)
+    st.local_get(arr_loc)
+    st.call(mod.imp_array_length)
+    st.local_set(len_loc)
+    st.i64_const(0)
+    st.local_set(idx_loc)
+    st.i32_const(0)
+    st.local_set(found_loc)
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(idx_loc)
+    st.local_get(len_loc)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+    st.local_get(arr_loc)
+    st.local_get(idx_loc)
+    st.call(mod.imp_array_get)
+    st.op(binary.OP_I32_WRAP_I64)
+    st.local_get(needle_loc)
+    st.call(mod.imp_aggregate_eq)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.i32_const(1)
+    st.local_set(found_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 2)
+    st.op(binary.OP_END)
+    st.local_get(idx_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(idx_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+    st.local_get(found_loc)
+}
+
 @ public
 fn emit_array_method_call(
     mut es.FnState st,
@@ -835,9 +894,18 @@ fn emit_array_method_call(
             case "longitudo", "length" { st.call(mod.imp_array_length) }
             case "inanis", "vacua", "is_empty" { st.call(mod.imp_array_is_empty) }
             case "continet", "contains" {
-                st.call(when is_f64 then mod.imp_array_contains_f64 else mod.imp_array_contains)
+                if ekind ≡ "complex" {
+                    emit_array_contains_aggregate(mut st, mod)
+                }
+                else {
+                    st.call(when is_f64 then mod.imp_array_contains_f64 else mod.imp_array_contains)
+                }
             }
-            case "inversa", "inverte", "reverse" {
+            case "inversa", "invert" {
+                st.call(mod.imp_collection_copy)
+                st.call(mod.imp_array_reverse)
+            }
+            case "inverte", "reverse" {
                 st.call(mod.imp_array_reverse)
                 st.op(binary.OP_DROP)
             }
