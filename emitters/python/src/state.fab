@@ -478,7 +478,7 @@ class Emitter {
 
             if spec.length() ≽ 4 and self.atom(spec[2]) ≡ "size" then unsupported_feature("unsupported size parameter")
 
-            if spec.length() ≺ 4 or self.atom(spec[2]) ≢ "type" then throw "unsupported generic constraint"
+            if spec.length() ≺ 4 or ¬ ["type", "policy"].contains(self.atom(spec[2])) then throw "unsupported generic constraint"
         }
     }
 }

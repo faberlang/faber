@@ -176,33 +176,39 @@ if (isMain) {
     process.exit(1);
   };
 
-  const runEntry = (exports) => {
+  const runEntry = (exports, getExitCode) => {
     const entry = exports.incipit ?? exports.main;
     if (typeof entry !== "function") {
       console.error("wasm module exports neither `incipit` nor `main`");
       process.exit(1);
     }
     entry();
+    const code = typeof getExitCode === "function" ? getExitCode() : 0;
+    if (code !== 0) process.exit(code);
   };
+
+  const cliArgv = process.argv.slice(3);
 
   if (path.basename(artifactPath) === "browser.mjs") {
     import(pathToFileURL(path.resolve(artifactPath)).href)
       .then((mod) => {
         const bytes = fs.readFileSync(mod.WASM_MODULE_URL);
-        const { exports } = mod.instantiateFaber(bytes, {
+        const inst = mod.instantiateFaber(bytes, {
           seams: mod.browserSeams(),
+          argv: cliArgv,
           onDiagnostic: (text) => process.stdout.write(text.endsWith("\n") ? text : `${text}\n`),
         });
-        runEntry(exports);
+        runEntry(inst.exports, inst.getExitCode);
       })
       .catch(handleRunError);
   } else {
     const bytes = fs.readFileSync(artifactPath);
     try {
-      const { exports } = instantiateFaber(bytes, {
+      const inst = instantiateFaber(bytes, {
         io: createNodeConsoleIO({ captureStdout: false, captureStderr: false }),
+        argv: cliArgv,
       });
-      runEntry(exports);
+      runEntry(inst.exports, inst.getExitCode);
     } catch (err) {
       handleRunError(err);
     }
