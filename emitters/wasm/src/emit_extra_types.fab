@@ -975,6 +975,247 @@ fn emit_bulk_bits_list_conv(
     return true
 }
 
+fn emit_throw_or_trap_text(mut es.FnState st, mut mb.WasmModule mod, string msg) → void {
+    es.emit_text_const(mut st, mut mod, msg)
+
+    if st.catch_depths.length() ≻ 0 or st.is_failable {
+        st.call(mod.imp_err_throw_text)
+        es.emit_err_unwind(mut st)
+    }
+    else {
+        st.i32_const(0)
+        st.call(mod.imp_trap)
+    }
+}
+
+fn ascii_pack_radix_char(sexp.Tree htree, int conv_node) → string {
+    if conv_node ≺ 0 or hir.is_nil(htree, conv_node) then return ""
+
+    mut int params ← conv_node
+
+    if hir.head_sym(htree, conv_node) ≡ "conversion" {
+        if hir.kid_count(htree, conv_node) ≺ 4 then return ""
+
+        params ← hir.kid_at(htree, conv_node, 3)
+    }
+
+    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 then return ""
+
+    switch hir.atom_text(htree, hir.kid_at(htree, params, 1)) {
+        case "hex" { return "x" }
+        case "bin" { return "b" }
+        case "oct" { return "o" }
+        default { return "" }
+    }
+}
+
+fn is_ascii_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return false
+
+    let string head ← hir.head_sym(htree, nid)
+
+    if head ≡ "bounded-ascii" then return true
+
+    return head ≡ "primitive" and hir.kid_count(htree, nid) ≽ 2 and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "ascii"
+}
+
+fn emit_check_text_ascii(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int text_loc,
+    string err_msg
+) → void {
+    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_get(text_loc)
+    st.call(mod.imp_text_length)
+    st.local_set(len_loc)
+    st.i64_const(0)
+    st.local_set(idx_loc)
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(idx_loc)
+    st.local_get(len_loc)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+    st.local_get(text_loc)
+    st.local_get(idx_loc)
+    st.call(mod.imp_text_at)
+    st.i32_const(6)
+    st.call(mod.imp_text_char_class)
+    st.op(binary.OP_I32_EQZ)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    emit_throw_or_trap_text(mut st, mut mod, err_msg)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(idx_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(idx_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+    st.ctrl_depth ← st.ctrl_depth - 2
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+}
+
+fn emit_check_bytes_ascii(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int arr_loc,
+    string err_msg
+) → void {
+    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_get(arr_loc)
+    st.call(mod.imp_array_length)
+    st.local_set(len_loc)
+    st.i64_const(0)
+    st.local_set(idx_loc)
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(idx_loc)
+    st.local_get(len_loc)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+    st.local_get(arr_loc)
+    st.local_get(idx_loc)
+    st.call(mod.imp_array_get)
+    st.i64_const(127)
+    st.op(binary.OP_I64_GT_U)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    emit_throw_or_trap_text(mut st, mut mod, err_msg)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(idx_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(idx_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+    st.ctrl_depth ← st.ctrl_depth - 2
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_ascii_conv(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int src_ty,
+    int target_ty,
+    string sk,
+    string tk,
+    int conv_node
+) → bool {
+    if tk ≢ "string" then return false
+
+    let int dst_peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, target_ty)
+    let int dst_nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, dst_peeled)
+
+    if dst_nid ≺ 0 then return false
+
+    let string dst_head ← hir.head_sym(htree, dst_nid)
+    let bool dst_bounded ← dst_head ≡ "bounded-ascii"
+    let bool dst_ascii ← dst_bounded or (dst_head ≡ "primitive" and hir.kid_count(htree, dst_nid) ≽ 2 and hir.atom_text(htree, hir.kid_at(htree, dst_nid, 1)) ≡ "ascii")
+
+    if ¬dst_ascii then return false
+
+    let string radix_ch ← ascii_pack_radix_char(htree, conv_node)
+
+    if dst_bounded and radix_ch.length() ≻ 0 and (sk ≡ "int" or sk ≡ "wide" or sk ≡ "inf") {
+        let int cap ← when hir.kid_count(htree, dst_nid) ≽ 2 then index_literal_cap(htree, root_node, hir.parse_int_atom(htree, hir.kid_at(htree, dst_nid, 1))) else -1
+        let string spec ← when cap ≻ 0 then «0§§»(cap, radix_ch) else «§»(radix_ch)
+        let int out_loc ← st.alloc_local(-1, binary.VAL_I32)
+        es.emit_text_const(mut st, mut mod, spec)
+
+        if sk ≡ "int" {
+            let list<int> sws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_ty)
+            st.i32_const(when sws[1] ≢ 0 then 1 else 0)
+            st.call(mod.imp_format_spec_i64)
+        }
+        elif sk ≡ "wide" {
+            st.call(mod.imp_format_spec_wide)
+        }
+        else {
+            st.call(mod.imp_format_spec_inf)
+        }
+
+        st.local_set(out_loc)
+        st.local_get(out_loc)
+        es.emit_text_const(mut st, mut mod, "-")
+        st.call(mod.imp_text_starts_with)
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        emit_throw_or_trap_text(mut st, mut mod, "ascii packing cannot use a negative source")
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+
+        if cap ≽ 0 {
+            st.local_get(out_loc)
+            st.call(mod.imp_text_length)
+            st.i64_const(cap)
+            st.op(binary.OP_I64_GT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.BLOCK_VOID)
+            st.ctrl_depth ← st.ctrl_depth + 1
+            emit_throw_or_trap_text(mut st, mut mod, "ascii packing exceeds the available width")
+            st.ctrl_depth ← st.ctrl_depth - 1
+            st.op(binary.OP_END)
+        }
+
+        st.local_get(out_loc)
+        return true
+    }
+
+    if sk ≡ "string" and ¬is_ascii_type(htree, type_nodes, mut resolved_types, src_ty) {
+        let int text_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.local_set(text_loc)
+        emit_check_text_ascii(mut st, mut mod, text_loc, "text to ascii conversion failed")
+        st.local_get(text_loc)
+        return true
+    }
+
+    if sk ≡ "array" and is_bytes_array(htree, type_nodes, mut resolved_types, src_ty) {
+        let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.local_set(arr_loc)
+        emit_check_bytes_ascii(mut st, mut mod, arr_loc, "list<b8> to ascii conversion failed")
+        st.local_get(arr_loc)
+        st.call(mod.imp_bytes_text)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return true
+    }
+
+    return false
+}
+
 @ public
 fn emit_extra_conversion(
     sexp.Tree htree,

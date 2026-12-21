@@ -485,6 +485,130 @@ fn emit_store_trap_unsigned_site(
     st.local_get(res_loc)
 }
 
+fn emit_signed_narrow_check(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int src_int_w,
+    int src_int_sign,
+    int dst_int_w,
+    bool is_store,
+    string store_suffix
+) → void {
+    let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int lo_v ← -(1 ⇐ (dst_int_w - 1))
+    let int hi_v ← (1 ⇐ (dst_int_w - 1)) - 1
+    let bool src_u64 ← src_int_w ≡ 64 and src_int_sign ≢ 0
+    st.local_set(val_loc)
+
+    if src_u64 {
+        st.local_get(val_loc)
+        st.i64_const(hi_v)
+        st.op(binary.OP_I64_GT_U)
+    }
+    else {
+        st.local_get(val_loc)
+        st.i64_const(lo_v)
+        st.op(binary.OP_I64_LT_S)
+        st.local_get(val_loc)
+        st.i64_const(hi_v)
+        st.op(binary.OP_I64_GT_S)
+        st.op(binary.OP_I32_OR)
+    }
+
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+
+    if is_store {
+        let string suffix ← when store_suffix.length() ≻ 0 then store_suffix else « does not fit in `i§` (integer overflow)»(dst_int_w)
+
+        if src_u64 {
+            st.local_get(val_loc)
+            es.emit_text_const(mut st, mut mod, "d")
+            st.i32_const(1)
+            st.call(mod.imp_format_spec_i64)
+        }
+        else {
+            st.local_get(val_loc)
+            st.call(mod.imp_text_from_i64)
+        }
+
+        es.emit_text_const(mut st, mut mod, suffix)
+        st.call(mod.imp_text_concat)
+        st.i32_const(0)
+        st.call(mod.imp_trap)
+    }
+    else {
+        # Delegate explicit (non-store) out-of-range faults to always-registered
+        # runtime helpers so both `⊥`/catch recovery and uncaught ERR017 match.
+        st.local_get(val_loc)
+        st.call(when src_u64 then mod.imp_inf_u64 else mod.imp_inf_int)
+        st.i32_const(dst_int_w)
+        st.i32_const(0)
+        st.call(mod.imp_inf_to_int)
+        st.op(binary.OP_DROP)
+        es.emit_post_failable_check(mut st, mod, 0)
+    }
+
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(val_loc)
+}
+
+fn emit_text_int_range_check(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int dst_int_w,
+    int dst_int_sign
+) → void {
+    if dst_int_w ≼ 0 or (dst_int_w ≽ 64 and dst_int_sign ≡ 0) then return
+
+    let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(val_loc)
+
+    if dst_int_sign ≢ 0 {
+        st.local_get(val_loc)
+        st.i64_const(0)
+        st.op(binary.OP_I64_LT_S)
+
+        if dst_int_w ≺ 64 {
+            let int hi_v ← (1 ⇐ dst_int_w) - 1
+            st.local_get(val_loc)
+            st.i64_const(hi_v)
+            st.op(binary.OP_I64_GT_S)
+            st.op(binary.OP_I32_OR)
+        }
+    }
+    else {
+        let int lo_v ← -(1 ⇐ (dst_int_w - 1))
+        let int hi_v ← (1 ⇐ (dst_int_w - 1)) - 1
+        st.local_get(val_loc)
+        st.i64_const(lo_v)
+        st.op(binary.OP_I64_LT_S)
+        st.local_get(val_loc)
+        st.i64_const(hi_v)
+        st.op(binary.OP_I64_GT_S)
+        st.op(binary.OP_I32_OR)
+    }
+
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(val_loc)
+    es.emit_text_const(mut st, mut mod, "x")
+    st.i32_const(0)
+    st.call(mod.imp_format_spec_i64)
+    st.i32_const(16)
+    st.i32_const(dst_int_w)
+    st.i32_const(dst_int_sign)
+    st.call(mod.imp_text_parse_integer_radix)
+    st.op(binary.OP_DROP)
+    es.emit_post_failable_check(mut st, mod, 0)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(val_loc)
+}
+
 fn conv_store_kind(sexp.Tree htree, int conv_node) → string {
     if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 then return ""
 
@@ -1291,16 +1415,24 @@ fn emit_conv_assign_cast(
 
     mut int dst_int_w ← 64
     mut int dst_int_sign ← 0
+    mut int src_int_w ← 64
+    mut int src_int_sign ← 0
 
     if tk ≡ "int" and (sk ≡ "int" or sk ≡ "inf" or sk ≡ "float" or sk ≡ "wide" or sk ≡ "string") {
         let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
         dst_int_w ← ws[0]
         dst_int_sign ← ws[1]
+
+        if sk ≡ "int" {
+            let list<int> sws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_ty)
+            src_int_w ← sws[0]
+            src_int_sign ← sws[1]
+        }
     }
 
     let int round_mode ← when sk ≡ "float" and (tk ≡ "inf" or tk ≡ "int") then conv_params_round_mode(htree, params_node) else 0
     let int radix ← when sk ≡ "string" and tk ≡ "int" then conv_params_radix_hint(htree, params_node) else 0
-    emit_conversion_cast_op_with_mode(
+    emit_conversion_cast_op_ex(
         mut st,
         mut mod,
         mut err,
@@ -1313,6 +1445,8 @@ fn emit_conv_assign_cast(
         src_ew,
         dst_ew,
         dst_opt_ek,
+        src_int_w,
+        src_int_sign,
         dst_int_w,
         dst_int_sign,
         round_mode,
@@ -1460,6 +1594,52 @@ fn emit_conversion_cast_op_with_mode(
     bool is_store,
     string store_suffix
 ) → void {
+    emit_conversion_cast_op_ex(
+        mut st,
+        mut mod,
+        mut err,
+        sk,
+        tk,
+        dst_wide_w,
+        src_word_w,
+        dst_word_w,
+        dst_head,
+        src_elem_w,
+        dst_elem_w,
+        dst_opt_ekind,
+        64,
+        0,
+        dst_int_w,
+        dst_int_sign,
+        round_mode,
+        radix,
+        is_store,
+        store_suffix
+    )
+}
+
+fn emit_conversion_cast_op_ex(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    string sk,
+    string tk,
+    int dst_wide_w,
+    int src_word_w,
+    int dst_word_w,
+    string dst_head,
+    int src_elem_w,
+    int dst_elem_w,
+    string dst_opt_ekind,
+    int src_int_w,
+    int src_int_sign,
+    int dst_int_w,
+    int dst_int_sign,
+    int round_mode,
+    int radix,
+    bool is_store,
+    string store_suffix
+) → void {
     if sk ≡ "wide" and (tk ≡ "int" or tk ≡ "wide") {
         if is_store and tk ≡ "int" {
             if store_suffix.length() ≻ 0 {
@@ -1472,6 +1652,11 @@ fn emit_conversion_cast_op_with_mode(
                 st.i32_const(dst_int_sign)
                 st.call(mod.imp_wide_narrow_store)
             }
+        }
+        elif tk ≡ "int" and dst_int_sign ≢ 0 {
+            st.i32_const(dst_int_w)
+            st.i32_const(dst_int_sign)
+            st.call(mod.imp_wide_narrow_store)
         }
         else {
             st.i32_const(when tk ≡ "wide" then dst_wide_w else 64)
@@ -1506,6 +1691,9 @@ fn emit_conversion_cast_op_with_mode(
 
             es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
         }
+        elif dst_head ≡ "sized-numeric" and dst_int_sign ≡ 0 and dst_int_w ≺ 64 {
+            emit_signed_narrow_check(mut st, mut mod, src_int_w, src_int_sign, dst_int_w, is_store, store_suffix)
+        }
         else {
             es.mask_word(mut st, dst_word_w)
         }
@@ -1530,6 +1718,13 @@ fn emit_conversion_cast_op_with_mode(
         st.i32_const(dst_int_sign)
         st.call(mod.imp_text_parse_integer_radix)
         es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        return
+    }
+
+    if sk ≡ "string" and tk ≡ "int" and (dst_int_w ≺ 64 or dst_int_sign ≢ 0) {
+        st.call(mod.imp_text_parse_integer)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        emit_text_int_range_check(mut st, mut mod, dst_int_w, dst_int_sign)
         return
     }
 
@@ -2346,18 +2541,26 @@ fn emit_conversion_cast_full(
 
     mut int dst_int_w ← 64
     mut int dst_int_sign ← 0
+    mut int src_int_w ← 64
+    mut int src_int_sign ← 0
 
     if tk ≡ "int" and (sk ≡ "int" or sk ≡ "inf" or sk ≡ "float" or sk ≡ "wide" or sk ≡ "string") {
         let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
         dst_int_w ← ws[0]
         dst_int_sign ← ws[1]
+
+        if sk ≡ "int" {
+            let list<int> sws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_ty)
+            src_int_w ← sws[0]
+            src_int_sign ← sws[1]
+        }
     }
 
     let int round_mode ← when sk ≡ "float" and (tk ≡ "inf" or tk ≡ "int") then et.conv_round_mode(htree, conv_node) else 0
     let int radix ← when sk ≡ "string" and tk ≡ "int" then conv_radix_hint(htree, conv_node) else 0
     let bool is_store ← conv_is_store(htree, conv_node)
     let string store_suffix ← when is_store then store_site_suffix(htree, conv_node, dst_int_w, dst_int_sign) else ""
-    emit_conversion_cast_op_with_mode(
+    emit_conversion_cast_op_ex(
         mut st,
         mut mod,
         mut err,
@@ -2370,6 +2573,8 @@ fn emit_conversion_cast_full(
         src_ew,
         dst_ew,
         dst_opt_ek,
+        src_int_w,
+        src_int_sign,
         dst_int_w,
         dst_int_sign,
         round_mode,

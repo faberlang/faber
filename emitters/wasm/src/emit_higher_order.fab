@@ -559,30 +559,34 @@ fn emit_reduction_combine(
 
     if op ≡ "all" or op ≡ "any" {
         let bool is_all ← op ≡ "all"
+        st.local_get(acc_loc)
         st.local_get(term_loc)
-
-        if is_all {
-            st.op(binary.OP_I32_EQZ)
-        }
-
-        st.op(binary.OP_IF)
-        st.op(binary.BLOCK_VOID)
-        st.ctrl_depth ← st.ctrl_depth + 1
-        st.i32_const(when is_all then 0 else 1)
+        st.op(when is_all then binary.OP_I32_AND else binary.OP_I32_OR)
         st.local_set(acc_loc)
-        st.op(binary.OP_BR)
-        binary.write_u32(mut st.code, st.ctrl_depth - break_d)
-        st.ctrl_depth ← st.ctrl_depth - 1
-        st.op(binary.OP_END)
         return
     }
 
     if op ≡ "first" {
         if has_body {
             st.local_get(term_loc)
+            st.local_get(has_loc)
+            st.op(binary.OP_I32_EQZ)
+            st.op(binary.OP_I32_AND)
             st.op(binary.OP_IF)
             st.op(binary.BLOCK_VOID)
             st.ctrl_depth ← st.ctrl_depth + 1
+            st.local_get(idx_loc)
+
+            if rkind ≡ "wide" {
+                st.call(mod.imp_wide_int)
+            }
+
+            st.local_set(acc_loc)
+            st.i32_const(1)
+            st.local_set(has_loc)
+            st.ctrl_depth ← st.ctrl_depth - 1
+            st.op(binary.OP_END)
+            return
         }
 
         st.local_get(idx_loc)
@@ -596,12 +600,6 @@ fn emit_reduction_combine(
         st.local_set(has_loc)
         st.op(binary.OP_BR)
         binary.write_u32(mut st.code, st.ctrl_depth - break_d)
-
-        if has_body {
-            st.ctrl_depth ← st.ctrl_depth - 1
-            st.op(binary.OP_END)
-        }
-
         return
     }
 
