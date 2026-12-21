@@ -735,6 +735,35 @@ fn val_test_desc(
     mut list<string> type_kinds,
     int target_ty
 ) → string {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, target_ty)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≽ 0 {
+        let string head ← hir.head_sym(htree, nid)
+        let int kn ← hir.kid_count(htree, nid)
+
+        if head ≡ "union" and kn ≽ 2 {
+            mut list<string> parts ← []
+
+            for range 1 ‥ kn let i {
+                let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
+                let string md ← val_test_desc(htree, type_nodes, mut resolved_types, mut type_kinds, mty)
+
+                if md.length() ≻ 0 {
+                    parts.append(md)
+                }
+            }
+
+            if parts.length() ≻ 0 then return parts.join("|")
+        }
+
+        if head ≡ "option" and kn ≽ 2 {
+            let int inner ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+            let string idesc ← val_test_desc(htree, type_nodes, mut resolved_types, mut type_kinds, inner)
+            return «§|none»(idesc)
+        }
+    }
+
     let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
 
     if tk ≡ "void" then return "none"
