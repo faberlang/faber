@@ -86,7 +86,18 @@ class DisplayTokens {
 fn default_display_tokens() → DisplayTokens ∴ DisplayTokens { true_tok ← "true", false_tok ← "false", none_tok ← "none", tuple_tok ← "tuple" }
 
 @ public
+class LirData {
+    let string id
+    let string name
+    let int align
+    let bool readonly
+    let string ∪ none section
+    mut list<int> bytes
+}
+
+@ public
 class LirProgram {
+    mut list<LirData> data
     mut list<LirImport> imports
     mut list<LirFunc> funcs
     mut list<string> entry_names
@@ -277,7 +288,7 @@ fn make_inst(string op) → LirInst ∴ LirInst { res_names ← [], res_tys ← 
 fn inst_used_vals(LirInst inst) → list<string> {
     mut list<string> out ← []
 
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" ∴ out
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" ∴ out
 
     if inst.op ≡ "load" or inst.op ≡ "convert" or inst.op ≡ "bitnot" {
         out.append(inst.a)
@@ -381,7 +392,7 @@ fn resolve_subst(string v, map<string, string> subst) → string {
 
 @ public
 fn rewrite_inst_vals(mut LirInst inst, map<string, string> subst) → void {
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" then return
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" then return
 
     if inst.op ≡ "load" or inst.op ≡ "convert" or inst.op ≡ "bitnot" {
         inst.a ← resolve_subst(inst.a, subst)
@@ -552,6 +563,20 @@ fn imp_name(int id) → string ∴ "imp§"(id)
 
 fn fn_name(int id) → string ∴ "fn§"(id)
 
+fn data_name(int id) → string ∴ "data§"(id)
+
+fn b8_list_to_ints(list<b8> raw) → list<int> {
+    mut list<int> out ← []
+
+    for from raw let b {
+        let u8 u ↤ b
+        let int v ↤ u ⊥ 0
+        out.append(v ∧ 0xFF)
+    }
+
+    return out
+}
+
 fn map_val_names(list<int> ids) → list<string> {
     mut list<string> out ← []
 
@@ -685,8 +710,14 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
             inst.op ← "stack.addr"
             inst.a ← slot_name(slot)
         }
-        case DataAddr let ? then throw "unsupported LIR op in pure-Faber ISA emitter: data.addr"
-        case FuncAddr let ? then throw "unsupported LIR op in pure-Faber ISA emitter: func.addr"
+        case DataAddr let data_id {
+            inst.op ← "data.addr"
+            inst.a ← data_name(data_id)
+        }
+        case FuncAddr let func_id {
+            inst.op ← "func.addr"
+            inst.a ← fn_name(func_id)
+        }
         case PtrAdd let base, offset {
             inst.op ← "ptr.add"
             inst.a ← val_name(base)
@@ -832,6 +863,7 @@ fn supports_canonical_feature(string tag) → bool {
         case "float-32-v1" then return true
         case "float-64-v1" then return true
         case "fma-v1" then return true
+        case "func-addr-v1" then return true
         case "int-64-v1" then return true
         case "multi-return-v1" then return true
         case "simd-128-v1" then return true
@@ -874,15 +906,16 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
 
     if errs.length() ≻ 0 then throw lir_codec.format_error(errs[0])
 
-    # Check authored data-object section placement before the generic data refusal
-    # so callers always see an explicit section refusal rather than dropping placement.
+    # Enforce authored data-object section placement (fail closed per #902).
+    mut list<LirData> data_objs ← []
+
     for from decoded.data let d {
         let string ∪ none dsec ← d.section
 
         if dsec ≢ null then throw "unsupported authored section placement on data§: §"(d.id, dsec)
-    }
 
-    if decoded.data.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: data"
+        data_objs.append(LirData { id ← data_name(d.id), name ← d.name, align ← d.align, readonly ← d.readonly, section ← d.section, bytes ← b8_list_to_ints(d.bytes) })
+    }
 
     mut list<LirImport> imports ← []
 
@@ -908,5 +941,5 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
         entry_kinds.append(program.entry_kind_name(e.kind))
     }
 
-    return LirProgram { imports ← imports, funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids, entry_kinds ← entry_kinds }
+    return LirProgram { data ← data_objs, imports ← imports, funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids, entry_kinds ← entry_kinds }
 }

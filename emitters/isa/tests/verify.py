@@ -905,6 +905,277 @@ def test_m1_3b_ops(tmpdir):
                     assert proc.returncode == 0, (label, opt, proc.returncode, proc.stderr)
 
 
+FUNC_ADDR_GLOBALS_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+
+extern int64_t run_func_addr_globals(int64_t x);
+
+int main(void) {
+    /* Call 1: rw_counter 7+5=12; add_bias(12)=22; double_val(22)=44; bss_accum 0+44=44; +1 = 45 */
+    int64_t r1 = run_func_addr_globals(5);
+    if (r1 != 45) {
+        fprintf(stderr, "func-addr-globals call 1 fail: got=%lld exp=45\n", (long long)r1);
+        return 1;
+    }
+    /* Call 2 verifies persistent writable .data and .bss state across calls:
+     * rw_counter 12+3=15; add_bias(15)=25; double_val(25)=50; bss_accum 44+50=94; +1 = 95 */
+    int64_t r2 = run_func_addr_globals(3);
+    if (r2 != 95) {
+        fprintf(stderr, "func-addr-globals call 2 fail: got=%lld exp=95\n", (long long)r2);
+        return 2;
+    }
+    return 0;
+}
+"""
+
+ALIGNED_DATA_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+
+extern const void *get_ro32(void);
+extern void *get_rw32(void);
+extern void *get_bss64(void);
+
+int main(void) {
+    const uint64_t *ro = (const uint64_t *)get_ro32();
+    uint64_t *rw = (uint64_t *)get_rw32();
+    uint64_t *bss = (uint64_t *)get_bss64();
+    if (((uintptr_t)ro & 31) != 0) { fprintf(stderr, "ro32 misaligned: %p\n", (const void *)ro); return 1; }
+    if (((uintptr_t)rw & 31) != 0) { fprintf(stderr, "rw32 misaligned: %p\n", (void *)rw); return 2; }
+    if (((uintptr_t)bss & 63) != 0) { fprintf(stderr, "bss64 misaligned: %p\n", (void *)bss); return 3; }
+    if (*ro != 0x0102030405060708ULL) { fprintf(stderr, "ro value mismatch\n"); return 4; }
+    if (*rw != 0x1112131415161718ULL) { fprintf(stderr, "rw value mismatch\n"); return 5; }
+    if (*bss != 0ULL) { fprintf(stderr, "bss non-zero\n"); return 6; }
+    *rw = 0xCAFEBABEULL;
+    *bss = 0xDEADBEEFULL;
+    if (*rw != 0xCAFEBABEULL || *bss != 0xDEADBEEFULL) { fprintf(stderr, "rw/bss write fail\n"); return 7; }
+    return 0;
+}
+"""
+
+DATA_RELOCS_PROBE_FAB = """+++ toml
+locale = "en"
+
++++ faber
+import from "norma:fs"
+import from "norma:process"
+import from "./src/macho"
+import from "./src/elf"
+
+main {
+    let list<string> args ← process.argv()
+    let string out_macho ← args[0]
+    let string out_elf ← args[1]
+
+    # AArch64: mov x0, #77; ret
+    let list<int> arm_words ← [0xd28009a0, 0xd65f03c0]
+    let list<int> ro_bytes ← [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
+    let list<int> rw_bytes ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    let list<macho.DefinedSym> m_syms ← [
+        macho.DefinedSym { name ← "_ret77", section ← macho.SectionKind.Text, offset ← 0, global ← true },
+        macho.DefinedSym { name ← "Lfaber_ro_val", section ← macho.SectionKind.Const, offset ← 0, global ← false },
+        macho.DefinedSym { name ← "_ptr_table", section ← macho.SectionKind.Data, offset ← 0, global ← true },
+        macho.DefinedSym { name ← "_bss_slot", section ← macho.SectionKind.Bss, offset ← 0, global ← true }
+    ]
+    let list<macho.DataReloc> m_drelocs ← [
+        macho.DataReloc { offset ← 0, symbol ← "Lfaber_ro_val" },
+        macho.DataReloc { offset ← 8, symbol ← "_ret77" }
+    ]
+    let macho.MachOInput m_in ← macho.MachOInput {
+        text_words ← arm_words,
+        const_data ← ro_bytes,
+        const_align ← 16,
+        rw_data ← rw_bytes,
+        rw_data_align ← 16,
+        bss_size ← 16,
+        bss_align ← 16,
+        defined ← m_syms,
+        text_relocs ← [],
+        data_relocs ← m_drelocs
+    }
+    fs.write_bytes(out_macho, macho.to_b8_list(macho.emit_arm64_object(m_in)))
+
+    # x86-64: mov eax, 77; ret
+    let list<int> x86_bytes ← [0xb8, 0x4d, 0x00, 0x00, 0x00, 0xc3]
+    let list<elf.DefinedSym> e_syms ← [
+        elf.DefinedSym { name ← "ret77", section ← elf.SectionKind.Text, offset ← 0, size ← 6, global ← true },
+        elf.DefinedSym { name ← ".Lfaber_ro_val", section ← elf.SectionKind.Rodata, offset ← 0, size ← 8, global ← false },
+        elf.DefinedSym { name ← "ptr_table", section ← elf.SectionKind.Data, offset ← 0, size ← 16, global ← true },
+        elf.DefinedSym { name ← "bss_slot", section ← elf.SectionKind.Bss, offset ← 0, size ← 16, global ← true }
+    ]
+    let list<elf.TextReloc> e_drelocs ← [
+        elf.TextReloc { offset ← 0, symbol ← ".Lfaber_ro_val", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 },
+        elf.TextReloc { offset ← 8, symbol ← "ret77", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 }
+    ]
+    let elf.ElfInput e_in ← elf.ElfInput {
+        text_bytes ← x86_bytes,
+        rodata ← ro_bytes,
+        rodata_align ← 16,
+        rw_data ← rw_bytes,
+        rw_data_align ← 16,
+        bss_size ← 16,
+        bss_align ← 16,
+        defined ← e_syms,
+        text_relocs ← [],
+        data_relocs ← e_drelocs
+    }
+    fs.write_bytes(out_elf, macho.to_b8_list(elf.emit_x86_64_object(e_in)))
+}
+"""
+
+DATA_RELOCS_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+
+typedef int64_t (*Fn)(void);
+typedef struct { const uint64_t *ro_ptr; Fn fn_ptr; } PtrTable;
+extern PtrTable ptr_table;
+extern uint64_t bss_slot[2];
+
+int main(void) {
+    if (((uintptr_t)&ptr_table & 15) != 0) return 1;
+    if (((uintptr_t)ptr_table.ro_ptr & 15) != 0) return 2;
+    if (((uintptr_t)bss_slot & 15) != 0) return 3;
+    if (*ptr_table.ro_ptr != 0x1122334455667788ULL) return 4;
+    if (ptr_table.fn_ptr() != 77) return 5;
+    if (bss_slot[0] != 0 || bss_slot[1] != 0) return 6;
+    bss_slot[0] = 999;
+    if (bss_slot[0] != 999) return 7;
+    return 0;
+}
+"""
+
+
+def find_repo_faber():
+    env_bin = os.environ.get("FABER") or os.environ.get("FABER_BIN")
+    if env_bin and Path(env_bin).is_file():
+        return Path(env_bin)
+    repo_root = ROOT.parents[1]
+    for candidate in (
+        repo_root / "target" / "release" / "faber",
+        repo_root / "target" / "debug" / "faber",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def test_func_addr_and_data_sections(tmpdir):
+    host_arch = None
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        host_arch = "aarch64-apple-darwin"
+    elif platform.system() == "Linux" and platform.machine() in ("x86_64", "amd64"):
+        host_arch = "x86_64-unknown-linux-gnu"
+    can_run_native = host_arch is not None and shutil.which("cc") is not None
+    objdump = shutil.which("llvm-objdump")
+
+    fa_fixture = (ROOT / "tests" / "fixtures" / "func-addr-globals.lir").read_bytes()
+    fa_canon = fa_fixture.replace(
+        b"(schema 1)",
+        b"(format 1) (requires (func-addr-v1 int-64-v1))",
+        1,
+    )
+    aligned_lir = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "aligned_data")\n'
+        b'  (data\n'
+        b'    (obj data0 "ro_pad" (align 1) (readonly #true) (bytes 1))\n'
+        b'    (obj data1 "ro32" (align 32) (readonly #true) (bytes 8 7 6 5 4 3 2 1))\n'
+        b'    (obj data2 "rw_pad" (align 1) (readonly #false) (bytes 2))\n'
+        b'    (obj data3 "rw32" (align 32) (readonly #false) (bytes 24 23 22 21 20 19 18 17))\n'
+        b'    (obj data4 "bss_pad" (align 1) (readonly #false) (bytes 0))\n'
+        b'    (obj data5 "bss64" (align 64) (readonly #false) (bytes 0 0 0 0 0 0 0 0)))\n'
+        b'  (entries\n'
+        b'    (entry export "get_ro32" fn0)\n'
+        b'    (entry export "get_rw32" fn1)\n'
+        b'    (entry export "get_bss64" fn2))\n'
+        b'  (functions\n'
+        b'    (fn fn0 "get_ro32" (sig (cc fast) (params) (rets ptr))\n'
+        b'      (block bb0 (inst (res (v0 ptr)) (data.addr data1)) (ret v0)))\n'
+        b'    (fn fn1 "get_rw32" (sig (cc fast) (params) (rets ptr))\n'
+        b'      (block bb0 (inst (res (v0 ptr)) (data.addr data3)) (ret v0)))\n'
+        b'    (fn fn2 "get_bss64" (sig (cc fast) (params) (rets ptr))\n'
+        b'      (block bb0 (inst (res (v0 ptr)) (data.addr data5)) (ret v0)))))\n'
+    )
+
+    for arch in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+        for opt in ("none", "basic"):
+            fa_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=fa_fixture)
+            fa_canon_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=fa_canon)
+            assert fa_canon_res.stdout == fa_res.stdout, (arch, opt, "canonical func-addr-globals mismatch")
+
+            fa_obj = tmpdir / f"func-addr-globals-{arch}-{opt}.o"
+            fa_obj.write_bytes(fa_res.stdout)
+
+            al_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=aligned_lir)
+            al_obj = tmpdir / f"aligned-data-{arch}-{opt}.o"
+            al_obj.write_bytes(al_res.stdout)
+
+            if objdump is not None:
+                dis = subprocess.check_output([objdump, "-h", "-dr", str(fa_obj)], text=True, timeout=30)
+                if arch == "aarch64-apple-darwin":
+                    for needle in ("__const", "__data", "__bss", "ARM64_RELOC_PAGE21", "ARM64_RELOC_PAGEOFF12", "_add_bias", "_double_val"):
+                        assert needle in dis, (arch, opt, needle, dis[:2000])
+                else:
+                    for needle in (".rodata", ".data", ".bss", "R_X86_64_PC32", ".Lfaber_data0-0x4", ".Lfaber_data1-0x4", ".Lfaber_data2-0x4", "add_bias-0x4", "double_val-0x4"):
+                        assert needle in dis, (arch, opt, needle, dis[:2000])
+
+            if can_run_native and arch == host_arch:
+                for label, obj_path, harness_src in [
+                    ("func-addr-globals", fa_obj, FUNC_ADDR_GLOBALS_HARNESS_C),
+                    ("aligned-data", al_obj, ALIGNED_DATA_HARNESS_C),
+                ]:
+                    c_path = tmpdir / f"{label}.c"
+                    c_path.write_text(harness_src)
+                    exe_path = tmpdir / f"{label}-{opt}"
+                    subprocess.run(["cc", "-o", str(exe_path), str(obj_path), str(c_path)], check=True, timeout=30)
+                    proc = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=30)
+                    assert proc.returncode == 0, (label, opt, proc.returncode, proc.stderr)
+
+    # Verify data->data and data->func relocations in macho.fab and elf.fab directly
+    # when a workspace faber compiler binary is available.
+    faber_bin = find_repo_faber()
+    if faber_bin is None:
+        if os.environ.get("FABER_REQUIRE_DATA_RELOCS") == "1":
+            raise AssertionError("missing faber binary for data_relocs probe (set FABER or FABER_BIN)")
+        print("SKIP data_relocs probe: no workspace faber binary found (set FABER or FABER_BIN to enable)")
+        return
+
+    probe_dir = tmpdir / "data_relocs_probe"
+    (probe_dir / "src").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "src" / "macho.fab", probe_dir / "src" / "macho.fab")
+    shutil.copy2(ROOT / "src" / "elf.fab", probe_dir / "src" / "elf.fab")
+    probe_fab = probe_dir / "probe.fab"
+    probe_fab.write_text(DATA_RELOCS_PROBE_FAB)
+    m_obj = probe_dir / "reloc_arm64.o"
+    e_obj = probe_dir / "reloc_x86_64.o"
+    probe_run = subprocess.run(
+        [str(faber_bin), "run", str(probe_fab), "--", str(m_obj), str(e_obj)],
+        cwd=str(ROOT.parents[1]),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert probe_run.returncode == 0, (probe_run.returncode, probe_run.stdout, probe_run.stderr)
+    if objdump is not None:
+        m_dump = subprocess.check_output([objdump, "-h", "-r", str(m_obj)], text=True, timeout=30)
+        for needle in ("__const", "__data", "__bss", "ARM64_RELOC_UNSIGNED", "Lfaber_ro_val", "_ret77"):
+            assert needle in m_dump, (needle, m_dump)
+        e_dump = subprocess.check_output([objdump, "-h", "-r", str(e_obj)], text=True, timeout=30)
+        for needle in (".rodata", ".data", ".bss", ".rela.data", "R_X86_64_64", ".Lfaber_ro_val", "ret77"):
+            assert needle in e_dump, (needle, e_dump)
+    if can_run_native:
+        c_path = probe_dir / "data_relocs_harness.c"
+        c_path.write_text(DATA_RELOCS_HARNESS_C)
+        exe_path = probe_dir / "data_relocs_test"
+        native_obj = m_obj if host_arch == "aarch64-apple-darwin" else e_obj
+        subprocess.run(["cc", "-o", str(exe_path), str(native_obj), str(c_path)], check=True, timeout=30)
+        proc = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, ("data-relocs", proc.returncode, proc.stderr)
+
+
 def main():
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     caps = subprocess.run([str(PLUGIN), "capabilities"], capture_output=True, timeout=30)
@@ -921,6 +1192,7 @@ def main():
                 "float-32-v1",
                 "float-64-v1",
                 "fma-v1",
+                "func-addr-v1",
                 "int-64-v1",
                 "multi-return-v1",
                 "simd-128-v1",
@@ -934,13 +1206,12 @@ def main():
         ("format-missing-requires", b'(lir (format 1) (name "n"))', "expected `(requires"),
         ("schema-with-requires", b'(lir (schema 1) (requires ()) (name "n"))', "unexpected header field `requires`"),
         ("format-unsorted-requires", b'(lir (format 1) (requires (simd-128-v1 fma-v1)) (name "n"))', "unsorted feature tag"),
-        ("format-unsupported-feature", b'(lir (format 1) (requires (func-addr-v1)) (name "n") (functions))', "unsupported LIR required feature(s)"),
+        ("format-unsupported-feature", b'(lir (format 1) (requires (i128-arith-v1)) (name "n") (functions))', "unsupported LIR required feature(s)"),
         ("legacy-target", b'(lir (schema 1) (name "n") (target "aarch64-apple-darwin"))', "legacy LIR"),
         ("validation-undef", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))', "undefined or non-dominating"),
         ("unsupported-op-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets f64)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 f64)) (float fadd v0 v1)) (ret v2)))))', "unsupported LIR op"),
         ("unsupported-const-i128", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i128)) (block bb0 (inst (res (v0 i128)) (const (i128 +1))) (ret v0)))))', "unsupported const type: i128"),
         ("unsupported-term-switch", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (switch v0 (cases (1 (bb1))) (bb1))) (block bb1 (inst (res (v1 i32)) (const (i32 +0))) (ret v1)))))', "switch"),
-        ("unsupported-data", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "data"),
         ("unsupported-data-section", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', ".isr_vector"),
         ("unsupported-cmp-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets i8)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 i8)) (cmp feq v0 v1)) (ret v2)))))', "float cmp"),
         ("unsupported-convert-sitofp", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets f64)) (block bb0 (params (v0 i32)) (inst (res (v1 f64)) (convert sitofp v0 f64)) (ret v1)))))', "sitofp"),
@@ -1057,8 +1328,9 @@ def main():
         test_trap_symbols(tmpdir)
         test_abi_spilled_and_large_frames(tmpdir)
         test_m1_3b_ops(tmpdir)
+        test_func_addr_and_data_sections(tmpdir)
 
-    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame contracts (x86-64 ELF + AArch64 Mach-O)")
+    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame + data/func.addr contracts (x86-64 ELF + AArch64 Mach-O)")
 
 
 if __name__ == "__main__":

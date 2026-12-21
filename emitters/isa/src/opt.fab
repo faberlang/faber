@@ -156,7 +156,7 @@ fn reachable_blocks(lir.LirFunc f) → map<string, bool> {
 }
 
 fn is_pure_non_trapping_arm_op(lir.LirInst inst, map<string, bool> promotable, map<string, string> stack_addr_vals, map<string, int> slot_sizes) → bool ⇥ string {
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "bit" or inst.op ≡ "bitnot" or inst.op ≡ "cmp" or inst.op ≡ "select" or inst.op ≡ "int.ovf" ∴ true
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "bit" or inst.op ≡ "bitnot" or inst.op ≡ "cmp" or inst.op ≡ "select" or inst.op ≡ "int.ovf" ∴ true
 
     if inst.op ≡ "int" ∴ inst.subop ≡ "add" or inst.subop ≡ "sub" or inst.subop ≡ "mul"
 
@@ -560,7 +560,7 @@ fn eliminate_dead_stores_and_pure_ops(mut lir.LirFunc f, map<string, string> val
             mut list<lir.LirInst> kept ← []
 
             for from f.blocks[bi].insts let inst {
-                let bool is_pure_droppable ← inst.op ≡ "stack.addr" or inst.op ≡ "const" or inst.op ≡ "cmp" or inst.op ≡ "select" or (inst.op ≡ "int" and (inst.subop ≡ "add" or inst.subop ≡ "sub" or inst.subop ≡ "mul")) or (inst.op ≡ "convert" and (inst.subop ≡ "sext" or inst.subop ≡ "zext" or inst.subop ≡ "trunc"))
+                let bool is_pure_droppable ← inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "const" or inst.op ≡ "cmp" or inst.op ≡ "select" or (inst.op ≡ "int" and (inst.subop ≡ "add" or inst.subop ≡ "sub" or inst.subop ≡ "mul")) or (inst.op ≡ "convert" and (inst.subop ≡ "sext" or inst.subop ≡ "zext" or inst.subop ≡ "trunc"))
 
                 if is_pure_droppable {
                     mut bool any_used ← false
