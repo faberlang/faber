@@ -1594,6 +1594,8 @@ fn lean_plugin_requesting_hir_and_air_caches_lean_model() {
                 cache_mode: None,
                 program_requires: &[],
                 with_tests: false,
+                locale: None,
+                release: false,
                 destination: OutputDestination::Stdout,
             },
             Tier::preparation_available,
