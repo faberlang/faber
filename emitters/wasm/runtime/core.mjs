@@ -669,7 +669,12 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
     return id;
   }
 
-  return { intern, internMem, read, readMem };
+  function tryRead(handle) {
+    if (Number.isInteger(handle) && handle > 0 && handle < strings.length) return strings[handle];
+    return null;
+  }
+
+  return { intern, internMem, read, tryRead, readMem };
 }
 
 function createHandleTable() {
@@ -1806,6 +1811,20 @@ export function buildFaberHost({
     return "";
   }
 
+  function withFaberError(err, faberStderr, faberExitCode = 70) {
+    err.faberStderr = faberStderr;
+    err.faberExitCode = faberExitCode;
+    return err;
+  }
+
+  function faberError(message, faberStderr, faberExitCode = 70) {
+    return withFaberError(new Error(message), faberStderr, faberExitCode);
+  }
+
+  function faberRangeError(message, faberStderr, faberExitCode = 70) {
+    return withFaberError(new RangeError(message), faberStderr, faberExitCode);
+  }
+
   function raiseHostError(msg) {
     if (catchDepth > 0) {
       errActive = 1;
@@ -2372,13 +2391,27 @@ export function buildFaberHost({
       emitLine(texts.read(h));
     },
     __faber_rt_v1_assert(cond) {
-      if (!cond) throw new Error("faber assertion failed");
+      if (!cond) throw faberError("faber assertion failed", "abort: assertion failed", 70);
     },
     __faber_rt_v1_assert_message(cond, msgH) {
-      if (!cond) throw new Error(`faber assertion failed: ${texts.read(msgH)}`);
+      if (!cond) {
+        const msg = texts.read(msgH);
+        throw faberError(`faber assertion failed: ${msg}`, `abort: ${msg}`, 70);
+      }
     },
     __faber_rt_v1_trap(msgH, kind) {
-      throw new Error(`faber trap(${kind}): ${texts.read(msgH)}`);
+      const msg = texts.read(msgH);
+      let line;
+      if (msg === "range step must be positive") {
+        line = "error[ERR028]: range step must be positive";
+      } else if (msg === "interval bounds must be monotonic (start ≼ end)") {
+        line = "error[ERR030]: interval bounds must be monotonic (start ≼ end)";
+      } else if (msg === "iteration sources must have equal length") {
+        line = "error: iteration sources must have equal length";
+      } else {
+        line = `abort: ${msg}`;
+      }
+      throw faberError(`faber trap(${kind}): ${msg}`, line, 70);
     },
     __faber_rt_v1_err_enter() {
       catchDepth += 1;
@@ -2392,7 +2425,10 @@ export function buildFaberHost({
         errPayload = BigInt(payload);
         return;
       }
-      throw new Error(`uncaught faber error: ${payload}`);
+      const n = Number(payload);
+      const text = texts.tryRead(n);
+      const rendered = text !== null && text.length > 0 ? text : String(payload);
+      throw faberError(`uncaught faber error: ${payload}`, `error: ${rendered}`, 70);
     },
     __faber_rt_v1_err_is_set() {
       return errActive;
@@ -2450,7 +2486,7 @@ export function buildFaberHost({
     __faber_rt_v1_checked_unsigned(v, width) {
       if (BigInt.asUintN(width, v) === v) return v;
       if (raiseHostError("integer out of range")) return 0n;
-      throw new RangeError("integer out of range");
+      throw faberRangeError("integer out of range", "error[ERR017]: integer conversion out of range", 65);
     },
     __faber_rt_v1_saturate_i64(v, srcUns, dstW, dstUns) {
       const bi = srcUns !== 0 ? BigInt.asUintN(64, v) : BigInt.asIntN(64, v);
@@ -2556,7 +2592,11 @@ export function buildFaberHost({
       const src = handles.get(arrH);
       if (cap >= 0 && src.items.length > cap) {
         if (raiseHostError("bounded collection push at capacity")) return 0;
-        throw new RangeError("bounded collection push at capacity");
+        throw faberRangeError(
+          "bounded collection push at capacity",
+          "error[ERR016]: list<b8> to bounded list<b8> conversion failed",
+          65
+        );
       }
       return handles.alloc({ kind: "array", elemKind: 1, ...(cap >= 0 ? { cap } : {}), items: src.items.slice() });
     },
@@ -2564,7 +2604,11 @@ export function buildFaberHost({
       const byteLen = width >>> 3;
       if (cap >= 0 && byteLen > cap) {
         if (raiseHostError("bounded collection push at capacity")) return 0;
-        throw new RangeError("bounded collection push at capacity");
+        throw faberRangeError(
+          "bounded collection push at capacity",
+          "error[ERR027]: bounded collection push at capacity",
+          70
+        );
       }
       const buf = new ArrayBuffer(byteLen);
       const dv = new DataView(buf);
@@ -2595,7 +2639,7 @@ export function buildFaberHost({
       const src = handles.get(arrH);
       if (src.items.length < byteLen) {
         if (raiseHostError("byte slice too short")) return 0n;
-        throw new RangeError("byte slice too short");
+        throw faberRangeError("byte slice too short", "error[ERR016]: byte slice too short", 65);
       }
       const buf = new ArrayBuffer(byteLen);
       const u8 = new Uint8Array(buf);
@@ -2627,7 +2671,7 @@ export function buildFaberHost({
         return texts.intern(BYTE_DECODER.decode(bytes));
       } catch (error) {
         if (raiseHostError("invalid UTF-8")) return 0;
-        throw error;
+        throw withFaberError(error, "error[ERR016]: list<b8> to text conversion failed", 65);
       }
     },
     __faber_rt_v1_array_lookup(h, idx) {
@@ -2642,7 +2686,11 @@ export function buildFaberHost({
       const n = src.length;
       if (typeof arr.cap === "number" && arr.cap >= 0 && dst.length + n > arr.cap) {
         if (raiseHostError("bounded collection push at capacity")) return;
-        throw new RangeError("bounded collection push at capacity");
+        throw faberRangeError(
+          "bounded collection push at capacity",
+          "error[ERR027]: bounded collection push at capacity",
+          70
+        );
       }
       for (let i = 0; i < n; ++i) dst.push(src[i]);
     },
@@ -2681,14 +2729,20 @@ export function buildFaberHost({
       if (!SURROGATE_RE.test(str)) {
         if (s < 0 || e < s || e > str.length) {
           if (raiseHostError("string slice out of bounds")) return 0;
-          throw new Error(`string slice out of bounds: ${s}..${e} (len ${str.length})`);
+          const line = s < 0 || e < 0
+            ? "error[ERR018]: expected non-negative integer index"
+            : `error[ERR022]: text range ${s}‥${e} outside 0‥${str.length}`;
+          throw faberError(`string slice out of bounds: ${s}..${e} (len ${str.length})`, line, 70);
         }
         return texts.intern(str.slice(s, e));
       }
       const chars = [...str];
       if (s < 0 || e < s || e > chars.length) {
         if (raiseHostError("string slice out of bounds")) return 0;
-        throw new Error(`string slice out of bounds: ${s}..${e} (len ${chars.length})`);
+        const line = s < 0 || e < 0
+          ? "error[ERR018]: expected non-negative integer index"
+          : `error[ERR022]: text range ${s}‥${e} outside 0‥${chars.length}`;
+        throw faberError(`string slice out of bounds: ${s}..${e} (len ${chars.length})`, line, 70);
       }
       return texts.intern(chars.slice(s, e).join(""));
     },
@@ -2708,7 +2762,10 @@ export function buildFaberHost({
       const ch = textCharAtScalar(texts.read(h), idx);
       if (ch !== null) return texts.intern(ch);
       if (raiseHostError("string index out of bounds")) return 0;
-      throw new Error(`string index out of bounds: ${idx}`);
+      const line = idx < 0n
+        ? "error[ERR018]: expected non-negative integer index"
+        : "error[ERR021]: text index out of bounds";
+      throw faberError(`string index out of bounds: ${idx}`, line, 70);
     },
     __faber_rt_v1_text_escape(h) {
       return texts.intern(texts.read(h).replace(REGEX_META_RE, "\\$&"));
@@ -2726,7 +2783,7 @@ export function buildFaberHost({
       const s = texts.read(h).trim();
       if (!/^[+-]?\d+$/.test(s)) {
         if (raiseHostError(`invalid integer: ${s}`)) return 0n;
-        throw new Error(`invalid integer: ${s}`);
+        throw faberError(`invalid integer: ${s}`, "error[ERR016]: text to integer conversion failed", 65);
       }
       return BigInt(s);
     },
@@ -2740,7 +2797,7 @@ export function buildFaberHost({
         return Number(s);
       }
       if (raiseHostError(`invalid float: ${s}`)) return 0.0;
-      throw new Error(`invalid float: ${s}`);
+      throw faberError(`invalid float: ${s}`, "error[ERR016]: text to float conversion failed", 65);
     },
 
     // --- Formatting ---
@@ -2790,12 +2847,12 @@ export function buildFaberHost({
     },
     __faber_rt_v1_option_get(h) {
       const opt = handles.get(h);
-      if (!opt.present) throw new Error("faber unwrap of none option");
+      if (!opt.present) throw faberError("faber unwrap of none option", "error: unwrap of none", 70);
       return opt.value;
     },
     __faber_rt_v1_option_get_f64(h) {
       const opt = handles.get(h);
-      if (!opt.present) throw new Error("faber unwrap of none option");
+      if (!opt.present) throw faberError("faber unwrap of none option", "error: unwrap of none", 70);
       return Number(opt.value);
     },
     __faber_rt_v1_option_get_or(h, fallback) {
@@ -2815,7 +2872,11 @@ export function buildFaberHost({
       const arr = handles.get(h);
       if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
         if (raiseHostError("bounded collection push at capacity")) return h;
-        throw new RangeError("bounded collection push at capacity");
+        throw faberRangeError(
+          "bounded collection push at capacity",
+          "error[ERR027]: bounded collection push at capacity",
+          70
+        );
       }
       arr.items.push(val);
       return h;
@@ -2824,7 +2885,11 @@ export function buildFaberHost({
       const arr = handles.get(h);
       if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
         if (raiseHostError("bounded collection push at capacity")) return h;
-        throw new RangeError("bounded collection push at capacity");
+        throw faberRangeError(
+          "bounded collection push at capacity",
+          "error[ERR027]: bounded collection push at capacity",
+          70
+        );
       }
       arr.items.push(val);
       return h;
@@ -2838,25 +2903,45 @@ export function buildFaberHost({
     __faber_rt_v1_array_get(h, idx) {
       const arr = handles.get(h);
       const i = Number(idx);
-      if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
+      if (i < 0 || i >= arr.items.length) {
+        const line = i < 0
+          ? "error[ERR018]: expected non-negative integer index"
+          : "error[ERR019]: array index out of bounds";
+        throw faberError(`array index out of bounds: ${i}`, line, 70);
+      }
       return arr.kind === "stack" ? arr.items[arr.items.length - 1 - i] : arr.items[i];
     },
     __faber_rt_v1_array_get_f64(h, idx) {
       const arr = handles.get(h);
       const i = Number(idx);
-      if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
+      if (i < 0 || i >= arr.items.length) {
+        const line = i < 0
+          ? "error[ERR018]: expected non-negative integer index"
+          : "error[ERR019]: array index out of bounds";
+        throw faberError(`array index out of bounds: ${i}`, line, 70);
+      }
       return arr.kind === "stack" ? arr.items[arr.items.length - 1 - i] : arr.items[i];
     },
     __faber_rt_v1_array_set(h, idx, val) {
       const arr = handles.get(h);
       const i = Number(idx);
-      if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
+      if (i < 0 || i >= arr.items.length) {
+        const line = i < 0
+          ? "error[ERR018]: expected non-negative integer index"
+          : "error[ERR019]: array index out of bounds";
+        throw faberError(`array index out of bounds: ${i}`, line, 70);
+      }
       arr.items[i] = val;
     },
     __faber_rt_v1_array_set_f64(h, idx, val) {
       const arr = handles.get(h);
       const i = Number(idx);
-      if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
+      if (i < 0 || i >= arr.items.length) {
+        const line = i < 0
+          ? "error[ERR018]: expected non-negative integer index"
+          : "error[ERR019]: array index out of bounds";
+        throw faberError(`array index out of bounds: ${i}`, line, 70);
+      }
       arr.items[i] = val;
     },
     __faber_rt_v1_array_contains(h, val) {
@@ -2879,7 +2964,11 @@ export function buildFaberHost({
       const arr = handles.get(arrH);
       const keys = handles.get(keysH);
       if (keys.items.length !== arr.items.length) {
-        throw new Error(`array_sort_by_keys length mismatch: ${arr.items.length} vs ${keys.items.length}`);
+        throw faberError(
+          `array_sort_by_keys length mismatch: ${arr.items.length} vs ${keys.items.length}`,
+          `error: array_sort_by_keys length mismatch: ${arr.items.length} vs ${keys.items.length}`,
+          70
+        );
       }
       const n = arr.items.length;
       const isDesc = desc !== 0;
@@ -2959,7 +3048,10 @@ export function buildFaberHost({
       const arr = handles.get(h);
       if (idx < 0n || idx >= BigInt(arr.items.length)) {
         if (raiseHostError("array index out of bounds")) return 0n;
-        throw new Error(`array index out of bounds: ${idx}`);
+        const line = idx < 0n
+          ? "error[ERR018]: expected non-negative integer index"
+          : "error[ERR019]: array index out of bounds";
+        throw faberError(`array index out of bounds: ${idx}`, line, 70);
       }
       return arr.items[Number(idx)];
     },
@@ -2967,7 +3059,10 @@ export function buildFaberHost({
       const arr = handles.get(h);
       if (idx < 0n || idx >= BigInt(arr.items.length)) {
         if (raiseHostError("array index out of bounds")) return 0.0;
-        throw new Error(`array index out of bounds: ${idx}`);
+        const line = idx < 0n
+          ? "error[ERR018]: expected non-negative integer index"
+          : "error[ERR019]: array index out of bounds";
+        throw faberError(`array index out of bounds: ${idx}`, line, 70);
       }
       return Number(arr.items[Number(idx)]);
     },
@@ -2975,11 +3070,18 @@ export function buildFaberHost({
       const arr = handles.get(h);
       if (idx < 0n || idx > BigInt(arr.items.length)) {
         if (raiseHostError("array index out of bounds")) return;
-        throw new Error(`array insert out of bounds: ${idx}`);
+        const line = idx < 0n
+          ? "error[ERR018]: expected non-negative integer index"
+          : "error[ERR019]: array index out of bounds";
+        throw faberError(`array insert out of bounds: ${idx}`, line, 70);
       }
       if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
         if (raiseHostError("bounded collection push at capacity")) return;
-        throw new RangeError("bounded collection push at capacity");
+        throw faberRangeError(
+          "bounded collection push at capacity",
+          "error[ERR027]: bounded collection push at capacity",
+          70
+        );
       }
       arr.items.splice(Number(idx), 0, val);
     },
@@ -2987,11 +3089,18 @@ export function buildFaberHost({
       const arr = handles.get(h);
       if (idx < 0n || idx > BigInt(arr.items.length)) {
         if (raiseHostError("array index out of bounds")) return;
-        throw new Error(`array insert out of bounds: ${idx}`);
+        const line = idx < 0n
+          ? "error[ERR018]: expected non-negative integer index"
+          : "error[ERR019]: array index out of bounds";
+        throw faberError(`array insert out of bounds: ${idx}`, line, 70);
       }
       if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
         if (raiseHostError("bounded collection push at capacity")) return;
-        throw new RangeError("bounded collection push at capacity");
+        throw faberRangeError(
+          "bounded collection push at capacity",
+          "error[ERR027]: bounded collection push at capacity",
+          70
+        );
       }
       arr.items.splice(Number(idx), 0, val);
     },
@@ -3000,7 +3109,10 @@ export function buildFaberHost({
       const len = BigInt(arr.items.length);
       if (i < 0n || i >= len || j < 0n || j >= len) {
         if (raiseHostError("array index out of bounds")) return;
-        throw new Error(`array swap out of bounds: ${i}, ${j}`);
+        const line = i < 0n || j < 0n
+          ? "error[ERR018]: expected non-negative integer index"
+          : "error[ERR019]: array index out of bounds";
+        throw faberError(`array swap out of bounds: ${i}, ${j}`, line, 70);
       }
       const ni = Number(i);
       const nj = Number(j);
@@ -3028,7 +3140,11 @@ export function buildFaberHost({
         if (raiseHostError("list drop out of bounds")) {
           return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [] });
         }
-        throw new Error(`list drop out of bounds: ${n} (len ${arr.items.length})`);
+        throw faberError(
+          `list drop out of bounds: ${n} (len ${arr.items.length})`,
+          `error: list drop out of bounds: ${n} (len ${arr.items.length})`,
+          70
+        );
       }
       return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: arr.items.slice(Number(n)) });
     },
@@ -3038,7 +3154,11 @@ export function buildFaberHost({
         if (raiseHostError("list take out of bounds")) {
           return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [] });
         }
-        throw new Error(`list take out of bounds: ${n} (len ${arr.items.length})`);
+        throw faberError(
+          `list take out of bounds: ${n} (len ${arr.items.length})`,
+          `error: list take out of bounds: ${n} (len ${arr.items.length})`,
+          70
+        );
       }
       return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: arr.items.slice(0, Number(n)) });
     },
@@ -3048,7 +3168,11 @@ export function buildFaberHost({
         if (raiseHostError("list take_last out of bounds")) {
           return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [] });
         }
-        throw new Error(`list take_last out of bounds: ${n} (len ${arr.items.length})`);
+        throw faberError(
+          `list take_last out of bounds: ${n} (len ${arr.items.length})`,
+          `error: list take_last out of bounds: ${n} (len ${arr.items.length})`,
+          70
+        );
       }
       return handles.alloc({
         kind: "array",
@@ -3177,22 +3301,22 @@ export function buildFaberHost({
     },
     __faber_rt_v1_array_first(h) {
       const arr = handles.get(h);
-      if (arr.items.length === 0) throw new Error("array_first on empty list");
+      if (arr.items.length === 0) throw faberError("array_first on empty list", "error: array_first on empty list", 70);
       return arr.items[0];
     },
     __faber_rt_v1_array_first_f64(h) {
       const arr = handles.get(h);
-      if (arr.items.length === 0) throw new Error("array_first on empty list");
+      if (arr.items.length === 0) throw faberError("array_first on empty list", "error: array_first on empty list", 70);
       return arr.items[0];
     },
     __faber_rt_v1_array_last(h) {
       const arr = handles.get(h);
-      if (arr.items.length === 0) throw new Error("array_last on empty list");
+      if (arr.items.length === 0) throw faberError("array_last on empty list", "error: array_last on empty list", 70);
       return arr.items[arr.items.length - 1];
     },
     __faber_rt_v1_array_last_f64(h) {
       const arr = handles.get(h);
-      if (arr.items.length === 0) throw new Error("array_last on empty list");
+      if (arr.items.length === 0) throw faberError("array_last on empty list", "error: array_last on empty list", 70);
       return arr.items[arr.items.length - 1];
     },
     __faber_rt_v1_collection_copy(h) {
@@ -3209,7 +3333,10 @@ export function buildFaberHost({
       const e = Number(end);
       if (s < 0 || e < s || e > arr.items.length) {
         if (raiseHostError("list slice out of bounds")) return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [] });
-        throw new Error(`list slice out of bounds: ${s}..${e} (len ${arr.items.length})`);
+        const line = s < 0 || e < 0
+          ? "error[ERR018]: expected non-negative integer index"
+          : `error[ERR020]: list range ${s}‥${e} outside 0‥${arr.items.length}`;
+        throw faberError(`list slice out of bounds: ${s}..${e} (len ${arr.items.length})`, line, 70);
       }
       return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: arr.items.slice(s, e) });
     },
@@ -3235,7 +3362,7 @@ export function buildFaberHost({
       const m = handles.get(h).entries;
       if (!m.has(k)) {
         if (raiseHostError("map key not found")) return 0n;
-        throw new Error("map key not found");
+        throw faberError("map key not found", "error[ERR025]: map missing key", 70);
       }
       return m.get(k);
     },
@@ -3243,7 +3370,7 @@ export function buildFaberHost({
       const m = handles.get(h).entries;
       if (!m.has(k)) {
         if (raiseHostError("map key not found")) return 0.0;
-        throw new Error("map key not found");
+        throw faberError("map key not found", "error[ERR025]: map missing key", 70);
       }
       return Number(m.get(k));
     },
@@ -3343,11 +3470,15 @@ export function buildFaberHost({
         stride = BigInt(step);
         if (stride <= 0n) {
           if (raiseHostError("range step must be positive")) return 0;
-          throw new Error("range step must be positive");
+          throw faberError("range step must be positive", "error[ERR028]: range step must be positive", 70);
         }
       } else if (s > e) {
         if (raiseHostError("interval bounds must be monotonic (start ≼ end)")) return 0;
-        throw new Error("interval bounds must be monotonic (start ≼ end)");
+        throw faberError(
+          "interval bounds must be monotonic (start ≼ end)",
+          "error[ERR030]: interval bounds must be monotonic (start ≼ end)",
+          70
+        );
       }
       return handles.alloc({ kind: "range", start: s, end: e, step: stride, inclusive: inclusive !== 0 });
     },
@@ -3395,7 +3526,7 @@ export function buildFaberHost({
       const v = unpackWide(bits);
       if (BigInt.asIntN(width, v) !== v) {
         if (raiseHostError("integer out of range")) return 0n;
-        throw new RangeError("integer out of range");
+        throw faberRangeError("integer out of range", "error[ERR017]: integer conversion out of range", 65);
       }
       return width > 64 ? bits : v;
     },
@@ -3419,7 +3550,7 @@ export function buildFaberHost({
         case 0x81: {
           if (b === 0n) {
             if (raiseHostError("integer division failed")) return 0n;
-            throw new RangeError("integer division failed");
+            throw faberRangeError("integer division failed", "error[ERR032]: integer division failed", 70);
           }
           const r = a % b;
           const adjust = r !== 0n && (r < 0n) !== (b < 0n);
@@ -3432,14 +3563,14 @@ export function buildFaberHost({
         case 0x86: {
           if (b < 0n) {
             if (raiseHostError("negative shift count")) return 0n;
-            throw new RangeError("negative shift count");
+            throw faberRangeError("negative shift count", "error[ERR035]: negative shift count", 70);
           }
           return packWide(b >= BigInt(width) ? 0n : a << b, width);
         }
         case 0x87: {
           if (b < 0n) {
             if (raiseHostError("negative shift count")) return 0n;
-            throw new RangeError("negative shift count");
+            throw faberRangeError("negative shift count", "error[ERR035]: negative shift count", 70);
           }
           if (b >= BigInt(width)) return packWide(a < 0n ? -1n : 0n, width);
           return packWide(a >> b, width);
@@ -3460,14 +3591,14 @@ export function buildFaberHost({
       const s = texts.read(h);
       if (!/^[+-]?\d+$/.test(s)) {
         if (raiseHostError(`invalid integer: ${s}`)) return 0;
-        throw new RangeError(`invalid integer: ${s}`);
+        throw faberRangeError(`invalid integer: ${s}`, "error[ERR016]: text to integer conversion failed", 65);
       }
       return handles.alloc({ kind: "inf", value: BigInt(s) });
     },
     __faber_rt_v1_inf_from_f64(v, mode) {
       if (!Number.isFinite(v)) {
         if (raiseHostError("float out of range")) return 0;
-        throw new RangeError("float out of range");
+        throw faberRangeError("float out of range", "error[ERR017]: float to integer conversion out of range", 65);
       }
       let rounded;
       switch (mode) {
@@ -3494,7 +3625,7 @@ export function buildFaberHost({
       const ok = isUnsigned ? BigInt.asUintN(width, v) === v : BigInt.asIntN(width, v) === v;
       if (!ok) {
         if (raiseHostError("integer out of range")) return 0n;
-        throw new RangeError("integer out of range");
+        throw faberRangeError("integer out of range", "error[ERR017]: integer conversion out of range", 65);
       }
       return BigInt.asIntN(64, v);
     },
@@ -3502,7 +3633,7 @@ export function buildFaberHost({
       const v = handles.get(h).value;
       if (BigInt.asIntN(width, v) !== v) {
         if (raiseHostError("integer out of range")) return 0n;
-        throw new RangeError("integer out of range");
+        throw faberRangeError("integer out of range", "error[ERR017]: integer conversion out of range", 65);
       }
       return packWide(v, width);
     },
@@ -3524,7 +3655,7 @@ export function buildFaberHost({
         case 4: {
           if (vb === 0n) {
             if (raiseHostError("integer division failed")) return 0;
-            throw new RangeError("integer division failed");
+            throw faberRangeError("integer division failed", "error[ERR032]: integer division failed", 70);
           }
           const r0 = va % vb;
           const adjust = r0 !== 0n && (r0 < 0n) !== (vb < 0n);
@@ -3539,20 +3670,20 @@ export function buildFaberHost({
         case 9:
           if (vb < 0n) {
             if (raiseHostError("negative shift count")) return 0;
-            throw new RangeError("negative shift count");
+            throw faberRangeError("negative shift count", "error[ERR035]: negative shift count", 70);
           }
           if (op === 8) {
             if (va === 0n) {
               res = 0n;
             } else if (vb >= 1073741824n) {
               if (raiseHostError("inf size exhausted in shift")) return 0;
-              throw new RangeError("inf size exhausted in shift");
+              throw faberRangeError("inf size exhausted in shift", "error: inf size exhausted in shift", 70);
             } else {
               try {
                 res = va << vb;
               } catch (err) {
                 if (raiseHostError("inf size exhausted in shift")) return 0;
-                throw err;
+                throw withFaberError(err, "error: inf size exhausted in shift", 70);
               }
             }
           } else if (va === 0n || va === -1n) {
@@ -3810,7 +3941,11 @@ export function buildFaberHost({
       const replItems = handles.get(replsH).items;
       const hits = iterRegexMatches(prog, str);
       if (hits.length !== replItems.length) {
-        throw new Error("replace_each replacement count mismatch");
+        throw faberError(
+          "replace_each replacement count mismatch",
+          "error: replace_each replacement count mismatch",
+          70
+        );
       }
       let out = "";
       let pos = 0;
@@ -3930,7 +4065,11 @@ export function buildFaberHost({
       const e = BigInt(exp);
       if (e < 0n) {
         if (raiseHostError("negative integer exponent")) return 0n;
-        throw new RangeError("negative integer exponent");
+        throw faberRangeError(
+          "negative integer exponent",
+          "error[ERR037]: integer power failed: negative exponent",
+          70
+        );
       }
       const b = isUnsigned ? BigInt.asUintN(64, BigInt(base)) : BigInt(base);
       const max = isUnsigned ? (1n << 64n) - 1n : (1n << 63n) - 1n;
@@ -3947,7 +4086,7 @@ export function buildFaberHost({
           result *= cur;
           if (result > max || result < min) {
             if (raiseHostError("integer power overflow")) return 0n;
-            throw new RangeError("integer power overflow");
+            throw faberRangeError("integer power overflow", "error[ERR033]: integer overflow", 70);
           }
         }
         p >>= 1n;
@@ -3955,7 +4094,7 @@ export function buildFaberHost({
           cur *= cur;
           if (cur > max || cur < min) {
             if (raiseHostError("integer power overflow")) return 0n;
-            throw new RangeError("integer power overflow");
+            throw faberRangeError("integer power overflow", "error[ERR033]: integer overflow", 70);
           }
         }
       }
@@ -4067,7 +4206,9 @@ export function buildFaberHost({
     },
     __faber_rt_v1_tuple_get(h, idx) {
       const tup = handles.get(h);
-      if (idx < 0 || idx >= tup.items.length) throw new Error(`tuple index out of bounds: ${idx}`);
+      if (idx < 0 || idx >= tup.items.length) {
+        throw faberError(`tuple index out of bounds: ${idx}`, `error: tuple index out of bounds: ${idx}`, 70);
+      }
       return tup.items[idx];
     },
 
@@ -4165,7 +4306,7 @@ export function buildFaberHost({
       const col = handles.get(h);
       if (col.cap >= 0 && col.items.length >= col.cap) {
         if (raiseHostError("bounded collection push at capacity")) return;
-        throw new Error("bounded collection push at capacity");
+        throw faberError("bounded collection push at capacity", "error[ERR027]: bounded collection push at capacity", 70);
       }
       col.items.push(col.elemKind === 2 ? i64BitsToF64(raw) : raw);
     },
@@ -4182,7 +4323,7 @@ export function buildFaberHost({
       const bCol = bIsCol !== 0 ? handles.get(Number(bRaw)) : null;
       if (aCol && bCol && aCol.items.length !== bCol.items.length) {
         if (raiseHostError("list add length mismatch")) return 0;
-        throw new Error("list add length mismatch");
+        throw faberError("list add length mismatch", "error: list add length mismatch", 70);
       }
       const refCol = aCol ?? bCol;
       const len = refCol.items.length;
@@ -4217,7 +4358,7 @@ export function buildFaberHost({
           else if (op === 3) {
             if (y === 0n) {
               if (raiseHostError("integer division by zero")) return 0;
-              throw new Error("integer division by zero");
+              throw faberError("integer division by zero", "error[ERR032]: integer division failed", 70);
             }
             const q = x / y;
             const r = x % y;
@@ -4225,7 +4366,7 @@ export function buildFaberHost({
           } else if (op === 4) {
             if (y === 0n) {
               if (raiseHostError("integer modulo by zero")) return 0;
-              throw new Error("integer modulo by zero");
+              throw faberError("integer modulo by zero", "error[ERR034]: modular division failed", 70);
             }
             const r = x % y;
             outItems[i] = BigInt.asIntN(64, r !== 0n && ((x < 0n) !== (y < 0n)) ? r + y : r);
@@ -4257,7 +4398,7 @@ export function buildFaberHost({
       const hp = handles.get(h);
       if (hp.cap >= 0 && hp.items.length >= hp.cap) {
         if (raiseHostError("bounded collection push at capacity")) return;
-        throw new Error("bounded collection push at capacity");
+        throw faberError("bounded collection push at capacity", "error[ERR027]: bounded collection push at capacity", 70);
       }
       const val = hp.elemKind === 2 ? i64BitsToF64(raw) : raw;
       const items = hp.items;
