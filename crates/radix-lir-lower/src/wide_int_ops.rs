@@ -412,7 +412,7 @@ impl FnLowerer<'_> {
         dst_ty_id: TypeId,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
-    ) -> (ValId, ScalarInfo) {
+    ) -> Result<(ValId, ScalarInfo), LowerError> {
         let x64 = self.scalar_to_f64(&mut cursor.insts, src, src_info);
         let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
         let opcode = match op {
@@ -447,7 +447,12 @@ impl FnLowerer<'_> {
             }
             MirUnOp::Tanh => 12,
             MirUnOp::Gelu => 27,
-            _ => unreachable!("non-math unary op passed to lower_unary_math"),
+            other => {
+                return Err(LowerError::Unsupported {
+                    feature: "unary_math",
+                    context: format!("non-math unary op: {other:?}"),
+                });
+            }
         };
         let op_val = self.emit_const(&mut cursor.insts, Constant::I32(opcode));
         let imp = self.imports.math_f64();
@@ -474,7 +479,7 @@ impl FnLowerer<'_> {
             );
         }
         let (out, _) = self.round_f64_to_target(res, dst_ty_id, &mut cursor.insts);
-        (out, dst_info)
+        Ok((out, dst_info))
     }
 
     /// Lower floating-point `MirBinOp::Mod` via `__faber_rt_v1_float_rem`.
@@ -710,3 +715,7 @@ impl FnLowerer<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "wide_int_ops_test.rs"]
+mod tests;

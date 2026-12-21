@@ -687,9 +687,10 @@ pub(crate) fn document_program(
 /// Unsupported statement kinds return `None` even if annotated. Function bodies use parser spans;
 /// type headers use the first following brace as a textual approximation, not another parse.
 fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem> {
+    use radix::module::lexer::KeywordId;
     let visibility = match statement_export_tier(stmt, interner)? {
-        VisibilityTier::Public => "publica",
-        VisibilityTier::Internal => "interna",
+        VisibilityTier::Public => KeywordId::Publica.canonical_key(),
+        VisibilityTier::Internal => KeywordId::Interna.canonical_key(),
         VisibilityTier::Private => return None,
     };
     let src = Source(body);
@@ -707,7 +708,7 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
         StmtKind::Class(class) => {
             members = class_members(class, src, interner);
             (
-                "genus",
+                KeywordId::Genus.canonical_key(),
                 interner.resolve(class.name.name).to_owned(),
                 src.brace_after(class.name.span.end, stmt.span.end),
             )
@@ -720,7 +721,7 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
                     DocMember::new(
                         "method",
                         interner.resolve(method.name.name),
-                        "publica",
+                        KeywordId::Publica.canonical_key(),
                         &method.annotations,
                         &method.leading_trivia,
                         method.span,
@@ -743,7 +744,7 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
                     DocMember::new(
                         "member",
                         interner.resolve(member.name.name),
-                        "publica",
+                        KeywordId::Publica.canonical_key(),
                         &member.annotations,
                         &member.leading_trivia,
                         member.span,
@@ -761,8 +762,8 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
         StmtKind::Union(decl) => {
             let fields = decl.shared_fields.iter().filter_map(|field| {
                 let visibility = match member_visibility(&field.annotations, interner) {
-                    MemberVisibility::Public => "publica",
-                    MemberVisibility::Internal => "interna",
+                    MemberVisibility::Public => KeywordId::Publica.canonical_key(),
+                    MemberVisibility::Internal => KeywordId::Interna.canonical_key(),
                     MemberVisibility::Private => return None,
                 };
                 Some(DocMember::new(
@@ -780,7 +781,7 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
                 DocMember::new(
                     "variant",
                     interner.resolve(variant.name.name),
-                    "publica",
+                    KeywordId::Publica.canonical_key(),
                     &variant.annotations,
                     &variant.leading_trivia,
                     variant.span,
@@ -837,13 +838,14 @@ fn class_members(
     src: Source<'_>,
     interner: &Interner,
 ) -> Vec<DocMember> {
+    use radix::module::lexer::KeywordId;
     class
         .members
         .iter()
         .filter_map(|member| {
             let visibility = match member_visibility(&member.annotations, interner) {
-                MemberVisibility::Public => "publica",
-                MemberVisibility::Internal => "interna",
+                MemberVisibility::Public => KeywordId::Publica.canonical_key(),
+                MemberVisibility::Internal => KeywordId::Interna.canonical_key(),
                 MemberVisibility::Private => return None,
             };
             let (kind, name, end) = match &member.kind {

@@ -1672,7 +1672,7 @@ impl Tensor {
             DenseKind::I32 => u64::from((exact as i32) as u32),
             DenseKind::I64 => (exact as i64) as u64,
             DenseKind::U8 | DenseKind::U32 | DenseKind::U64 => exact as u64,
-            _ => unreachable!(),
+            _ => return Err(trap_text::TENSOR_STORE_ELEMENT_KIND.to_owned()),
         })
     }
 
@@ -6248,7 +6248,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
                                 value.sqrt()
                             }
                             107 => value.tanh(),
-                            _ => unreachable!(),
+                            _ => trap_store_element_kind(),
                         };
                         let out = if is_packed_float {
                             crate::param_float::round(out, packed_fmt)
@@ -6258,10 +6258,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
                         match storage_kind {
                             DenseKind::F32 => u64::from((out as f32).to_bits()),
                             DenseKind::F64 => out.to_bits(),
-                            _ => exit_trap(
-                                trap_text::TENSOR_STORE_ELEMENT_KIND,
-                                TrapKind::ProgramLogic,
-                            ),
+                            _ => trap_store_element_kind(),
                         }
                     });
                     Tensor::contiguous(
@@ -6287,9 +6284,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
                         | DenseKind::Text
                         | DenseKind::Opt
                         | DenseKind::Cf32
-                        | DenseKind::Cf64 => {
-                            exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
-                        }
+                        | DenseKind::Cf64 => trap_store_element_kind(),
                     };
                     let float = if is_packed_float {
                         crate::param_float::round(float, packed_fmt)
@@ -6299,7 +6294,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
                     match target_kind {
                         DenseKind::F32 => u64::from((float as f32).to_bits()),
                         DenseKind::F64 => float.to_bits(),
-                        _ => unreachable!(),
+                        _ => trap_store_element_kind(),
                     }
                 });
                 Tensor::contiguous(
@@ -6832,6 +6827,10 @@ pub unsafe extern "C" fn __faber_clif_v1_device_flush(_arena: *const Arena) {}
 /// Finish the device session at program end. The object route has no session.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_device_finish(_arena: *const Arena) {}
+
+fn trap_store_element_kind() -> ! {
+    exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+}
 
 #[cfg(test)]
 #[path = "tensor_test.rs"]

@@ -184,6 +184,10 @@ pub struct BuildCommand {
 
     /// Reporting style for source diagnostics.
     pub diagnostic_mode: DiagnosticMode,
+
+    /// Optional linker executable override for native `clif` builds (`--linker`).
+    /// `None` defers to `[target.clif] linker` in `faber.toml` and platform defaults.
+    pub linker: Option<PathBuf>,
 }
 
 /// Refuse standalone `emit --target fhir` without changing the FHIR package format.

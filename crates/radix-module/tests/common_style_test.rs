@@ -546,7 +546,7 @@ fn common_clears_norma_w0033_concat_chains() {
             once.diagnostics
                 .iter()
                 .filter(|d| d.is_error())
-                .map(|d| (d.code, &d.message))
+                .map(|d| (d.code, &d.args))
                 .collect::<Vec<_>>()
         );
         let once = once.output.expect("formatted output").code;

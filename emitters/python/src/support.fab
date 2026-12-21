@@ -20,11 +20,14 @@ fn prelude() → string {
             import operator
             import itertools
             import struct
-            from decimal import Decimal, ROUND_HALF_EVEN
+            from decimal import Decimal, ROUND_HALF_EVEN, getcontext, localcontext
             from fractions import Fraction
         finally:
             if _script_dir:
                 sys.path.insert(0, _first)
+
+        # Keep decimal intermediates exact past 128-bit carriers until store time.
+        getcontext().prec = max(getcontext().prec, 1024)
 
         class _Object(dict):
             def __init__(self, kind, fields, name, variant=False):
@@ -60,7 +63,10 @@ fn prelude() → string {
             return isinstance(value, _Object) and value.kind == kind
 
         class _Failure(Exception):
-            pass
+            def __init__(self, message, exit_code=70, error_code=None):
+                super().__init__(message)
+                self.exit_code = exit_code
+                self.error_code = error_code
 
         def _recover(call, fallback):
             try:
@@ -68,9 +74,16 @@ fn prelude() → string {
             except _Failure:
                 return fallback()
 
-        def _trap(reason):
-            print('error: ' + reason, file=sys.stderr)
-            raise SystemExit(70)
+        def _trap(reason, exit_code=70, error_code=None):
+            exc = sys.exc_info()[1]
+            if isinstance(exc, _Failure) and str(exc) == reason:
+                if exit_code == 70:
+                    exit_code = exc.exit_code
+                if error_code is None:
+                    error_code = exc.error_code
+            prefix = f'error[{error_code}]: ' if error_code else 'error: '
+            print(prefix + reason, file=sys.stderr)
+            raise SystemExit(exit_code)
 
         def _abort(reason='assertion failed'):
             print('abort: ' + reason, file=sys.stderr)
@@ -80,7 +93,7 @@ fn prelude() → string {
             negative = text.startswith('-')
             digits = text[1:] if text.startswith(('+', '-')) else text
             if not digits.isascii() or not digits.isdecimal():
-                raise _Failure('text to integer conversion failed')
+                raise _Failure('text to integer conversion failed', 65, 'ERR016')
             # Bound input to int() independently of the interpreter digit limit.
             magnitude = digits.lstrip('0') or '0'
             if len(magnitude) <= 19:
@@ -88,7 +101,7 @@ fn prelude() → string {
                 result = -value if negative else value
                 if -(1 << 63) <= result < (1 << 63):
                     return result
-            raise _Failure('text to integer conversion out of range')
+            raise _Failure('text to integer conversion out of range', 65, 'ERR017')
 
         def _lookup(items, i):
             return items[i] if 0 <= i < len(items) else None
@@ -136,7 +149,15 @@ fn prelude() → string {
                 return (value - lower) % size + lower
             if policy == 'saturating-word':
                 return min(upper, max(lower, value))
-            _trap(f'{value} does not fit in `{width}`{context}')
+            if not context:
+                raise _Failure('integer conversion out of range', 65, 'ERR017')
+            rendered = context.replace(' was inferred from ', f' was inferred as `{width}` from ', 1)
+            detail = f'{value} does not fit in `{width}`{rendered}'
+            if not context.startswith(' (declaration of '):
+                detail += ' (integer overflow)'
+            if value < 0 and width[0] == 'u':
+                detail += ' (a negative value cannot be stored in an unsigned slot)'
+            _trap(detail)
 
         def _walk(begin, end, step, inclusive, implied, descending):
             if step <= 0:
@@ -165,6 +186,10 @@ fn prelude() → string {
 
         def _divide(left, right, operation):
             if not right:
+                if operation is operator.mod:
+                    _trap('modular division failed', 70, 'ERR034')
+                if operation is operator.floordiv:
+                    _trap('integer division failed', 70, 'ERR032')
                 _trap('integer division failed')
             return operation(left, right)
 
@@ -209,6 +234,8 @@ fn prelude() → string {
                 value = _f32(value)
             if not math.isfinite(value):
                 return 'NaN' if math.isnan(value) else str(value)
+            if not narrow and value.is_integer():
+                return format(value, '.1f')
             text = repr(value)
             if narrow:
                 for digits in range(1, 10):
@@ -263,9 +290,16 @@ fn prelude() → string {
             return '0' if text in ('', '-0') else text
 
         def _decimal_store(value, context=''):
-            value = value.quantize(Decimal('0.00000001'), rounding=ROUND_HALF_EVEN)
-            if not -(1 << 63) <= value * 100000000 < (1 << 63):
-                raise _Failure(f'{_decimal_text(value)} does not fit in `d64`{context}')
+            with localcontext() as ctx:
+                if value.is_finite():
+                    ctx.prec = max(ctx.prec, abs(value.adjusted()) + 32)
+                value = value.quantize(Decimal('0.00000001'), rounding=ROUND_HALF_EVEN)
+                scaled = value * 100000000
+            if not -(1 << 63) <= scaled < (1 << 63):
+                if not context:
+                    raise _Failure('text to integer conversion out of range', 65, 'ERR017')
+                rendered = context.replace(' was inferred from ', ' was inferred as `d64` from ', 1)
+                raise _Failure(f'{_decimal_text(value)} does not fit in `d64`{rendered}')
             return value
 
         # Keep the wire precision on stored values, including elements nested
@@ -310,7 +344,7 @@ fn prelude() → string {
             if element == 'f32':
                 return _f32(value)
             if element == 'i32':
-                return _store(value, 'i32', 'checked', '')
+                return _store(value, 'i32', 'checked', ' (collection element)')
             return value
 
         def _filled(value, supplied, shape, element):
@@ -319,6 +353,8 @@ fn prelude() → string {
             return [_cell(value, element)] * math.prod(shape)
 
         def _offset(shape, coords):
+            if isinstance(coords, int) and not isinstance(coords, bool):
+                coords = [coords]
             if len(shape) != len(coords):
                 _trap('tensor get invalid index')
             position = 0

@@ -471,7 +471,7 @@ pub enum FrontendSkipMissReason {
         source: String,
     },
     /// Package or module carries `@ nucleum` metadata.
-    NucleumMetadataPresent {
+    KernelMetadataPresent {
         /// Source path carrying `@ nucleum` metadata.
         source: String,
     },
@@ -631,8 +631,8 @@ impl fmt::Display for FrontendSkipMissReason {
             Self::DeviceKernelPresent { source } => {
                 write!(f, "device kernel present in `{source}`")
             }
-            Self::NucleumMetadataPresent { source } => {
-                write!(f, "@ nucleum metadata present in `{source}`")
+            Self::KernelMetadataPresent { source } => {
+                write!(f, "@ kernel metadata present in `{source}`")
             }
             Self::ComptimeConstructPresent { source } => {
                 write!(f, "comptime construct present in `{source}`")
@@ -1366,7 +1366,7 @@ pub fn check_summary_eligible_for_non_device_skip(
         });
     }
     if has_nucleum_items {
-        return Err(FrontendSkipMissReason::NucleumMetadataPresent {
+        return Err(FrontendSkipMissReason::KernelMetadataPresent {
             source: source.clone(),
         });
     }
@@ -1447,7 +1447,7 @@ pub fn check_library_summary_eligible_with_template_deps(
         });
     }
     if has_nucleum_items {
-        return Err(FrontendSkipMissReason::NucleumMetadataPresent {
+        return Err(FrontendSkipMissReason::KernelMetadataPresent {
             source: source.clone(),
         });
     }
@@ -1489,7 +1489,7 @@ pub fn check_summary_eligible_with_template_deps(
         });
     }
     if has_nucleum_items {
-        return Err(FrontendSkipMissReason::NucleumMetadataPresent {
+        return Err(FrontendSkipMissReason::KernelMetadataPresent {
             source: source.clone(),
         });
     }
@@ -1779,7 +1779,7 @@ fn check_package_routes_for_non_device_skip_inner(
             });
         }
         if facts.unsupported.has_nucleum_items {
-            return Err(FrontendSkipMissReason::NucleumMetadataPresent {
+            return Err(FrontendSkipMissReason::KernelMetadataPresent {
                 source: facts.source_path.clone(),
             });
         }
@@ -1803,7 +1803,7 @@ fn check_package_routes_for_non_device_skip_inner(
             });
         }
         if facts.unsupported.has_nucleum_items {
-            return Err(FrontendSkipMissReason::NucleumMetadataPresent {
+            return Err(FrontendSkipMissReason::KernelMetadataPresent {
                 source: facts.source_path.clone(),
             });
         }

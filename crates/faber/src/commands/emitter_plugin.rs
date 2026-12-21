@@ -1811,7 +1811,7 @@ fn emit_with_artifact(
                     emit_library,
                     browser_glue: browser_output.is_some(),
                     entry_file_name,
-                    experimental_bfab: experimental_bfab_enabled(),
+                    experimental_bfab: super::experimental_bfab::enabled(),
                     with_tests,
                 };
                 Some((emitter_sha256, options))
@@ -1934,7 +1934,7 @@ fn emit_with_artifact(
                         } else {
                             None
                         };
-                        let skip_attempt = if !experimental_bfab_enabled()
+                        let skip_attempt = if !super::experimental_bfab::enabled()
                             && caps.package_omit_local_providers
                             && super::ir_cache_driver::is_hir_only_capabilities(&caps)
                         {
@@ -2040,7 +2040,7 @@ fn emit_with_artifact(
                 super::emitter_package::PackageProviderCarriage::Full
             };
             let hir_only = requests(Tier::Hir) && !requests(Tier::Mir) && !requests(Tier::Kir);
-            let bfab_version = if hir_only && experimental_bfab_enabled() {
+            let bfab_version = if hir_only && super::experimental_bfab::enabled() {
                 caps.negotiate_package_bfab_version()
             } else {
                 None
@@ -2561,12 +2561,13 @@ fn emit_with_artifact(
         #[cfg(feature = "mir-clif")]
         {
             let has_main_entry = document_has_main_entry(&document);
-            let executable = faber_cli::package::link_isa_executable_with_entry(
+            let executable = faber_cli::package::link_isa_executable_with_entry_and_linker(
                 &stdout,
                 dir,
                 stem,
                 triple,
                 has_main_entry,
+                super::experimental_bfab::isa_linker(input).as_deref(),
             )
             .map_err(|diag| {
                 let status = faber_cli::exit_status::status_for_diagnostic(&diag);
@@ -2785,6 +2786,7 @@ pub(crate) fn dispatch_emit(
     args: &crate::cli::EmitArgs,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> ! {
+    super::experimental_bfab::set(args.experimental_bfab);
     let target = &args.target;
     phase_counts::begin_from_env(
         if args.cache { "emit-cache" } else { "emit" },
@@ -2886,6 +2888,8 @@ pub(crate) fn dispatch_build(
     args: &crate::cli::BuildArgs,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> ! {
+    super::experimental_bfab::set(args.experimental_bfab);
+    super::experimental_bfab::set_isa_linker(args.linker.as_deref());
     phase_counts::begin_from_env(
         "build",
         canonical_external_target(args.target.as_deref().unwrap_or("")),
@@ -2942,21 +2946,10 @@ pub(crate) fn dispatch_build(
     exit_with(0);
 }
 
-fn experimental_bfab_enabled() -> bool {
-    std::env::var_os("FABER_EXPERIMENTAL_BFAB").is_some_and(|value| value == "1")
-}
-
 fn wasm_browser_enabled(manifest: &faber_cli::package::FaberManifest) -> bool {
-    manifest
-        .target
-        .get("wasm-text")
-        .and_then(|target| target.browser)
-        .or_else(|| {
-            manifest
-                .target
-                .get("wasm")
-                .and_then(|target| target.browser)
-        })
+    ["wasm-text", "wasm"]
+        .into_iter()
+        .find_map(|key| manifest.target.get(key)?.browser)
         .unwrap_or(false)
 }
 

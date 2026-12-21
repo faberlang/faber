@@ -888,3 +888,154 @@ fn ensure_type_structs(
         default {}
     }
 }
+
+@ public
+fn find_struct_def_by_name(list<ug.UnitInfo> units, int uid, string sname) → int {
+    if uid ≺ 0 or uid ≽ units.length() then return -1
+
+    let ug.UnitInfo u ← units[uid]
+
+    for from u.struct_items let ref {
+        if ref.name ≡ sname then return ref.def_id
+    }
+
+    return -1
+}
+
+@ public
+fn find_struct_field_node(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int def_id, string fname) → int {
+    if uid ≺ 0 or uid ≽ units.length() or def_id ≺ 0 then return -1
+
+    let ug.UnitInfo u ← units[uid]
+
+    for from u.struct_items let ref {
+        if ref.def_id ≢ def_id then continue
+
+        let sexp.Tree htree ← trees[u.tree_idx]
+        let list<int> ks ← hir.kids_or_empty(htree, ref.payload_node)
+
+        if ks.length() ≺ 4 then return -1
+
+        let list<int> fks ← hir.kids_or_empty(htree, ks[3])
+
+        for range 1 ‥ fks.length() let i {
+            let list<int> fk ← hir.kids_or_empty(htree, fks[i])
+
+            if fk.length() ≽ 4 and hir.atom_text(htree, fk[2]) ≡ fname then return fks[i]
+        }
+
+        return -1
+    }
+
+    return -1
+}
+
+@ public
+fn struct_field_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int def_id, string fname) → int {
+    let int fnode ← find_struct_field_node(trees, units, uid, def_id, fname)
+
+    if fnode ≺ 0 then return -1
+
+    let sexp.Tree htree ← trees[units[uid].tree_idx]
+    let list<int> fk ← hir.kids_or_empty(htree, fnode)
+
+    if fk.length() ≽ 8 and ¬hir.is_nil(htree, fk[7]) then return fk[7]
+
+    return -1
+}
+
+@ public
+fn struct_field_is_const(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int def_id, string fname) → bool {
+    let int fnode ← find_struct_field_node(trees, units, uid, def_id, fname)
+
+    if fnode ≺ 0 then return false
+
+    let sexp.Tree htree ← trees[units[uid].tree_idx]
+    let list<int> fk ← hir.kids_or_empty(htree, fnode)
+    return fk.length() ≽ 5 and hir.atom_text(htree, fk[4]) ≡ "const"
+}
+
+@ public
+fn find_fn_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int def_id, int param_idx) → int {
+    if uid ≺ 0 or uid ≽ units.length() or param_idx ≺ 0 then return -1
+
+    let ug.UnitInfo u ← units[uid]
+    let sexp.Tree htree ← trees[u.tree_idx]
+
+    for from u.fn_items let ref {
+        if ref.def_id ≢ def_id then continue
+
+        let list<int> ks ← hir.kids_or_empty(htree, ref.payload_node)
+
+        if ks.length() ≺ 4 then return -1
+
+        let list<int> pks ← hir.kids_or_empty(htree, ks[3])
+        let int slot ← param_idx + 1
+
+        if slot ≽ pks.length() then return -1
+
+        let list<int> pk ← hir.kids_or_empty(htree, pks[slot])
+
+        if pk.length() ≽ 8 and ¬hir.is_nil(htree, pk[7]) then return pk[7]
+
+        return -1
+    }
+
+    return -1
+}
+
+@ public
+fn find_method_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int struct_def_id, string mname, int param_idx) → int {
+    if uid ≺ 0 or uid ≽ units.length() or param_idx ≺ 0 then return -1
+
+    let ug.UnitInfo u ← units[uid]
+    let sexp.Tree htree ← trees[u.tree_idx]
+
+    for from u.struct_items let ref {
+        if ref.def_id ≢ struct_def_id then continue
+
+        let list<int> ks ← hir.kids_or_empty(htree, ref.payload_node)
+
+        if ks.length() ≺ 5 then return -1
+
+        let list<int> mks ← hir.kids_or_empty(htree, ks[4])
+
+        for range 1 ‥ mks.length() let mi {
+            let list<int> mk ← hir.kids_or_empty(htree, mks[mi])
+
+            if mk.length() ≺ 5 or hir.string_atom_text(htree, mk[2]) ≢ mname then continue
+
+            let list<int> pks ← hir.kids_or_empty(htree, mk[3])
+            let int slot ← param_idx + 1
+
+            if slot ≽ pks.length() then return -1
+
+            let list<int> pk ← hir.kids_or_empty(htree, pks[slot])
+
+            if pk.length() ≽ 8 and ¬hir.is_nil(htree, pk[7]) then return pk[7]
+
+            return -1
+        }
+
+        return -1
+    }
+
+    return -1
+}
+
+@ public
+fn tree_contains_head(sexp.Tree htree, int root, string target) → bool {
+    if root ≺ 0 then return false
+
+    if hir.head_sym(htree, root) ≡ target then return true
+
+    let int kn ← hir.kid_count(htree, root)
+
+    for range 0 ‥ kn let i {
+        let int k ← hir.kid_at(htree, root, i)
+
+        if tree_contains_head(htree, k, target) then return true
+    }
+
+    return false
+}

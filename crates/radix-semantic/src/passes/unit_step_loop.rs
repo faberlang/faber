@@ -271,27 +271,32 @@ impl UnitStepLoops<'_> {
         start: &HirExpression,
         bound: &CounterBound<'_>,
     ) -> Option<String> {
-        let itera = self.keyword("itera");
-        let sit = self.keyword("sit");
+        let loop_kw = self.keyword(radix_lexer::KeywordId::Itera);
+        let let_kw = self.keyword(radix_lexer::KeywordId::Sit);
         let end = self.render_operand(bound.end)?;
         if matches!(
             peel_implicit(start).kind,
             HirExpressionKind::Literal(HirLiteral::Int(0))
         ) {
-            let implied = self.keyword(if bound.inclusive { "usque" } else { "ante" });
-            return Some(format!("{itera} {implied} {end} {sit} {counter}"));
+            let implied = self.keyword(if bound.inclusive {
+                radix_lexer::KeywordId::Usque
+            } else {
+                radix_lexer::KeywordId::Ante
+            });
+            return Some(format!("{loop_kw} {implied} {end} {let_kw} {counter}"));
         }
-        let ab = self.keyword("ab");
+        let from_kw = self.keyword(radix_lexer::KeywordId::Ab);
         let glyph = if bound.inclusive { "…" } else { "‥" };
         let start = self.render_operand(start)?;
         Some(format!(
-            "{itera} {ab} {start} {glyph} {end} {sit} {counter}"
+            "{loop_kw} {from_kw} {start} {glyph} {end} {let_kw} {counter}"
         ))
     }
 
-    fn keyword(&self, latin_key: &'static str) -> &str {
+    fn keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        let key = id.canonical_key();
         self.locale_pack
-            .map_or(latin_key, |pack| pack.contextual_keyword_surface(latin_key))
+            .map_or(key, |pack| pack.contextual_keyword_surface(key))
     }
 }
 

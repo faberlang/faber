@@ -520,6 +520,108 @@ fn route_value_literal_kind_code(string lkind) → int {
 }
 
 @ public
+fn is_console_module_key(string key) → bool {
+    return key ≡ "norma:console" or key ≡ "faber:console" or key ≡ "norma:console#deprecated-io" or key ≡ "faber:console#deprecated-io"
+}
+
+fn append_console_def_unique(mut ug.UnitInfo u, int def_id) → void {
+    if def_id ≺ 0 then return
+
+    for from u.console_defs let d {
+        if d ≡ def_id then return
+    }
+
+    u.console_defs.append(def_id)
+}
+
+fn populate_unit_console_imports(sexp.Tree htree, mut ug.UnitInfo u) → void {
+    let int n ← hir.kid_count(htree, u.items_node)
+
+    for range 1 ‥ n let i {
+        let int item_node ← hir.kid_at(htree, u.items_node, i)
+
+        if hir.kid_count(htree, item_node) ≺ 5 then continue
+
+        let int payload ← hir.kid_at(htree, item_node, 4)
+
+        if hir.head_sym(htree, payload) ≢ "import" or hir.kid_count(htree, payload) ≺ 5 then continue
+
+        let string path ← hir.string_atom_text(htree, hir.kid_at(htree, payload, 1))
+
+        if path ≢ "faber:console" then continue
+
+        let bool is_selective ← hir.parse_bool_atom(htree, hir.kid_at(htree, payload, 4))
+
+        if is_selective then continue
+
+        let int iks_node ← hir.kid_at(htree, payload, 3)
+        let int iks_n ← hir.kid_count(htree, iks_node)
+
+        for range 1 ‥ iks_n let j {
+            let int entry_node ← hir.kid_at(htree, iks_node, j)
+
+            if hir.kid_count(htree, entry_node) ≺ 2 then continue
+
+            append_console_def_unique(mut u, hir.decode_def_id(htree, hir.kid_at(htree, entry_node, 1)))
+        }
+    }
+}
+
+fn populate_unit_console_libraries(sexp.Tree htree, mut ug.UnitInfo u) → void {
+    if u.libraries_node ≺ 0 then return
+
+    let int bindings_node ← hir.find_child_by_tag(htree, u.libraries_node, "bindings")
+
+    if bindings_node ≺ 0 then return
+
+    let int n ← hir.kid_count(htree, bindings_node)
+
+    for range 1 ‥ n let i {
+        let int row_node ← hir.kid_at(htree, bindings_node, i)
+
+        if hir.kid_count(htree, row_node) ≺ 4 then continue
+
+        let string pkey ← hir.library_identity_key(htree, hir.kid_at(htree, row_node, 3))
+
+        if is_console_module_key(pkey) {
+            append_console_def_unique(mut u, hir.decode_def_id(htree, hir.kid_at(htree, row_node, 2)))
+        }
+    }
+}
+
+fn populate_unit_console_module_bindings(sexp.Tree htree, mut ug.UnitInfo u) → void {
+    if u.resolver_node ≺ 0 then return
+
+    let int mb_node ← hir.find_child_by_tag(htree, u.resolver_node, "module-bindings")
+
+    if mb_node ≺ 0 then return
+
+    let int n ← hir.kid_count(htree, mb_node)
+
+    for range 1 ‥ n let i {
+        let int row_node ← hir.kid_at(htree, mb_node, i)
+
+        if hir.kid_count(htree, row_node) ≺ 3 then continue
+
+        let string key ← hir.string_atom_text(htree, hir.kid_at(htree, row_node, 2))
+
+        if is_console_module_key(key) {
+            append_console_def_unique(mut u, hir.decode_def_id(htree, hir.kid_at(htree, row_node, 1)))
+        }
+    }
+}
+
+@ public
+fn populate_console_defs(list<sexp.Tree> trees, mut list<ug.UnitInfo> units) → void {
+    for range 0 ‥ units.length() let i {
+        let sexp.Tree htree ← trees[units[i].tree_idx]
+        populate_unit_console_imports(htree, mut units[i])
+        populate_unit_console_libraries(htree, mut units[i])
+        populate_unit_console_module_bindings(htree, mut units[i])
+    }
+}
+
+@ public
 fn validate_console_sink(
     sexp.Tree htree,
     list<ug.UnitInfo> units,

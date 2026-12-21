@@ -61,6 +61,7 @@ pub(super) struct ClifL1BuildRequest<'a> {
     pub(super) locale: Option<&'a str>,
     pub(super) diagnostics_locale: Option<&'a str>,
     pub(super) library_home: Option<&'a Path>,
+    pub(super) linker: Option<&'a Path>,
 }
 
 /// Verified pre-build plan retained across a cold CLIF miss for drift-checked L1 publication.
@@ -280,8 +281,10 @@ fn build_clif_l1_plan(req: &ClifL1BuildRequest<'_>) -> Result<ClifL1Plan, String
     let (package_id, _name, _kind, edition) = ir_cache_driver::package_identity(&spec)?;
     let (host_triple, runtime_sha256) = faber_cli::package::host_triple_and_runtime_digest()
         .map_err(|_| "clif_l1_runtime_unavailable".to_owned())?;
-    let linker_digest = faber_cli::package::linker_identity_digest(&host_triple)
-        .map_err(|_| "clif_l1_linker_unavailable".to_owned())?;
+    let effective_linker = faber_cli::package::resolve_clif_linker(req.linker, &input_path);
+    let linker_digest =
+        faber_cli::package::linker_identity_digest(&host_triple, effective_linker.as_deref())
+            .map_err(|_| "clif_l1_linker_unavailable".to_owned())?;
 
     let (link_dir, stem) = faber_cli::package::clif_link_destination(
         &input_path,

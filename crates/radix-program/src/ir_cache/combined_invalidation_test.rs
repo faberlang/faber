@@ -19,8 +19,7 @@ use std::path::{Path, PathBuf};
 
 use radix_module::codegen::Target;
 use radix_module::diagnostics::{
-    Diagnostic, Severity, render_expanded_with_pack, render_message_with_pack,
-    render_plain_with_pack,
+    Diagnostic, Severity, render_expanded_with_pack, render_plain_with_pack,
 };
 use radix_module::driver::{Config, DiagnosticPolicy};
 use radix_module::hir::{HirExpression, HirExpressionKind, HirItemKind, HirLiteral};
@@ -589,7 +588,6 @@ fn combined_g1_g2_g3_g4_preserved_target_sequence_has_zero_false_hits() {
             r.expanded,
             render_expanded_with_pack(c, &la_pack()).expect("la expanded")
         );
-        assert_eq!(r.message, render_message_with_pack(c, Some(&la_pack())));
     }
     // Also note: switching source-locale config en -> la changes syntax keywords and is
     // handled as a conservative mode change.

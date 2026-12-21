@@ -1070,6 +1070,33 @@ pub fn resolve_deterministic_kernels(cli_deterministic: bool, input_path: &Path)
             .is_some_and(|(manifest, _)| manifest.device.deterministic)
 }
 
+/// Resolve the native linker executable override for the package that owns `input_path`:
+/// CLI `--linker` takes precedence over `[target.clif] linker` in `faber.toml`.
+/// Empty values are ignored and defer to platform defaults.
+#[must_use]
+pub fn resolve_clif_linker(
+    cli_linker: Option<&Path>,
+    input_path: &Path,
+) -> Option<std::path::PathBuf> {
+    if let Some(explicit) = cli_linker
+        && !explicit.as_os_str().is_empty()
+    {
+        return Some(explicit.to_path_buf());
+    }
+    input_manifest(input_path)
+        .ok()
+        .flatten()
+        .and_then(|(manifest, _)| {
+            manifest
+                .target
+                .get("clif")
+                .and_then(|target| target.linker.as_deref())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(std::path::PathBuf::from)
+        })
+}
+
 /// Resolve the explicit CUDA libdevice path for the package that owns
 /// `input_path`: the `[device] cuda_libdevice` key of its discovered `faber.toml`.
 /// `None` means discovery failed, no manifest passed the existence probe, or the key is
@@ -1469,6 +1496,26 @@ fn validate_dependencies_and_dispatch(
                 .with_arg("issue", "invalid_target_host")
                 .with_arg("target", target.to_owned()),
             ));
+        }
+        if let Some(linker) = config.linker.as_deref() {
+            if linker.trim().is_empty() {
+                return Err(Box::new(
+                    crate::package_diagnostic_error("faber.toml target linker must not be empty")
+                        .with_file(path.display().to_string())
+                        .with_arg("issue", "invalid_target_linker")
+                        .with_arg("target", target.to_owned()),
+                ));
+            }
+            if target != "clif" {
+                return Err(Box::new(
+                    crate::package_diagnostic_error(
+                        "faber.toml target linker override is only supported for target.clif",
+                    )
+                    .with_file(path.display().to_string())
+                    .with_arg("issue", "invalid_target_linker")
+                    .with_arg("target", target.to_owned()),
+                ));
+            }
         }
         for (name, version) in &config.dependencies {
             if name.trim().is_empty() || version.trim().is_empty() {

@@ -1211,13 +1211,11 @@ fn replay_a4_cycle_error_preserves_diagnostic_and_misses_conservatively() {
         .expect("cycle package must fail analysis");
     assert!(
         diags.iter().any(|d| {
-            d.message.contains("cycle")
-                || d.args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "package_import_cycle")
+            d.args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "package_import_cycle")
         }),
-        "expected cycle diagnostic, got: {:?}",
-        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+        "expected cycle diagnostic, got: {diags:?}"
     );
 
     let p = pkg("cycle-pkg", "0.1.0", "root");

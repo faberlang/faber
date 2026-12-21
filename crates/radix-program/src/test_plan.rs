@@ -139,7 +139,7 @@ enum ProvisionalUnit<'a> {
         id: &'a ModuleId,
         diagnostic_path: String,
     },
-    ProbaFile {
+    TestSuiteFile {
         id: &'a ModuleId,
         diagnostic_path: String,
     },
@@ -201,7 +201,7 @@ pub fn classify_and_plan_package_tests(
         } else if is_proba_source_path(&node.path) {
             used_sources.insert(diag_path.clone());
             assigned_sources[idx] = Some(diag_path.clone());
-            provisional.push(ProvisionalUnit::ProbaFile {
+            provisional.push(ProvisionalUnit::TestSuiteFile {
                 id,
                 diagnostic_path: diag_path,
             });
@@ -239,7 +239,7 @@ pub fn classify_and_plan_package_tests(
             ProvisionalUnit::TestOnlyFab {
                 preferred_source, ..
             } => safe_unique_test_source(preferred_source, &used_sources),
-            ProvisionalUnit::Module { .. } | ProvisionalUnit::ProbaFile { .. } => continue,
+            ProvisionalUnit::Module { .. } | ProvisionalUnit::TestSuiteFile { .. } => continue,
         };
         used_sources.insert(chosen.clone());
         assigned_sources[idx] = Some(chosen);
@@ -257,7 +257,7 @@ pub fn classify_and_plan_package_tests(
                 id,
                 diagnostic_path,
             } => (id, TestUnitKind::Module, None, diagnostic_path),
-            ProvisionalUnit::ProbaFile {
+            ProvisionalUnit::TestSuiteFile {
                 id,
                 diagnostic_path,
             } => (id, TestUnitKind::TestFile, None, diagnostic_path),

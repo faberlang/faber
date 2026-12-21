@@ -62,7 +62,8 @@ fn legacy_and_explicit_disabled_plugins_fail_closed() {
         .check_test_emission(default_request())
         .expect_err("explicitly disabled C target must fail closed");
     assert_eq!(c_err.status, 69);
-    assert!(c_err.message.contains("unsupported"));
+    assert!(c_err.rendered);
+    assert!(c_err.to_string().contains("unsupported"));
 
     let null_caps: Capabilities =
         serde_json::from_str(&base_descriptor(r#","test_emission":null"#))

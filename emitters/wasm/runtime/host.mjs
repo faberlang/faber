@@ -147,6 +147,35 @@ if (isMain) {
     process.exit(64);
   }
 
+  const handleRunError = (err) => {
+    if (err instanceof WebAssembly.CompileError || err instanceof WebAssembly.LinkError) {
+      console.error(err);
+      process.exit(1);
+    }
+    if (err && typeof err === "object" && typeof err.faberExitCode === "number") {
+      if (typeof err.faberStderr === "string" && err.faberStderr.length > 0) {
+        const line = err.faberStderr.endsWith("\n") ? err.faberStderr : `${err.faberStderr}\n`;
+        writeFdSync(2, Buffer.from(line, "utf8"));
+      }
+      process.exit(err.faberExitCode);
+    }
+    if (err instanceof WebAssembly.RuntimeError) {
+      const msg = String(err.message || "runtime trap");
+      let line;
+      if (msg.includes("divide by zero") || msg.includes("remainder by zero")) {
+        line = "error[ERR032]: integer division failed";
+      } else if (msg.includes("integer overflow")) {
+        line = "error[ERR033]: integer overflow";
+      } else {
+        line = `error: ${msg}`;
+      }
+      writeFdSync(2, Buffer.from(`${line}\n`, "utf8"));
+      process.exit(70);
+    }
+    console.error(err);
+    process.exit(1);
+  };
+
   const runEntry = (exports) => {
     const entry = exports.incipit ?? exports.main;
     if (typeof entry !== "function") {
@@ -166,15 +195,16 @@ if (isMain) {
         });
         runEntry(exports);
       })
-      .catch((err) => {
-        console.error(err);
-        process.exit(1);
-      });
+      .catch(handleRunError);
   } else {
     const bytes = fs.readFileSync(artifactPath);
     const { exports } = instantiateFaber(bytes, {
       io: createNodeConsoleIO({ captureStdout: false, captureStderr: false }),
     });
-    runEntry(exports);
+    try {
+      runEntry(exports);
+    } catch (err) {
+      handleRunError(err);
+    }
   }
 }
