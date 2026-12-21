@@ -320,6 +320,37 @@ assert _show(_Bits(0x201, 16), words) == "0x0201"
 assert _show(_Bits(1, 64), words) == "0x0000000000000001"
 assert copy.deepcopy(_Bits(0x201, 16)) == _Bits(0x201, 16)
 assert str(copy.deepcopy(_Bits(0x201, 16))) == "0x0201"
+assert {_Bits(0x1ff, 8): "ok"}[_Bits(0xff, 8)] == "ok"
+assert _Bits(0x1ff, 8) in {_Bits(0xff, 8)}
+
+creo_calls = 0
+def _creo_hook(self):
+    global creo_calls
+    creo_calls += 1
+    self["diameter"] = self["radius"] * 2
+
+_CLASS_DEFAULTS["circ"] = lambda: {"radius": 1, "diameter": 0}
+_METHODS[("circ", "creo")] = _creo_hook
+circ = _Object("circ", {"radius": 5}, "Circulus", False)
+assert creo_calls == 1 and circ["radius"] == 5 and circ["diameter"] == 10
+circ_copy = copy.deepcopy(circ)
+assert creo_calls == 1 and circ_copy["radius"] == 5 and circ_copy["diameter"] == 10
+circ_var = _Object("circ", {"radius": 5}, "Circulus.Variant", True)
+assert creo_calls == 1 and circ_var["radius"] == 5 and "diameter" not in circ_var
+
+k1 = _Object("key", {"name": "a", "tags": ["x", "y"]}, "Key", False)
+k2 = _Object("key", {"tags": ["x", "y"], "name": "a"}, "Key", False)
+k3 = _Object("key", {"name": "b", "tags": ["x", "y"]}, "Key", False)
+assert k1 == k2 and hash(k1) == hash(k2)
+assert {k1: 42}[k2] == 42
+assert k2 in {k1} and k3 not in {k1}
+b_true = _Object("flag", {"v": True}, "Flag", False)
+b_one = _Object("flag", {"v": 1}, "Flag", False)
+assert b_true != b_one
+assert len({b_true: "bool", b_one: "int"}) == 2
+nested = _Object("nest", {"m": {"a": {1, 2}}, "o": k1}, "Nest", False)
+nested2 = _Object("nest", {"o": k2, "m": {"a": {2, 1}}}, "Nest", False)
+assert nested == nested2 and hash(nested) == hash(nested2)
 '''
     run("python3", "-c", runtime_check, scalar_script)
 
