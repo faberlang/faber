@@ -1591,3 +1591,94 @@ fn emit_linked_lir_uses_mir_clif_and_admits_dynamic_range_lockstep() {
         emitted.text
     );
 }
+
+#[test]
+fn emit_portable_lir_honors_mir_clif_and_admits_dynamic_range_lockstep() {
+    let source = concat!(
+        "+++ toml\n",
+        "locale = \"en\"\n\n",
+        "+++ faber\n",
+        "fn bound(int n) → int { return n }\n",
+        "main {\n",
+        "    mut int total ← 0\n",
+        "    for exclusive bound(3) step 2 with exclusive bound(2) let i with j {\n",
+        "        total ← total + i + j\n",
+        "    }\n",
+        "}\n",
+    );
+    let config = package::product_locale_base().with_target(super::imp::default_lir_target());
+    let emitted = super::imp::emit_portable_lir_with_diagnostics(
+        "<stdin>", source, None, config, false, None,
+    )
+    .expect("portable/stdin LIR must honor MirClif for dynamic range lockstep");
+    assert!(
+        emitted.text.starts_with("+++ sexp lir\n"),
+        "{}",
+        emitted.text
+    );
+}
+
+#[test]
+fn emit_portable_lir_rejects_evm_contract_target_mismatch_with_locale_prose() {
+    let source = concat!(
+        "+++ toml\n",
+        "locale = \"en\"\n\n",
+        "+++ faber\n",
+        "@ contract { target = \"evm\" }\n",
+        "class Arithmetic {\n",
+        "    @ public\n",
+        "    fn add(int a, int b) → int { return a + b }\n",
+        "}\n",
+        "main {}\n",
+    );
+    let config = package::product_locale_base().with_target(super::imp::default_lir_target());
+    let errors = super::imp::emit_portable_lir_with_diagnostics(
+        "<stdin>", source, None, config, false, None,
+    )
+    .expect_err("portable/stdin LIR must refuse EVM contract");
+    let combined = errors.join("\n");
+    assert!(
+        combined.contains("E0489"),
+        "expected E0489 contract target mismatch: {combined}"
+    );
+    assert!(
+        combined.contains("evm"),
+        "expected localized contract-target prose naming evm: {combined}"
+    );
+    assert!(
+        !combined.ends_with(": E0489"),
+        "expected locale-pack rendered prose instead of raw code: {combined}"
+    );
+}
+
+#[test]
+fn emit_portable_lir_renders_locale_pack_prose_for_frontend_errors() {
+    let source = concat!(
+        "+++ toml\n",
+        "locale = \"en\"\n\n",
+        "+++ faber\n",
+        "main {\n",
+        "    let int x ← \"not-an-int\"\n",
+        "}\n",
+    );
+    let config = package::product_locale_base().with_target(super::imp::default_lir_target());
+    let errors = super::imp::emit_portable_lir_with_diagnostics(
+        "<stdin>", source, None, config, false, None,
+    )
+    .expect_err("type mismatch must fail portable/stdin emit");
+    let combined = errors.join("\n");
+    assert!(
+        combined.contains("E0900"),
+        "expected E0900 initializer mismatch: {combined}"
+    );
+    assert!(
+        !combined.ends_with(": E0900"),
+        "expected locale-pack rendered prose instead of raw preformatted code: {combined}"
+    );
+    assert!(
+        combined.contains("type")
+            || combined.contains("initializer")
+            || combined.contains("mismatch"),
+        "expected localized prose in portable error: {combined}"
+    );
+}

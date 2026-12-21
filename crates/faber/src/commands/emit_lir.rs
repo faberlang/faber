@@ -287,10 +287,15 @@ mod imp {
         if let Some(pack) = config.locale_pack.clone() {
             return Some(pack);
         }
-        let path = path?;
-        package::load_locale_pack_for_input(path, explicit_locale)
-            .ok()
-            .flatten()
+        match path {
+            Some(path) => package::load_locale_pack_for_input(path, explicit_locale)
+                .ok()
+                .flatten(),
+            None => package::embedded_conversion_locale_pack(
+                explicit_locale.unwrap_or(package::DEFAULT_CODE_LOCALE),
+            )
+            .ok(),
+        }
     }
 
     fn render_lir_diagnostics(
@@ -308,7 +313,7 @@ mod imp {
             .collect()
     }
 
-    fn emit_portable_lir_with_diagnostics(
+    pub(super) fn emit_portable_lir_with_diagnostics(
         name: &str,
         source: &str,
         path: Option<&Path>,
@@ -317,11 +322,19 @@ mod imp {
         explicit_locale: Option<&str>,
     ) -> Result<EmittedLirDocument, Vec<String>> {
         let pack = resolve_lir_diagnostic_pack(path, &config, explicit_locale);
-        radix::services::emit_portable_lir_document_with_format(name, source, config, canonical)
-            .map(|output| EmittedLirDocument {
-                text: output.text,
-                warnings: render_lir_diagnostics(&output.diagnostics, pack.as_ref()),
-            })
+        radix::services::emit_portable_lir_document_with_diagnostics(
+            name, source, config, canonical,
+        )
+        .map(|output| EmittedLirDocument {
+            text: output.text,
+            warnings: render_lir_diagnostics(&output.diagnostics, pack.as_ref()),
+        })
+        .map_err(|error| match error {
+            radix::services::PortableLirError::Diagnostics(diagnostics) => {
+                render_lir_diagnostics(&diagnostics, pack.as_ref())
+            }
+            radix::services::PortableLirError::Messages(messages) => messages,
+        })
     }
 
     pub(super) fn emit_linked_lir_document(
