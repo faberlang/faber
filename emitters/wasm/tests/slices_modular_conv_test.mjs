@@ -248,7 +248,9 @@ main {
 }
 `);
   assert.equal(res.status, 0, `unexpected failure (or infinite loop): stderr=${res.stderr}`);
-  assert.equal(res.stdout, "1 1\n");
+  // Per-iteration `let mut` binders are copies: 1..11 step 3 (1,4,7,10) and
+  // reverse 1..=11 step 3 (11,8,5,2) each execute 4 iterations and terminate.
+  assert.equal(res.stdout, "4 4\n");
 }
 
 testNegativeInclusiveListWindowEndTraps();
