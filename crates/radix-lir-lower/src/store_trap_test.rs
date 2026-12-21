@@ -704,7 +704,8 @@ fn float_store_overflow_uses_trap_float_store_with_clif_suffix() {
         );
     }
 
-    // Without a store site, a trapping float conversion must refuse rather than drop the check.
+    // Without a store site, an explicit trapping float conversion lowers and traps with
+    // `TrapKind::ConversionFailed` on non-finite / overflowing values rather than refusing.
     let mut no_store_prog = store_convert_program(&mut interner, f64_ty, trap_f32, "fx");
     if let MirStatementKind::RuntimeCall { call, .. } =
         &mut no_store_prog.functions[0].blocks[0].statements[0].kind
@@ -712,20 +713,35 @@ fn float_store_overflow_uses_trap_float_store_with_clif_suffix() {
     {
         conv.store = None;
     }
-    let mut ctx = MirValidationContext::new(&types);
-    ctx.interner = MirInterner::Borrowed(&interner);
-    let mir = ValidatedMir::new(no_store_prog, ctx).expect("valid MIR");
-    let err = lower_program(&mir).expect_err("storeless trapping float convert must refuse");
-    assert!(
-        matches!(
-            err,
-            LowerError::Unsupported {
-                feature: "runtime-call-convert",
-                ..
-            }
-        ),
-        "unexpected error: {err:?}"
+    let no_store_lir = lower_and_validate(&types, &interner, no_store_prog, LowerConfig::default());
+    let no_store_checked = validate(&no_store_lir).expect("validate no-store trapping float");
+    let mut no_store_host = TrapCaptureHost::default();
+    assert_eq!(
+        run(
+            &no_store_checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(1.5)],
+            &mut no_store_host
+        )
+        .expect("no-store ok"),
+        Outcome::Returned(vec![Scalar::F32(1.5)])
     );
+    for bad in [1.0e40_f64, -1.0e40_f64, f64::INFINITY, f64::NAN] {
+        let mut h = TrapCaptureHost::default();
+        assert_eq!(
+            run(
+                &no_store_checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(bad)],
+                &mut h
+            )
+            .expect("no-store trap"),
+            Outcome::Trapped {
+                kind: TrapKind::ConversionFailed,
+                site: 0,
+            }
+        );
+    }
 }
 
 #[test]
@@ -1467,6 +1483,613 @@ fn exact_message_and_status_traps_for_modular_div_shift_unwrap_abs_and_parse() {
         .expect("run i128 min abs"),
         Outcome::Trapped {
             kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+}
+
+#[test]
+fn float_neg_preserves_negative_zero() {
+    let span = Span::default();
+    for (width, is_f32) in [(NumericWidth::F64, false), (NumericWidth::F32, true)] {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let ty = MirType::semantic(types.sized_numeric(Primitive::Float, width));
+        let prog = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty,
+                    mode: MirParamMode::Owned,
+                    span,
+                }],
+                locals: vec![
+                    MirLocal {
+                        id: MirLocalId(0),
+                        name: None,
+                        ty,
+                        mutable: false,
+                        span,
+                    },
+                    MirLocal {
+                        id: MirLocalId(1),
+                        name: None,
+                        ty,
+                        mutable: false,
+                        span,
+                    },
+                ],
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(1)),
+                            value: radix_mir::MirValue {
+                                id: radix_mir::MirValueId(0),
+                                kind: radix_mir::MirValueKind::Unary {
+                                    op: radix_mir::MirUnOp::Neg,
+                                    operand: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                },
+                                ty,
+                                span,
+                            },
+                        },
+                        span,
+                    }],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                            MirLocalId(1),
+                        )))),
+                        span,
+                    },
+                    span,
+                }],
+                return_ty: ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span,
+            }],
+            ..MirProgram::default()
+        };
+        let lir = lower_and_validate(&types, &interner, prog, LowerConfig::default());
+        let checked = validate(&lir).expect("validate");
+        let mut host = TrapCaptureHost::default();
+        if is_f32 {
+            let Outcome::Returned(vals) = run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F32(0.0)],
+                &mut host,
+            )
+            .expect("run -(+0.0_f32)") else {
+                panic!("expected return");
+            };
+            let [Scalar::F32(v)] = vals.as_slice() else {
+                panic!("expected f32");
+            };
+            assert_eq!(v.to_bits(), (-0.0_f32).to_bits());
+            let Outcome::Returned(vals) = run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F32(-0.0)],
+                &mut host,
+            )
+            .expect("run -(-0.0_f32)") else {
+                panic!("expected return");
+            };
+            let [Scalar::F32(v)] = vals.as_slice() else {
+                panic!("expected f32");
+            };
+            assert_eq!(v.to_bits(), 0.0_f32.to_bits());
+        } else {
+            let Outcome::Returned(vals) = run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(0.0)],
+                &mut host,
+            )
+            .expect("run -(+0.0_f64)") else {
+                panic!("expected return");
+            };
+            let [Scalar::F64(v)] = vals.as_slice() else {
+                panic!("expected f64");
+            };
+            assert_eq!(v.to_bits(), (-0.0_f64).to_bits());
+            let Outcome::Returned(vals) = run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(-0.0)],
+                &mut host,
+            )
+            .expect("run -(-0.0_f64)") else {
+                panic!("expected return");
+            };
+            let [Scalar::F64(v)] = vals.as_slice() else {
+                panic!("expected f64");
+            };
+            assert_eq!(v.to_bits(), 0.0_f64.to_bits());
+        }
+    }
+}
+
+#[test]
+fn saturating_and_ranged_float_stores_clamp_preserve_neg_zero_and_trap_nan() {
+    // saturating<f32>
+    {
+        let mut types = TypeTable::new();
+        let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+        let sat_f32 = MirType::semantic(types.intern(Type::PolicyFloat(
+            FloatPolicy::Saturating,
+            NumericWidth::F32,
+        )));
+        let mut interner = Interner::new();
+        let prog = store_convert_program(&mut interner, f64_ty, sat_f32, "s32");
+        let lir = lower_and_validate(&types, &interner, prog, LowerConfig::default());
+        let checked = validate(&lir).expect("validate");
+        let mut host = TrapCaptureHost::default();
+        assert_eq!(
+            run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(f64::INFINITY)],
+                &mut host
+            )
+            .expect("pos inf"),
+            Outcome::Returned(vec![Scalar::F32(f32::MAX)])
+        );
+        assert_eq!(
+            run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(-1.0e40)],
+                &mut host
+            )
+            .expect("neg ovf"),
+            Outcome::Returned(vec![Scalar::F32(-f32::MAX)])
+        );
+        let Outcome::Returned(neg_zero) = run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(-0.0)],
+            &mut host,
+        )
+        .expect("neg zero") else {
+            panic!("expected return");
+        };
+        let [Scalar::F32(nz)] = neg_zero.as_slice() else {
+            panic!("expected f32");
+        };
+        assert_eq!(nz.to_bits(), (-0.0_f32).to_bits());
+
+        let mut nan_host = TrapCaptureHost::default();
+        assert_eq!(
+            run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(f64::NAN)],
+                &mut nan_host
+            )
+            .expect("nan"),
+            Outcome::Trapped {
+                kind: TrapKind::StoreOverflow,
+                site: 0,
+            }
+        );
+        assert!(matches!(
+            nan_host.events.as_slice(),
+            [CapturedTrap::FloatStore { stderr, exit_code: 70, .. }]
+                if stderr.contains("NaN does not fit in `saturating<f32>` (declaration of `s32`)")
+        ));
+    }
+
+    // saturating<f64, 0.0 … 1.0>
+    {
+        let mut types = TypeTable::new();
+        let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+        let ranged = MirType::semantic(types.intern(Type::RangedFloat {
+            policy: FloatPolicy::Saturating,
+            width: NumericWidth::F64,
+            lo: 0.0_f64.to_bits(),
+            hi: 1.0_f64.to_bits(),
+            hi_inclusive: true,
+        }));
+        let mut interner = Interner::new();
+        let prog = store_convert_program(&mut interner, f64_ty, ranged, "r");
+        let lir = lower_and_validate(&types, &interner, prog, LowerConfig::default());
+        let checked = validate(&lir).expect("validate");
+        let mut host = TrapCaptureHost::default();
+        assert_eq!(
+            run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(2.5)],
+                &mut host
+            )
+            .expect("hi"),
+            Outcome::Returned(vec![Scalar::F64(1.0)])
+        );
+        assert_eq!(
+            run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(-2.5)],
+                &mut host
+            )
+            .expect("lo"),
+            Outcome::Returned(vec![Scalar::F64(0.0)])
+        );
+        let Outcome::Returned(neg_zero) = run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(-0.0)],
+            &mut host,
+        )
+        .expect("neg zero") else {
+            panic!("expected return");
+        };
+        let [Scalar::F64(nz)] = neg_zero.as_slice() else {
+            panic!("expected f64");
+        };
+        assert_eq!(nz.to_bits(), (-0.0_f64).to_bits());
+        let mut nan_host = TrapCaptureHost::default();
+        assert_eq!(
+            run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(f64::NAN)],
+                &mut nan_host
+            )
+            .expect("nan"),
+            Outcome::Trapped {
+                kind: TrapKind::StoreOverflow,
+                site: 0,
+            }
+        );
+        assert!(matches!(
+            nan_host.events.as_slice(),
+            [CapturedTrap::FloatStore { stderr, exit_code: 70, .. }]
+                if stderr.contains("NaN does not fit in `saturating<f64, 0.0 … 1.0>`")
+        ));
+    }
+
+    // trapping<f64, -1.0 ‥ 0.0> (half-open upper bound rejects -0.0 and 0.0)
+    {
+        let mut types = TypeTable::new();
+        let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+        let ranged = MirType::semantic(types.intern(Type::RangedFloat {
+            policy: FloatPolicy::Trapping,
+            width: NumericWidth::F64,
+            lo: (-1.0_f64).to_bits(),
+            hi: 0.0_f64.to_bits(),
+            hi_inclusive: false,
+        }));
+        let mut interner = Interner::new();
+        let prog = store_convert_program(&mut interner, f64_ty, ranged, "rt");
+        let lir = lower_and_validate(&types, &interner, prog, LowerConfig::default());
+        let checked = validate(&lir).expect("validate");
+        let mut host = TrapCaptureHost::default();
+        assert_eq!(
+            run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(-0.5)],
+                &mut host
+            )
+            .expect("ok"),
+            Outcome::Returned(vec![Scalar::F64(-0.5)])
+        );
+        for bad in [-0.0_f64, 0.0, f64::NAN, -1.5] {
+            let mut h = TrapCaptureHost::default();
+            assert_eq!(
+                run(
+                    &checked,
+                    FuncId(0),
+                    &[Scalar::Ptr(0), Scalar::F64(bad)],
+                    &mut h
+                )
+                .expect("trap"),
+                Outcome::Trapped {
+                    kind: TrapKind::StoreOverflow,
+                    site: 0,
+                }
+            );
+            assert!(matches!(
+                h.events.as_slice(),
+                [CapturedTrap::FloatStore { stderr, exit_code: 70, .. }]
+                    if stderr.contains("does not fit in `trapping<f64, -1.0 ‥ 0.0>`")
+            ));
+        }
+    }
+
+    // saturating<f32, -1.0 ‥ 0.0> clamps to largest f32 strictly below 0.0
+    {
+        let mut types = TypeTable::new();
+        let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+        let ranged = MirType::semantic(types.intern(Type::RangedFloat {
+            policy: FloatPolicy::Saturating,
+            width: NumericWidth::F32,
+            lo: (-1.0_f64).to_bits(),
+            hi: 0.0_f64.to_bits(),
+            hi_inclusive: false,
+        }));
+        let mut interner = Interner::new();
+        let prog = store_convert_program(&mut interner, f64_ty, ranged, "rs32");
+        let lir = lower_and_validate(&types, &interner, prog, LowerConfig::default());
+        let checked = validate(&lir).expect("validate");
+        let mut host = TrapCaptureHost::default();
+        let Outcome::Returned(vals) = run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(0.0)],
+            &mut host,
+        )
+        .expect("hi") else {
+            panic!("expected return");
+        };
+        let [Scalar::F32(v)] = vals.as_slice() else {
+            panic!("expected f32");
+        };
+        assert_eq!(v.to_bits(), (-f32::from_bits(1)).to_bits());
+    }
+}
+
+#[test]
+fn float_to_wrapping_saturating_and_half_even_int_conversions() {
+    let span = Span::default();
+    let run_conv = |types: &TypeTable,
+                    interner: &Interner,
+                    src_ty: MirType,
+                    dst_ty: MirType,
+                    params: Vec<radix_lexer::Symbol>,
+                    input: f64|
+     -> Outcome {
+        let prog = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: src_ty,
+                    mode: MirParamMode::Owned,
+                    span,
+                }],
+                locals: vec![
+                    MirLocal {
+                        id: MirLocalId(0),
+                        name: None,
+                        ty: src_ty,
+                        mutable: false,
+                        span,
+                    },
+                    MirLocal {
+                        id: MirLocalId(1),
+                        name: None,
+                        ty: dst_ty,
+                        mutable: false,
+                        span,
+                    },
+                ],
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Convert(MirConversion {
+                                    source_ty: src_ty,
+                                    target_ty: dst_ty,
+                                    flavor: MirConversionFlavor::Runtime,
+                                    params,
+                                    store: None,
+                                    recovery: None,
+                                    recovery_block: None,
+                                    struct_defaults: vec![],
+                                }),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                return_ty: dst_ty,
+                            },
+                        },
+                        span,
+                    }],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                            MirLocalId(1),
+                        )))),
+                        span,
+                    },
+                    span,
+                }],
+                return_ty: dst_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span,
+            }],
+            ..MirProgram::default()
+        };
+        let lir = lower_and_validate(types, interner, prog, LowerConfig::default());
+        let checked = validate(&lir).expect("validate");
+        let mut host = TrapCaptureHost::default();
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(input)],
+            &mut host,
+        )
+        .expect("run")
+    };
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+    let mod_u8 = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::U8)));
+    let mod_i64 = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::I64)));
+    let sat_u8 = MirType::semantic(types.intern(Type::SaturatingWord(NumericWidth::U8)));
+    let sat_u64 = MirType::semantic(types.intern(Type::SaturatingWord(NumericWidth::U64)));
+    let trap_f32 = MirType::semantic(
+        types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32)),
+    );
+    let i64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let trunc_sym = interner.intern("trunc");
+    let ceil_sym = interner.intern("ceil");
+    let half_even_sym = interner.intern("half_even");
+
+    // 2^64 wrapping and saturating
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            mod_u8,
+            vec![trunc_sym],
+            18_446_744_073_709_551_616.0
+        ),
+        Outcome::Returned(vec![Scalar::I8(0)])
+    );
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            mod_i64,
+            vec![trunc_sym],
+            18_446_744_073_709_551_616.0
+        ),
+        Outcome::Returned(vec![Scalar::I64(0)])
+    );
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            sat_u8,
+            vec![trunc_sym],
+            18_446_744_073_709_551_616.0
+        ),
+        Outcome::Returned(vec![Scalar::I8(-1)])
+    );
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            mod_i64,
+            vec![trunc_sym],
+            18_446_744_073_709_555_712.0
+        ),
+        Outcome::Returned(vec![Scalar::I64(4096)])
+    );
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            mod_i64,
+            vec![trunc_sym],
+            9_223_372_036_854_777_856.0
+        ),
+        Outcome::Returned(vec![Scalar::I64(-9_223_372_036_854_773_760)])
+    );
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            mod_i64,
+            vec![trunc_sym],
+            -9_223_372_036_854_777_856.0
+        ),
+        Outcome::Returned(vec![Scalar::I64(9_223_372_036_854_773_760)])
+    );
+    assert_eq!(
+        run_conv(&types, &interner, f64_ty, mod_u8, vec![trunc_sym], -300.0),
+        Outcome::Returned(vec![Scalar::I8(212_u8.cast_signed())])
+    );
+    assert_eq!(
+        run_conv(&types, &interner, f64_ty, sat_u8, vec![trunc_sym], -300.0),
+        Outcome::Returned(vec![Scalar::I8(0)])
+    );
+    // Rounding across width edge must not trap for saturatus<u8>
+    assert_eq!(
+        run_conv(&types, &interner, f64_ty, sat_u8, vec![ceil_sym], 255.6),
+        Outcome::Returned(vec![Scalar::I8(-1)])
+    );
+    // Non-finite + huge finite
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            mod_i64,
+            vec![trunc_sym],
+            f64::NAN
+        ),
+        Outcome::Returned(vec![Scalar::I64(0)])
+    );
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            mod_i64,
+            vec![trunc_sym],
+            f64::INFINITY
+        ),
+        Outcome::Returned(vec![Scalar::I64(i64::MAX)])
+    );
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            sat_u64,
+            vec![trunc_sym],
+            f64::INFINITY
+        ),
+        Outcome::Returned(vec![Scalar::I64(-1)])
+    );
+    assert_eq!(
+        run_conv(
+            &types,
+            &interner,
+            f64_ty,
+            mod_i64,
+            vec![trunc_sym],
+            2.0_f64.powi(120)
+        ),
+        Outcome::Returned(vec![Scalar::I64(0)])
+    );
+    // half_even underscore param
+    assert_eq!(
+        run_conv(&types, &interner, f64_ty, i64_ty, vec![half_even_sym], 2.5),
+        Outcome::Returned(vec![Scalar::I64(2)])
+    );
+    assert_eq!(
+        run_conv(&types, &interner, f64_ty, i64_ty, vec![half_even_sym], 3.5),
+        Outcome::Returned(vec![Scalar::I64(4)])
+    );
+    // Explicit `f64 ↦ trapping<f32>` (store: None) traps with ConversionFailed
+    assert_eq!(
+        run_conv(&types, &interner, f64_ty, trap_f32, vec![], 1.5),
+        Outcome::Returned(vec![Scalar::F32(1.5)])
+    );
+    assert_eq!(
+        run_conv(&types, &interner, f64_ty, trap_f32, vec![], 1.0e40),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
             site: 0,
         }
     );

@@ -9,14 +9,14 @@ use crate::layout::{HandleKind, ValueRepr, peel_aliases};
 use radix_abi::TRAP_KIND_ABORT;
 use radix_hir::HirStoreSite;
 use radix_lir::{
-    BitOp, BlockHint, BlockId, CmpOp, Constant, ConvertOp, Inst, IntOvfOp, Op, RoundingMode,
-    SwitchCase, Term, TrapKind, Ty, ValId,
+    BitOp, BlockHint, BlockId, CmpOp, Constant, ConvertOp, FloatBinOp, Inst, IntOvfOp, Op,
+    RoundingMode, SwitchCase, Term, TrapKind, Ty, ValId,
 };
 use radix_mir::{
     MirBinOp, MirBlockId, MirConstant, MirConversionFlavor, MirIntrinsic, MirOperand, MirPlace,
     MirRuntimeCall, MirSwitchCase,
 };
-use radix_types::{FloatPolicy, NumericWidth, Primitive, Type, TypeId};
+use radix_types::{FloatFormat, FloatPolicy, NumericWidth, Primitive, Type, TypeId};
 
 impl FnLowerer<'_> {
     pub(super) fn emit_tagged(&mut self, insts: &mut Vec<Inst>, ty: Ty, op: Op) -> ValId {
@@ -952,21 +952,19 @@ impl FnLowerer<'_> {
                     dst_info,
                     overflow_trap,
                 );
-            } else if self.is_trapping_float_target(target_ty) {
-                let Some(site) = conv.store.as_ref() else {
-                    return Err(refuse("runtime-call-convert", &self.name));
-                };
-                let suffix = self.store_trap_suffix(site, target_ty, dst_info, false);
+                val
+            } else if dst_info.ty.is_float() {
                 let (raw_val, raw_info) = if src_info.ty.is_float() {
                     (src, src_info)
                 } else {
                     (val, dst_info)
                 };
-                self.emit_trapping_float_store_check(
-                    cursor, completed, raw_val, raw_info, val, dst_info, &suffix,
-                );
+                self.apply_float_policy_or_range(
+                    cursor, completed, raw_val, raw_info, val, dst_info, target_ty, conv,
+                )?
+            } else {
+                val
             }
-            val
         };
         if let Some(dest) = destination {
             let resolved = self.resolve_place_typed(dest, cursor, completed)?;
@@ -1020,16 +1018,134 @@ impl FnLowerer<'_> {
         suffix
     }
 
-    fn is_trapping_float_target(&self, target_ty: TypeId) -> bool {
-        let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
-        matches!(
-            self.types.get(resolved),
-            Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32 | NumericWidth::F64)
-        )
+    /// Exact IEEE floating-point negation (flips only the sign bit so `- (+0.0) == -0.0`).
+    pub(crate) fn emit_float_neg(&mut self, insts: &mut Vec<Inst>, val: ValId, ty: Ty) -> ValId {
+        let (int_ty, sign_bit) = if ty == Ty::F32 {
+            (Ty::I32, Constant::I32(i32::MIN))
+        } else {
+            (Ty::I64, Constant::I64(i64::MIN))
+        };
+        let bits = self.emit_convert(insts, ConvertOp::Bitcast, val, int_ty);
+        let mask = self.emit_const(insts, sign_bit);
+        let flipped = self.emit_bit(insts, BitOp::Xor, int_ty, bits, mask);
+        self.emit_convert(insts, ConvertOp::Bitcast, flipped, ty)
     }
 
+    fn emit_ranged_float_out_of_range(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        val_f64: ValId,
+        lo_bits: u64,
+        hi_bits: u64,
+        hi_inclusive: bool,
+    ) -> ValId {
+        let lo_c = self.emit_const(insts, Constant::F64(f64::from_bits(lo_bits)));
+        let hi_c = self.emit_const(insts, Constant::F64(f64::from_bits(hi_bits)));
+        let above_lo = self.emit_cmp(insts, CmpOp::FGe, val_f64, lo_c);
+        let hi_cc = if hi_inclusive { CmpOp::FLe } else { CmpOp::FLt };
+        let below_hi = self.emit_cmp(insts, hi_cc, val_f64, hi_c);
+        let in_range = self.emit_bit(insts, BitOp::And, Ty::I8, above_lo, below_hi);
+        let one = self.emit_const(insts, Constant::I8(1));
+        self.emit_bit(insts, BitOp::Xor, Ty::I8, in_range, one)
+    }
+
+    fn emit_non_finite_float_check(&mut self, insts: &mut Vec<Inst>, val_f64: ValId) -> ValId {
+        let pos_inf = self.emit_const(insts, Constant::F64(f64::INFINITY));
+        let neg_inf = self.emit_const(insts, Constant::F64(f64::NEG_INFINITY));
+        let is_pos_inf = self.emit_cmp(insts, CmpOp::FEq, val_f64, pos_inf);
+        let is_neg_inf = self.emit_cmp(insts, CmpOp::FEq, val_f64, neg_inf);
+        let is_nan = self.emit_cmp(insts, CmpOp::FNe, val_f64, val_f64);
+        let is_inf = self.emit_bit(insts, BitOp::Or, Ty::I8, is_pos_inf, is_neg_inf);
+        self.emit_bit(insts, BitOp::Or, Ty::I8, is_inf, is_nan)
+    }
+
+    /// Clamp a non-NaN `f64` into `[lo, hi_clamp]` using explicit `<` / `>` comparisons
+    /// so `-0.0` is preserved when it already lies in range.
+    pub(super) fn emit_clamp_float_range(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        val_f64: ValId,
+        lo: f64,
+        hi_clamp: f64,
+    ) -> ValId {
+        let lo_c = self.emit_const(insts, Constant::F64(lo));
+        let hi_c = self.emit_const(insts, Constant::F64(hi_clamp));
+        let below = self.emit_cmp(insts, CmpOp::FLt, val_f64, lo_c);
+        let raised = self.emit_select(insts, Ty::F64, below, lo_c, val_f64);
+        let above = self.emit_cmp(insts, CmpOp::FGt, raised, hi_c);
+        self.emit_select(insts, Ty::F64, above, hi_c, raised)
+    }
+
+    fn float_policy_trap_suffix(&self, conv: &radix_mir::MirConversion, display: &str) -> String {
+        if let Some(site) = conv.store.as_ref() {
+            let slot = site
+                .slot
+                .and_then(|sym| self.interner.map(|interner| interner.resolve(sym)));
+            radix_mir::store_trap::store_trap_suffix(site, slot, display, false)
+        } else {
+            format!(" does not fit in `{display}`")
+        }
+    }
+
+    /// Returns the failure condition (`i8` 0/1) if `target_ty` enforces a float policy or range.
+    pub(crate) fn float_policy_or_range_failure(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        val_f64: ValId,
+        target_ty: TypeId,
+    ) -> Option<ValId> {
+        let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
+        if let Some((policy, _width, lo, hi, hi_inclusive)) =
+            self.types.ranged_float_parts(resolved)
+        {
+            return Some(match policy {
+                FloatPolicy::Trapping => {
+                    self.emit_ranged_float_out_of_range(insts, val_f64, lo, hi, hi_inclusive)
+                }
+                FloatPolicy::Saturating => self.emit_cmp(insts, CmpOp::FNe, val_f64, val_f64),
+            });
+        }
+        match self.types.get(resolved) {
+            Type::PolicyFloat(FloatPolicy::Trapping, _) => {
+                Some(self.emit_non_finite_float_check(insts, val_f64))
+            }
+            Type::PolicyFloat(FloatPolicy::Saturating, width) if width.float_format().is_some() => {
+                Some(self.emit_cmp(insts, CmpOp::FNe, val_f64, val_f64))
+            }
+            _ => None,
+        }
+    }
+
+    /// Clamp a non-NaN `f64` to the bounds of a saturating or ranged-saturating float target.
+    pub(crate) fn emit_float_policy_clamp(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        val_f64: ValId,
+        target_ty: TypeId,
+    ) -> ValId {
+        let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
+        if let Some((FloatPolicy::Saturating, width, lo, hi, hi_inclusive)) =
+            self.types.ranged_float_parts(resolved)
+        {
+            let hi_clamp = ranged_float_clamp_upper(width, hi, hi_inclusive);
+            return self.emit_clamp_float_range(insts, val_f64, f64::from_bits(lo), hi_clamp);
+        }
+        if let Type::PolicyFloat(FloatPolicy::Saturating, width) = self.types.get(resolved)
+            && let Some(format) = width.float_format()
+        {
+            return self.emit_clamp_float_range(
+                insts,
+                val_f64,
+                format.min_finite(),
+                format.max_finite(),
+            );
+        }
+        val_f64
+    }
+
+    /// Enforce float finiteness, saturation clamping, and range checks on stores and conversions.
     #[allow(clippy::too_many_arguments)]
-    fn emit_trapping_float_store_check(
+    pub(crate) fn apply_float_policy_or_range(
         &mut self,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -1037,27 +1153,305 @@ impl FnLowerer<'_> {
         raw_info: ScalarInfo,
         stored_val: ValId,
         stored_info: ScalarInfo,
-        suffix: &str,
-    ) {
-        let (pos_inf, neg_inf) = if stored_info.ty == Ty::F32 {
-            (
-                Constant::F32(f32::INFINITY),
-                Constant::F32(f32::NEG_INFINITY),
-            )
+        target_ty: TypeId,
+        conv: &radix_mir::MirConversion,
+    ) -> Result<ValId, LowerError> {
+        let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
+        let f64_info = super::scalar(Ty::F64, ScalarPolicy::Float, 64);
+        if let Some((policy, width, lo, hi, hi_inclusive)) = self.types.ranged_float_parts(resolved)
+        {
+            let display = radix_types::ranged_float_display(policy, width, lo, hi, hi_inclusive);
+            let suffix = self.float_policy_trap_suffix(conv, &display);
+            let val_f64 = if stored_info.ty == Ty::F32 {
+                self.emit_convert(
+                    &mut cursor.insts,
+                    ConvertOp::FloatPromote,
+                    stored_val,
+                    Ty::F64,
+                )
+            } else {
+                stored_val
+            };
+            return Ok(match policy {
+                FloatPolicy::Trapping => {
+                    let failed = self.emit_ranged_float_out_of_range(
+                        &mut cursor.insts,
+                        val_f64,
+                        lo,
+                        hi,
+                        hi_inclusive,
+                    );
+                    self.emit_float_store_trap_branch(
+                        cursor, completed, failed, val_f64, f64_info, &suffix,
+                    );
+                    stored_val
+                }
+                FloatPolicy::Saturating => {
+                    let is_nan = self.emit_cmp(&mut cursor.insts, CmpOp::FNe, val_f64, val_f64);
+                    self.emit_float_store_trap_branch(
+                        cursor, completed, is_nan, val_f64, f64_info, &suffix,
+                    );
+                    let hi_clamp = ranged_float_clamp_upper(width, hi, hi_inclusive);
+                    let clamped = self.emit_clamp_float_range(
+                        &mut cursor.insts,
+                        val_f64,
+                        f64::from_bits(lo),
+                        hi_clamp,
+                    );
+                    if stored_info.ty == Ty::F32 {
+                        self.emit_convert(
+                            &mut cursor.insts,
+                            ConvertOp::FloatDemote,
+                            clamped,
+                            Ty::F32,
+                        )
+                    } else {
+                        clamped
+                    }
+                }
+            });
+        }
+        match self.types.get(resolved) {
+            Type::PolicyFloat(FloatPolicy::Trapping, width) => {
+                let width = *width;
+                let val_f64 = if stored_info.ty == Ty::F32 {
+                    self.emit_convert(
+                        &mut cursor.insts,
+                        ConvertOp::FloatPromote,
+                        stored_val,
+                        Ty::F64,
+                    )
+                } else {
+                    stored_val
+                };
+                let failed = self.emit_non_finite_float_check(&mut cursor.insts, val_f64);
+                let is_non_native = width
+                    .float_format()
+                    .is_some_and(|fmt| fmt != FloatFormat::F32 && fmt != FloatFormat::F64);
+                if let Some(site) = conv.store.as_ref() {
+                    let slot = site
+                        .slot
+                        .and_then(|sym| self.interner.map(|interner| interner.resolve(sym)));
+                    let suffix = radix_mir::store_trap::store_trap_suffix(
+                        site,
+                        slot,
+                        &width.faber_marker(),
+                        false,
+                    );
+                    self.emit_float_store_trap_branch(
+                        cursor, completed, failed, raw_val, raw_info, &suffix,
+                    );
+                } else if is_non_native {
+                    let suffix = format!(
+                        " -> {}",
+                        width.float_format().map_or_else(
+                            || width.faber_marker().into_owned(),
+                            |f| f.format_spelling("float")
+                        )
+                    );
+                    self.emit_float_store_trap_branch(
+                        cursor, completed, failed, raw_val, raw_info, &suffix,
+                    );
+                } else {
+                    self.emit_trap_branch(cursor, completed, failed, TrapKind::ConversionFailed);
+                }
+                Ok(stored_val)
+            }
+            Type::PolicyFloat(FloatPolicy::Saturating, width) => {
+                let Some(format) = width.float_format() else {
+                    return Ok(stored_val);
+                };
+                let display = format!("saturating<{}>", width.faber_spelling("float"));
+                let suffix = self.float_policy_trap_suffix(conv, &display);
+                let val_f64 = if stored_info.ty == Ty::F32 {
+                    self.emit_convert(
+                        &mut cursor.insts,
+                        ConvertOp::FloatPromote,
+                        stored_val,
+                        Ty::F64,
+                    )
+                } else {
+                    stored_val
+                };
+                let is_nan = self.emit_cmp(&mut cursor.insts, CmpOp::FNe, val_f64, val_f64);
+                self.emit_float_store_trap_branch(
+                    cursor, completed, is_nan, val_f64, f64_info, &suffix,
+                );
+                let clamped = self.emit_clamp_float_range(
+                    &mut cursor.insts,
+                    val_f64,
+                    format.min_finite(),
+                    format.max_finite(),
+                );
+                Ok(if stored_info.ty == Ty::F32 {
+                    self.emit_convert(&mut cursor.insts, ConvertOp::FloatDemote, clamped, Ty::F32)
+                } else {
+                    clamped
+                })
+            }
+            _ => Ok(stored_val),
+        }
+    }
+
+    fn lower_float_to_non_trapping_int(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        src: ValId,
+        src_info: ScalarInfo,
+        dst_info: ScalarInfo,
+        mode: RoundingMode,
+    ) -> ValId {
+        let f = if src_info.ty == Ty::F32 {
+            self.emit_convert(insts, ConvertOp::FloatPromote, src, Ty::F64)
         } else {
-            (
-                Constant::F64(f64::INFINITY),
-                Constant::F64(f64::NEG_INFINITY),
-            )
+            src
         };
-        let pos_inf_val = self.emit_const(&mut cursor.insts, pos_inf);
-        let neg_inf_val = self.emit_const(&mut cursor.insts, neg_inf);
-        let is_pos_inf = self.emit_cmp(&mut cursor.insts, CmpOp::FEq, stored_val, pos_inf_val);
-        let is_neg_inf = self.emit_cmp(&mut cursor.insts, CmpOp::FEq, stored_val, neg_inf_val);
-        let is_nan = self.emit_cmp(&mut cursor.insts, CmpOp::FNe, stored_val, stored_val);
-        let is_inf = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, is_pos_inf, is_neg_inf);
-        let failed = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, is_inf, is_nan);
-        self.emit_float_store_trap_branch(cursor, completed, failed, raw_val, raw_info, suffix);
+        let zero_f = self.emit_const(insts, Constant::F64(0.0));
+        let is_nan = self.emit_cmp(insts, CmpOp::FNe, f, f);
+        match dst_info.policy {
+            ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned => {
+                let Some((lo_i128, hi_i128)) = dst_info.int_range() else {
+                    return self.emit_const(insts, zero_constant(dst_info.ty));
+                };
+                #[allow(clippy::cast_precision_loss)]
+                let lo_f = self.emit_const(insts, Constant::F64(lo_i128 as f64));
+                #[allow(clippy::cast_precision_loss)]
+                let hi_excl_f = self.emit_const(insts, Constant::F64((hi_i128 as f64) + 1.0));
+                let ge_lo = self.emit_cmp(insts, CmpOp::FGe, f, lo_f);
+                let lt_hi = self.emit_cmp(insts, CmpOp::FLt, f, hi_excl_f);
+                let in_range = self.emit_bit(insts, BitOp::And, Ty::I8, ge_lo, lt_hi);
+                let safe_f = self.emit_select(insts, Ty::F64, in_range, f, zero_f);
+                let converted = if dst_info.bit_width < 64 {
+                    // Widen to i64 so fractional values near width edges (e.g. `255.6` with
+                    // `ceil` -> `256`) never trap inside `FloatToSInt`, then clamp cleanly.
+                    let wide =
+                        self.emit_convert(insts, ConvertOp::FloatToSInt(mode), safe_f, Ty::I64);
+                    let lo_i64 = self.emit_const(insts, encode_constant(Ty::I64, lo_i128));
+                    let hi_i64 = self.emit_const(insts, encode_constant(Ty::I64, hi_i128));
+                    let below = self.emit_cmp(insts, CmpOp::SLt, wide, lo_i64);
+                    let raised = self.emit_select(insts, Ty::I64, below, lo_i64, wide);
+                    let above = self.emit_cmp(insts, CmpOp::SGt, raised, hi_i64);
+                    let clamped = self.emit_select(insts, Ty::I64, above, hi_i64, raised);
+                    if dst_info.ty == Ty::I64 {
+                        clamped
+                    } else {
+                        self.emit_convert(insts, ConvertOp::Trunc, clamped, dst_info.ty)
+                    }
+                } else {
+                    let op = if dst_info.is_signed_int() {
+                        ConvertOp::FloatToSInt(mode)
+                    } else {
+                        ConvertOp::FloatToUInt(mode)
+                    };
+                    self.emit_convert(insts, op, safe_f, dst_info.ty)
+                };
+                let below_lo = self.emit_cmp(insts, CmpOp::FLt, f, lo_f);
+                let above_hi = self.emit_cmp(insts, CmpOp::FGe, f, hi_excl_f);
+                let min_v = self.emit_const(insts, width_min_constant(dst_info));
+                let max_v = self.emit_const(insts, width_max_constant(dst_info));
+                let zero_v = self.emit_const(insts, zero_constant(dst_info.ty));
+                let res = self.emit_select(insts, dst_info.ty, below_lo, min_v, converted);
+                let res = self.emit_select(insts, dst_info.ty, above_hi, max_v, res);
+                let res = self.emit_select(insts, dst_info.ty, is_nan, zero_v, res);
+                self.canonicalize(insts, res, dst_info)
+            }
+            ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned => {
+                // Mirror CLIF `float_wrap_word_residue` without trapping instructions.
+                let f_bits = self.emit_convert(insts, ConvertOp::Bitcast, f, Ty::I64);
+                let abs_mask = self.emit_const(insts, Constant::I64(i64::MAX));
+                let abs_bits = self.emit_bit(insts, BitOp::And, Ty::I64, f_bits, abs_mask);
+                let abs_f = self.emit_convert(insts, ConvertOp::Bitcast, abs_bits, Ty::F64);
+
+                let two_63 = self.emit_const(insts, Constant::F64(9_223_372_036_854_775_808.0));
+                let two_64 = self.emit_const(insts, Constant::F64(18_446_744_073_709_551_616.0));
+                let two_116 = self.emit_const(insts, Constant::F64(2.0_f64.powi(116)));
+                let pos_inf = self.emit_const(insts, Constant::F64(f64::INFINITY));
+                let neg_inf = self.emit_const(insts, Constant::F64(f64::NEG_INFINITY));
+
+                // Small finite path: |f| < 2^63 (all f64 values near ±2^63 are exact integers).
+                let is_small = self.emit_cmp(insts, CmpOp::FLt, abs_f, two_63);
+                let safe_small = self.emit_select(insts, Ty::F64, is_small, f, zero_f);
+                let small_i64 =
+                    self.emit_convert(insts, ConvertOp::FloatToSInt(mode), safe_small, Ty::I64);
+
+                // Medium finite path: 2^63 <= |f| < 2^116 (already exact integers).
+                let ge_63 = self.emit_cmp(insts, CmpOp::FGe, abs_f, two_63);
+                let lt_116 = self.emit_cmp(insts, CmpOp::FLt, abs_f, two_116);
+                let is_med = self.emit_bit(insts, BitOp::And, Ty::I8, ge_63, lt_116);
+                let safe_med = self.emit_select(insts, Ty::F64, is_med, f, zero_f);
+                let q_f = self.emit_tagged(
+                    insts,
+                    Ty::F64,
+                    Op::FloatBin {
+                        op: FloatBinOp::Div,
+                        lhs: safe_med,
+                        rhs: two_64,
+                    },
+                );
+                let q_i = self.emit_convert(
+                    insts,
+                    ConvertOp::FloatToSInt(RoundingMode::Trunc),
+                    q_f,
+                    Ty::I64,
+                );
+                let q_trunc = self.emit_convert(insts, ConvertOp::SIntToFloat, q_i, Ty::F64);
+                let multiple = self.emit_tagged(
+                    insts,
+                    Ty::F64,
+                    Op::FloatBin {
+                        op: FloatBinOp::Mul,
+                        lhs: q_trunc,
+                        rhs: two_64,
+                    },
+                );
+                let res = self.emit_tagged(
+                    insts,
+                    Ty::F64,
+                    Op::FloatBin {
+                        op: FloatBinOp::Sub,
+                        lhs: safe_med,
+                        rhs: multiple,
+                    },
+                );
+                let res_neg = self.emit_cmp(insts, CmpOp::FLt, res, zero_f);
+                let res_pos = self.emit_tagged(
+                    insts,
+                    Ty::F64,
+                    Op::FloatBin {
+                        op: FloatBinOp::Add,
+                        lhs: res,
+                        rhs: two_64,
+                    },
+                );
+                let res = self.emit_select(insts, Ty::F64, res_neg, res_pos, res);
+                let med_word = self.emit_convert(
+                    insts,
+                    ConvertOp::FloatToUInt(RoundingMode::Trunc),
+                    res,
+                    Ty::I64,
+                );
+
+                // Huge finite (|f| >= 2^116) is an exact multiple of 2^64 -> residue 0.
+                // Non-finite matches CLIF `fcvt_to_sint_sat`.
+                let zero_i64 = self.emit_const(insts, Constant::I64(0));
+                let is_pos_inf = self.emit_cmp(insts, CmpOp::FEq, f, pos_inf);
+                let is_neg_inf = self.emit_cmp(insts, CmpOp::FEq, f, neg_inf);
+                let i64_max = self.emit_const(insts, Constant::I64(i64::MAX));
+                let i64_min = self.emit_const(insts, Constant::I64(i64::MIN));
+                let word = self.emit_select(insts, Ty::I64, is_med, med_word, zero_i64);
+                let word = self.emit_select(insts, Ty::I64, is_small, small_i64, word);
+                let word = self.emit_select(insts, Ty::I64, is_pos_inf, i64_max, word);
+                let word = self.emit_select(insts, Ty::I64, is_neg_inf, i64_min, word);
+                let word = self.emit_select(insts, Ty::I64, is_nan, zero_i64, word);
+                let narrowed = if dst_info.ty == Ty::I64 {
+                    word
+                } else {
+                    self.emit_convert(insts, ConvertOp::Trunc, word, dst_info.ty)
+                };
+                self.canonicalize(insts, narrowed, dst_info)
+            }
+            _ => self.emit_const(insts, zero_constant(dst_info.ty)),
+        }
     }
 
     pub(super) fn emit_scalar_convert(
@@ -1095,6 +1489,18 @@ impl FnLowerer<'_> {
             let names = self.param_names(&conv.params)?;
             let mode = rounding_from_params(&names)
                 .map_err(|()| refuse("runtime-call-convert", &self.name))?;
+            if matches!(
+                dst_info.policy,
+                ScalarPolicy::SaturatingSigned
+                    | ScalarPolicy::SaturatingUnsigned
+                    | ScalarPolicy::WrappingSigned
+                    | ScalarPolicy::WrappingUnsigned
+            ) && dst_info.ty.int_bits().is_some_and(|b| b <= 64)
+            {
+                return Ok(
+                    self.lower_float_to_non_trapping_int(insts, src, src_info, dst_info, mode)
+                );
+            }
             let op = if dst_info.is_signed_int() {
                 ConvertOp::FloatToSInt(mode)
             } else {
@@ -1296,7 +1702,22 @@ pub(super) fn rounding_from_params(names: &[String]) -> Result<RoundingMode, ()>
         return Ok(RoundingMode::Trunc);
     }
     if names.len() == 1 {
-        return RoundingMode::from_name(&names[0]).ok_or(());
+        return match names[0].as_str() {
+            "half_even" => Ok(RoundingMode::HalfEven),
+            other => RoundingMode::from_name(other).ok_or(()),
+        };
     }
     Err(())
+}
+
+/// Inclusive upper clamp bound for a saturating ranged float at `width`.
+fn ranged_float_clamp_upper(width: NumericWidth, hi_bits: u64, hi_inclusive: bool) -> f64 {
+    let hi = f64::from_bits(hi_bits);
+    if hi_inclusive {
+        return hi;
+    }
+    if let Some(format) = width.float_format() {
+        return format.next_below(hi).unwrap_or(format.min_finite());
+    }
+    hi.next_down()
 }

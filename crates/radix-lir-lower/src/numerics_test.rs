@@ -2174,3 +2174,311 @@ fn numeric_approximate_handles_3arg_5arg_negated_and_bare_constant_lhs() {
         assert!(!has_import(&lir, "__faber_rt_v1_inf_approx_eq"));
     }
 }
+
+#[test]
+fn param_float_single_round_int_and_saturating_decimal_lower_and_run() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+
+    struct ParamFloatHost;
+    impl RuntimeHost for ParamFloatHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, radix_lir::TrapKind> {
+            match import.name.as_str() {
+                "__faber_rt_v1_param_float_saturating_round" => {
+                    let [Scalar::Ptr(_), Scalar::F64(val), Scalar::I32(packed)] = args else {
+                        panic!("unexpected args: {args:?}");
+                    };
+                    let signed = ((packed >> 16) & 1) != 0;
+                    let exp = ((packed >> 8) & 0xff) as u8;
+                    let mant = (packed & 0xff) as u8;
+                    let fmt = FloatFormat::new(signed, exp, mant).expect("valid format");
+                    Ok(Some(Scalar::F64(fmt.saturating_round_f64(*val))))
+                }
+                "__faber_rt_v1_trap_float_store" => Ok(None),
+                other => panic!("unexpected import `{other}`"),
+            }
+        }
+    }
+
+    // u64 9223372586610589697 -> saturating<float[0, 8, 23]> avoids double rounding
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let u64_id = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+        let fmt = FloatFormat::new(false, 8, 23).expect("valid format");
+        let dst_id = types.intern(Type::PolicyFloat(
+            FloatPolicy::Saturating,
+            NumericWidth::FloatBits(fmt),
+        ));
+        let u64_ty = MirType::semantic(u64_id);
+        let dst_ty = MirType::semantic(dst_id);
+
+        let func = ret_fn(
+            vec![local(0, u64_ty, true), local(1, dst_ty, true)],
+            dst_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        u64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(
+                            9_223_372_586_610_589_697,
+                        ))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            u64_ty,
+                            dst_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: dst_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        let checked = validate(&lir).expect("validate");
+        assert!(has_import(
+            &lir,
+            "__faber_rt_v1_param_float_saturating_round"
+        ));
+        assert!(has_import(&lir, "__faber_rt_v1_trap_float_store"));
+        let mut host = ParamFloatHost;
+        assert_eq!(
+            run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("run"),
+            Outcome::Returned(vec![Scalar::F64(9_223_373_136_366_403_584.0)])
+        );
+    }
+
+    // u64::MAX -> saturating<float[0, 8, 51]> carries out to 2^64
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let u64_id = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+        let fmt = FloatFormat::new(false, 8, 51).expect("valid format");
+        let dst_id = types.intern(Type::PolicyFloat(
+            FloatPolicy::Saturating,
+            NumericWidth::FloatBits(fmt),
+        ));
+        let u64_ty = MirType::semantic(u64_id);
+        let dst_ty = MirType::semantic(dst_id);
+
+        let func = ret_fn(
+            vec![local(0, u64_ty, true), local(1, dst_ty, true)],
+            dst_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        u64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(u64::MAX))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            u64_ty,
+                            dst_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: dst_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        let checked = validate(&lir).expect("validate");
+        let mut host = ParamFloatHost;
+        assert_eq!(
+            run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("run"),
+            Outcome::Returned(vec![Scalar::F64(18_446_744_073_709_551_616.0)])
+        );
+    }
+
+    // d64 -> saturating<float[0, 4, 3]> invokes saturating round and NaN trap check
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let fmt = FloatFormat::new(false, 4, 3).expect("valid format");
+        let dst_id = types.intern(Type::PolicyFloat(
+            FloatPolicy::Saturating,
+            NumericWidth::FloatBits(fmt),
+        ));
+        let d64_ty = MirType::semantic(d64_id);
+        let dst_ty = MirType::semantic(dst_id);
+        let func = ret_fn(
+            vec![local(0, d64_ty, true), local(1, dst_ty, true)],
+            dst_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                            carrier: -250_000_000,
+                            scale: 8,
+                            bits: 64,
+                        })),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            d64_ty,
+                            dst_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: dst_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_to_float"));
+        assert!(has_import(
+            &lir,
+            "__faber_rt_v1_param_float_saturating_round"
+        ));
+        assert!(has_import(&lir, "__faber_rt_v1_trap_float_store"));
+    }
+}
+
+#[test]
+fn i128_to_narrow_param_float_avoids_double_rounding_and_handles_carry_and_sign() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+    use radix_mir::{MirParam, MirParamMode};
+
+    struct ParamFloatHost;
+    impl RuntimeHost for ParamFloatHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, radix_lir::TrapKind> {
+            match import.name.as_str() {
+                "__faber_rt_v1_param_float_saturating_round" => {
+                    let [Scalar::Ptr(_), Scalar::F64(val), Scalar::I32(packed)] = args else {
+                        panic!("unexpected args: {args:?}");
+                    };
+                    let signed = ((packed >> 16) & 1) != 0;
+                    let exp = ((packed >> 8) & 0xff) as u8;
+                    let mant = (packed & 0xff) as u8;
+                    let fmt = FloatFormat::new(signed, exp, mant).expect("valid format");
+                    Ok(Some(Scalar::F64(fmt.saturating_round_f64(*val))))
+                }
+                "__faber_rt_v1_trap_float_store" => Ok(None),
+                other => panic!("unexpected import `{other}`"),
+            }
+        }
+    }
+
+    let make_i128_conv_lir = |width: NumericWidth, fmt: FloatFormat| -> radix_lir::Program {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let src_id = types.sized_numeric(Primitive::Int, width);
+        let dst_id = types.intern(Type::PolicyFloat(
+            FloatPolicy::Saturating,
+            NumericWidth::FloatBits(fmt),
+        ));
+        let src_ty = MirType::semantic(src_id);
+        let dst_ty = MirType::semantic(dst_id);
+        let mut func = ret_fn(
+            vec![local(0, src_ty, false), local(1, dst_ty, true)],
+            dst_ty,
+            vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(conv(
+                        src_ty,
+                        dst_ty,
+                        MirConversionFlavor::Runtime,
+                    )),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: dst_ty,
+                },
+            })],
+            Some(1),
+        );
+        func.params = vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: src_ty,
+            mode: MirParamMode::Owned,
+            span: Span::default(),
+        }];
+        make_lir(types, interner, func)
+    };
+
+    let mut host = ParamFloatHost;
+    let f24_unsigned = FloatFormat::new(false, 9, 23).expect("valid format");
+    let f24_signed = FloatFormat::new(true, 9, 23).expect("valid format");
+    let f52_carry = FloatFormat::new(false, 9, 51).expect("valid format");
+
+    // 2^100 + 2^76 + 1 rounds UP to 2^100 + 2^77 (would double-round down to 2^100 without conditioning)
+    let above_mid = (1_i128 << 100) + (1_i128 << 76) + 1;
+    let expected_up = ((1_u128 << 100) + (1_u128 << 77)) as f64;
+    let lir_u = make_i128_conv_lir(NumericWidth::UnsignedBits(128), f24_unsigned);
+    let checked_u = validate(&lir_u).expect("validate u128 -> float[0, 9, 23]");
+    assert_eq!(
+        run(
+            &checked_u,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I128(above_mid)],
+            &mut host,
+        )
+        .expect("run u128"),
+        Outcome::Returned(vec![Scalar::F64(expected_up)])
+    );
+
+    // Negative -(2^100 + 2^76 + 1) rounds away from zero to -(2^100 + 2^77)
+    let lir_s = make_i128_conv_lir(NumericWidth::SignedBits(128), f24_signed);
+    let checked_s = validate(&lir_s).expect("validate i128 -> float[1, 9, 23]");
+    assert_eq!(
+        run(
+            &checked_s,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I128(-above_mid)],
+            &mut host,
+        )
+        .expect("run neg i128"),
+        Outcome::Returned(vec![Scalar::F64(-expected_up)])
+    );
+
+    // u128::MAX into float[0, 9, 51] carries out to exactly 2^128
+    let lir_c = make_i128_conv_lir(NumericWidth::UnsignedBits(128), f52_carry);
+    let checked_c = validate(&lir_c).expect("validate u128::MAX -> float[0, 9, 51]");
+    assert_eq!(
+        run(
+            &checked_c,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I128(-1)],
+            &mut host,
+        )
+        .expect("run u128::MAX"),
+        Outcome::Returned(vec![Scalar::F64(
+            340_282_366_920_938_463_463_374_607_431_768_211_456.0
+        )])
+    );
+}
