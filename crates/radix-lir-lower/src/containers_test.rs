@@ -639,3 +639,92 @@ fn recursive_and_mutual_structs_box_order_independently() {
     assert_eq!(lir.functions[0].sig.params.len(), 1);
     assert_eq!(lir.functions[0].sig.params[0], Ty::Ptr);
 }
+
+#[test]
+fn regex_compile_null_routes_to_error_channel_or_traps() {
+    use radix_abi::{SYMBOL_BOUNDED_ARRAY_TRAP, SYMBOL_LAST_REGEX_ERROR, SYMBOL_VALOR_TEXT};
+
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let pat = interner.intern("(abc)\\1");
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let val_ty = MirType::semantic(types.primitive(Primitive::Value));
+    let regex_ty = MirType::semantic(types.primitive(Primitive::Regex));
+
+    let lower_regex_conv = |error_ty: Option<MirType>| {
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        let func = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![local(0, regex_ty)],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(MirConversion {
+                            source_ty: text_ty,
+                            target_ty: regex_ty,
+                            flavor: radix_mir::MirConversionFlavor::Runtime,
+                            recovery: None,
+                            recovery_block: None,
+                            params: vec![],
+                            struct_defaults: vec![],
+                            store: None,
+                        }),
+                        args: vec![MirOperand::Constant(MirConstant::String(pat))],
+                        return_ty: regex_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(0)))),
+                    span: span(),
+                },
+                span: span(),
+            }],
+            return_ty: regex_ty,
+            error_ty,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        };
+        let validated = ValidatedMir::new(
+            MirProgram {
+                functions: vec![func],
+            },
+            ctx,
+        )
+        .expect("valid MIR");
+        let lir = crate::lower_program(&validated).expect("lower regex convert");
+        validate(&lir).expect("valid LIR");
+        lir
+    };
+
+    // 1. Infallible -> traps via bounded_range_trap
+    let lir_plain = lower_regex_conv(None);
+    let plain_imports: std::collections::HashSet<&str> =
+        lir_plain.imports.iter().map(|i| i.name.as_str()).collect();
+    assert!(plain_imports.contains(SYMBOL_LAST_REGEX_ERROR));
+    assert!(plain_imports.contains(SYMBOL_BOUNDED_ARRAY_TRAP));
+
+    // 2. Text error channel -> returns regex_error without trapping
+    let lir_text = lower_regex_conv(Some(text_ty));
+    let text_imports: std::collections::HashSet<&str> =
+        lir_text.imports.iter().map(|i| i.name.as_str()).collect();
+    assert!(text_imports.contains(SYMBOL_LAST_REGEX_ERROR));
+    assert!(!text_imports.contains(SYMBOL_BOUNDED_ARRAY_TRAP));
+
+    // 3. Value error channel -> boxes regex_error via value_text without trapping
+    let lir_val = lower_regex_conv(Some(val_ty));
+    let val_imports: std::collections::HashSet<&str> =
+        lir_val.imports.iter().map(|i| i.name.as_str()).collect();
+    assert!(val_imports.contains(SYMBOL_LAST_REGEX_ERROR));
+    assert!(val_imports.contains(SYMBOL_VALOR_TEXT));
+    assert!(!val_imports.contains(SYMBOL_BOUNDED_ARRAY_TRAP));
+}

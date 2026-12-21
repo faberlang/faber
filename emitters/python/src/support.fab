@@ -21,6 +21,7 @@ fn prelude() → string {
             import itertools
             import struct
             from decimal import Decimal, ROUND_HALF_EVEN
+            from fractions import Fraction
         finally:
             if _script_dir:
                 sys.path.insert(0, _first)
@@ -31,6 +32,29 @@ fn prelude() → string {
                 self.kind = kind
                 self.name = name
                 self.variant = variant
+
+            def __eq__(self, other):
+                return (isinstance(other, _Object) and self.kind == other.kind
+                        and len(self) == len(other)
+                        and all(k in other and _equal(self[k], other[k]) for k in self))
+
+            def __ne__(self, other):
+                return not self.__eq__(other)
+
+        def _equal(left, right):
+            if left is None or right is None:
+                return left is right
+            if isinstance(left, bool) or isinstance(right, bool):
+                return type(left) is type(right) and left == right
+            if isinstance(left, _Object) or isinstance(right, _Object):
+                return left.__eq__(right) if isinstance(left, _Object) else False
+            if isinstance(left, list) and isinstance(right, list):
+                return len(left) == len(right) and all(_equal(a, b) for a, b in zip(left, right))
+            if isinstance(left, tuple) and isinstance(right, tuple):
+                return len(left) == len(right) and all(_equal(a, b) for a, b in zip(left, right))
+            if isinstance(left, dict) and isinstance(right, dict):
+                return len(left) == len(right) and all(k in right and _equal(left[k], right[k]) for k in left)
+            return left == right
 
         def _is_kind(value, kind):
             return isinstance(value, _Object) and value.kind == kind
@@ -168,7 +192,21 @@ fn prelude() → string {
                     _trap('integer overflow')
             return result
 
+        def _fdiv(left, right):
+            if right == 0.0:
+                if left == 0.0 or math.isnan(left) or math.isnan(right):
+                    return math.nan
+                return math.copysign(math.inf, left) * math.copysign(1.0, right)
+            return left / right
+
+        def _fmod(left, right):
+            if right == 0.0 or math.isnan(left) or math.isnan(right) or math.isinf(left):
+                return math.nan
+            return left % right
+
         def _float_text(value, narrow):
+            if narrow:
+                value = _f32(value)
             if not math.isfinite(value):
                 return 'NaN' if math.isnan(value) else str(value)
             text = repr(value)
@@ -180,10 +218,54 @@ fn prelude() → string {
             text = format(Decimal(text), 'f')
             return text if '.' in text else text + '.0'
 
-        def _decimal_store(value):
+        def _frac_to_f64(value):
+            try:
+                return float(value)
+            except OverflowError:
+                return -math.inf if value < 0 else math.inf
+
+        def _frac_to_f32(value):
+            if value == 0:
+                return _F32(0.0)
+            sign = -1.0 if value < 0 else 1.0
+            p, q = abs(value.numerator), value.denominator
+            e = p.bit_length() - q.bit_length()
+            if e >= 0:
+                if p < (q << e):
+                    e -= 1
+                elif p >= (q << (e + 1)):
+                    e += 1
+            else:
+                if (p << (-e)) < q:
+                    e -= 1
+                elif (p << (-e)) >= (q << 1):
+                    e += 1
+            shift = max(e - 23, -149)
+            if shift >= 0:
+                m, r = divmod(p, q << shift)
+                d = q << shift
+            else:
+                m, r = divmod(p << (-shift), q)
+                d = q
+            if r * 2 > d or (r * 2 == d and (m & 1)):
+                m += 1
+            if shift > 104 or (shift == 104 and m >= (1 << 24)):
+                return _F32(math.copysign(math.inf, sign))
+            try:
+                return _F32(math.copysign(math.ldexp(m, shift), sign))
+            except OverflowError:
+                return _F32(math.copysign(math.inf, sign))
+
+        def _decimal_text(value):
+            text = format(value, 'f')
+            if '.' in text:
+                text = text.rstrip('0').rstrip('.')
+            return '0' if text in ('', '-0') else text
+
+        def _decimal_store(value, context=''):
             value = value.quantize(Decimal('0.00000001'), rounding=ROUND_HALF_EVEN)
             if not -(1 << 63) <= value * 100000000 < (1 << 63):
-                raise _Failure('text to integer conversion out of range')
+                raise _Failure(f'{_decimal_text(value)} does not fit in `d64`{context}')
             return value
 
         # Keep the wire precision on stored values, including elements nested
@@ -310,6 +392,8 @@ fn prelude() → string {
                 return words[2]
             if isinstance(value, float):
                 return _float_text(value, isinstance(value, _F32))
+            if isinstance(value, Decimal):
+                return _decimal_text(value)
             if isinstance(value, _Object):
                 fields = ', '.join(key + ' = ' + _show(item, words, True) for key, item in value.items())
                 if value.kind == 'record':
