@@ -2711,6 +2711,7 @@ fn format_api_emit_stderr_renders_warning_code_and_localized_help() {
 
     let rendered = String::from_utf8(super::format_api_emit_stderr(&warning_case, &[diagnostic]))
         .expect("utf-8 diagnostic stderr");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: format_api_emit_stderr is the diagnostic renderer under test.
     assert!(rendered.contains("W0072"), "missing code in {rendered:?}");
     assert!(
         rendered.contains("for range i ‥ end let j"),
@@ -2739,6 +2740,7 @@ fn package_build_phase_matches_compile_reject_expectation() {
     assert!(
         matched.1.as_deref().is_some_and(|r| r
             .contains("compile-time rejection matched the case oracle")
+            // ALLOW_DIAGNOSTIC_RENDER_TEXT: judge_package_build_phase returns rendered reason text with code.
             && r.contains("E1115")),
         "{matched:?}"
     );

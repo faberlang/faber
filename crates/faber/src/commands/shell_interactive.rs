@@ -310,29 +310,31 @@ impl LocaleTopLevelKeywords {
             };
         };
 
-        let kw = |identity: &str| -> Option<String> {
+        use radix::module::lexer::KeywordId;
+        let kw = |id: KeywordId| -> Option<String> {
             pack.keywords
-                .get(identity)
+                .get(id.canonical_key())
                 .map(|binding| binding.canonical.clone())
         };
 
-        let entry = kw("incipit").unwrap_or_else(|| "incipit".to_owned());
+        let entry =
+            kw(KeywordId::Incipit).unwrap_or_else(|| KeywordId::Incipit.canonical_key().to_owned());
         let decl_ids = [
-            "importa",
-            "functio",
-            "nucleum",
-            "genus",
-            "implendum",
-            "ordo",
-            "discretio",
-            "typus",
-            "schema",
-            "regio",
+            KeywordId::Importa,
+            KeywordId::Functio,
+            KeywordId::Nucleum,
+            KeywordId::Genus,
+            KeywordId::Implendum,
+            KeywordId::Ordo,
+            KeywordId::Discretio,
+            KeywordId::Typus,
+            KeywordId::Schema,
+            KeywordId::Regio,
         ];
-        let decls = decl_ids.iter().filter_map(|id| kw(id)).collect();
-        let tests = ["proba", "probandum"]
+        let decls = decl_ids.iter().filter_map(|&id| kw(id)).collect();
+        let tests = [KeywordId::Proba, KeywordId::Probandum]
             .iter()
-            .filter_map(|id| kw(id))
+            .filter_map(|&id| kw(id))
             .collect();
 
         Self {
@@ -983,10 +985,11 @@ impl InteractiveSession {
             MetaCommand::LocaleSet(next_locale) => {
                 match package::embedded_conversion_locale_pack(&next_locale) {
                     Ok(pack) => {
+                        let entry_key = radix::module::lexer::KeywordId::Incipit.canonical_key();
                         let entry = pack
                             .keywords
-                            .get("incipit")
-                            .map_or("incipit", |binding| binding.canonical.as_str());
+                            .get(entry_key)
+                            .map_or(entry_key, |binding| binding.canonical.as_str());
                         self.locale = next_locale;
                         let msg = format!("locale set to {} (entry: {entry})\n", self.locale);
                         write_best_effort(out, msg.as_bytes());

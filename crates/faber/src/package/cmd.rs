@@ -763,7 +763,7 @@ fn build_clif_output(
             Ok(destination) => destination,
             Err(diagnostic) => fail_with_diagnostic(&diagnostic),
         };
-        match super::clif_build::link_executable(&object.bytes, &link_dir, &stem) {
+        match super::clif_build::link_for_build(&object.bytes, &link_dir, &stem, _context.command) {
             Ok(path) => {
                 let error_count = _diagnostics.iter().filter(|d| d.is_error()).count();
                 let warning_count = _diagnostics

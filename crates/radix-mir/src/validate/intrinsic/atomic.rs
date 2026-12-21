@@ -68,7 +68,7 @@ impl Validator<'_, '_> {
                     call.return_ty,
                     self.primitive(Primitive::Void),
                     span,
-                    "atomic store does not return vacuum",
+                    "atomic store does not return void",
                 );
                 self.validate_atomic_value_arg(
                     scope,
@@ -100,7 +100,7 @@ impl Validator<'_, '_> {
                     call.return_ty,
                     self.primitive(Primitive::Bool),
                     span,
-                    "atomic compare_exchange result is not bivalens",
+                    "atomic compare_exchange result is not bool",
                 );
                 self.validate_atomic_value_arg(
                     scope,

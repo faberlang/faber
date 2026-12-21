@@ -583,9 +583,11 @@ fn exports_standalone_with_nested_same_spelling_imports_without_mutating_cache()
     .err()
     .expect("reduced package document must fail strict standalone loading");
     assert!(
-        reduced_err
-            .iter()
-            .any(|diag| diag.message.contains("missing carried provider")),
+        reduced_err.iter().any(|diag| {
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "reason" && arg.value == "missing_carried_provider")
+        }),
         "unexpected reduced load diagnostics: {reduced_err:?}"
     );
 

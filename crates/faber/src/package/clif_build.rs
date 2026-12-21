@@ -242,6 +242,9 @@ pub struct NativeLinkRequest<'a> {
     /// Optional runtime archive path override (used by tests when the binary is
     /// built without `prebuilt-clif-runtime`). Production passes `None`.
     pub runtime_archive_override: Option<&'a Path>,
+    /// Optional linker executable override (`--linker` or `[target.clif] linker`).
+    /// `None` uses platform defaults.
+    pub linker_override: Option<&'a Path>,
 }
 
 /// System C driver used on Unix hosts for linking the object and Rust runtime archive.
@@ -315,14 +318,14 @@ fn executable_file_name(triple: &str, stem: &str) -> String {
     }
 }
 
-/// Select the linker executable for `triple`. Honors a nonempty `FABER_CLIF_LINKER`
-/// override; on Windows MSVC prefers `link.exe`, falling back to `lld-link.exe` when
-/// found on `PATH`.
-fn select_linker(triple: &str) -> OsString {
-    if let Some(explicit) = std::env::var_os("FABER_CLIF_LINKER")
-        && !explicit.is_empty()
+/// Select the linker executable for `triple`. Honors a nonempty `linker_override`
+/// (`--linker` or `[target.clif] linker`); on Windows MSVC prefers `link.exe`,
+/// falling back to `lld-link.exe` when found on `PATH`.
+fn select_linker(triple: &str, linker_override: Option<&Path>) -> OsString {
+    if let Some(explicit) = linker_override
+        && !explicit.as_os_str().is_empty()
     {
-        return explicit;
+        return explicit.as_os_str().to_owned();
     }
     if is_windows_msvc(triple) {
         let path_env = std::env::var_os("PATH");
@@ -633,7 +636,6 @@ pub fn host_executable_file_name(stem: &str) -> Result<String, Diagnostic> {
 
 /// Environment variables that can alter host C driver / linker selection or emitted native bytes.
 const LINKER_IDENTITY_ENV_VARS: &[&str] = &[
-    "FABER_CLIF_LINKER",
     "SDKROOT",
     "DEVELOPER_DIR",
     "MACOSX_DEPLOYMENT_TARGET",
@@ -717,8 +719,11 @@ fn stream_file_sha256(path: &Path) -> Result<String, Diagnostic> {
 ///
 /// Returns `clif_link_failed` when the linker cannot be located or read for hashing (fail closed).
 #[doc(hidden)]
-pub fn linker_identity_digest(triple: &str) -> Result<String, Diagnostic> {
-    let linker = select_linker(triple);
+pub fn linker_identity_digest(
+    triple: &str,
+    linker_override: Option<&Path>,
+) -> Result<String, Diagnostic> {
+    let linker = select_linker(triple, linker_override);
     let resolved_path = resolve_linker_executable_path(&linker)?;
     let exe_sha256 = stream_file_sha256(&resolved_path)?;
     let canonical_args = link_args_for_triple(
@@ -870,7 +875,7 @@ pub fn link_native_object(req: &NativeLinkRequest<'_>) -> Result<PathBuf, Diagno
     } else {
         None
     };
-    let linker = select_linker(req.target_triple);
+    let linker = select_linker(req.target_triple, req.linker_override);
     let linker_display = linker.to_string_lossy().into_owned();
     let link_args = link_args_for_triple_with_trampoline(
         req.target_triple,
@@ -920,7 +925,30 @@ pub fn link_native_object(req: &NativeLinkRequest<'_>) -> Result<PathBuf, Diagno
 /// not embedded; `clif_link_failed` for output creation, linker spawn, or
 /// unsuccessful linking. Output-creation errors additionally carry the shared
 /// cannot-create exit classification.
+#[cfg(test)]
 pub fn link_executable(object: &[u8], out_dir: &Path, stem: &str) -> Result<PathBuf, Diagnostic> {
+    link_executable_with_linker(object, out_dir, stem, None)
+}
+
+/// Like [`link_executable`], resolving `--linker` and `[target.clif] linker` for `command`.
+pub fn link_for_build(
+    object: &[u8],
+    out_dir: &Path,
+    stem: &str,
+    command: &radix::services::BuildCommand,
+) -> Result<PathBuf, Diagnostic> {
+    let input_path = super::absolutize_path(Path::new(&command.input));
+    let effective = super::manifest::resolve_clif_linker(command.linker.as_deref(), &input_path);
+    link_executable_with_linker(object, out_dir, stem, effective.as_deref())
+}
+
+/// Like [`link_executable`], honoring an explicit linker executable override.
+pub fn link_executable_with_linker(
+    object: &[u8],
+    out_dir: &Path,
+    stem: &str,
+    linker_override: Option<&Path>,
+) -> Result<PathBuf, Diagnostic> {
     let host_triple = host_clif_target_triple().unwrap_or_else(|_| {
         if cfg!(windows) {
             "x86_64-pc-windows-msvc".to_owned()
@@ -938,6 +966,7 @@ pub fn link_executable(object: &[u8], out_dir: &Path, stem: &str) -> Result<Path
         validate_object: false,
         entry_trampoline_c: None,
         runtime_archive_override: None,
+        linker_override,
     };
     if host_clif_target_triple().is_err() {
         fs::create_dir_all(out_dir).map_err(|error| {
@@ -1003,6 +1032,25 @@ pub fn link_isa_executable_with_entry(
     target_triple: &str,
     has_main_entry: bool,
 ) -> Result<PathBuf, Diagnostic> {
+    link_isa_executable_with_entry_and_linker(
+        object,
+        out_dir,
+        stem,
+        target_triple,
+        has_main_entry,
+        None,
+    )
+}
+
+/// Like [`link_isa_executable_with_entry`], honoring an explicit linker executable override.
+pub fn link_isa_executable_with_entry_and_linker(
+    object: &[u8],
+    out_dir: &Path,
+    stem: &str,
+    target_triple: &str,
+    has_main_entry: bool,
+    linker_override: Option<&Path>,
+) -> Result<PathBuf, Diagnostic> {
     let entry_trampoline_c = if has_main_entry {
         ISA_ENTRY_TRAMPOLINE_C
     } else {
@@ -1016,6 +1064,7 @@ pub fn link_isa_executable_with_entry(
         validate_object: true,
         entry_trampoline_c: Some(entry_trampoline_c),
         runtime_archive_override: None,
+        linker_override,
     })
 }
 

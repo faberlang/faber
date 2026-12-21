@@ -97,6 +97,10 @@ pub struct EmitArgs {
     #[arg(long = "with-tests")]
     pub with_tests: bool,
 
+    /// Opt in to experimental BFAB v1 binary HIR package transport for external emitter plugins.
+    #[arg(long = "experimental-bfab")]
+    pub experimental_bfab: bool,
+
     /// Internal transport for plugins requiring an AIR-only module with positional tuples.
     #[arg(long, hide = true)]
     pub internal_standalone_air: bool,

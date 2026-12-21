@@ -449,7 +449,7 @@ fn tier_schema_wire_shape_and_lowering_switches_change_digest() {
     let mut init_mode = base.clone();
     init_mode.tier_lowering.profile.policy = TierPolicy::Hir {
         host_float_widen: false,
-        init_mode: HirInitMode::DeferredImportedPraefixum,
+        init_mode: HirInitMode::DeferredImportedPrefix,
     };
     assert_ne!(digest(&init_mode), base_digest);
 

@@ -285,10 +285,15 @@ main {
 
         let clean_plain = render_plain_with_pack(clean, &pack).expect("clean plain");
         let clean_expanded = render_expanded_with_pack(clean, &pack).expect("clean expanded");
-        let clean_message = render_message_with_pack(clean, Some(&pack));
-        assert_eq!(rendered.plain, clean_plain, "diag #{idx} plain");
-        assert_eq!(rendered.expanded, clean_expanded, "diag #{idx} expanded");
-        assert_eq!(rendered.message, clean_message, "diag #{idx} message");
+        let clean_rendered = render_message_with_pack(clean, Some(&pack));
+        let RenderedReplayedDiagnostic {
+            plain,
+            expanded,
+            message: rendered_text,
+        } = rendered;
+        assert_eq!(*plain, clean_plain, "diag #{idx} plain");
+        assert_eq!(*expanded, clean_expanded, "diag #{idx} expanded");
+        assert_eq!(*rendered_text, clean_rendered, "diag #{idx} message");
     }
 }
 
@@ -716,11 +721,15 @@ main {
 
     let replayed_plain: Vec<String> = hit.rendered.iter().map(|r| r.plain.clone()).collect();
     let replayed_expanded: Vec<String> = hit.rendered.iter().map(|r| r.expanded.clone()).collect();
-    let replayed_message: Vec<String> = hit.rendered.iter().map(|r| r.message.clone()).collect();
+    let replayed_rendered: Vec<String> = hit
+        .rendered
+        .iter()
+        .map(|RenderedReplayedDiagnostic { message: text, .. }| text.clone())
+        .collect();
 
     assert_eq!(replayed_plain, la_clean_plain);
     assert_eq!(replayed_expanded, la_clean_expanded);
-    assert_eq!(replayed_message, la_clean_message);
+    assert_eq!(replayed_rendered, la_clean_message);
     assert_ne!(
         replayed_plain, en_plain,
         "replay must never emit stale cached English prose when active locale is Latin"
@@ -858,10 +867,12 @@ fn use_provider() → int {
         "authoritative provider error missing: {first_err:?}"
     );
     assert!(
-        !first_err.iter().any(
-            |d| d.diagnostic_id() == Some(DiagnosticId::PackageBuildFailed)
-                && d.message.contains("was not analyzed before importer")
-        ),
+        !first_err.iter().any(|d| {
+            d.diagnostic_id() == Some(DiagnosticId::PackageBuildFailed)
+                && d.args.iter().any(|arg| {
+                    arg.name == "issue" && arg.value == "local_import_not_analyzed_before_importer"
+                })
+        }),
         "cascading missing-interface PKG001 must not appear: {first_err:?}"
     );
 

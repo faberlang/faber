@@ -152,13 +152,13 @@ fn route_selection_rejects_retired_auto_manifest_device() {
         err.args
             .contains(&DiagnosticArg::new("key", "device.device"))
     );
+    let rendered = radix::module::diagnostics::render_plain(&err);
     assert!(
-        err.message.contains("cpu")
-            && err.message.contains("metal")
-            && err.message.contains("cuda")
-            && err.message.contains("amd"),
-        "expected supported devices in diagnostic: {}",
-        err.message
+        rendered.contains("cpu")
+            && rendered.contains("metal")
+            && rendered.contains("cuda")
+            && rendered.contains("amd"),
+        "expected supported devices in diagnostic: {rendered}"
     );
 }
 

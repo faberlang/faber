@@ -73,8 +73,19 @@ fn refusal_parsing_and_unsupported_emission_remain_intact() {
     let (refusals, other) = parse_refusals(stderr);
     assert!(other.is_empty());
     assert_eq!(refusals.len(), 1);
-    assert_eq!(refusals[0].category, "not_yet");
-    assert_eq!(refusals[0].message, "kernels are unsupported");
+    let faber_emitter_protocol::Refusal {
+        category,
+        target,
+        issue,
+        shape,
+        message: refusal_text,
+        ..
+    } = &refusals[0];
+    assert_eq!(category, "not_yet");
+    assert_eq!(target.as_str(), Some("wasm"));
+    assert_eq!(issue.as_str(), Some("wasm_unsupported"));
+    assert_eq!(shape.as_deref(), Some("kernel"));
+    assert_eq!(refusal_text, "kernels are unsupported");
 
     let diagnostic = unsupported_emission("wasm", Some(2), b"", stderr.as_bytes())
         .expect("structured target-bound not_yet refusal must decode");
@@ -395,6 +406,7 @@ fn negotiate_legacy_canonical_overlapping_mixed_and_disjoint_tiers() {
     let air_err = air_canonical
         .negotiate_tiers(false, HostTierSupport::current)
         .expect_err("canonical AIR format 1 must not alias legacy AIR schema 1");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: Capabilities::negotiate_tiers returns rendered code string.
     assert!(
         air_err.contains("E1933") && air_err.contains("family=canonical"),
         "{air_err}"
@@ -472,6 +484,7 @@ fn negotiate_legacy_canonical_overlapping_mixed_and_disjoint_tiers() {
             canonical_formats: vec![1, 2],
         })
         .expect_err("disjoint versions must fail closed");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: Capabilities::negotiate_tiers returns rendered code string.
     assert!(
         err.contains("E1933") && err.contains("family=canonical"),
         "{err}"
@@ -489,6 +502,7 @@ fn negotiate_legacy_canonical_overlapping_mixed_and_disjoint_tiers() {
             canonical_formats: vec![1, 2],
         })
         .expect_err("dual disjoint must fail closed");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: Capabilities::negotiate_tiers returns rendered code string.
     assert!(
         dual_err.contains("E1933")
             && dual_err.contains("family=canonical")
@@ -560,10 +574,10 @@ fn feature_admission_checks_subset_and_rejects_invalid_descriptors() {
         )
         .expect_err("missing features must fail before dispatch");
     assert!(err.rendered);
+    let rendered = err.to_string();
     assert!(
-        err.message.contains("rational-v1") && err.message.contains("targeted-break-v1"),
-        "{}",
-        err.message
+        rendered.contains("rational-v1") && rendered.contains("targeted-break-v1"),
+        "{rendered}"
     );
 
     // Reject invalid feature tag grammar, zero/empty formats, empty schema_versions, and conflicts.
@@ -609,6 +623,7 @@ fn legacy_mir_edge_guard_omission_is_refused_fail_closed() {
     let err = legacy_omit
         .check_profiles()
         .expect_err("legacy range_guard_i64_edges: false must fail closed");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: Capabilities::check_profiles returns a plain error string.
     assert!(
         err.contains("range_guard_i64_edges: false") && err.contains("canonical MIR"),
         "{err}"
@@ -704,6 +719,7 @@ fn lir_negotiates_canonical_format_1_and_refuses_missing_features_pre_dispatch()
         )
         .expect_err("missing func-addr-v1 must refuse pre-dispatch");
     let msg = err.to_string();
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: Failure::to_string renders the coded diagnostic line.
     assert!(msg.contains("E1979"), "expected E1979, got: {msg}");
     assert!(
         msg.contains("func-addr-v1"),
