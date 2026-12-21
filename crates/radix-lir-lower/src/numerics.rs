@@ -653,7 +653,7 @@ impl FnLowerer<'_> {
     }
 
     /// Resolve a conversion's radix hint (`hex`/`bin`/`oct`); defaults to decimal (`10`).
-    fn conversion_radix_hint(&self, conv: &MirConversion) -> i32 {
+    pub(crate) fn conversion_radix_hint(&self, conv: &MirConversion) -> i32 {
         let Some(interner) = self.interner else {
             return 10;
         };

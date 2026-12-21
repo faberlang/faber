@@ -1644,11 +1644,15 @@ fn dec_and_inf_store_traps_emit_raw_utf8_suffix_without_length_prefix() {
                 stmt(MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::local(MirLocalId(1))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Convert(conv(
-                            d64_ty,
-                            d64_ty,
-                            MirConversionFlavor::Runtime,
-                        )),
+                        intrinsic: MirIntrinsic::Convert(MirConversion {
+                            store: Some(radix_hir::HirStoreSite {
+                                kind: radix_hir::HirStoreKind::Assignment,
+                                slot: None,
+                                inferred_from: None,
+                                inferred_text: None,
+                            }),
+                            ..conv(d64_ty, d64_ty, MirConversionFlavor::Runtime)
+                        }),
                         args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                         return_ty: d64_ty,
                     },
@@ -1675,7 +1679,10 @@ fn dec_and_inf_store_traps_emit_raw_utf8_suffix_without_length_prefix() {
             "raw UTF-8 suffix must not include an 8-byte length prefix"
         );
         let text = std::str::from_utf8(&obj.bytes).expect("suffix must be valid UTF-8");
-        assert!(text.contains(" -> d64"), "unexpected suffix: {text:?}");
+        assert!(
+            text.contains(" does not fit in `d64` (assignment)"),
+            "unexpected suffix: {text:?}"
+        );
     }
 
     // Inf store trap

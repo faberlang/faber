@@ -1118,6 +1118,16 @@ pub extern "C" fn __faber_rt_v1_sermo_release_storage(arena: *const Arena, chann
     }
 }
 
+/// Extract the Unicode scalar code point of a single-character text (`via code`).
+///
+/// # Safety
+///
+/// `text` must be a valid runtime text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_char_code(arena: *const Arena, text: *const u8) -> i64 {
+    unsafe { crate::text::__faber_clif_v1_char_code(arena, text) }
+}
+
 #[cfg(test)]
 #[path = "rt_v1_test.rs"]
 mod rt_v1_test;

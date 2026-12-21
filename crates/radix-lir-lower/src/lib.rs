@@ -4376,6 +4376,7 @@ mod aggregate;
 mod closures;
 mod collections;
 mod containers;
+mod conversion_errors;
 mod emit;
 mod fusion;
 mod layout;
@@ -4397,6 +4398,10 @@ mod wide_int_ops;
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "conversion_errors_test.rs"]
+mod conversion_errors_test;
 
 #[cfg(test)]
 #[path = "parity_test.rs"]

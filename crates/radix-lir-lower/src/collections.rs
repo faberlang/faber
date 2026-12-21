@@ -2359,12 +2359,7 @@ impl FnLowerer<'_> {
                     args: vec![],
                 }
             } else {
-                let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
-                self.emit_trap_branch(cursor, completed, always, TrapKind::ConversionFailed);
-                Term::Jump {
-                    target: done_bb,
-                    args: vec![],
-                }
+                self.emit_optional_conversion_failure_term(&dst_repr, cursor, completed)?
             };
             let fail_done = std::mem::replace(
                 cursor,
@@ -2467,6 +2462,16 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
+        if self.conv_has_param(conv, "code") {
+            return self.lower_text_via_code_convert(
+                destination,
+                conv,
+                arg,
+                dst_info,
+                cursor,
+                completed,
+            );
+        }
         let text_ptr = self.lower_text_arg(arg, cursor, completed)?;
         let out_slot = self.alloc_layout_slot(8, 8);
         let out_addr = self.emit_stack_addr(&mut cursor.insts, out_slot);
@@ -2474,11 +2479,17 @@ impl FnLowerer<'_> {
             let imp = self.imports.text_parse_f64_status();
             self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, out_addr], Ty::I8)
         } else if dst_info.is_unsigned() || dst_info.is_raw_bits() {
-            let radix = self.emit_const(&mut cursor.insts, Constant::I32(10));
+            let radix = self.emit_const(
+                &mut cursor.insts,
+                Constant::I32(self.conversion_radix_hint(conv)),
+            );
             let imp = self.imports.text_parse_u64_status();
             self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, radix, out_addr], Ty::I8)
         } else {
-            let radix = self.emit_const(&mut cursor.insts, Constant::I32(10));
+            let radix = self.emit_const(
+                &mut cursor.insts,
+                Constant::I32(self.conversion_radix_hint(conv)),
+            );
             let imp = self.imports.text_parse_i64_status();
             self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, radix, out_addr], Ty::I8)
         };
@@ -2679,16 +2690,16 @@ impl FnLowerer<'_> {
             },
         });
         let parse_fail_term = if has_recovery {
-            self.emit_text_parse_recovery(destination, conv, dst_info, done_bb, cursor, completed)?
+            let repr = ValueRepr::Scalar(dst_info);
+            self.emit_recovery_fail_term(destination, conv, &repr, done_bb, cursor, completed)?
         } else {
             let status_imp = self.imports.parse_status();
             let status = self.call_rt_import_val(&mut cursor.insts, status_imp, &[], Ty::I32);
-            let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
-            self.emit_conversion_status_trap_branch(cursor, completed, always, status);
-            Term::Jump {
-                target: done_bb,
-                args: vec![],
-            }
+            self.emit_conversion_failure_term(
+                crate::conversion_errors::ConversionFailureSource::Status(status),
+                cursor,
+                completed,
+            )?
         };
         let parse_fail_done = std::mem::replace(
             cursor,
@@ -2707,15 +2718,15 @@ impl FnLowerer<'_> {
             term: parse_fail_term,
         });
         let range_fail_term = if has_recovery {
-            self.emit_text_parse_recovery(destination, conv, dst_info, done_bb, cursor, completed)?
+            let repr = ValueRepr::Scalar(dst_info);
+            self.emit_recovery_fail_term(destination, conv, &repr, done_bb, cursor, completed)?
         } else {
             let status = self.emit_const(&mut cursor.insts, Constant::I32(2));
-            let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
-            self.emit_conversion_status_trap_branch(cursor, completed, always, status);
-            Term::Jump {
-                target: done_bb,
-                args: vec![],
-            }
+            self.emit_conversion_failure_term(
+                crate::conversion_errors::ConversionFailureSource::Status(status),
+                cursor,
+                completed,
+            )?
         };
         let range_fail_done = std::mem::replace(
             cursor,
@@ -2736,40 +2747,6 @@ impl FnLowerer<'_> {
         Ok(true)
     }
 
-    fn emit_text_parse_recovery(
-        &mut self,
-        destination: &Option<MirPlace>,
-        conv: &MirConversion,
-        dst_info: ScalarInfo,
-        done_bb: radix_lir::BlockId,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<Term, LowerError> {
-        if let Some(rec_bb) = conv.recovery_block {
-            Ok(Term::Jump {
-                target: self.resolve_block(rec_bb)?,
-                args: vec![],
-            })
-        } else if let Some(rec_op) = &conv.recovery {
-            let fb = self.lower_typed_operand(
-                rec_op,
-                cursor,
-                completed,
-                Some(&ValueRepr::Scalar(dst_info)),
-            )?;
-            self.write_opt_dest(destination, fb, cursor, completed)?;
-            Ok(Term::Jump {
-                target: done_bb,
-                args: vec![],
-            })
-        } else {
-            Ok(Term::Trap {
-                kind: TrapKind::ConversionFailed,
-                site: 0,
-            })
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn lower_scalar_convert_with_recovery(
         &mut self,
@@ -2782,6 +2759,17 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
         let (src, _) = self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
+        if src_info.ty.is_float() != dst_info.ty.is_float() {
+            return self.lower_float_int_convert_with_recovery(
+                destination,
+                conv,
+                src,
+                src_info,
+                dst_info,
+                cursor,
+                completed,
+            );
+        }
         // For same-width or widening lossless conversions, recovery is unreachable.
         let mut oob_opt = None;
         if !src_info.ty.is_float()

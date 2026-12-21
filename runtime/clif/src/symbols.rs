@@ -938,5 +938,6 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1_lifecycle, __faber_rt_v1_producer_finish),
         sym!(rt_v1_lifecycle, __faber_rt_v1_eligibility_enter),
         sym!(rt_v1_lifecycle, __faber_rt_v1_eligibility_exit),
+        sym!(rt_v1, __faber_rt_v1_char_code),
     ]
 }

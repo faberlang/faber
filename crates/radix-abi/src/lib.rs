@@ -895,6 +895,8 @@ abi_string_family! {
         // Text interval windowing and checked unsigned 64-bit array sum.
         SYMBOL_TEXT_RANGE = "__faber_rt_v1_text_range",
         SYMBOL_ARRAY_SUM_U64 = "__faber_rt_v1_array_sum_u64",
+        // Single-scalar codepoint extraction (`via code` conversion).
+        SYMBOL_CHAR_CODE = "__faber_rt_v1_char_code",
     }
 }
 

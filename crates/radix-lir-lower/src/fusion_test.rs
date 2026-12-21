@@ -147,8 +147,29 @@ fn assert_decoded_traps_overflow(
         "I128Arith presence mismatch: features={features:?}"
     );
 
-    let mut noop = NoopHost;
-    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut noop).expect("oracle run");
+    struct StoreTrapHost {
+        saw_store_trap: bool,
+    }
+    impl RuntimeHost for StoreTrapHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            _args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            match import.name.as_str() {
+                radix_abi::SYMBOL_TRAP_STORE | radix_abi::SYMBOL_TRAP_STORE_WIDE => {
+                    self.saw_store_trap = true;
+                    Ok(None)
+                }
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+    let mut host = StoreTrapHost {
+        saw_store_trap: false,
+    };
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle run");
     assert!(
         matches!(
             out,
@@ -159,12 +180,14 @@ fn assert_decoded_traps_overflow(
         ),
         "expected StoreOverflow trap, got {out:?}"
     );
+    assert!(host.saw_store_trap, "expected store trap diagnostic call");
 }
 
 #[test]
 fn fused_i64_and_u64_single_use_ops_emit_zero_i128() {
     let mut types = TypeTable::new();
-    let interner = Interner::new();
+    let mut interner = Interner::new();
+    let slot = interner.intern("x");
     let i64t = MirType::semantic(types.primitive(Primitive::Int));
     let u64t =
         MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)));
@@ -221,11 +244,12 @@ fn fused_i64_and_u64_single_use_ops_emit_zero_i128() {
                             span: span(),
                         },
                     ),
-                    convert_stmt(
+                    store_convert_stmt(
                         MirPlace::local(MirLocalId(1)),
                         MirOperand::Temp(MirTempId(0)),
                         s65,
                         i64t,
+                        slot,
                     ),
                     assign(
                         MirPlace::temp(MirTempId(1)),
@@ -240,11 +264,12 @@ fn fused_i64_and_u64_single_use_ops_emit_zero_i128() {
                             span: span(),
                         },
                     ),
-                    convert_stmt(
+                    store_convert_stmt(
                         MirPlace::local(MirLocalId(2)),
                         MirOperand::Temp(MirTempId(1)),
                         s128,
                         i64t,
+                        slot,
                     ),
                     assign(
                         MirPlace::temp(MirTempId(2)),
@@ -258,11 +283,12 @@ fn fused_i64_and_u64_single_use_ops_emit_zero_i128() {
                             span: span(),
                         },
                     ),
-                    convert_stmt(
+                    store_convert_stmt(
                         MirPlace::local(MirLocalId(3)),
                         MirOperand::Temp(MirTempId(2)),
                         s65,
                         i64t,
+                        slot,
                     ),
                     assign(
                         MirPlace::temp(MirTempId(3)),
@@ -277,11 +303,12 @@ fn fused_i64_and_u64_single_use_ops_emit_zero_i128() {
                             span: span(),
                         },
                     ),
-                    convert_stmt(
+                    store_convert_stmt(
                         MirPlace::local(MirLocalId(4)),
                         MirOperand::Temp(MirTempId(3)),
                         s65,
                         i64t,
+                        slot,
                     ),
                 ],
                 MirTerminator {
@@ -300,7 +327,7 @@ fn fused_i64_and_u64_single_use_ops_emit_zero_i128() {
             span: span(),
         }],
     };
-    assert_decoded_parity(signed_prog, &types, &interner, Scalar::I64(130), false);
+    assert_decoded_parity(signed_prog, &types, &interner, Scalar::I64(130), true);
 
     // Unsigned u64: (u64::MAX - 5) + 5 == u64::MAX without I128.
     let unsigned_prog = MirProgram {
@@ -338,11 +365,12 @@ fn fused_i64_and_u64_single_use_ops_emit_zero_i128() {
                             span: span(),
                         },
                     ),
-                    convert_stmt(
+                    store_convert_stmt(
                         MirPlace::local(MirLocalId(1)),
                         MirOperand::Temp(MirTempId(0)),
                         u65,
                         u64t,
+                        slot,
                     ),
                 ],
                 MirTerminator {
@@ -366,14 +394,15 @@ fn fused_i64_and_u64_single_use_ops_emit_zero_i128() {
         &types,
         &interner,
         Scalar::I64(u64::MAX.cast_signed()),
-        false,
+        true,
     );
 }
 
 #[test]
 fn fused_64bit_overflow_traps_store_overflow() {
     let mut types = TypeTable::new();
-    let interner = Interner::new();
+    let mut interner = Interner::new();
+    let slot = interner.intern("x");
     let i64t = MirType::semantic(types.primitive(Primitive::Int));
     let s65 = MirType::semantic(types.intern(Type::SizedNumeric(
         Primitive::Int,
@@ -416,11 +445,12 @@ fn fused_64bit_overflow_traps_store_overflow() {
                             span: span(),
                         },
                     ),
-                    convert_stmt(
+                    store_convert_stmt(
                         MirPlace::local(MirLocalId(1)),
                         MirOperand::Temp(MirTempId(0)),
                         s65,
                         i64t,
+                        slot,
                     ),
                 ],
                 MirTerminator {
@@ -439,7 +469,7 @@ fn fused_64bit_overflow_traps_store_overflow() {
             span: span(),
         }],
     };
-    assert_decoded_traps_overflow(add_ovf, &types, &interner, false);
+    assert_decoded_traps_overflow(add_ovf, &types, &interner, true);
 }
 
 #[test]
