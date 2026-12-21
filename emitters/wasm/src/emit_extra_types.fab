@@ -623,6 +623,15 @@ fn emit_extra_conversion(
     let bool src_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty)
     let bool dst_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty)
 
+    if sk ≡ "string" and tk ≡ "array" and dst_bb {
+        let int cap ← index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, target_ty))
+        st.call(mod.imp_text_bytes)
+        st.i32_const(cap)
+        st.call(mod.imp_bytes_to_bounded)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return true
+    }
+
     if sk ≡ "array" and tk ≡ "array" and dst_bb {
         let int cap ← index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, target_ty))
         st.i32_const(cap)
@@ -633,6 +642,8 @@ fn emit_extra_conversion(
 
     if sk ≡ "array" and tk ≡ "array" and src_bb {
         st.call(mod.imp_collection_copy)
+        st.i32_const(-1)
+        st.call(mod.imp_array_set_cap)
         return true
     }
 

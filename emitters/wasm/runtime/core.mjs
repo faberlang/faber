@@ -1293,21 +1293,28 @@ function i64BitsToF64(bits) {
   return new DataView(buf).getFloat64(0, true);
 }
 
+function parseBitsDescWidth(desc) {
+  if (typeof desc !== "string" || desc.length < 2 || desc[0] !== "b") return 0;
+  const rest = desc.slice(1);
+  if (!/^\d+$/.test(rest)) return 0;
+  const w = Number(rest);
+  return w >= 1 && w <= 64 ? w : 0;
+}
+
 function intRangeOfDesc(desc) {
   switch (desc) {
     case "i8": return [-128n, 127n];
     case "i16": return [-32768n, 32767n];
     case "i32": return [-2147483648n, 2147483647n];
     case "i64": return [I64_MIN_BI, I64_MAX_BI];
-    case "u8":
-    case "b8": return [0n, 255n];
-    case "b16": return [0n, 65535n];
-    case "b32": return [0n, 4294967295n];
-    case "b64": return [0n, 18446744073709551615n];
+    case "u8": return [0n, 255n];
     case "u16": return [0n, 65535n];
     case "u32": return [0n, 4294967295n];
     case "u64": return [0n, 18446744073709551615n];
-    default: return null;
+    default: {
+      const bw = parseBitsDescWidth(desc);
+      return bw > 0 ? [0n, (1n << BigInt(bw)) - 1n] : null;
+    }
   }
 }
 
@@ -1698,10 +1705,11 @@ export function buildFaberHost({
     }
     if (intRangeOfDesc(desc)) {
       const bi = BigInt(raw);
-      if (desc === "b8") return "0x" + BigInt.asUintN(8, bi).toString(16).padStart(2, "0");
-      if (desc === "b16") return "0x" + BigInt.asUintN(16, bi).toString(16).padStart(4, "0");
-      if (desc === "b32") return "0x" + BigInt.asUintN(32, bi).toString(16).padStart(8, "0");
-      if (desc === "b64") return "0x" + BigInt.asUintN(64, bi).toString(16).padStart(16, "0");
+      const bw = parseBitsDescWidth(desc);
+      if (bw > 0) {
+        const digits = Math.max(1, Math.ceil(bw / 4));
+        return "0x" + BigInt.asUintN(bw, bi).toString(16).padStart(digits, "0");
+      }
       return (desc === "u64" ? BigInt.asUintN(64, bi) : bi).toString();
     }
     if (desc.startsWith("opt:")) {
@@ -1959,6 +1967,7 @@ export function buildFaberHost({
     if (!obj) return h;
     if (obj.kind === "array") {
       const out = { kind: "array", elemKind: obj.elemKind, items: [] };
+      if (typeof obj.cap === "number" && obj.cap >= 0) out.cap = obj.cap;
       const newH = handles.alloc(out);
       seen.set(h, newH);
       out.items = obj.elemKind === 3 ? obj.items.map((x) => cloneElem(x, seen)) : obj.items.slice();
@@ -2545,11 +2554,11 @@ export function buildFaberHost({
     },
     __faber_rt_v1_bytes_to_bounded(arrH, cap) {
       const src = handles.get(arrH);
-      if (src.items.length > cap) {
+      if (cap >= 0 && src.items.length > cap) {
         if (raiseHostError("bounded collection push at capacity")) return 0;
         throw new RangeError("bounded collection push at capacity");
       }
-      return handles.alloc({ kind: "array", elemKind: 1, cap, items: src.items.slice() });
+      return handles.alloc({ kind: "array", elemKind: 1, ...(cap >= 0 ? { cap } : {}), items: src.items.slice() });
     },
     __faber_rt_v1_scalar_to_bytes(val, width, isFloat, isBf16, isBe, cap) {
       const byteLen = width >>> 3;

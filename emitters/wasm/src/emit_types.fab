@@ -126,6 +126,14 @@ fn bits_display_kind(
 }
 
 @ public
+fn parse_bits_display_width(string kind) → int {
+    if kind.length() ≺ 2 or ¬kind.starts_with("b") or kind ≡ "bool" then return 0
+
+    let int w ← kind[1 ‥ kind.length()] ↦ int ⊥ 0
+    return when w ≽ 1 and w ≼ 64 then w else 0
+}
+
+@ public
 fn saturating_word_spec(
     sexp.Tree htree,
     list<int> type_nodes,
