@@ -8,7 +8,7 @@
 //! re-matching canonical Latin strings.
 
 /// Compiler-owned built-in type-head identity carried across the parser/AST wall.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum SyntaxBuiltinTypeHead {
     /// Exact rational scalar.
     Rational,

@@ -14,7 +14,7 @@ use radix_lexer::{
 /// Each variant maps deterministically to its canonical Latin/English family key via
 /// [`KeywordId`] where the family is a registered keyword row, or its fixed English key
 /// otherwise. User-defined `@ annotatio` contracts are not enumerated here and resolve to `None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum AnnotationFamily {
     /// `@ annotatio` — user-defined annotation contract declaration marker.
     Annotation,
@@ -283,7 +283,7 @@ impl AnnotationFamily {
 }
 
 /// Compiler-owned annotation field-key identities used in braced and lowered annotations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum AnnotationFieldKey {
     /// `nomen` — program/command/external name.
     Name,

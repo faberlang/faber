@@ -1,6 +1,6 @@
 //! Source-phase inspection payloads, separate from product printing and exit policy.
 //!
-//! Lex and parse routes return JSON summaries of tokens or top-level syntax.
+//! Lex and parse return token or syntax summaries, with opt-in recursive AST inspection.
 //! HIR inspection runs collection/resolution prerequisites and lowering, not
 //! typechecking or the full analyzed-module pipeline. CLI inspection reports
 //! annotation analysis. With `mir-core`, MIR inspection instead performs full
@@ -253,6 +253,21 @@ pub fn parse_inspection_for_source_with_config(
     source: &str,
     locale_config: &crate::driver::Config,
 ) -> SourceInspection {
+    inspect_parse(name, source, locale_config, false)
+}
+
+/// Like [`parse_inspection_for_source_with_config`], with the complete parsed
+/// program in `ast`. The tree shape follows compiler internals and may change.
+#[must_use]
+pub fn full_parse_inspection_for_source_with_config(
+    name: &str,
+    source: &str,
+    locale_config: &crate::driver::Config,
+) -> SourceInspection {
+    inspect_parse(name, source, locale_config, true)
+}
+
+fn inspect_parse(name: &str, source: &str, locale_config: &crate::driver::Config, full: bool) -> SourceInspection {
     let source_file = match source_file(name.to_owned(), source.to_owned()) {
         Ok(file) => file,
         Err(error) => return SourceInspection { text: String::new(), success: false, errors: vec![error] },
@@ -269,15 +284,22 @@ pub fn parse_inspection_for_source_with_config(
         };
     }
     let parse_result = crate::parser::parse(lex_result);
-    SourceInspection {
-        text: parse_json(&source_file, &parse_result),
-        success: parse_result.success(),
-        errors: Vec::new(),
+    match parse_json(&source_file, &parse_result, full) {
+        Ok(text) => SourceInspection { text, success: parse_result.success(), errors: Vec::new() },
+        Err(error) => SourceInspection {
+            text: String::new(),
+            success: false,
+            errors: vec![format!("{name}: cannot serialize parsed syntax: {error}")],
+        },
     }
 }
 
 /// Preserve recovered syntax summaries alongside parse errors for inspection.
-fn parse_json(source_file: &crate::driver::SourceFile, parse_result: &crate::parser::ParseResult) -> String {
+fn parse_json(
+    source_file: &crate::driver::SourceFile,
+    parse_result: &crate::parser::ParseResult,
+    full: bool,
+) -> serde_json::Result<String> {
     let mut out = String::new();
     writeln!(out, "{{").ok();
     writeln!(out, "  \"file\": \"{}\",", escape_json(&source_file.name)).ok();
@@ -290,7 +312,13 @@ fn parse_json(source_file: &crate::driver::SourceFile, parse_result: &crate::par
     writeln!(out, "  \"body_byte_offset\": {},", source_file.body_byte_offset).ok();
     writeln!(out, "  \"success\": {},", parse_result.success()).ok();
     if let Some(program) = &parse_result.program {
-        write_parse_ast_json(&mut out, program, &parse_result.interner);
+        writeln!(out, "  \"statements\": {},", program.statements.len()).ok();
+        if full {
+            let tree = super::ast_json::render(program, &parse_result.interner)?;
+            writeln!(out, "  \"ast\": {tree},").ok();
+        } else {
+            write_parse_ast_json(&mut out, program, &parse_result.interner);
+        }
     } else {
         writeln!(out, "  \"ast\": null,").ok();
     }
@@ -302,13 +330,12 @@ fn parse_json(source_file: &crate::driver::SourceFile, parse_result: &crate::par
     }
     writeln!(out, "  ]").ok();
     writeln!(out, "}}").ok();
-    out
+    Ok(out)
 }
 
 /// Render statement IDs, variant labels, spans, trivia, and annotation kinds.
 /// Deliberately omit recursive children and semantic facts: these are AST summaries.
 fn write_parse_ast_json(out: &mut String, program: &crate::syntax::Program, interner: &crate::lexer::Interner) {
-    writeln!(out, "  \"statements\": {},", program.statements.len()).ok();
     writeln!(out, "  \"ast\": [").ok();
     for (i, stmt) in program.statements.iter().enumerate() {
         let comma = if i + 1 < program.statements.len() { "," } else { "" };

@@ -271,3 +271,72 @@ fn debug_hir_help_matches_output_formats() {
         assert!(String::from_utf8_lossy(&loaded.stderr).contains("hir-fhir"));
     }
 }
+
+#[test]
+fn debug_parse_full_resolves_nested_symbols_and_keeps_summary_default() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let path = directory.path().join("input.fab");
+    let file = path.to_str().expect("UTF-8 path");
+    std::fs::write(
+        &path,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+fn twice(int n) → int {
+    return n * 2
+}
+fn label() → string {
+    return "café"
+}
+"#,
+    )
+    .expect("write input");
+    let summary = run(&["debug", "parse", file]);
+    let full = run(&["debug", "parse", "--full", file]);
+    assert!(summary.status.success() && full.status.success());
+    let summary: serde_json::Value = serde_json::from_slice(&summary.stdout).expect("summary");
+    let full: serde_json::Value = serde_json::from_slice(&full.stdout).expect("full AST");
+    assert_eq!(summary["ast"][0]["kind"], "Func");
+    assert_eq!(full["statements"], 2);
+
+    let stdin = Command::new(faber())
+        .args(["debug", "parse", "--full", "-"])
+        .stdin(std::fs::File::open(&path).expect("open input for stdin"))
+        .output()
+        .expect("parse stdin");
+    assert!(stdin.status.success());
+    let stdin: serde_json::Value = serde_json::from_slice(&stdin.stdout).expect("stdin AST");
+    assert_eq!(stdin["ast"], full["ast"]);
+
+    let items = &full["ast"]["statements"];
+    let twice = &items[0]["kind"]["Func"];
+    assert_eq!(twice["name"]["name"], "twice");
+    assert_eq!(twice["params"][0]["name"]["name"], "n");
+    let expr = &twice["body"]["statements"][0]["kind"]["Return"]["value"]["kind"]["Binary"];
+    assert_eq!(expr["op"], "Mul");
+    assert_eq!(expr["lhs"]["kind"]["Ident"]["name"], "n");
+    assert_eq!(expr["rhs"]["kind"]["Literal"]["Int"], 2);
+    let label = &items[1]["kind"]["Func"]["body"]["statements"][0]["kind"]["Return"];
+    assert_eq!(label["value"]["kind"]["Literal"]["String"], "café");
+}
+
+#[test]
+fn debug_parse_full_preserves_parse_errors_and_recovered_tree() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let path = directory.path().join("invalid.fab");
+    let file = path.to_str().expect("UTF-8 path");
+    std::fs::write(&path, "fn kept() {}\nfn broken(\n").expect("write input");
+    let summary = run(&["debug", "parse", file]);
+    let full = run(&["debug", "parse", "--full", file]);
+    assert_eq!(full.status.code(), Some(65));
+    assert_eq!(summary.status, full.status);
+    let summary: serde_json::Value = serde_json::from_slice(&summary.stdout).expect("summary");
+    let full: serde_json::Value = serde_json::from_slice(&full.stdout).expect("full AST");
+    assert_eq!(full["success"], false);
+    assert_eq!(full["errors"], summary["errors"]);
+    assert_eq!(
+        full["ast"]["statements"][0]["kind"]["Func"]["name"]["name"],
+        "kept"
+    );
+}

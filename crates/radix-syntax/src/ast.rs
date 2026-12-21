@@ -67,7 +67,7 @@ pub type NodeId = u32;
 /// File-level metadata lives in optional `+++` frontmatter peeled by the driver
 /// before lexing. Package mode may assemble many `Program`s, but each value
 /// remains the parse result for one file-like source body.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Program {
     /// Glyph spans of authored shaped conversions committed by the parser.
     pub shaped_operator_spans: Vec<Span>,
@@ -95,7 +95,7 @@ pub struct Program {
 ///
 /// The declared name is the default binding for a path-inferred import of
 /// this file; the comment block directly above it is the module documentation.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RegionDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
@@ -113,7 +113,7 @@ pub struct RegionDecl {
 // =============================================================================
 
 /// One statement with parser identity, annotations, and its leading presentation trivia.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Stmt {
     /// Parser-local handle for statement-scoped facts; see [`NodeId`].
     pub id: NodeId,
@@ -137,7 +137,7 @@ pub struct Stmt {
 /// Variants name grammar categories, not semantic classes. For example,
 /// `Import`, `Ad`, and `Incipit` still require package or lowering policy
 /// before they become module dependencies, endpoints, or entrypoints.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum StmtKind {
     /// `fixum` / `varia` binding.
     Var(VarDecl),
@@ -223,7 +223,7 @@ pub enum StmtKind {
 // =============================================================================
 
 /// A named or destructured binding, preserving type, initializer, and authored binding policy.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct VarDecl {
     /// Binding policy from `fixum` or `varia`.
     pub mutability: AstMutability,
@@ -245,7 +245,7 @@ pub struct VarDecl {
 }
 
 /// `let size NAME ← expr` runtime lift or `const size NAME = natural` static size.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct SizeDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
@@ -264,7 +264,7 @@ impl VarDecl {
 }
 
 /// Source spelling used to request await-binding behavior.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum AwaitBindingForm {
     /// Ordinary assignment arrow followed by `await` / `exspecta`.
     Arrow,
@@ -277,7 +277,7 @@ pub enum AwaitBindingForm {
 /// Patterns only describe where names are introduced. They do not encode
 /// resolved field types, tuple/array lengths, or whether a source expression can
 /// actually be destructured; those are semantic checks.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum BindingPattern {
     /// Introduce one name.
     Ident(Ident),
@@ -306,7 +306,7 @@ pub enum BindingPattern {
 }
 
 /// Binding reassignment policy selected by the parser; not an access/borrowing mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum AstMutability {
     /// Immutable binding (`fixum`/`sit` according to declaration context).
     Immutable, // fixum
@@ -352,7 +352,7 @@ impl CallablePosture {
 ///
 /// Generic and value parameters retain declaration order. Annotation and trivia
 /// fields preserve declaration metadata; no type or placement validity is implied.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct FuncDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
@@ -407,7 +407,7 @@ pub enum GenericParamKind {
 }
 
 /// One generic parameter with its declared sort, optional default, and contract bounds.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct TypeParam {
     /// Declared generic sort; constrains which default and application arguments are valid.
     pub kind: GenericParamKind,
@@ -451,7 +451,7 @@ pub enum NumericParamKind {
 }
 
 /// Authored numeric-family marker before a generic type parameter name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct NumericParamMarker {
     /// Family the marker admits.
     pub kind: NumericParamKind,
@@ -464,7 +464,7 @@ pub struct NumericParamMarker {
 /// Shared by genus headers (`genus Persona implet Orderable<Persona>`)
 /// and type-parameter bounds (`T implet Orderable<T>`). A generic
 /// contract is always written in full; there is no bare-name shorthand.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ContractRefExpr {
     /// Unresolved contract name.
     pub name: Ident,
@@ -475,7 +475,7 @@ pub struct ContractRefExpr {
 }
 
 /// Written scoped policy domain of one `via` parameter.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum TypeParamDomain {
     /// `via P ∈ MyEnum`: a named enum whose variants are the domain's members.
     Named(Ident),
@@ -484,7 +484,7 @@ pub enum TypeParamDomain {
 }
 
 /// Source-shaped default on one generic parameter.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum GenericParamDefault {
     /// Type default (`T = type_annotation`), legal on `Type` parameters.
     Type(Box<TypeExpr>),
@@ -500,7 +500,7 @@ pub enum GenericParamDefault {
 }
 
 /// One value-parameter slot, including its declared type and call-facing alias/default.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Param {
     /// `sponte` marks a voluntary parameter slot; it is syntax, not nullability.
     pub sponte: bool,
@@ -529,7 +529,7 @@ pub struct Param {
 /// An unmarked parameter uses `Owned`; this syntax choice is not proof that
 /// a particular argument may be moved or borrowed. Semantic access checks
 /// establish that contract after resolution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub enum AstParamMode {
     /// Default value-passing mode when no ownership marker is written.
     #[default]
@@ -554,7 +554,7 @@ pub enum AstParamMode {
 /// These values are still syntax-level metadata. Package command generation,
 /// CLI binding, runtime integration, and codegen decide which combinations are
 /// meaningful for a target.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum FuncModifier {
     /// `argumenta NAME` argument binding modifier.
     Arguments(Ident),
@@ -575,7 +575,7 @@ pub enum FuncModifier {
 }
 
 /// Authored exit-status modifier payload; resolving a name or checking a status is deferred.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ExitValue {
     /// Unresolved named exit status.
     Name(Ident),
@@ -584,7 +584,7 @@ pub enum ExitValue {
 }
 
 /// A `genus` declaration with generic parameters, contract claims, and ordered fields/methods.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ClassDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
@@ -608,7 +608,7 @@ pub struct ClassDecl {
 }
 
 /// Member wrapper preserving presentation and annotations independently of its payload.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ClassMember {
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
@@ -625,7 +625,7 @@ pub struct ClassMember {
 // WHY: `FuncDecl` carries `leading_trivia`; boxing would ripple through every match arm.
 /// Field or method syntax owned by a `genus` declaration.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ClassMemberKind {
     /// Field or type-level constant declaration.
     Field(FieldDecl),
@@ -675,7 +675,7 @@ pub enum MemberVisibility {
 }
 
 /// A declared field or type-level constant before initializer/type/access validation.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct FieldDecl {
     /// Written field policy, or `None` for an unmarked field.
     pub modifier: Option<FieldModifier>,
@@ -698,7 +698,7 @@ impl FieldDecl {
 }
 
 /// An `implendum` contract declaration with generic parameters and ordered method signatures.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct InterfaceDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
@@ -711,7 +711,7 @@ pub struct InterfaceDecl {
 }
 
 /// A bodyless associated size declaration in an interface.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct InterfaceSize {
     /// Comments and newlines preceding the declaration.
     pub leading_trivia: Vec<Trivia>,
@@ -724,7 +724,7 @@ pub struct InterfaceSize {
 }
 
 /// A bodyless contract method signature and its authored modifiers and annotations.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct InterfaceMethod {
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
@@ -749,7 +749,7 @@ pub struct InterfaceMethod {
 }
 
 /// A named, optionally generic alias to written type syntax; no alias expansion occurs here.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct TypeAliasDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
@@ -770,7 +770,7 @@ pub struct TypeAliasDecl {
 /// `T ∪ nihil` in the type position, and canonical order — is carried
 /// source-shaped here and resolved semantically in later phases. The schema
 /// name is a type-namespace identity and is never a runtime value.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct SchemaDecl {
     /// Schema name (type-namespace identity; never a runtime value).
     pub name: Ident,
@@ -793,7 +793,7 @@ pub struct SchemaDecl {
 /// type position. The optional `publicName : sourceName` alias row is the
 /// source-column mapping (public → source); a missing alias is the identity
 /// mapping.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct SchemaColumn {
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
@@ -812,7 +812,7 @@ pub struct SchemaColumn {
 }
 
 /// An `ordo` enumeration preserving member order and optional explicit values.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct EnumDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
@@ -821,7 +821,7 @@ pub struct EnumDecl {
 }
 
 /// One enum member with an optional authored value rather than an assigned ordinal.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct EnumMember {
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
@@ -836,7 +836,7 @@ pub struct EnumMember {
 }
 
 /// Explicit scalar value permitted by enum-member syntax.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum EnumValue {
     /// Explicit signed integer member value.
     Integer(i64),
@@ -845,7 +845,7 @@ pub enum EnumValue {
 }
 
 /// A `discretio` declaration with common fields and ordered tagged variants.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct UnionDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
@@ -858,7 +858,7 @@ pub struct UnionDecl {
 }
 
 /// An annotated shared union field with its own presentation and diagnostic span.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct UnionField {
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
@@ -871,7 +871,7 @@ pub struct UnionField {
 }
 
 /// One named tagged-union alternative and its ordered payload fields.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Variant {
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
@@ -886,7 +886,7 @@ pub struct Variant {
 }
 
 /// One typed, named payload slot on a union alternative.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct VariantField {
     /// Written payload-slot type.
     pub ty: TypeExpr,
@@ -902,7 +902,7 @@ pub struct VariantField {
 /// surface shape introduced the binding so later phases can warn on the
 /// retired migration-window tails without re-deriving them from `ImportKind`
 /// (a spelled name with and without the `sit` marker lowers identically).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ImportClause {
     /// No binding clause; the module binds under the path-derived default name.
     Omitted,
@@ -919,7 +919,7 @@ pub enum ImportClause {
 }
 
 /// An import request and binding shape; module loading and path resolution happen elsewhere.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ImportDecl {
     /// Import specifier exactly as parsed from source.
     pub path: Symbol,
@@ -957,7 +957,7 @@ pub enum Visibility {
 /// The path may later resolve to a local module or a built-in library interface;
 /// that boundary is owned outside syntax so parsing does not special-case
 /// providers such as `norma`.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ImportKind {
     /// One local binding, optionally aliased; `inferred` records path-derived spelling.
     Named {
@@ -985,7 +985,7 @@ pub enum ImportKind {
 
 /// One member of a selective import list: an exported value name plus the
 /// caller-owned local binding it is aliased to when one is spelled.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ImportValueBinding {
     /// Exported value name exactly as spelled in source.
     pub name: Ident,
@@ -996,7 +996,7 @@ pub struct ImportValueBinding {
 }
 
 /// A named test suite with modifiers and grouped setup, test, and nested-suite declarations.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct DescribeDecl {
     /// Suite-name string symbol in the associated interner.
     pub name: Symbol,
@@ -1013,7 +1013,7 @@ pub struct DescribeDecl {
 ///
 /// Each vector retains order within its role; relative order across roles is not
 /// represented. Empty vectors mean that no members of that role were parsed.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct DescribeBody {
     /// Setup and teardown hooks in their source order, partitioned from tests and suites.
     pub setup: Vec<TestHookBlock>,
@@ -1024,7 +1024,7 @@ pub struct DescribeBody {
 }
 
 /// A suite setup/teardown hook with authored timing and all-tests markers.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct TestHookBlock {
     /// Authored setup/teardown and sync/async hook category.
     pub kind: TestHookKind,
@@ -1037,7 +1037,7 @@ pub struct TestHookBlock {
 }
 
 /// Setup versus teardown and synchronous versus asynchronous hook spelling.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub enum TestHookKind {
     /// Synchronous setup hook.
     Setup,
@@ -1050,7 +1050,7 @@ pub enum TestHookKind {
 }
 
 /// A test body with its literal name and authored execution-selection modifiers.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct TestCase {
     /// Whether the case explicitly declares an async posture.
     pub is_async: bool,
@@ -1068,7 +1068,7 @@ pub struct TestCase {
 ///
 /// The AST preserves these modifiers as declared; scheduling behavior, target
 /// filtering, retries, and timing policy are owned by the test backend.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum TestModifier {
     /// Expected-failure marker.
     ExpectedFailure,
@@ -1101,7 +1101,7 @@ pub enum TestModifier {
 ///
 /// An empty block has no statements but may still own end trivia. There is no AST
 /// tail-expression slot: lowering decides whether a trailing expression yields a value.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct BlockStmt {
     /// Statements in source order; a trailing expression is still an expression statement.
     pub statements: Vec<Stmt>,
@@ -1122,14 +1122,14 @@ pub struct BlockStmt {
 }
 
 /// An expression in statement position; result use is decided by its enclosing lowering context.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ExprStmt {
     /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
 }
 
 /// A postfix increment or decrement request; place validity is checked semantically.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct IncDecStmt {
     /// Update destination; syntax alone does not establish an assignable numeric place.
     pub target: Box<Expr>,
@@ -1138,7 +1138,7 @@ pub struct IncDecStmt {
 }
 
 /// Direction of a postfix update.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub enum IncDecOp {
     /// Postfix increment (`↑`).
     Inc,
@@ -1147,7 +1147,7 @@ pub enum IncDecOp {
 }
 
 /// A conditional with a block/single-statement body, optional catch, and optional else chain.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct IfStmt {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
@@ -1160,7 +1160,7 @@ pub struct IfStmt {
 }
 
 /// Authored body form shared by control-flow statements; preserves braces versus `ergo`.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum IfBody {
     /// Braced body preserving its closing trivia.
     Block(BlockStmt),
@@ -1169,7 +1169,7 @@ pub enum IfBody {
 }
 
 /// An else-chain link with its own leading trivia and any branch-local catch.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ElseClause {
     /// An else-if link; `stmt` owns the nested conditional.
     ElseIf {
@@ -1199,7 +1199,7 @@ pub enum ElseClause {
 }
 
 /// One iteration clause: one mode and its same-level lockstep sources/binders.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ForClause {
     /// Source iteration category selected by `ex`, `de`, or `ab`.
     pub mode: ForMode,
@@ -1212,7 +1212,7 @@ pub struct ForClause {
 /// Commas separate loop levels (outermost first); sources and binders within one
 /// clause are paired in lockstep. Semantic lowering validates the exact mode and
 /// source shape for each clause.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ForStmt {
     /// Loop clauses, ordered outermost to innermost. `de` has exactly one clause.
     pub clauses: Vec<ForClause>,
@@ -1243,7 +1243,7 @@ pub struct ForStmt {
 }
 
 /// Polarity of a `for` (`itera`) head termination guard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum ForGuardPolarity {
     /// Continuation guard (`dum <cond>`, en `while <cond>`): breaks when false.
     While,
@@ -1252,7 +1252,7 @@ pub enum ForGuardPolarity {
 }
 
 /// Optional `for` (`itera`) head termination guard pairing authored polarity with condition.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ForGuard {
     /// Authored guard polarity (`dum` / `while` vs `donec` / `until`).
     pub polarity: ForGuardPolarity,
@@ -1261,7 +1261,7 @@ pub struct ForGuard {
 }
 
 /// Iteration source mode; semantic lowering selects element, key, or range behavior.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub enum ForMode {
     /// Element/value iteration (`ex`).
     From,
@@ -1272,7 +1272,7 @@ pub enum ForMode {
 }
 
 /// Value-switch syntax with ordered cases and optional default and catch clauses.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct SwitchStmt {
     /// Subject value evaluated by the switch.
     pub expr: Box<Expr>,
@@ -1285,7 +1285,7 @@ pub struct SwitchStmt {
 }
 
 /// One value-switch case; expressions are not resolved constants here.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct SwitchCase {
     /// Nonempty authored value expressions, before constant folding or typechecking.
     pub values: Vec<Expr>,
@@ -1296,7 +1296,7 @@ pub struct SwitchCase {
 }
 
 /// Fallback body shared by switch and pattern-match syntax.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct DefaultCase {
     /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
@@ -1305,7 +1305,7 @@ pub struct DefaultCase {
 }
 
 /// A multi-subject pattern match before pattern compatibility and coverage analysis.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct MatchStmt {
     /// `omnia` marker requiring exhaustive semantic coverage.
     pub exhaustive: bool,
@@ -1318,7 +1318,7 @@ pub struct MatchStmt {
 }
 
 /// One match arm with a pattern per subject and an authored body.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct MatchArm {
     /// Patterns in subject order; arity and compatibility are semantic obligations.
     pub patterns: Vec<Pattern>,
@@ -1333,7 +1333,7 @@ pub struct MatchArm {
 /// Patterns here identify grammar shape and bound names only. Variant
 /// resolution, literal compatibility, and exhaustiveness are checked after name
 /// and type information exist.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum Pattern {
     /// Match without binding; payload is the underscore span.
     Wildcard(Span),
@@ -1360,7 +1360,7 @@ pub enum Pattern {
 }
 
 /// A dotted variant path with an optional alias or payload-destructuring binder.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct PathPattern {
     /// Written path components in order, ending in the variant name; no resolution is stored.
     pub segments: Vec<Ident>,
@@ -1371,7 +1371,7 @@ pub struct PathPattern {
 }
 
 /// Optional binding suffix on a matched name, type, or variant path.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum PatternBind {
     /// `ut NAME`: bind the matched value under an alias.
     Alias(Ident),
@@ -1386,14 +1386,14 @@ pub enum PatternBind {
 }
 
 /// Ordered guard clauses whose lowering determines conditional control flow.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct GuardStmt {
     /// Guard clauses in source order; empty represents no parsed clauses.
     pub clauses: Vec<GuardClause>,
 }
 
 /// A guard condition and the body associated with that condition.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct GuardClause {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
@@ -1404,7 +1404,7 @@ pub struct GuardClause {
 }
 
 /// The modifier slot of a `fac` block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum DoModifier {
     /// Plain `fac { … }`.
     None,
@@ -1421,7 +1421,7 @@ pub enum DoModifier {
 }
 
 /// A scoped `fac` block with optional error handling.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct DoStmt {
     /// The word directly after `fac`: `omnia` (en `do all`), `gregatim`
     /// (en `do batch`), `machina` (en `do device`), or `idonea` (en `do eligible`).
@@ -1435,14 +1435,14 @@ pub struct DoStmt {
 }
 
 /// Return syntax with or without an explicitly written success value.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ReturnStmt {
     /// Success-result expression, or `None` for a valueless return.
     pub value: Option<Box<Expr>>,
 }
 
 /// `redde filum` / `return thread` — end the current thread lane.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ReturnThreadStmt {
     /// Optional written operand, retained so semantic analysis can diagnose the
     /// forbidden value explicitly; `None` for a valueless thread return.
@@ -1450,35 +1450,35 @@ pub struct ReturnThreadStmt {
 }
 
 /// Unlabeled break syntax; an enclosing breakable context is checked later.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct BreakStmt {
     /// Source byte span covering this construct.
     pub span: Span,
 }
 
 /// Unlabeled continue syntax; an enclosing loop is checked later.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ContinueStmt {
     /// Source byte span covering this construct.
     pub span: Span,
 }
 
 /// A thrown error value for the enclosing recoverable error channel.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ThrowStmt {
     /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
 }
 
 /// A fatal failure statement and its authored payload expression.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct PanicStmt {
     /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
 }
 
 /// An explicit no-operation statement, distinct from trivia-only boundaries.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct PassStmt {
     /// Source byte span covering this construct.
     pub span: Span,
@@ -1488,7 +1488,7 @@ pub struct PassStmt {
 ///
 /// Valid only inside a `fiet` body. The operand must be a compatible
 /// `promissum<T>` or `promissum<T ⇥ E>`.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ReturnAwaitStmt {
     /// Promise-valued operand; callable context and channel compatibility are checked later.
     pub future: Box<Expr>,
@@ -1500,7 +1500,7 @@ pub struct ReturnAwaitStmt {
 ///
 /// Valid inside `fiet`, `flumen`, and `incipit fiet` bodies. Discards any success `T`
 /// (not only `vacuum`) and propagates a compatible `E`.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct AwaitDiscardStmt {
     /// Promise-valued operand; callable context and channel compatibility are checked later.
     pub future: Box<Expr>,
@@ -1512,7 +1512,7 @@ pub struct AwaitDiscardStmt {
 ///
 /// Valid only inside an stream (`flumen`) body; the operand must be a
 /// compatible `promissum<T>` whose payload becomes the yielded stream value.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct YieldAwaitStmt {
     /// Promise-valued operand; callable context and channel compatibility are checked later.
     pub future: Box<Expr>,
@@ -1522,7 +1522,7 @@ pub struct YieldAwaitStmt {
 
 /// An attached catch block introducing a name for the handled error.
 /// Leading trivia is kept on the continuation keyword, separately from the handler body.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct CatchClause {
     /// Comments and newlines immediately before the continuation keyword.
     pub leading_trivia: Box<[Trivia]>,
@@ -1535,7 +1535,7 @@ pub struct CatchClause {
 }
 
 /// A fatal assertion with an optional diagnostic-message expression.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct AssertStmt {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
@@ -1548,7 +1548,7 @@ pub struct AssertStmt {
 ///
 /// Desugars to `si non (cond) { iace err }` at lowering; the thrown value
 /// enters the enclosing function's `⇥ E` channel, unlike `adfirma` (fatal).
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RequireStmt {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
@@ -1561,7 +1561,7 @@ pub struct RequireStmt {
 ///
 /// Desugars to `si (cond) { iace err }` at lowering; the thrown value enters
 /// the enclosing function's `⇥ E` channel, same as `requirit`.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RejectStmt {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
@@ -1570,7 +1570,7 @@ pub struct RejectStmt {
 }
 
 /// A source output/diagnostic statement and ordered argument expressions.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct OutputStmt {
     /// Authored output word and its source span.
     pub word: Ident,
@@ -1581,7 +1581,7 @@ pub struct OutputStmt {
 }
 
 /// Authored output family; output routing is not performed by syntax nodes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub enum OutputKind {
     /// Ordinary `scribe` output.
     Write,
@@ -1594,7 +1594,7 @@ pub enum OutputKind {
 }
 
 /// Module-entry syntax, preserving sync/async posture and optional argument/exit clauses.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct EntryStmt {
     /// Distinguishes `incipiet` from synchronous `incipit`.
     pub is_async: bool,
@@ -1608,7 +1608,7 @@ pub struct EntryStmt {
 }
 
 /// Field destructuring from a source value, with optional aliases and rest binding.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ExtractStmt {
     /// Value from which named fields are selected.
     pub source: Box<Expr>,
@@ -1623,7 +1623,7 @@ pub struct ExtractStmt {
 }
 
 /// One selected field and its optional local alias, shared by destructuring forms.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ExtractField {
     /// Selected source field or payload-slot name.
     pub name: Ident,
@@ -1636,7 +1636,7 @@ pub struct ExtractField {
 // =============================================================================
 
 /// One expression with parser-local identity and source provenance; no inferred type is stored.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Expr {
     /// Parser-local handle for expression-scoped facts; see [`NodeId`].
     pub id: NodeId,
@@ -1651,7 +1651,7 @@ pub struct Expr {
 /// These variants encode parse shape, including sugared forms such as optional
 /// chains and collection DSL fragments. Lowering decides which forms normalize
 /// to shared HIR operations and which remain target-specific.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ExprKind {
     /// Unresolved name reference.
     Ident(Ident),
@@ -1766,7 +1766,7 @@ pub enum ExprKind {
 }
 
 /// `call ⊥ default`: the call-site default channel.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct CallDefaultExpr {
     /// The failable call whose `⇥` failure is replaced.
     pub call: Box<Expr>,
@@ -1775,7 +1775,7 @@ pub struct CallDefaultExpr {
 }
 
 /// A `capta` block retaining its source span and ordinary statement sequence.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct TrapExpr {
     /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
@@ -1787,7 +1787,7 @@ pub struct TrapExpr {
 ///
 /// The parser requires a string literal specification; semantic analysis parses
 /// its contents and validates them against the value's type.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct FormatExpr {
     /// Value being formatted.
     pub value: Box<Expr>,
@@ -1799,7 +1799,7 @@ pub struct FormatExpr {
 
 /// Source shape for the `⇇` copy-into statement: `target ⇇ value` copies
 /// every value of `value` into the existing storage of `target`.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct CopyIntoExpr {
     /// The existing storage that receives the values.
     pub target: Box<Expr>,
@@ -1808,7 +1808,7 @@ pub struct CopyIntoExpr {
 }
 
 /// Source-owned clauses for a parsed field map, pending semantic support.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct MapExpr {
     /// Source expressions in lockstep order.
     pub sources: Vec<Expr>,
@@ -1823,7 +1823,7 @@ pub struct MapExpr {
 }
 
 /// Source-owned clauses for the closed contextual reduction family.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ReduceExpr {
     /// Whether the reduction head was written as a glyph.
     pub glyph: bool,
@@ -1859,7 +1859,7 @@ pub struct ReduceExpr {
 }
 
 /// Source-owned shape for a carried-state reduction, not yet executable in HIR.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct CarriedReduceExpr {
     /// Loop clauses in source order; modes and source grouping are retained.
     pub clauses: Vec<ForClause>,
@@ -1882,7 +1882,7 @@ pub struct CarriedReduceExpr {
 /// Source-owned clauses for the ordered prefix family. The final `vel` tail
 /// remains an ordinary outer coalesce expression; it is never an accumulator
 /// identity.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ScanExpr {
     /// Prefix-combine operation; semantic analysis checks scan support.
     pub op: ReductionOperator,
@@ -1907,7 +1907,7 @@ pub struct ScanExpr {
 }
 
 /// Whether each output element includes its own source value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ScanTotal {
     /// Each prefix includes its own source element; parser default.
     Inclusive,
@@ -1919,7 +1919,7 @@ pub enum ScanTotal {
 ///
 /// Built-in operator words resolve to `Word`; unclaimed identifiers parse as
 /// `Param` for semantic policy-scope validation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum ReductionOperator {
     /// A locale-defined built-in operator.
     Word(ReduceOp),
@@ -1928,7 +1928,7 @@ pub enum ReductionOperator {
 }
 
 /// The ten operations; surface spellings belong to the active locale pack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ReduceOp {
     /// Sum mapped values.
     Sum,
@@ -1954,7 +1954,7 @@ pub enum ReduceOp {
 
 /// Sort expression: direction word, `ex` (values) or `de` (keys), a source and
 /// an optional key body in the reduce body form.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct SortExpr {
     /// Required ascending/descending order.
     pub direction: SortOrder,
@@ -1973,7 +1973,7 @@ pub struct SortExpr {
 /// A built-in sort direction or an authored policy parameter in a `via` slot.
 ///
 /// The scan order clause remains a literal [`SortDirection`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum SortOrder {
     /// A locale-defined built-in direction.
     Word(SortDirection),
@@ -1982,7 +1982,7 @@ pub enum SortOrder {
 }
 
 /// Sort direction; the surface words belong to the active locale pack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum SortDirection {
     /// Order from lesser keys to greater keys.
     Ascending,
@@ -1991,7 +1991,7 @@ pub enum SortDirection {
 }
 
 /// Which side of a source the sort orders: values (`ex`) or keys (`de`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum SortSourceMode {
     /// Order source values (`ex`).
     Values,
@@ -2003,7 +2003,7 @@ pub enum SortSourceMode {
 ///
 /// The parser requires a nonempty angle-bracket type list; semantic analysis
 /// checks the value count against the declared slot count.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct TupleExpr {
     /// Required, nonempty tuple-slot type list in source order on parser-produced nodes.
     pub type_args: Vec<TypeExpr>,
@@ -2012,7 +2012,7 @@ pub struct TupleExpr {
 }
 
 /// A value-literal keyword and the spelling it was written with.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct KeywordLiteralExpr {
     /// Literal denoted by the keyword before same-named binding resolution.
     pub literal: Literal,
@@ -2042,7 +2042,7 @@ impl ExprKind {
 /// The lexer normalizes identifier text, and annotation parsing can canonicalize
 /// keyword names; use the span and source for exact authored bytes. Cloning an
 /// identifier does not allocate a new symbol or semantic definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Ident {
     /// Name symbol in this tree's associated lexer interner.
     pub name: Symbol,
@@ -2054,7 +2054,7 @@ pub struct Ident {
 ///
 /// Symbol payloads refer to the accompanying interner. Signs on ordinary numeric
 /// expressions live in unary syntax rather than changing integer magnitude storage.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum Literal {
     /// WHY: Ordinary expression integers carry an unsigned u64 magnitude;
     /// negative expressions are unary negation over this magnitude. Signed
@@ -2153,7 +2153,7 @@ pub enum JsonValue {
 }
 
 /// A parsed infix operation; precedence is encoded in the recursive operand tree.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct BinaryExpr {
     /// Parsed operator identity; operand compatibility is checked later.
     pub op: BinOp,
@@ -2167,7 +2167,7 @@ pub struct BinaryExpr {
 ///
 /// Approximate, fuzzy, strict, and membership operators remain distinct so semantic
 /// analysis can choose the appropriate typed operation without reparsing spellings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum BinOp {
     // Arithmetic
     /// Addition.
@@ -2283,7 +2283,7 @@ pub enum BinOp {
 }
 
 /// A prefix or paired-delimiter unary operation on an expression.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct UnaryExpr {
     /// Parsed operator identity; operand compatibility is checked later.
     pub op: UnOp,
@@ -2292,7 +2292,7 @@ pub struct UnaryExpr {
 }
 
 /// Parser-selected unary operator identity before operand/result type checking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum UnOp {
     /// Numeric negation (`-`); integer literals remain unsigned magnitudes.
     Neg, // -
@@ -2320,7 +2320,7 @@ pub enum UnOp {
 }
 
 /// The value conditional `cond ✓ then ✗ else_`; the parser refuses nested value conditionals.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct TernaryExpr {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
@@ -2331,7 +2331,7 @@ pub struct TernaryExpr {
 }
 
 /// A call with optional explicit generic arguments and ordered value arguments.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct CallExpr {
     /// Unresolved callee expression; syntax does not prove callability.
     pub callee: Box<Expr>,
@@ -2342,7 +2342,7 @@ pub struct CallExpr {
 }
 
 /// One call actual, preserving spread, label, and access/axis markers for validation.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Argument {
     /// Template-call label, when this actual addresses a named hole.
     ///
@@ -2365,7 +2365,7 @@ pub struct Argument {
 }
 
 /// A named member access before member lookup.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct MemberExpr {
     /// Explicit associated-size marker and symbolic projection.
     pub size_projection: Option<(Span, Symbol)>,
@@ -2376,7 +2376,7 @@ pub struct MemberExpr {
 }
 
 /// A computed index access before container/index compatibility is checked.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct IndexExpr {
     /// Receiver expression to which this postfix operation applies.
     pub object: Box<Expr>,
@@ -2392,7 +2392,7 @@ pub struct IndexExpr {
 /// preserves the ordered request list, empty for the bare `∇` form. The bracket
 /// list is consumed as part of the gradient suffix before the ordinary postfix
 /// loop resumes, so later postfix operations apply to the gradient result.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct GradientExpr {
     /// Forward expression to be checked as an eligible differentiable call.
     pub call: Box<Expr>,
@@ -2401,7 +2401,7 @@ pub struct GradientExpr {
 }
 
 /// One optional postfix step; chaining nests expression nodes rather than flattening steps.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct OptionalChainExpr {
     /// Receiver expression to which this postfix operation applies.
     pub object: Box<Expr>,
@@ -2410,7 +2410,7 @@ pub struct OptionalChainExpr {
 }
 
 /// Postfix operation guarded by optional-value presence.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum OptionalChainKind {
     /// Named-member postfix step.
     Member(Ident),
@@ -2421,7 +2421,7 @@ pub enum OptionalChainKind {
 }
 
 /// One asserted-non-null postfix step; the assertion is syntax, not a static proof.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct NonNullExpr {
     /// Receiver expression to which this postfix operation applies.
     pub object: Box<Expr>,
@@ -2430,7 +2430,7 @@ pub struct NonNullExpr {
 }
 
 /// Postfix operation following a non-null assertion.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum NonNullKind {
     /// Named-member postfix step.
     Member(Ident),
@@ -2441,7 +2441,7 @@ pub enum NonNullKind {
 }
 
 /// A right-associated assignment with preserved conversion, copy, and recovery syntax.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct AssignExpr {
     /// Parsed operator identity; operand compatibility is checked later.
     pub op: AssignOp,
@@ -2466,7 +2466,7 @@ pub struct AssignExpr {
 }
 
 /// Assignment route, kept distinct until destination type and place facts are available.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub enum AssignOp {
     /// Ordinary assignment `←`.
     Assign,
@@ -2479,7 +2479,7 @@ pub enum AssignOp {
 }
 
 /// A postfix `∷` type ascription/conversion request, distinct from runtime `↦` syntax.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct AscribeExpr {
     /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
@@ -2488,7 +2488,7 @@ pub struct AscribeExpr {
 }
 
 /// Tagged-variant construction with named payload initializers and optional union ascription.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct VariantExpr {
     /// Qualified variant path: `[Bonum]` for same-module construction, or
     /// `[pkg, Bonum]` when the variant is reached through an owning union or
@@ -2503,7 +2503,7 @@ pub struct VariantExpr {
 }
 
 /// Field-initializer operator in runtime struct, record, and variant construction literals.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum FieldInitOp {
     /// Legacy `=` separator (temporarily accepted until Phase 2 migration completes).
     LegacyEq,
@@ -2514,7 +2514,7 @@ pub enum FieldInitOp {
 }
 
 /// One named variant payload initializer.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct VariantFieldInit {
     /// Unresolved name of the variant payload field being initialized.
     pub name: Ident,
@@ -2531,7 +2531,7 @@ pub struct VariantFieldInit {
 }
 
 /// A closure signature and body before capture analysis or type inference.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ClosureExpr {
     /// Value parameters in declaration order; empty for a zero-parameter signature.
     pub params: Vec<ClosureParam>,
@@ -2553,7 +2553,7 @@ pub struct ClosureExpr {
 }
 
 /// One explicitly typed closure-parameter slot.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ClosureParam {
     /// Written closure parameter type.
     pub ty: TypeExpr,
@@ -2564,7 +2564,7 @@ pub struct ClosureParam {
 }
 
 /// Closure result body form, retaining expression versus block/scoped-block syntax.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ClosureBody {
     /// Expression result body.
     Expr(Box<Expr>),
@@ -2577,21 +2577,21 @@ pub enum ClosureBody {
 }
 
 /// A stream-yield expression; callable-posture legality is checked later.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct YieldExpr {
     /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
 }
 
 /// An ordered array/shape literal whose elements may include spread or inference syntax.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ArrayExpr {
     /// Literal entries in order; empty for an empty array/shape.
     pub elements: Vec<ArrayElement>,
 }
 
 /// One value, spread source, or shape-inference hole in an array literal.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ArrayElement {
     /// One ordinary element expression.
     Expr {
@@ -2609,7 +2609,7 @@ pub enum ArrayElement {
 }
 
 /// An object/construction field list, not the constant [`JsonValue`] object representation.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ObjectExpr {
     /// Field entries in source order; empty for an empty field list.
     pub fields: Vec<ObjectField>,
@@ -2618,7 +2618,7 @@ pub struct ObjectExpr {
 /// One construction field, shorthand entry, or copy-with-changes source.
 ///
 /// `key` carries a spread source itself; such an entry does not need `value`.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ObjectField {
     /// Named/computed key or a trailing copy-source carrier.
     pub key: ObjectKey,
@@ -2635,7 +2635,7 @@ pub struct ObjectField {
 }
 
 /// A construction key or the special trailing source for copy-with-changes syntax.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ObjectKey {
     /// Bare field-name key, also used for shorthand entries.
     Ident(Ident),
@@ -2650,7 +2650,7 @@ pub enum ObjectKey {
 }
 
 /// A range value with authored endpoint convention and optional step.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RangeExpr {
     /// Written lower/start endpoint expression.
     pub start: Box<Expr>,
@@ -2667,7 +2667,7 @@ pub struct RangeExpr {
 }
 
 /// Upper-end convention shared by value ranges and generic range arguments.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub enum RangeKind {
     /// Exclude the end (`‥` or `ante`).
     Exclusive, // ‥ or ante
@@ -2676,7 +2676,7 @@ pub enum RangeKind {
 }
 
 /// The ten conversion policy words after `via`; surface spellings belong to the active locale pack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ConversionPolicy {
     /// Little-endian byte order (`le`).
     Le,
@@ -2794,7 +2794,7 @@ impl ConversionPolicy {
 /// `word` preserves the authored identifier and span for diagnostics, while
 /// `policy` records the pack-claimed policy identity when the active locale
 /// pack recognizes `word` as a conversion policy keyword.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct PolicyClause {
     /// Authored word after `via`, with its source span.
     pub word: Ident,
@@ -2803,7 +2803,7 @@ pub struct PolicyClause {
 }
 
 /// Runtime conversion or clamp request with optional policy hint and failure fallback.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ConversionExpr {
     /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
@@ -2820,7 +2820,7 @@ pub struct ConversionExpr {
 ///
 /// Its target is always a type, never a scalar conversion's interval target.
 /// Parsing does not imply execution support.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ShapedConversionExpr {
     /// Span of the `↠` glyph alone.
     pub operator_span: Span,
@@ -2838,7 +2838,7 @@ pub struct ShapedConversionExpr {
 ///
 /// Same clauses as [`ConversioExpr`] minus the operand, which the head supplies
 /// as the hidden binder. Meaning and checking are the ordinary `↦` conversion.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ConversionTail {
     /// Written target type.
     pub target: ConversionTarget,
@@ -2851,14 +2851,14 @@ pub struct ConversionTail {
 }
 
 /// Target of a conversio expression.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ConversionTarget {
     /// Runtime conversion to a declared type (`↦ numerus`, `↦ lista<T>`, …).
     Explicit(TypeExpr),
 }
 
 /// An interpolated script/template invocation preserving its builtin spelling.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct FormatCallExpr {
     /// Surface spelling that claimed the builtin (`scriptum` or a pack alias).
     pub symbol: Symbol,
@@ -2869,7 +2869,7 @@ pub struct FormatCallExpr {
 }
 
 /// An input request as syntax only; constructing this node does not read input.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ReadExpr {
     /// Surface spelling that claimed the builtin (`lege`/`lineam` or a pack alias).
     pub symbol: Symbol,
@@ -2883,7 +2883,7 @@ pub struct ReadExpr {
 }
 
 /// Expression-form route invocation (`ad` / `call`) or channel open (`aperi` / `open`).
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RouteExpr {
     /// Whether this expression was authored with `aperi` (`open`) to obtain the raw `sermo` handle.
     pub is_open: bool,
@@ -2899,7 +2899,7 @@ pub struct RouteExpr {
 ///
 /// Semantic lowering requires this as the whole compile-time initializer.
 /// Build-time evaluation, not AST construction, executes its return-producing body.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ComptimeExpr {
     /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
@@ -2912,7 +2912,7 @@ pub struct ComptimeExpr {
 /// before semantic analysis. Lowering enforces compile-time initializer
 /// placement; `insere_fold` replaces the embed from those supplied bytes after
 /// typechecking, while presentation retains the path.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct EmbedExpr {
     /// Authored file-path string payload, not a loaded file or canonicalized path.
     pub path: Symbol,
@@ -2925,7 +2925,7 @@ pub struct EmbedExpr {
 /// Produced by the parser when `est` is followed by a type expression. When
 /// `est` is followed by a value expression, the parser keeps the legacy
 /// `Binary(Is, ...)` shape (value equality synonym).
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct TypeCheckExpr {
     /// `verum` for `⊨` / `est`, `falsum` for `⊭` / `non est`.
     pub positive: bool,
@@ -2947,7 +2947,7 @@ pub struct TypeCheckExpr {
 /// available. Natural literals, shape tuples, and index holes use `Size`;
 /// ordinary type syntax and explicit type holes use `Type` so the shipped
 /// marker-hole surface remains distinct from compile-time indices.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum GenericArgExpr {
     /// Written type syntax, including explicit type holes.
     Type(TypeExpr),
@@ -2976,7 +2976,7 @@ pub enum GenericArgExpr {
 /// The range argument of a ranged store policy (`lo‥hi` or `lo…hi`).
 ///
 /// Both ends are always written. `∞` and `-∞` mean no bound on that side.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RangeArgExpr {
     /// Written lower bound, including an explicit unbounded/name form.
     pub lo: RangeBoundExpr,
@@ -2993,7 +2993,7 @@ pub struct RangeArgExpr {
 }
 
 /// One written end of a [`RangeArgExpr`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum RangeBoundExpr {
     /// Integer literal, optionally negated: `8`, `-2`. `value` includes the sign;
     /// `span` covers the written bound.
@@ -3109,7 +3109,7 @@ impl TypeFormLevel {
 ///
 /// This is not a resolved semantic type or arena ID. A missing outer annotation
 /// uses `Option::None`; a written `_` is instead [`TypeExprKind::Infer`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TypeExpr {
     /// Legacy `si` nullability marker.
     ///
@@ -3147,7 +3147,7 @@ pub struct TypeExpr {
 ///
 /// This is syntax-level intent. Later phases decide whether the selected target
 /// or semantic context supports the mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum TypeMode {
     /// `de` / `ref`: shared reference-like mode.
     Ref,
@@ -3163,7 +3163,7 @@ pub enum TypeMode {
 }
 
 /// Type-level tensor shape (Figura) in `tensor<T, Figura>`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum ShapeExpr {
     /// Inference hole: `_`.
     Infer,
@@ -3199,7 +3199,7 @@ pub enum ShapeExpr {
 }
 
 /// Primary payload of a spelled size lift extent (`size <primary>`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum LiftExtent {
     /// Capacity inference hole: `size _`.
     Infer,
@@ -3232,7 +3232,7 @@ pub enum LiftExtent {
 /// source spelling such as `_`, generic application, collection syntax, function
 /// types, and inline unions so type checking can report errors against the
 /// syntax the user wrote.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum TypeExprKind {
     /// Inference hole: `_`.
     Infer,
@@ -3312,7 +3312,7 @@ pub enum TypeExprKind {
 }
 
 /// A written function type with ordered parameter types and separate success/error channels.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct FuncTypeExpr {
     /// Parameter types in order; empty for a zero-parameter function type.
     pub params: Vec<TypeExpr>,
@@ -3335,7 +3335,7 @@ pub struct FuncTypeExpr {
 // =============================================================================
 
 /// One source annotation with its full diagnostic span and structured or raw payload.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Annotation {
     /// Parsed shape; it does not certify semantic validity.
     pub kind: AnnotationKind,
@@ -3354,7 +3354,7 @@ pub struct Annotation {
 /// keeps ordinary `futura`, `cursor`, and test-marker sugar in `Statement`, and
 /// general record forms in `Braced`. Consumers must inspect those carriers too
 /// rather than assuming the dedicated marker variants are exhaustive.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum AnnotationKind {
     /// Raw family name and token payload for annotations without a dedicated parsed shape.
     Statement(AnnotationStmt),
@@ -3409,7 +3409,7 @@ pub enum AnnotationKind {
 }
 
 /// Unstructured annotation family plus raw argument tokens for a later consumer.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct AnnotationStmt {
     /// Annotation family name. Parsing canonicalizes declared reader spellings
     /// to keyword identities while extension names retain their parsed spelling.
@@ -3425,7 +3425,7 @@ pub struct AnnotationStmt {
 }
 
 /// Structured type-parameter domain directive; names/types are still unresolved.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RadixTypeDomainAnnotation {
     /// Unresolved parameter to which the domain applies.
     pub param: Ident,
@@ -3434,7 +3434,7 @@ pub struct RadixTypeDomainAnnotation {
 }
 
 /// Structured execution-lane directive carrying lane text, not an availability proof.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RadixLaneAnnotation {
     /// String-literal or bare-identifier lane text in the associated interner;
     /// semantic lane validation decides whether it names a supported lane.
@@ -3442,7 +3442,7 @@ pub struct RadixLaneAnnotation {
 }
 
 /// Scoped diagnostic policy level in `@ faber allow(...)` / `warn(...)` / `deny(...)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum DiagnosticDirectiveLevel {
     /// Suppress matching soft diagnostics in scope (`en`: `allow`, `la`: `permitte`).
     Allow,
@@ -3465,7 +3465,7 @@ impl DiagnosticDirectiveLevel {
 }
 
 /// One diagnostic code or named group inside `@ faber allow/warn/deny(...)`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DiagnosticDirectiveTarget {
     /// Group slug (e.g., `deprecated`, `future-incompat`) or diagnostic code (e.g., `I0009`, `WARN001`).
     pub name: String,
@@ -3474,7 +3474,7 @@ pub struct DiagnosticDirectiveTarget {
 }
 
 /// Parsed `@ faber allow/warn/deny(...)` scoped diagnostic directive.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct FaberDiagnosticAnnotation {
     /// Selected policy level (`Allow`, `Warn`, or `Deny`).
     pub level: DiagnosticDirectiveLevel,
@@ -3485,7 +3485,7 @@ pub struct FaberDiagnosticAnnotation {
 }
 
 /// Parsed `@ faber deprecated` (`la`: `@ faber obsoletum`) declaration deprecation metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct FaberDeprecatedAnnotation {
     /// Whether the annotation was written in braced form (`{ ... }`) vs bare/sugar form.
     pub braced: bool,
@@ -3611,7 +3611,7 @@ impl KernelTier {
 /// `@ fragment` annotation, which requires a user contract before it has
 /// meaning. The removed `lane` binding has no AST shape: the parser rejects
 /// its spelling.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct KernelAnnotation {
     /// The kernel safety tier the author chose (`@ nucleum laxus`,
     /// `@ nucleum intutus`); [`KernelTier::Default`] when no tier word is
@@ -3626,7 +3626,7 @@ pub struct KernelAnnotation {
 ///
 /// The route is the single-quoted ASCII literal, the same literal form as
 /// expression `ad`. Only exact routes exist; pattern routes are deferred.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RouteAnnotation {
     /// Exact route literal payload in the associated interner.
     pub route: Symbol,
@@ -3641,21 +3641,21 @@ pub struct RouteAnnotation {
 }
 
 /// Structured CLI program-name annotation.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct CliAnnotation {
     /// Authored CLI program-name string payload.
     pub name: Symbol,
 }
 
 /// Structured command-name annotation within a CLI declaration.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct CommandAnnotation {
     /// Authored command-name string payload.
     pub name: Symbol,
 }
 
 /// Structured named CLI option with authored spellings, type, help, and default metadata.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct OptionAnnotation {
     /// Name introduced by this syntax; semantic resolution allocates its definition.
     pub binding: Ident,
@@ -3678,7 +3678,7 @@ pub struct OptionAnnotation {
 }
 
 /// Structured positional CLI operand with type, binding, and optional help/default metadata.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct OperandAnnotation {
     /// Whether this positional operand captures the remaining arguments.
     pub is_rest: bool,
@@ -3696,7 +3696,7 @@ pub struct OperandAnnotation {
 }
 
 /// Canonical braced annotation: `@ family { field = value, … }`.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct BracedAnnotation {
     /// Parsed family identity (`optio`, `futura`, `cli`, …); registered reader
     /// spellings are canonicalized by the parser.
@@ -3710,7 +3710,7 @@ pub struct BracedAnnotation {
 }
 
 /// One `name = value` field in a braced annotation body.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct AnnotationField {
     /// Parsed field key, canonicalized for declared reader keywords; its
     /// interpretation depends on the annotation family.
@@ -3725,7 +3725,7 @@ pub struct AnnotationField {
 }
 
 /// Braced-annotation field payload: expression or type position.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum AnnotationFieldValue {
     /// Ordinary expression-position field value.
     Expr(Box<Expr>),

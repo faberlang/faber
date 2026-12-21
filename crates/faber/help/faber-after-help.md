@@ -44,7 +44,7 @@ LLM Guidance:
 
 Developer tools (`faber debug`):
   faber debug lex <PATH>
-  faber debug parse <PATH>
+  faber debug parse [--full] <PATH>
   faber debug hir <PATH> | --load <FILE>
   faber debug air <PATH>
   faber debug mir <PATH>

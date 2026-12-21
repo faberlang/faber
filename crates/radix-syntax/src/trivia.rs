@@ -20,7 +20,7 @@ use radix_lexer::{Span, Symbol};
 /// The enclosing AST field determines ownership: a leading list attaches to the
 /// following construct, whereas an end list attaches to the structural boundary.
 /// Newlines are separate entries, so blank lines remain distinguishable.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum Trivia {
     /// A `#` comment token; any terminating line break is a separate entry.
     CommentLine(CommentLine),
@@ -34,7 +34,7 @@ pub enum Trivia {
 /// text. `#` is the only comment form and only opens a logical line: a mid-line
 /// `#` after code is a lexical error, so every retained comment is line-leading
 /// trivia. Use the span and original source when the exact token bytes matter.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CommentLine {
     /// Payload after `#`, without the line break, resolved by the lexer interner.
     ///
@@ -50,7 +50,7 @@ pub struct CommentLine {
 ///
 /// LF, CRLF, and bare CR each produce one token. The span retains the consumed
 /// byte extent even though the token does not distinguish their spellings.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Newline {
     /// Half-open range of the line break: two bytes for CRLF, one for LF or CR.
     pub span: Span,
