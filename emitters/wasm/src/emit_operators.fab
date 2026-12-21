@@ -480,9 +480,30 @@ fn emit_checked_div_mod(mut es.FnState st, mb.WasmModule mod, bool is_unsigned, 
             st.op(binary.VAL_I64)
             st.i64_const(0)
             st.op(binary.OP_ELSE)
+            let int r_loc ← st.alloc_local(-1, binary.VAL_I64)
             st.local_get(x_loc)
             st.local_get(y_loc)
             st.op(binary.OP_I64_REM_S)
+            st.local_set(r_loc)
+            st.local_get(r_loc)
+            st.i64_const(0)
+            st.op(binary.OP_I64_NE)
+            st.local_get(r_loc)
+            st.i64_const(0)
+            st.op(binary.OP_I64_LT_S)
+            st.local_get(y_loc)
+            st.i64_const(0)
+            st.op(binary.OP_I64_LT_S)
+            st.op(binary.OP_I32_NE)
+            st.op(binary.OP_I32_AND)
+            st.op(binary.OP_IF)
+            st.op(binary.BLOCK_VOID)
+            st.local_get(r_loc)
+            st.local_get(y_loc)
+            st.op(binary.OP_I64_ADD)
+            st.local_set(r_loc)
+            st.op(binary.OP_END)
+            st.local_get(r_loc)
             st.op(binary.OP_END)
             return
         }
@@ -493,15 +514,42 @@ fn emit_checked_div_mod(mut es.FnState st, mb.WasmModule mod, bool is_unsigned, 
         st.op(binary.OP_END)
     }
 
+    if is_unsigned {
+        st.local_get(x_loc)
+        st.local_get(y_loc)
+        st.op(when is_mod then binary.OP_I64_REM_U else binary.OP_I64_DIV_U)
+        return
+    }
+
+    let int r_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int q_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_get(x_loc)
     st.local_get(y_loc)
-
-    if is_mod {
-        st.op(when is_unsigned then binary.OP_I64_REM_U else binary.OP_I64_REM_S)
-    }
-    else {
-        st.op(when is_unsigned then binary.OP_I64_DIV_U else binary.OP_I64_DIV_S)
-    }
+    st.op(binary.OP_I64_REM_S)
+    st.local_set(r_loc)
+    st.local_get(x_loc)
+    st.local_get(y_loc)
+    st.op(binary.OP_I64_DIV_S)
+    st.local_set(q_loc)
+    st.local_get(r_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_NE)
+    st.local_get(r_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.local_get(y_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_I32_NE)
+    st.op(binary.OP_I32_AND)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(q_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_SUB)
+    st.local_set(q_loc)
+    st.op(binary.OP_END)
+    st.local_get(q_loc)
 }
 
 @ public
