@@ -81,6 +81,7 @@ pub mod rt_v1_containers;
 pub mod rt_v1_instans;
 pub mod rt_v1_lifecycle;
 pub mod rt_v1_numerics;
+pub mod rt_v1_pages;
 pub mod rt_v1_provider;
 pub mod rt_v1_tensor;
 pub mod rt_v1_wide;

@@ -968,6 +968,32 @@ abi_string_family! {
         SYMBOL_VALOR_STRUCT_FROM_LEDGER = "__faber_rt_v1_valor_struct_from_ledger",
         SYMBOL_VALOR_IS_GENUS_OR_MAP = "__faber_rt_v1_valor_is_genus_or_map",
         SYMBOL_VALOR_GET_STRUCT_MAP_OR = "__faber_rt_v1_valor_get_struct_map_or",
+        // 4 KiB page-aligned buffer (`pages[N]`) facade over `runtime/clif/src/pages.rs`.
+        SYMBOL_PAGES_ZERO = "__faber_rt_v1_pages_zero",
+        SYMBOL_PAGES_CLONE = "__faber_rt_v1_pages_clone",
+        SYMBOL_PAGES_EQ = "__faber_rt_v1_pages_eq",
+        SYMBOL_PAGES_BITOP = "__faber_rt_v1_pages_bitop",
+        SYMBOL_PAGES_GET = "__faber_rt_v1_pages_get",
+        SYMBOL_PAGES_TO_W32_LIST = "__faber_rt_v1_pages_to_w32_list",
+        SYMBOL_PAGES_FROM_W32_LIST = "__faber_rt_v1_pages_from_w32_list",
+        SYMBOL_PAGES_TO_B32_LIST = "__faber_rt_v1_pages_to_b32_list",
+        SYMBOL_PAGES_FROM_B32_LIST = "__faber_rt_v1_pages_from_b32_list",
+        SYMBOL_PAGES_TO_B8_LIST = "__faber_rt_v1_pages_to_b8_list",
+        SYMBOL_PAGES_FROM_B8_LIST = "__faber_rt_v1_pages_from_b8_list",
+        SYMBOL_PAGES_TO_BYTES = "__faber_rt_v1_pages_to_bytes",
+        SYMBOL_PAGES_FROM_BYTES = "__faber_rt_v1_pages_from_bytes",
+        SYMBOL_PAGES_FORMAT = "__faber_rt_v1_pages_format",
+        // Row-major register matrix facade over `runtime/clif/src/values.rs`.
+        SYMBOL_MATRIX_NEW = "__faber_rt_v1_matrix_new",
+        SYMBOL_MATRIX_GET = "__faber_rt_v1_matrix_get",
+        SYMBOL_MATRIX_SET = "__faber_rt_v1_matrix_set",
+        SYMBOL_MATRIX_EQ = "__faber_rt_v1_matrix_eq",
+        SYMBOL_MATRIX_COMPARE = "__faber_rt_v1_matrix_compare",
+        SYMBOL_MATRIX_FORMAT = "__faber_rt_v1_matrix_format",
+        SYMBOL_MATRIX_DUPLICATE = "__faber_rt_v1_matrix_duplicate",
+        // Unsigned 64-bit dynamic value boxing and checked extraction.
+        SYMBOL_VALOR_U64 = "__faber_rt_v1_valor_u64",
+        SYMBOL_VALOR_GET_U64_OR = "__faber_rt_v1_valor_get_u64_or",
     }
 }
 

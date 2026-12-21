@@ -10,9 +10,9 @@ use crate as root;
 use crate::{
     bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
     numeric, packed_byte_list, pages, producer, rational, regex_rt, rt_v1, rt_v1_collections,
-    rt_v1_containers, rt_v1_instans, rt_v1_lifecycle, rt_v1_numerics, rt_v1_provider, rt_v1_tensor,
-    rt_v1_wide, sermo, tensor, tensor_bytes, tensor_routed, tensor_scaled, tensor_topk, text,
-    values, wide_limbs,
+    rt_v1_containers, rt_v1_instans, rt_v1_lifecycle, rt_v1_numerics, rt_v1_pages, rt_v1_provider,
+    rt_v1_tensor, rt_v1_wide, sermo, tensor, tensor_bytes, tensor_routed, tensor_scaled,
+    tensor_topk, text, values, wide_limbs,
 };
 
 macro_rules! sym {
@@ -1032,5 +1032,30 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1_tensor, __faber_rt_v1_tensor_whole_eq),
         sym!(rt_v1_tensor, __faber_rt_v1_tensor_format),
         sym!(rt_v1_tensor, __faber_rt_v1_valor_tensor),
+        // `pages[N]` and register `Matrix` `faber-rt-v1` facade (`rt_v1_pages`).
+        sym!(rt_v1_pages, __faber_rt_v1_pages_zero),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_clone),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_eq),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_bitop),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_get),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_to_w32_list),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_from_w32_list),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_to_b32_list),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_from_b32_list),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_to_b8_list),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_from_b8_list),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_to_bytes),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_from_bytes),
+        sym!(rt_v1_pages, __faber_rt_v1_pages_format),
+        sym!(rt_v1_pages, __faber_rt_v1_matrix_new),
+        sym!(rt_v1_pages, __faber_rt_v1_matrix_get),
+        sym!(rt_v1_pages, __faber_rt_v1_matrix_set),
+        sym!(rt_v1_pages, __faber_rt_v1_matrix_eq),
+        sym!(rt_v1_pages, __faber_rt_v1_matrix_compare),
+        sym!(rt_v1_pages, __faber_rt_v1_matrix_format),
+        sym!(rt_v1_pages, __faber_rt_v1_matrix_duplicate),
+        // Unsigned 64-bit dynamic value boxing and extraction (`rt_v1_instans`).
+        sym!(rt_v1_instans, __faber_rt_v1_valor_u64),
+        sym!(rt_v1_instans, __faber_rt_v1_valor_get_u64_or),
     ]
 }
