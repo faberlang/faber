@@ -452,6 +452,32 @@ fn sermo_echo_roundtrip_and_trap_formatting() {
     assert_eq!(abort_line, "abort: fatal");
     assert_eq!(abort_code, 70);
 
+    let (mori_nf_line, mori_nf_code) = format_trap_outcome("ERR001 missing", TRAP_KIND_ABORT);
+    assert_eq!(mori_nf_line, "abort: ERR001 missing");
+    assert_eq!(mori_nf_code, 66);
+
+    let (mori_perm_line, mori_perm_code) = format_trap_outcome("ERR002 denied", TRAP_KIND_ABORT);
+    assert_eq!(mori_perm_line, "abort: ERR002 denied");
+    assert_eq!(mori_perm_code, 77);
+
+    let (io_nf_line, io_nf_code) = format_trap_outcome("ERR001 IoFault.NotFound", TRAP_KIND_ABORT);
+    assert_eq!(io_nf_line, "error: ERR001 IoFault.NotFound");
+    assert_eq!(io_nf_code, 66);
+
+    let (io_exists_line, io_exists_code) =
+        format_trap_outcome("ERR006 IoFault.AlreadyExists", TRAP_KIND_ABORT);
+    assert_eq!(io_exists_line, "error: ERR006 IoFault.AlreadyExists");
+    assert_eq!(io_exists_code, 73);
+
+    let (io_other_line, io_other_code) = format_trap_outcome("ERR011 IoFault.Io", TRAP_KIND_ABORT);
+    assert_eq!(io_other_line, "error: ERR011 IoFault.Io");
+    assert_eq!(io_other_code, 74);
+
+    let (io_mismatch_line, io_mismatch_code) =
+        format_trap_outcome("ERR002 IoFault.NotFound", TRAP_KIND_ABORT);
+    assert_eq!(io_mismatch_line, "abort: ERR002 IoFault.NotFound");
+    assert_eq!(io_mismatch_code, 77);
+
     let (site_line, site_code) = format_trap_kind_site(TRAP_KIND_PROGRAM_LOGIC, 7);
     assert_eq!(site_line, "error: trap kind=0 site=7");
     assert_eq!(site_code, 70);
@@ -713,7 +739,120 @@ fn rt_v1_sermo_handler_fault_and_integer_wrappers() {
         let rec = __faber_rt_v1_sermo_fault_record(arena_ptr, leaf_ch);
         let present = rec.as_ref().expect("fault record present");
         assert_eq!(present.tag, TAG_MAP);
+        // Extracting a raw open-data fault record as `map<string, value>` boxes raw
+        // entries into `Present` handles so `map_get` and `map_get_opt_out` return
+        // values that `valor_get_text_or` can unwrap.
+        let empty_valor_map = __faber_rt_v1_map_new(arena_ptr, 14, 15);
+        let extracted = __faber_rt_v1_valor_get_map_or(arena_ptr, rec, empty_valor_map);
+        assert!(!extracted.is_null());
+        assert_eq!((*extracted).val_tag, crate::values::TAG_OPT);
+        with_aligned_static_buf(b"kind", |k_kind| {
+            with_aligned_static_buf(b"", |empty_fb| {
+                let raw_got = __faber_rt_v1_map_get(arena_ptr, extracted, k_kind.addr() as i64);
+                let got_ptr = std::ptr::with_exposed_provenance::<crate::values::Present>(
+                    usize::try_from(raw_got).expect("addr fits usize"),
+                );
+                let kind_text = __faber_rt_v1_valor_get_text_or(arena_ptr, got_ptr, empty_fb);
+                assert!(!text_bytes(kind_text).is_empty());
+
+                let mut out_val = 0_i64;
+                assert_eq!(
+                    crate::rt_v1_collections::__faber_rt_v1_map_get_opt_out(
+                        arena_ptr,
+                        extracted,
+                        k_kind.addr() as i64,
+                        &mut out_val,
+                    ),
+                    1
+                );
+                let opt_ptr = std::ptr::with_exposed_provenance::<crate::values::Present>(
+                    usize::try_from(out_val).expect("addr fits usize"),
+                );
+                assert_eq!(
+                    text_bytes(__faber_rt_v1_valor_get_text_or(
+                        arena_ptr, opt_ptr, empty_fb
+                    )),
+                    text_bytes(kind_text)
+                );
+            });
+        });
         assert!(!text_bytes(__faber_rt_v1_sermo_fault_message(arena_ptr, leaf_ch)).is_empty());
         __faber_rt_v1_sermo_release_storage(arena_ptr, leaf_ch);
+    }
+}
+
+#[test]
+fn rt_v1_valor_get_map_or_normalizes_mixed_raw_and_nil_entries() {
+    use crate::map::__faber_clif_v1_map_new;
+    use crate::map::__faber_clif_v1_map_set;
+    use crate::values::{Present, TAG_INT, TAG_MAP, TAG_OPT, TAG_TEXT};
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    unsafe {
+        let raw_map = __faber_clif_v1_map_new(arena_ptr, 0);
+        with_aligned_static_buf(b"missing", |k_nil| {
+            with_aligned_static_buf(b"path", |k_path| {
+                with_aligned_static_buf(b"exit 3", |v_path| {
+                    // First entry is Nil (`TAG_OPT`, 0); second is raw `TAG_TEXT`.
+                    __faber_clif_v1_map_set(
+                        arena_ptr,
+                        raw_map,
+                        TAG_TEXT,
+                        k_nil.addr() as i64,
+                        TAG_OPT,
+                        0,
+                    );
+                    __faber_clif_v1_map_set(
+                        arena_ptr,
+                        raw_map,
+                        TAG_TEXT,
+                        k_path.addr() as i64,
+                        TAG_TEXT,
+                        v_path.addr() as i64,
+                    );
+                    let boxed = crate::arena::ArenaPointer::put(
+                        arena_ptr,
+                        Present {
+                            tag: TAG_MAP,
+                            bits: raw_map as i64,
+                        },
+                    );
+                    let empty_valor_map = __faber_rt_v1_map_new(arena_ptr, 14, 15);
+                    let normalized =
+                        __faber_rt_v1_valor_get_map_or(arena_ptr, boxed, empty_valor_map);
+                    assert_eq!((*normalized).val_tag, TAG_OPT);
+
+                    // Nil entry stays null (not double-boxed).
+                    assert_eq!(
+                        __faber_rt_v1_map_get(arena_ptr, normalized, k_nil.addr() as i64),
+                        0
+                    );
+                    // Raw text entry is boxed into `Present { tag: TAG_TEXT, .. }`.
+                    let got = __faber_rt_v1_map_get(arena_ptr, normalized, k_path.addr() as i64);
+                    let got_ptr = std::ptr::with_exposed_provenance::<Present>(
+                        usize::try_from(got).expect("addr fits usize"),
+                    );
+                    with_aligned_static_buf(b"", |empty_fb| {
+                        assert_eq!(
+                            text_bytes(__faber_rt_v1_valor_get_text_or(
+                                arena_ptr, got_ptr, empty_fb
+                            )),
+                            b"exit 3"
+                        );
+                    });
+
+                    // Original raw map stays untouched for non-valor callers.
+                    let typed_fb = __faber_rt_v1_map_new(arena_ptr, 14, 4);
+                    assert_eq!((*typed_fb).val_tag, TAG_INT);
+                    let typed = __faber_rt_v1_valor_get_map_or(arena_ptr, boxed, typed_fb);
+                    assert_eq!((*typed).map, raw_map);
+                    assert_eq!(
+                        __faber_rt_v1_map_get(arena_ptr, typed, k_path.addr() as i64),
+                        v_path.addr() as i64
+                    );
+                });
+            });
+        });
     }
 }

@@ -19,9 +19,10 @@
 use std::ffi::{CStr, c_char};
 use std::io::Write;
 
+use radix_runtime_contract::fault_codes::fault_code;
 use radix_runtime_contract::trap::{
-    ABORT_LINE_PREFIX, Trap, TrapKind, abort_exit_status, arithmetic_fault_for_text, exit_status,
-    trap_line,
+    ABORT_LINE_PREFIX, TRAP_LINE_PREFIX, Trap, TrapKind, abort_exit_status,
+    arithmetic_fault_for_text, exit_status, trap_line,
 };
 
 use crate::arena::{Arena, ArenaPointer};
@@ -30,7 +31,10 @@ use crate::list::{
     __faber_clif_v1_list_get, __faber_clif_v1_list_len, __faber_clif_v1_list_new,
     __faber_clif_v1_list_push, __faber_clif_v1_list_set, List, list_new_from, list_ref,
 };
-use crate::map::{__faber_clif_v1_map_get, __faber_clif_v1_map_new, __faber_clif_v1_map_set, Map};
+use crate::map::{
+    __faber_clif_v1_map_get, __faber_clif_v1_map_new, __faber_clif_v1_map_set, Map,
+    map_new_from_entries,
+};
 use crate::sermo::{
     __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_failed, __faber_clif_v1_sermo_fault_message,
     __faber_clif_v1_sermo_fault_record, __faber_clif_v1_sermo_integer_status,
@@ -119,13 +123,30 @@ pub(crate) const fn value_kind_to_tag(value_kind: i32) -> i32 {
     }
 }
 
+/// Whether `message` is an unhandled `IoFault` panic rendered by `radix-lir-lower`
+/// (`"<ERRnnn> IoFault.<Variant>"`), which prints with `error: ` rather than `abort: `
+/// while keeping the fault variant's sysexits class.
+fn is_unhandled_io_fault_message(message: &str) -> bool {
+    let Some((code, rest)) = message.split_once(' ') else {
+        return false;
+    };
+    let Some((family, variant)) = rest.split_once('.') else {
+        return false;
+    };
+    family == "IoFault" && fault_code(family, variant) == Some(code)
+}
+
 /// Format a `faber-rt-v1` trap line and its matching sysexits exit code without exiting.
 pub(crate) fn format_trap_outcome(message: &str, kind: i32) -> (String, i32) {
     match kind {
-        TRAP_KIND_ABORT => (
-            format!("{ABORT_LINE_PREFIX}{message}"),
-            abort_exit_status(message),
-        ),
+        TRAP_KIND_ABORT => {
+            let prefix = if is_unhandled_io_fault_message(message) {
+                TRAP_LINE_PREFIX
+            } else {
+                ABORT_LINE_PREFIX
+            };
+            (format!("{prefix}{message}"), abort_exit_status(message))
+        }
         TRAP_KIND_CONVERSION => {
             let line = arithmetic_fault_for_text(message)
                 .map_or_else(|| trap_line(message), |trap| trap.line());
@@ -815,10 +836,43 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
     }
     let map_ptr =
         std::ptr::with_exposed_provenance_mut::<Map>(usize::try_from(p.bits).unwrap_or(0));
-    let (key_tag, val_tag) = unsafe { &*map_ptr }
-        .entries
-        .first()
-        .map_or((TAG_TEXT, TAG_OPT), |&(kt, _, vt, _)| (kt, vt));
+    let orig = unsafe { &*map_ptr };
+    let fallback_ref = unsafe { fallback.as_ref() };
+    let key_tag = orig.entries.first().map_or_else(
+        || fallback_ref.map_or(TAG_TEXT, |fb| fb.key_tag),
+        |&(kt, _, _, _)| kt,
+    );
+    if fallback_ref.is_some_and(|fb| fb.val_tag == TAG_OPT) {
+        // Open-data maps constructed by host replies (`sermo` / `reply_map`) store
+        // raw value tags (`TAG_TEXT`, `TAG_MAP`, ...) rather than `TAG_OPT`-boxed
+        // `Present` handles. Normalize raw entries on extraction into `map<K, value>`
+        // so `map_get`, `map_get_opt_out`, and `map_values` always hand out valid
+        // `*const Present` handles without double-boxing `TAG_OPT` / `Nil` entries.
+        let has_raw = orig.entries.iter().any(|&(_, _, vt, _)| vt != TAG_OPT);
+        let out_map = if has_raw {
+            let normalized: Vec<(i32, i64, i32, i64)> = orig
+                .entries
+                .iter()
+                .map(|&(kt, kb, vt, vb)| {
+                    if vt == TAG_OPT {
+                        (kt, kb, vt, vb)
+                    } else {
+                        let boxed = arena.put(Present { tag: vt, bits: vb });
+                        (kt, kb, TAG_OPT, boxed as i64)
+                    }
+                })
+                .collect();
+            map_new_from_entries(arena, orig.set, orig.ledger, &normalized)
+        } else {
+            map_ptr
+        };
+        return arena.put(RtMap {
+            key_tag,
+            val_tag: TAG_OPT,
+            map: out_map,
+        });
+    }
+    let val_tag = orig.entries.first().map_or(TAG_OPT, |&(_, _, vt, _)| vt);
     arena.put(RtMap {
         key_tag,
         val_tag,
