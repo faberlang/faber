@@ -672,7 +672,7 @@ fn reduction_expr(mut state.Emitter em, int expr_node, int type_atom, list<int> 
     }
 
     if op ≡ "sum" {
-        if res_ty ≡ "f32" then return "_f32(sum([§ §]))"(body, loop_clause)
+        if res_ty ≡ "f32" then return "__import__('functools').reduce(lambda _a, _b: _f32(_a + _b), [§ §], _f32(0.0))"(body, loop_clause)
 
         if res_ty ≡ "int" then return "_sum([§ §])"(body, loop_clause)
 
@@ -680,7 +680,7 @@ fn reduction_expr(mut state.Emitter em, int expr_node, int type_atom, list<int> 
     }
 
     if op ≡ "product" {
-        if res_ty ≡ "f32" then return "_f32(math.prod([§ §]))"(body, loop_clause)
+        if res_ty ≡ "f32" then return "__import__('functools').reduce(lambda _a, _b: _f32(_a * _b), [§ §], _f32(1.0))"(body, loop_clause)
 
         return "math.prod([§ §])"(body, loop_clause)
     }
@@ -726,6 +726,7 @@ fn closure_expr(mut state.Emitter em, list<int> parts) → string ⇥ string {
 }
 
 fn if_expr(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    # In HIR, `parts[3]` is `then_catch`; `elif` chains arrive as a nested `if` in `parts[4]`'s tail.
     if parts.length() ≢ 5 or ¬ hir.is_nil(em.tree, parts[3]) or hir.is_nil(em.tree, parts[4]) then throw "unsupported conditional expression"
 
     let _ cond ← emit_expr(mut em, parts[1])
