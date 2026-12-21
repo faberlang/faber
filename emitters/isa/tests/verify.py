@@ -1403,6 +1403,337 @@ def test_float_ops(tmpdir):
                 assert proc.returncode == 0, ("float-ops", opt, proc.returncode, proc.stderr)
 
 
+SCALAR_INT_OPS_HARNESS_C = r"""
+#include <math.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { uint64_t val; uint64_t ovf; } OvfPair;
+
+extern uint8_t sdiv_i8(uint8_t a, uint8_t b);
+extern uint8_t srem_i8(uint8_t a, uint8_t b);
+extern uint16_t sdiv_i16(uint16_t a, uint16_t b);
+extern uint16_t srem_i16(uint16_t a, uint16_t b);
+extern int32_t sdiv_i32(int32_t a, int32_t b);
+extern int32_t srem_i32(int32_t a, int32_t b);
+extern int64_t sdiv_i64(int64_t a, int64_t b);
+extern int64_t srem_i64(int64_t a, int64_t b);
+
+extern uint8_t udiv_i8(uint8_t a, uint8_t b);
+extern uint8_t urem_i8(uint8_t a, uint8_t b);
+extern uint16_t udiv_i16(uint16_t a, uint16_t b);
+extern uint16_t urem_i16(uint16_t a, uint16_t b);
+extern uint32_t udiv_i32(uint32_t a, uint32_t b);
+extern uint32_t urem_i32(uint32_t a, uint32_t b);
+extern uint64_t udiv_i64(uint64_t a, uint64_t b);
+extern uint64_t urem_i64(uint64_t a, uint64_t b);
+
+extern OvfPair smul_ovf_i32(int32_t a, int32_t b);
+extern OvfPair umul_ovf_i32(uint32_t a, uint32_t b);
+extern OvfPair smul_ovf_i64(int64_t a, int64_t b);
+extern OvfPair umul_ovf_i64(uint64_t a, uint64_t b);
+
+extern OvfPair sadd_ovf_i8(uint8_t a, uint8_t b);
+extern OvfPair ssub_ovf_i8(uint8_t a, uint8_t b);
+extern OvfPair smul_ovf_i8(uint8_t a, uint8_t b);
+extern OvfPair uadd_ovf_i8(uint8_t a, uint8_t b);
+extern OvfPair usub_ovf_i8(uint8_t a, uint8_t b);
+extern OvfPair umul_ovf_i8(uint8_t a, uint8_t b);
+
+extern OvfPair sadd_ovf_i16(uint16_t a, uint16_t b);
+extern OvfPair ssub_ovf_i16(uint16_t a, uint16_t b);
+extern OvfPair smul_ovf_i16(uint16_t a, uint16_t b);
+extern OvfPair uadd_ovf_i16(uint16_t a, uint16_t b);
+extern OvfPair usub_ovf_i16(uint16_t a, uint16_t b);
+extern OvfPair umul_ovf_i16(uint16_t a, uint16_t b);
+
+extern uint8_t sadd_sat_i8(uint8_t a, uint8_t b);
+extern uint8_t ssub_sat_i8(uint8_t a, uint8_t b);
+extern uint8_t uadd_sat_i8(uint8_t a, uint8_t b);
+extern uint8_t usub_sat_i8(uint8_t a, uint8_t b);
+extern uint16_t sadd_sat_i16(uint16_t a, uint16_t b);
+extern uint16_t ssub_sat_i16(uint16_t a, uint16_t b);
+extern uint16_t uadd_sat_i16(uint16_t a, uint16_t b);
+extern uint16_t usub_sat_i16(uint16_t a, uint16_t b);
+extern int32_t sadd_sat_i32(int32_t a, int32_t b);
+extern int32_t ssub_sat_i32(int32_t a, int32_t b);
+extern uint32_t uadd_sat_i32(uint32_t a, uint32_t b);
+extern uint32_t usub_sat_i32(uint32_t a, uint32_t b);
+extern int64_t sadd_sat_i64(int64_t a, int64_t b);
+extern int64_t ssub_sat_i64(int64_t a, int64_t b);
+extern uint64_t uadd_sat_i64(uint64_t a, uint64_t b);
+extern uint64_t usub_sat_i64(uint64_t a, uint64_t b);
+
+extern int64_t switch_i64_args(int64_t v, int64_t extra);
+extern int32_t switch_i8_signed(uint8_t v);
+
+extern void do_memcpy_i64(void *dst, const void *src, uint64_t len);
+extern void do_memcpy_i32(void *dst, const void *src, uint32_t len);
+extern void do_memzero_i64(void *dst, uint64_t len);
+extern int64_t do_fences(int64_t v);
+
+extern double f64_pos_inf(void);
+extern double f64_neg_inf(void);
+extern double f64_payload_nan(void);
+extern float f32_neg_inf(void);
+extern float f32_canon_nan(void);
+
+static sigjmp_buf g_trap_env;
+static volatile int g_trap_armed = 0;
+static volatile int64_t g_last_trap_kind = -1;
+
+void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {
+    (void)arena;
+    (void)site;
+    g_last_trap_kind = kind;
+    if (g_trap_armed) {
+        g_trap_armed = 0;
+        siglongjmp(g_trap_env, 1);
+    }
+    fprintf(stderr, "unexpected trap kind=%lld\n", (long long)kind);
+    exit(99);
+}
+
+#define EXPECT_TRAP(expr, code) do { \
+    g_last_trap_kind = -1; \
+    g_trap_armed = 1; \
+    if (sigsetjmp(g_trap_env, 0) == 0) { \
+        (void)(expr); \
+        g_trap_armed = 0; \
+        fprintf(stderr, "expected trap did not fire at %d\n", (code)); \
+        return (code); \
+    } \
+    if (g_last_trap_kind != 0) { \
+        fprintf(stderr, "wrong trap kind=%lld at %d\n", (long long)g_last_trap_kind, (code)); \
+        return (code); \
+    } \
+} while (0)
+
+static uint32_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }
+static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }
+
+int main(void) {
+    /* 1. Signed flooring div & rem across i8, i16, i32, i64 */
+    if ((int8_t)sdiv_i8((uint8_t)-7, 3) != -3 || (int8_t)srem_i8((uint8_t)-7, 3) != 2) return 1;
+    if ((int8_t)sdiv_i8(7, (uint8_t)-3) != -3 || (int8_t)srem_i8(7, (uint8_t)-3) != -2) return 2;
+    if ((int8_t)sdiv_i8((uint8_t)-7, (uint8_t)-3) != 2 || (int8_t)srem_i8((uint8_t)-7, (uint8_t)-3) != -1) return 3;
+    if ((int8_t)sdiv_i8((uint8_t)-6, 3) != -2 || (int8_t)srem_i8((uint8_t)-6, 3) != 0) return 4;
+    if ((int8_t)srem_i8((uint8_t)-128, (uint8_t)-1) != 0) return 5;
+    EXPECT_TRAP(sdiv_i8((uint8_t)-128, (uint8_t)-1), 6);
+    EXPECT_TRAP(sdiv_i8(7, 0), 7);
+    EXPECT_TRAP(srem_i8(7, 0), 8);
+
+    if ((int16_t)sdiv_i16((uint16_t)-7, 3) != -3 || (int16_t)srem_i16((uint16_t)-7, 3) != 2) return 9;
+    if ((int16_t)srem_i16((uint16_t)-32768, (uint16_t)-1) != 0) return 10;
+    EXPECT_TRAP(sdiv_i16((uint16_t)-32768, (uint16_t)-1), 11);
+
+    if (sdiv_i32(-7, 3) != -3 || srem_i32(-7, 3) != 2) return 12;
+    if (sdiv_i32(7, -3) != -3 || srem_i32(7, -3) != -2) return 13;
+    if (sdiv_i32(-7, -3) != 2 || srem_i32(-7, -3) != -1) return 14;
+    if (srem_i32(INT32_MIN, -1) != 0) return 15;
+    EXPECT_TRAP(sdiv_i32(INT32_MIN, -1), 16);
+    EXPECT_TRAP(sdiv_i32(1, 0), 17);
+
+    if (sdiv_i64(-7, 3) != -3 || srem_i64(-7, 3) != 2) return 18;
+    if (sdiv_i64(7, -3) != -3 || srem_i64(7, -3) != -2) return 19;
+    if (sdiv_i64(-7, -3) != 2 || srem_i64(-7, -3) != -1) return 20;
+    if (sdiv_i64(0, -3) != 0 || srem_i64(0, -3) != 0) return 21;
+    if (srem_i64(INT64_MIN, -1) != 0) return 22;
+    EXPECT_TRAP(sdiv_i64(INT64_MIN, -1), 23);
+    EXPECT_TRAP(sdiv_i64(1, 0), 24);
+    EXPECT_TRAP(srem_i64(1, 0), 25);
+
+    /* 2. Unsigned div & rem */
+    if (udiv_i8(255u, 2u) != 127u || urem_i8(255u, 2u) != 1u) return 26;
+    if (udiv_i16(65535u, 3u) != 21845u || urem_i16(65535u, 4u) != 3u) return 27;
+    if (udiv_i32(0xFFFFFFFFu, 3u) != 0x55555555u || urem_i32(0xFFFFFFFFu, 10u) != 5u) return 28;
+    if (udiv_i64(0xFFFFFFFFFFFFFFFFULL, 3ULL) != 0x5555555555555555ULL) return 29;
+    if (urem_i64(0x8000000000000001ULL, 2ULL) != 1ULL) return 30;
+    EXPECT_TRAP(udiv_i64(42, 0), 31);
+    EXPECT_TRAP(urem_i32(42, 0), 32);
+
+    /* 3. Overflow-checked multiply (i32/i64) & narrow i8/i16 overflow */
+    OvfPair p;
+    p = smul_ovf_i32(1000, -2000);
+    if ((int32_t)p.val != -2000000 || (p.ovf & 0xFF) != 0) return 33;
+    p = smul_ovf_i32(INT32_MIN, -1);
+    if ((int32_t)p.val != INT32_MIN || (p.ovf & 0xFF) != 1) return 34;
+    p = umul_ovf_i32(0x10000u, 0x10000u);
+    if ((uint32_t)p.val != 0u || (p.ovf & 0xFF) != 1) return 35;
+    p = umul_ovf_i32(0xFFFFu, 0x10000u);
+    if ((uint32_t)p.val != 0xFFFF0000u || (p.ovf & 0xFF) != 0) return 36;
+
+    p = smul_ovf_i64(1000000000LL, -2000000000LL);
+    if ((int64_t)p.val != -2000000000000000000LL || (p.ovf & 0xFF) != 0) return 37;
+    p = smul_ovf_i64(INT64_MIN, -1);
+    if ((int64_t)p.val != INT64_MIN || (p.ovf & 0xFF) != 1) return 38;
+    p = smul_ovf_i64(INT64_MAX, 2);
+    if ((int64_t)p.val != -2 || (p.ovf & 0xFF) != 1) return 39;
+    p = umul_ovf_i64(0x100000000ULL, 0x100000000ULL);
+    if (p.val != 0ULL || (p.ovf & 0xFF) != 1) return 40;
+    p = umul_ovf_i64(0xFFFFFFFFULL, 0x100000000ULL);
+    if (p.val != 0xFFFFFFFF00000000ULL || (p.ovf & 0xFF) != 0) return 41;
+
+    p = sadd_ovf_i8(127u, 1u);
+    if ((uint8_t)p.val != 128u || (p.ovf & 0xFF) != 1) return 42;
+    p = sadd_ovf_i8(50u, 70u);
+    if ((uint8_t)p.val != 120u || (p.ovf & 0xFF) != 0) return 43;
+    p = ssub_ovf_i8(128u, 1u);
+    if ((uint8_t)p.val != 127u || (p.ovf & 0xFF) != 1) return 44;
+    p = smul_ovf_i8(20u, 10u);
+    if ((uint8_t)p.val != 200u || (p.ovf & 0xFF) != 1) return 45;
+    p = uadd_ovf_i8(255u, 1u);
+    if ((uint8_t)p.val != 0u || (p.ovf & 0xFF) != 1) return 46;
+    p = usub_ovf_i8(0u, 1u);
+    if ((uint8_t)p.val != 255u || (p.ovf & 0xFF) != 1) return 47;
+    p = umul_ovf_i8(200u, 2u);
+    if ((uint8_t)p.val != 144u || (p.ovf & 0xFF) != 1) return 48;
+
+    p = sadd_ovf_i16(32767u, 1u);
+    if ((uint16_t)p.val != 32768u || (p.ovf & 0xFF) != 1) return 49;
+    p = ssub_ovf_i16(32768u, 1u);
+    if ((uint16_t)p.val != 32767u || (p.ovf & 0xFF) != 1) return 50;
+    p = smul_ovf_i16(300u, 200u);
+    if ((uint16_t)p.val != 60000u || (p.ovf & 0xFF) != 1) return 51;
+    p = uadd_ovf_i16(65535u, 1u);
+    if ((uint16_t)p.val != 0u || (p.ovf & 0xFF) != 1) return 52;
+    p = usub_ovf_i16(0u, 1u);
+    if ((uint16_t)p.val != 65535u || (p.ovf & 0xFF) != 1) return 53;
+    p = umul_ovf_i16(65535u, 65535u);
+    if ((uint16_t)p.val != 1u || (p.ovf & 0xFF) != 1) return 54;
+
+    /* 4. Saturating arithmetic across i8, i16, i32, i64 */
+    if ((int8_t)sadd_sat_i8(100u, 50u) != 127 || (int8_t)sadd_sat_i8((uint8_t)-100, (uint8_t)-50) != -128) return 55;
+    if ((int8_t)ssub_sat_i8((uint8_t)-100, 50u) != -128 || (int8_t)ssub_sat_i8(100u, (uint8_t)-50) != 127) return 56;
+    if (uadd_sat_i8(200u, 100u) != 255u || usub_sat_i8(10u, 50u) != 0u || usub_sat_i8(50u, 10u) != 40u) return 57;
+
+    if ((int16_t)sadd_sat_i16(30000u, 10000u) != 32767 || (int16_t)ssub_sat_i16((uint16_t)-30000, 10000u) != -32768) return 58;
+    if (uadd_sat_i16(60000u, 10000u) != 65535u || usub_sat_i16(5u, 100u) != 0u) return 59;
+
+    if (sadd_sat_i32(INT32_MAX, 10) != INT32_MAX || sadd_sat_i32(INT32_MIN, -10) != INT32_MIN) return 60;
+    if (ssub_sat_i32(INT32_MAX, -10) != INT32_MAX || ssub_sat_i32(INT32_MIN, 10) != INT32_MIN) return 61;
+    if (uadd_sat_i32(0xFFFFFFFFu, 1u) != 0xFFFFFFFFu || usub_sat_i32(0u, 1u) != 0u) return 62;
+
+    if (sadd_sat_i64(INT64_MAX, 1) != INT64_MAX || sadd_sat_i64(INT64_MIN, -1) != INT64_MIN) return 63;
+    if (sadd_sat_i64(100, -40) != 60) return 64;
+    if (ssub_sat_i64(INT64_MAX, -1) != INT64_MAX || ssub_sat_i64(INT64_MIN, 1) != INT64_MIN) return 65;
+    if (ssub_sat_i64(100, 40) != 60) return 66;
+    if (uadd_sat_i64(UINT64_MAX, 1ULL) != UINT64_MAX || uadd_sat_i64(10ULL, 20ULL) != 30ULL) return 67;
+    if (usub_sat_i64(0ULL, 1ULL) != 0ULL || usub_sat_i64(50ULL, 12ULL) != 38ULL) return 68;
+
+    /* 5. Switch terminator */
+    if (switch_i64_args(-5, 3) != 13) return 69;
+    if (switch_i64_args(0, 3) != 777) return 70;
+    if (switch_i64_args(42, 7) != 27) return 71;
+    if (switch_i64_args(5000000000LL, 5) != 35) return 72;
+    if (switch_i64_args(12345, 1) != 100) return 73;
+
+    if (switch_i8_signed((uint8_t)-1) != 11) return 74;
+    if (switch_i8_signed((uint8_t)-128) != 22) return 75;
+    if (switch_i8_signed(127u) != 33) return 76;
+    if (switch_i8_signed(0u) != 44) return 77;
+
+    /* 6. MemCopy, MemZero, and Fence */
+    uint8_t src[80];
+    uint8_t dst[80];
+    for (int i = 0; i < 80; i++) { src[i] = (uint8_t)(0xA0 + (i % 53)); dst[i] = 0x55; }
+    do_memcpy_i64(dst + 4, src + 4, 0);
+    if (dst[4] != 0x55) return 78;
+    do_memcpy_i64(dst + 4, src + 4, 13);
+    if (dst[3] != 0x55 || dst[17] != 0x55) return 79;
+    if (memcmp(dst + 4, src + 4, 13) != 0) return 80;
+    do_memcpy_i32(dst + 20, src + 20, 48u);
+    if (dst[19] != 0x55 || dst[68] != 0x55) return 81;
+    if (memcmp(dst + 20, src + 20, 48) != 0) return 82;
+
+    do_memzero_i64(dst + 8, 0);
+    if (dst[8] != src[8]) return 83;
+    do_memzero_i64(dst + 8, 25);
+    if (dst[7] != src[7] || dst[33] != src[33]) return 84;
+    for (int i = 8; i < 33; i++) {
+        if (dst[i] != 0) return 85;
+    }
+
+    if (do_fences(0x123456789ABCDEF0LL) != 0x123456789ABCDEF0LL) return 86;
+
+    /* 7. Special IEEE-754 float constants */
+    if (f64_bits(f64_pos_inf()) != 0x7FF0000000000000ULL) return 87;
+    if (f64_bits(f64_neg_inf()) != 0xFFF0000000000000ULL) return 88;
+    if (f64_bits(f64_payload_nan()) != 0x7FF8000000000123ULL) return 89;
+    if (f32_bits(f32_neg_inf()) != 0xFF800000u) return 90;
+    if (f32_bits(f32_canon_nan()) != 0x7FC00000u) return 91;
+
+    return 0;
+}
+"""
+
+
+def test_scalar_int_ops(tmpdir):
+    host_arch = None
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        host_arch = "aarch64-apple-darwin"
+    elif platform.system() == "Linux" and platform.machine() in ("x86_64", "amd64"):
+        host_arch = "x86_64-unknown-linux-gnu"
+    can_run_native = host_arch is not None and shutil.which("cc") is not None
+    objdump = shutil.which("llvm-objdump")
+
+    fixture = (ROOT / "tests" / "fixtures" / "scalar-int-ops.lir").read_bytes()
+    canon = fixture.replace(
+        b"(schema 1)",
+        b"(format 1) (requires (float-32-v1 float-64-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1))",
+        1,
+    )
+
+    for arch in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+        for opt in ("none", "basic"):
+            res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=fixture)
+            canon_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=canon)
+            assert canon_res.stdout == res.stdout, (arch, opt, "canonical scalar-int-ops mismatch")
+
+            obj = tmpdir / f"scalar-int-ops-{arch}-{opt}.o"
+            obj.write_bytes(res.stdout)
+
+            if objdump is not None:
+                dis = subprocess.check_output([objdump, "-dr", str(obj)], text=True, timeout=30)
+                if arch == "aarch64-apple-darwin":
+                    for needle in (
+                        "sdiv",
+                        "udiv",
+                        "msub",
+                        "smulh",
+                        "umulh",
+                        "dmb\tishld",
+                        "dmb\tish\n",
+                        "ARM64_RELOC_BRANCH26\t___faber_rt_v1_trap_kind_site",
+                    ):
+                        assert needle in dis, (arch, opt, needle, dis[:2000])
+                else:
+                    for needle in (
+                        "idiv",
+                        "div",
+                        "mul",
+                        "cqto",
+                        "cltd",
+                        "rep",
+                        "movsb",
+                        "stosb",
+                        "mfence",
+                        "R_X86_64_PLT32\t__faber_rt_v1_trap_kind_site-0x4",
+                    ):
+                        assert needle in dis, (arch, opt, needle, dis[:2000])
+
+            if can_run_native and arch == host_arch:
+                c_path = tmpdir / "scalar_int_ops.c"
+                c_path.write_text(SCALAR_INT_OPS_HARNESS_C)
+                exe_path = tmpdir / f"scalar-int-ops-{opt}"
+                subprocess.run(["cc", "-O2", "-o", str(exe_path), str(obj), str(c_path)], check=True, timeout=30)
+                proc = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=30)
+                assert proc.returncode == 0, ("scalar-int-ops", opt, proc.returncode, proc.stderr)
+
+
 def main():
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     caps = subprocess.run([str(PLUGIN), "capabilities"], capture_output=True, timeout=30)
@@ -1421,7 +1752,10 @@ def main():
                 "fma-v1",
                 "func-addr-v1",
                 "int-64-v1",
+                "int-div-v1",
+                "mul-ovf-64-v1",
                 "multi-return-v1",
+                "saturating-arith-v1",
                 "simd-128-v1",
             ],
         }
@@ -1437,7 +1771,6 @@ def main():
         ("legacy-target", b'(lir (schema 1) (name "n") (target "aarch64-apple-darwin"))', "legacy LIR"),
         ("validation-undef", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))', "undefined or non-dominating"),
         ("unsupported-const-i128", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i128)) (block bb0 (inst (res (v0 i128)) (const (i128 +1))) (ret v0)))))', "unsupported const type: i128"),
-        ("unsupported-term-switch", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (switch v0 (cases (1 (bb1))) (bb1))) (block bb1 (inst (res (v1 i32)) (const (i32 +0))) (ret v1)))))', "switch"),
         ("unsupported-data-section", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', ".isr_vector"),
         ("invalid-fn-section", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "bad section") (block bb0 (ret)))))', "invalid linker section name"),
         ("duplicate-main", b'(lir (schema 1) (name "n") (entries (entry main "a" fn0) (entry main "b" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "multiple main entries"),
@@ -1554,8 +1887,9 @@ def main():
         test_m1_3b_ops(tmpdir)
         test_func_addr_and_data_sections(tmpdir)
         test_float_ops(tmpdir)
+        test_scalar_int_ops(tmpdir)
 
-    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame + data/func.addr + float contracts (x86-64 ELF + AArch64 Mach-O)")
+    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame + data/func.addr + float + scalar-int/switch/mem/fence contracts (x86-64 ELF + AArch64 Mach-O)")
 
 
 if __name__ == "__main__":

@@ -156,7 +156,7 @@ fn reachable_blocks(lir.LirFunc f) → map<string, bool> {
 }
 
 fn is_pure_non_trapping_arm_op(lir.LirInst inst, map<string, bool> promotable, map<string, string> stack_addr_vals, map<string, int> slot_sizes) → bool ⇥ string {
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "bitnot" or inst.op ≡ "cmp" or inst.op ≡ "select" or inst.op ≡ "int.ovf" ∴ true
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "bitnot" or inst.op ≡ "cmp" or inst.op ≡ "select" or inst.op ≡ "int.ovf" or inst.op ≡ "int.sat" ∴ true
 
     if inst.op ≡ "int" ∴ inst.subop ≡ "add" or inst.subop ≡ "sub" or inst.subop ≡ "mul"
 
@@ -643,6 +643,33 @@ fn thread_empty_jumps(mut lir.LirFunc f) → void {
                 f.blocks[bi].term_t2 ← cur
             }
         }
+        elif f.blocks[bi].term_op ≡ "switch" {
+            for range 0 ‥ f.blocks[bi].term_cases.length() let ci {
+                if f.blocks[bi].term_cases[ci].args.length() ≡ 0 {
+                    mut string cur ← f.blocks[bi].term_cases[ci].target
+                    mut int hops ← 0
+
+                    for ∞ while cur ∈ redirect and hops ≺ redir_count {
+                        cur ← redirect[cur]
+                        hops ↑
+                    }
+
+                    f.blocks[bi].term_cases[ci].target ← cur
+                }
+            }
+
+            if f.blocks[bi].term_a1.length() ≡ 0 {
+                mut string cur ← f.blocks[bi].term_t1
+                mut int hops ← 0
+
+                for ∞ while cur ∈ redirect and hops ≺ redir_count {
+                    cur ← redirect[cur]
+                    hops ↑
+                }
+
+                f.blocks[bi].term_t1 ← cur
+            }
+        }
     }
 
     mut map<string, bool> referenced ← {}
@@ -1055,6 +1082,7 @@ fn merge_single_pred_blocks(mut lir.LirFunc f) → bool {
         let list<string> s_ta1 ← lir.clone_str_list(f.blocks[si].term_a1)
         let string s_tt2 ← f.blocks[si].term_t2
         let list<string> s_ta2 ← lir.clone_str_list(f.blocks[si].term_a2)
+        let list<lir.LirSwitchCase> s_tcases ← lir.clone_switch_cases(f.blocks[si].term_cases)
         let list<string> s_tvals ← lir.clone_str_list(f.blocks[si].term_vals)
         let string s_tkind ← f.blocks[si].term_trap_kind
         let int s_tsite ← f.blocks[si].term_trap_site
@@ -1069,6 +1097,7 @@ fn merge_single_pred_blocks(mut lir.LirFunc f) → bool {
         f.blocks[pi].term_a1 ← s_ta1
         f.blocks[pi].term_t2 ← s_tt2
         f.blocks[pi].term_a2 ← s_ta2
+        f.blocks[pi].term_cases ← s_tcases
         f.blocks[pi].term_vals ← s_tvals
         f.blocks[pi].term_trap_kind ← s_tkind
         f.blocks[pi].term_trap_site ← s_tsite
@@ -1438,7 +1467,7 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
         c0_i.subop ← "ult"
         c0_i.a ← i0
         c0_i.b ← bound_v
-        let lir.LirBlock unroll_pre ← lir.LirBlock { id ← pre_id, is_cold ← false, param_names ← [], param_tys ← [], insts ← [a0_i, l0_i, c0_i], term_op ← "br", term_cond ← cmp_lt, term_t1 ← calc_id, term_a1 ← [], term_t2 ← body_id, term_a2 ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
+        let lir.LirBlock unroll_pre ← lir.LirBlock { id ← pre_id, is_cold ← false, param_names ← [], param_tys ← [], insts ← [a0_i, l0_i, c0_i], term_op ← "br", term_cond ← cmp_lt, term_t1 ← calc_id, term_a1 ← [], term_t2 ← body_id, term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
 
         # 2. unroll_calc
         let string trips ← fresh_val(mut val_seq, "i32", mut val_types)
@@ -1475,7 +1504,7 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
         hm_i.subop ← "ult"
         hm_i.a ← i0
         hm_i.b ← main_end
-        let lir.LirBlock unroll_calc ← lir.LirBlock { id ← calc_id, is_cold ← false, param_names ← [], param_tys ← [], insts ← [tr_i, mc_i, mt_i, me_i, hm_i], term_op ← "br", term_cond ← has_main, term_t1 ← main_id, term_a1 ← [], term_t2 ← body_id, term_a2 ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
+        let lir.LirBlock unroll_calc ← lir.LirBlock { id ← calc_id, is_cold ← false, param_names ← [], param_tys ← [], insts ← [tr_i, mc_i, mt_i, me_i, hm_i], term_op ← "br", term_cond ← has_main, term_t1 ← main_id, term_a1 ← [], term_t2 ← body_id, term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
 
         # 3. main_loop (4x copies)
         mut list<lir.LirInst> main_insts ← []
@@ -1498,7 +1527,7 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
         mcmp_i.a ← last_iv
         mcmp_i.b ← main_end
         main_insts.append(mcmp_i)
-        let lir.LirBlock main_loop ← lir.LirBlock { id ← main_id, is_cold ← false, param_names ← [], param_tys ← [], insts ← main_insts, term_op ← "br", term_cond ← main_cmp, term_t1 ← main_id, term_a1 ← [], term_t2 ← tail_chk_id, term_a2 ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
+        let lir.LirBlock main_loop ← lir.LirBlock { id ← main_id, is_cold ← false, param_names ← [], param_tys ← [], insts ← main_insts, term_op ← "br", term_cond ← main_cmp, term_t1 ← main_id, term_a1 ← [], term_t2 ← tail_chk_id, term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
 
         # 4. check_tail
         let string at_v ← fresh_val(mut val_seq, "ptr", mut val_types)
@@ -1519,7 +1548,7 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
         ct_i.subop ← "ult"
         ct_i.a ← ivt_v
         ct_i.b ← bound_v
-        let lir.LirBlock check_tail ← lir.LirBlock { id ← tail_chk_id, is_cold ← false, param_names ← [], param_tys ← [], insts ← [at_i, lt_i, ct_i], term_op ← "br", term_cond ← more_v, term_t1 ← body_id, term_a1 ← [], term_t2 ← exit_bb, term_a2 ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
+        let lir.LirBlock check_tail ← lir.LirBlock { id ← tail_chk_id, is_cold ← false, param_names ← [], param_tys ← [], insts ← [at_i, lt_i, ct_i], term_op ← "br", term_cond ← more_v, term_t1 ← body_id, term_a1 ← [], term_t2 ← exit_bb, term_a2 ← [], term_cases ← [], term_vals ← [], term_trap_kind ← "", term_trap_site ← 0 }
 
         # Redirect external predecessors of body_id -> pre_id
         for range 0 ‥ f.blocks.length() let bi {
@@ -1530,6 +1559,13 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
                 if f.blocks[bi].term_t1 ≡ body_id then f.blocks[bi].term_t1 ← pre_id
 
                 if f.blocks[bi].term_t2 ≡ body_id then f.blocks[bi].term_t2 ← pre_id
+            }
+            elif f.blocks[bi].term_op ≡ "switch" {
+                for range 0 ‥ f.blocks[bi].term_cases.length() let ci {
+                    if f.blocks[bi].term_cases[ci].target ≡ body_id then f.blocks[bi].term_cases[ci].target ← pre_id
+                }
+
+                if f.blocks[bi].term_t1 ≡ body_id then f.blocks[bi].term_t1 ← pre_id
             }
         }
 
