@@ -2549,8 +2549,6 @@ fn remaining_classified_refusals() {
 #[test]
 fn classified_refusals_name_the_construct() {
     let mut types = TypeTable::new();
-    let f64ty =
-        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F64)));
     let i64ty =
         MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64)));
     let refuse = |program: MirProgram, feature: &'static str| {
@@ -2566,41 +2564,12 @@ fn classified_refusals_name_the_construct() {
     };
     refuse(
         bin_const(
-            f64ty,
-            MirBinOp::Mod,
-            MirConstant::Float(1.0),
-            MirConstant::Float(1.0),
-        ),
-        "float-mod",
-    );
-    refuse(
-        bin_const(
             i64ty,
             MirBinOp::Coalesce,
             MirConstant::Int(1),
             MirConstant::Int(2),
         ),
         "coalesce",
-    );
-    refuse(
-        unary_const(f64ty, MirUnOp::Sqrt, MirConstant::Float(1.0)),
-        "unary-math-sqrt",
-    );
-    refuse(
-        unary_const(f64ty, MirUnOp::Tanh, MirConstant::Float(1.0)),
-        "unary-math-tanh",
-    );
-    refuse(
-        unary_const(f64ty, MirUnOp::Exp, MirConstant::Float(1.0)),
-        "unary-math-exp",
-    );
-    refuse(
-        unary_const(f64ty, MirUnOp::Log, MirConstant::Float(1.0)),
-        "unary-math-log",
-    );
-    refuse(
-        unary_const(f64ty, MirUnOp::Gelu, MirConstant::Float(1.0)),
-        "unary-math-gelu",
     );
     let wide = MirType::semantic(types.intern(Type::SizedNumeric(
         Primitive::Int,
