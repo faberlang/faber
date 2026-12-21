@@ -46,6 +46,13 @@ class LirInst {
 }
 
 @ public
+class LirSwitchCase {
+    let int value
+    mut string target
+    mut list<string> args
+}
+
+@ public
 class LirBlock {
     let string id
     let bool is_cold
@@ -58,6 +65,7 @@ class LirBlock {
     mut list<string> term_a1
     mut string term_t2
     mut list<string> term_a2
+    mut list<LirSwitchCase> term_cases
     mut list<string> term_vals
     mut string term_trap_kind
     mut int term_trap_site
@@ -249,7 +257,59 @@ fn is_scalar_int_ty(string ty) → bool ∴ is_scalar_ty(ty)
 @ public
 fn is_call_op(string op) → bool ∴ op ≡ "call" or op ≡ "call.import" or op ≡ "call.indirect"
 
+fn parse_hex_u64(string hex) → int ⇥ string {
+    let int n ← hex.length()
+
+    if n ≡ 0 or n ≻ 16 then throw "invalid hex float bits: " + hex
+
+    mut int acc ← 0
+
+    for range 0 ‥ n let i {
+        let string ch ← hex.slice(i, i + 1) ⊥ ""
+        mut int digit ← -1
+
+        if ch ≽ "0" and ch ≼ "9" {
+            let lb8 bs ↤ ch
+            let u8 u ↤ bs[0]
+            let int v ↤ u ⊥ 0
+            digit ← v - 48
+        }
+        elif ch ≽ "a" and ch ≼ "f" {
+            let lb8 bs ↤ ch
+            let u8 u ↤ bs[0]
+            let int v ↤ u ⊥ 0
+            digit ← v - 87
+        }
+        elif ch ≽ "A" and ch ≼ "F" {
+            let lb8 bs ↤ ch
+            let u8 u ↤ bs[0]
+            let int v ↤ u ⊥ 0
+            digit ← v - 55
+        }
+        else then throw "invalid hex float bits: " + hex
+
+        acc ← (acc ⇐ 4) ∨ digit
+    }
+
+    return acc
+}
+
 fn f32_raw_to_bits(string raw) → int ⇥ string {
+    if raw ≡ "+inf.0" ∴ 0x7F800000
+
+    if raw ≡ "-inf.0" ∴ 0xFF800000
+
+    if raw ≡ "+nan.0" ∴ 0x7FC00000
+
+    if raw ≡ "-nan.0" ∴ 0xFFC00000
+
+    if raw.starts_with("+nan.0x") {
+        let int f64_bits ← parse_hex_u64(raw.slice(7, raw.length()) ⊥ "")
+        let int sign ← (f64_bits ⇒ 32) ∧ 0x80000000
+        let int payload ← (f64_bits ⇒ 29) ∧ 0x003FFFFF
+        return sign ∨ 0x7FC00000 ∨ payload
+    }
+
     mut f32 fv ← 0.0
 
     do {
@@ -272,6 +332,16 @@ fn f32_raw_to_bits(string raw) → int ⇥ string {
 }
 
 fn f64_raw_to_bits(string raw) → int ⇥ string {
+    if raw ≡ "+inf.0" ∴ 0x7FF0000000000000
+
+    if raw ≡ "-inf.0" ∴ 0x7FF0000000000000 ∨ SIGN_BIT_I64
+
+    if raw ≡ "+nan.0" ∴ 0x7FF8000000000000
+
+    if raw ≡ "-nan.0" ∴ 0x7FF8000000000000 ∨ SIGN_BIT_I64
+
+    if raw.starts_with("+nan.0x") ∴ parse_hex_u64(raw.slice(7, raw.length()) ⊥ "")
+
     mut f64 fv ← 0.0
 
     do {
@@ -313,6 +383,17 @@ fn clone_str_list(list<string> src) → list<string> {
 }
 
 @ public
+fn clone_switch_cases(list<LirSwitchCase> src) → list<LirSwitchCase> {
+    mut list<LirSwitchCase> out ← []
+
+    for from src let sc {
+        out.append(LirSwitchCase { value ← sc.value, target ← sc.target, args ← clone_str_list(sc.args) })
+    }
+
+    return out
+}
+
+@ public
 fn clone_inst(LirInst inst) → LirInst ∴ LirInst { res_names ← clone_str_list(inst.res_names), res_tys ← clone_str_list(inst.res_tys), op ← inst.op, subop ← inst.subop, a ← inst.a, b ← inst.b, c ← inst.c, imm ← inst.imm, disp ← inst.disp, volatile ← inst.volatile, ty ← inst.ty, call_args ← clone_str_list(inst.call_args), call_param_tys ← clone_str_list(inst.call_param_tys), call_ret_tys ← clone_str_list(inst.call_ret_tys) }
 
 @ public
@@ -322,20 +403,20 @@ fn make_inst(string op) → LirInst ∴ LirInst { res_names ← [], res_tys ← 
 fn inst_used_vals(LirInst inst) → list<string> {
     mut list<string> out ← []
 
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" ∴ out
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "fence" ∴ out
 
     if inst.op ≡ "load" or inst.op ≡ "convert" or inst.op ≡ "bitnot" {
         out.append(inst.a)
         return out
     }
 
-    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" {
+    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "int.sat" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" or inst.op ≡ "memzero" {
         out.append(inst.a)
         out.append(inst.b)
         return out
     }
 
-    if inst.op ≡ "select" or inst.op ≡ "fma" {
+    if inst.op ≡ "select" or inst.op ≡ "fma" or inst.op ≡ "memcpy" {
         out.append(inst.a)
         out.append(inst.b)
         out.append(inst.c)
@@ -385,6 +466,19 @@ fn term_used_vals(LirBlock b) → list<string> {
             out.append(v)
         }
     }
+    elif b.term_op ≡ "switch" {
+        out.append(b.term_cond)
+
+        for from b.term_cases let sc {
+            for from sc.args let v {
+                out.append(v)
+            }
+        }
+
+        for from b.term_a1 let v {
+            out.append(v)
+        }
+    }
     elif b.term_op ≡ "ret" {
         for from b.term_vals let v {
             out.append(v)
@@ -402,6 +496,13 @@ fn term_targets(LirBlock b) → list<string> {
     elif b.term_op ≡ "br" {
         out.append(b.term_t1)
         out.append(b.term_t2)
+    }
+    elif b.term_op ≡ "switch" {
+        for from b.term_cases let sc {
+            out.append(sc.target)
+        }
+
+        out.append(b.term_t1)
     }
 
     return out
@@ -426,20 +527,20 @@ fn resolve_subst(string v, map<string, string> subst) → string {
 
 @ public
 fn rewrite_inst_vals(mut LirInst inst, map<string, string> subst) → void {
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" then return
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "fence" then return
 
     if inst.op ≡ "load" or inst.op ≡ "convert" or inst.op ≡ "bitnot" {
         inst.a ← resolve_subst(inst.a, subst)
         return
     }
 
-    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" {
+    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "int.sat" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" or inst.op ≡ "memzero" {
         inst.a ← resolve_subst(inst.a, subst)
         inst.b ← resolve_subst(inst.b, subst)
         return
     }
 
-    if inst.op ≡ "select" or inst.op ≡ "fma" {
+    if inst.op ≡ "select" or inst.op ≡ "fma" or inst.op ≡ "memcpy" {
         inst.a ← resolve_subst(inst.a, subst)
         inst.b ← resolve_subst(inst.b, subst)
         inst.c ← resolve_subst(inst.c, subst)
@@ -481,6 +582,19 @@ fn rewrite_term_vals(mut LirBlock b, map<string, string> subst) → void {
 
         for range 0 ‥ b.term_a2.length() let i {
             b.term_a2[i] ← resolve_subst(b.term_a2[i], subst)
+        }
+    }
+    elif b.term_op ≡ "switch" {
+        b.term_cond ← resolve_subst(b.term_cond, subst)
+
+        for range 0 ‥ b.term_cases.length() let ci {
+            for range 0 ‥ b.term_cases[ci].args.length() let ai {
+                b.term_cases[ci].args[ai] ← resolve_subst(b.term_cases[ci].args[ai], subst)
+            }
+        }
+
+        for range 0 ‥ b.term_a1.length() let i {
+            b.term_a1[i] ← resolve_subst(b.term_a1[i], subst)
         }
     }
     elif b.term_op ≡ "ret" {
@@ -711,7 +825,12 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
             inst.a ← val_name(lhs)
             inst.b ← val_name(rhs)
         }
-        case IntBinSat let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: int.sat"
+        case IntBinSat let op, lhs, rhs {
+            inst.op ← "int.sat"
+            inst.subop ← ir.int_sat_name(op)
+            inst.a ← val_name(lhs)
+            inst.b ← val_name(rhs)
+        }
         case FloatBin let op, lhs, rhs {
             inst.op ← "float"
             inst.subop ← ir.float_bin_name(op)
@@ -783,9 +902,21 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
             inst.b ← val_name(val)
             inst.volatile ← flags.volatile
         }
-        case Fence let ? then throw "unsupported LIR op in pure-Faber ISA emitter: fence"
-        case MemCopy let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: memcpy"
-        case MemZero let ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: memzero"
+        case Fence let ordering {
+            inst.op ← "fence"
+            inst.ty ← ir.ordering_name(ordering)
+        }
+        case MemCopy let dst, src, len {
+            inst.op ← "memcpy"
+            inst.a ← val_name(dst)
+            inst.b ← val_name(src)
+            inst.c ← val_name(len)
+        }
+        case MemZero let dst, len {
+            inst.op ← "memzero"
+            inst.a ← val_name(dst)
+            inst.b ← val_name(len)
+        }
         case Call let func, args {
             inst.op ← "call"
             inst.a ← fn_name(func)
@@ -846,6 +977,7 @@ fn convert_block(ir.Block src) → LirBlock ⇥ string {
     mut list<string> term_a1 ← []
     mut string term_t2 ← ""
     mut list<string> term_a2 ← []
+    mut list<LirSwitchCase> term_cases ← []
     mut list<string> term_vals ← []
     mut string term_trap_kind ← ""
     mut int term_trap_site ← 0
@@ -864,7 +996,16 @@ fn convert_block(ir.Block src) → LirBlock ⇥ string {
             term_t2 ← block_name(else_bb)
             term_a2 ← map_val_names(else_args)
         }
-        case Switch let ?, ?, ?, ? then throw "unsupported LIR terminator in pure-Faber ISA emitter: switch"
+        case Switch let val, cases, default_bb, default_args {
+            term_op ← "switch"
+            term_cond ← val_name(val)
+            term_t1 ← block_name(default_bb)
+            term_a1 ← map_val_names(default_args)
+
+            for from cases let c {
+                term_cases.append(LirSwitchCase { value ← c.value, target ← block_name(c.target), args ← map_val_names(c.args) })
+            }
+        }
         case Return let vals {
             term_op ← "ret"
             term_vals ← map_val_names(vals)
@@ -877,7 +1018,7 @@ fn convert_block(ir.Block src) → LirBlock ⇥ string {
         case Unreachable then term_op ← "unreachable"
     }
 
-    return LirBlock { id ← block_name(src.id), is_cold ← is_cold, param_names ← pnames, param_tys ← ptys, insts ← insts, term_op ← term_op, term_cond ← term_cond, term_t1 ← term_t1, term_a1 ← term_a1, term_t2 ← term_t2, term_a2 ← term_a2, term_vals ← term_vals, term_trap_kind ← term_trap_kind, term_trap_site ← term_trap_site }
+    return LirBlock { id ← block_name(src.id), is_cold ← is_cold, param_names ← pnames, param_tys ← ptys, insts ← insts, term_op ← term_op, term_cond ← term_cond, term_t1 ← term_t1, term_a1 ← term_a1, term_t2 ← term_t2, term_a2 ← term_a2, term_cases ← term_cases, term_vals ← term_vals, term_trap_kind ← term_trap_kind, term_trap_site ← term_trap_site }
 }
 
 @ public
@@ -911,7 +1052,10 @@ fn supports_canonical_feature(string tag) → bool {
         case "fma-v1" then return true
         case "func-addr-v1" then return true
         case "int-64-v1" then return true
+        case "int-div-v1" then return true
+        case "mul-ovf-64-v1" then return true
         case "multi-return-v1" then return true
+        case "saturating-arith-v1" then return true
         case "simd-128-v1" then return true
         default then return false
     }
