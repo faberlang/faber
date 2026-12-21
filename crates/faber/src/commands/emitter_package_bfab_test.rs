@@ -33,12 +33,8 @@ fn capture_bfab_dispatch(
     let output = dir.path().join("artifact");
 
     with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
-        let prev = std::env::var_os("FABER_EXPERIMENTAL_BFAB");
-        match experimental_bfab_env {
-            Some(val) => unsafe { std::env::set_var("FABER_EXPERIMENTAL_BFAB", val) },
-            None => unsafe { std::env::remove_var("FABER_EXPERIMENTAL_BFAB") },
-        }
-        let res = emit_with_mode(
+        let _bfab = crate::commands::experimental_bfab::scoped(experimental_bfab_env == Some("1"));
+        emit_with_mode(
             target,
             fixture.consumer_dir.to_str().unwrap(),
             None,
@@ -48,12 +44,8 @@ fn capture_bfab_dispatch(
             Some(&fixture.vendor_home),
             Tier::preparation_available,
             &canned_prepare,
-        );
-        match prev {
-            Some(val) => unsafe { std::env::set_var("FABER_EXPERIMENTAL_BFAB", val) },
-            None => unsafe { std::env::remove_var("FABER_EXPERIMENTAL_BFAB") },
-        }
-        res.unwrap();
+        )
+        .unwrap();
     });
 
     let metadata_bytes = std::fs::read(capture.join("package.json")).unwrap();
@@ -268,8 +260,8 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
         ),
     );
     let schema_err = with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
-        unsafe { std::env::set_var("FABER_EXPERIMENTAL_BFAB", "1") };
-        let res = emit_with_mode(
+        let _bfab = crate::commands::experimental_bfab::scoped(true);
+        emit_with_mode(
             "wasm",
             fixture.consumer_dir.to_str().unwrap(),
             None,
@@ -279,9 +271,8 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
             Some(&fixture.vendor_home),
             Tier::preparation_available,
             &canned_prepare,
-        );
-        unsafe { std::env::remove_var("FABER_EXPERIMENTAL_BFAB") };
-        res.unwrap_err()
+        )
+        .unwrap_err()
     });
     assert!(!invoked.exists(), "schema mismatch must prevent emit spawn");
     assert!(schema_err.contains("schema version"), "{schema_err}");
@@ -320,8 +311,8 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
         ),
     );
     let rat_err = with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
-        unsafe { std::env::set_var("FABER_EXPERIMENTAL_BFAB", "1") };
-        let res = emit_with_mode(
+        let _bfab = crate::commands::experimental_bfab::scoped(true);
+        emit_with_mode(
             "wasm",
             rat_dir.path().to_str().unwrap(),
             None,
@@ -331,9 +322,8 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
             None,
             Tier::preparation_available,
             &canned_prepare,
-        );
-        unsafe { std::env::remove_var("FABER_EXPERIMENTAL_BFAB") };
-        res.unwrap_err()
+        )
+        .unwrap_err()
     });
     assert!(
         !rat_invoked.exists(),
@@ -384,11 +374,8 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
             "received_default.fab"
         });
         with_mock_env(dir.path(), &received, None, |_| {
-            match env_val {
-                Some(v) => unsafe { std::env::set_var("FABER_EXPERIMENTAL_BFAB", v) },
-                None => unsafe { std::env::remove_var("FABER_EXPERIMENTAL_BFAB") },
-            }
-            let res = emit_with_mode(
+            let _bfab = crate::commands::experimental_bfab::scoped(env_val == Some("1"));
+            emit_with_mode(
                 "wasm",
                 single_main.to_str().unwrap(),
                 None,
@@ -398,9 +385,8 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
                 None,
                 Tier::preparation_available,
                 &standalone_prepare,
-            );
-            unsafe { std::env::remove_var("FABER_EXPERIMENTAL_BFAB") };
-            res.unwrap();
+            )
+            .unwrap();
         });
         let received_bytes = std::fs::read(&received).unwrap();
         assert!(!received_bytes.starts_with(handroll::bfab::MAGIC));

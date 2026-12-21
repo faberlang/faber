@@ -1745,7 +1745,7 @@ pub(super) fn capture_from_completed_program(
                 None,
             );
             if lib_facts.unsupported.has_nucleum_items {
-                return Err(FrontendSkipMissReason::NucleumMetadataPresent { source: lib_key });
+                return Err(FrontendSkipMissReason::KernelMetadataPresent { source: lib_key });
             }
             let lib_summary =
                 DeclarationSummary::from_file_interface(lib_module_id, &lib_interface).map_err(

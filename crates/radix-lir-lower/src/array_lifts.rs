@@ -697,3 +697,7 @@ impl FnLowerer<'_> {
         self.emit_select(insts, Ty::F64, exact, signed_zero, adjusted)
     }
 }
+
+#[cfg(test)]
+#[path = "array_lifts_test.rs"]
+mod array_lifts_test;

@@ -1405,6 +1405,7 @@ fn emit_linked_lir_retains_warnings_and_renders_locale_pack_prose() {
         emitted.text
     );
     let combined = emitted.warnings.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: emit_lir returns rendered diagnostic strings with locale prose.
     assert!(
         combined.contains("W0072"),
         "expected W0072 warning in stderr diagnostics: {combined}"
@@ -1450,6 +1451,7 @@ fn emit_linked_lir_retains_warnings_and_renders_locale_pack_prose() {
         super::imp::emit_linked_lir_document(&err_src, lir_test_config_with_norma(), false, None)
             .expect_err("return-only runtime shape must fail with E0499");
     let err_combined = errors.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: emit_lir returns rendered diagnostic strings with locale prose.
     assert!(
         err_combined.contains("E0499"),
         "expected E0499 in error diagnostics: {err_combined}"
@@ -1551,6 +1553,7 @@ fn emit_linked_lir_rejects_evm_contract_target_mismatch() {
         super::imp::emit_linked_lir_document(&src, lir_test_config_with_norma(), false, None)
             .expect_err("EVM contract must be refused by emit_lir");
     let combined = errors.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: emit_lir returns rendered diagnostic strings.
     assert!(
         combined.contains("E0489"),
         "expected E0489 contract target mismatch: {combined}"
@@ -1637,6 +1640,7 @@ fn emit_portable_lir_rejects_evm_contract_target_mismatch_with_locale_prose() {
     )
     .expect_err("portable/stdin LIR must refuse EVM contract");
     let combined = errors.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: emit_lir returns rendered diagnostic strings.
     assert!(
         combined.contains("E0489"),
         "expected E0489 contract target mismatch: {combined}"
@@ -1667,6 +1671,7 @@ fn emit_portable_lir_renders_locale_pack_prose_for_frontend_errors() {
     )
     .expect_err("type mismatch must fail portable/stdin emit");
     let combined = errors.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: emit_lir returns rendered diagnostic strings with locale prose.
     assert!(
         combined.contains("E0900"),
         "expected E0900 initializer mismatch: {combined}"
@@ -1715,6 +1720,7 @@ fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale(
     )
     .expect("Latin unit-step loop emits LIR with W0072 warning");
     let warnings = emitted.warnings.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: verifies Latin locale-pack rendered W0072 output.
     assert!(warnings.contains("W0072"), "expected W0072: {warnings}");
     assert!(
         warnings.contains("haec iteratio"),
@@ -1747,6 +1753,7 @@ fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale(
     )
     .expect_err("Latin EVM contract must be rejected with E0489");
     let combined = errors.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: verifies Latin locale-pack rendered E0489 output.
     assert!(combined.contains("E0489"), "expected E0489: {combined}");
     assert!(
         combined.contains("contractus destinationem"),
@@ -1771,6 +1778,7 @@ fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale(
     )
     .expect_err("stamped Latin EVM contract must be rejected with E0489");
     let file_combined = file_errors.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: verifies Latin locale-pack rendered E0489 output for stamped file.
     assert!(
         file_combined.contains("E0489"),
         "expected E0489: {file_combined}"
@@ -1787,6 +1795,7 @@ fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale(
         super::imp::emit_linked_lir_document(&warn_path, lir_test_config_with_norma(), false, None)
             .expect("linked Latin unit-step loop emits LIR with W0072 warning");
     let linked_warnings = linked_emitted.warnings.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: verifies Latin locale-pack rendered W0072 output for linked entry.
     assert!(
         linked_warnings.contains("W0072"),
         "expected W0072: {linked_warnings}"
@@ -1808,6 +1817,7 @@ fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale(
     )
     .expect_err("linked Latin EVM contract must be rejected with E0489");
     let linked_err_combined = linked_errors.join("\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: verifies Latin locale-pack rendered E0489 output for linked entry.
     assert!(
         linked_err_combined.contains("E0489"),
         "expected E0489: {linked_err_combined}"

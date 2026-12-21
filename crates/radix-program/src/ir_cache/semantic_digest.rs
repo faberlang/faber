@@ -1357,15 +1357,15 @@ fn write_generic_param_default<S: SemanticFrameSink>(
     default: &SummaryGenericParamDefault,
 ) -> Result<(), SemanticDigestError> {
     match default {
-        SummaryGenericParamDefault::Typus(ty) => {
+        SummaryGenericParamDefault::Type(ty) => {
             write_u8(sink, 0)?;
             write_type(sink, ty)
         }
-        SummaryGenericParamDefault::Magnitudo(size) => {
+        SummaryGenericParamDefault::Size(size) => {
             write_u8(sink, 1)?;
             write_u64(sink, *size)
         }
-        SummaryGenericParamDefault::Via(member) => {
+        SummaryGenericParamDefault::Policy(member) => {
             write_u8(sink, 2)?;
             write_str(sink, member)
         }
@@ -1830,11 +1830,11 @@ fn write_type<S: SemanticFrameSink>(
             write_u8(sink, 12)?;
             write_type(sink, element)
         }
-        SummaryType::Promissum { inner } => {
+        SummaryType::Promise { inner } => {
             write_u8(sink, 13)?;
             write_type(sink, inner)
         }
-        SummaryType::PromissumFailable { success, alternate } => {
+        SummaryType::PromiseFailable { success, alternate } => {
             write_u8(sink, 14)?;
             write_type(sink, success)?;
             write_type(sink, alternate)
@@ -1863,7 +1863,7 @@ fn write_type<S: SemanticFrameSink>(
             write_type(sink, element)?;
             write_index(sink, shape)
         }
-        SummaryType::Sparsa { element, shape } => {
+        SummaryType::Sparse { element, shape } => {
             write_u8(sink, 20)?;
             write_type(sink, element)?;
             write_index(sink, shape)
@@ -1876,7 +1876,7 @@ fn write_type<S: SemanticFrameSink>(
             write_u8(sink, 22)?;
             write_type(sink, element)
         }
-        SummaryType::Intervallum { bound } => {
+        SummaryType::Interval { bound } => {
             write_u8(sink, 23)?;
             write_type(sink, bound)
         }
@@ -1931,7 +1931,7 @@ fn write_type<S: SemanticFrameSink>(
             )?;
             write_numeric_width(sink, *width)
         }
-        SummaryType::SizedInstans { precision } => {
+        SummaryType::SizedInstant { precision } => {
             write_u8(sink, 31)?;
             write_u8(
                 sink,
@@ -1989,10 +1989,10 @@ fn write_type<S: SemanticFrameSink>(
             write_u8(
                 sink,
                 match builtin {
-                    SummaryBuiltinNominal::Sermo => 0,
-                    SummaryBuiltinNominal::Scrinium => 1,
-                    SummaryBuiltinNominal::Meus => 2,
-                    SummaryBuiltinNominal::Tuus => 3,
+                    SummaryBuiltinNominal::Conversation => 0,
+                    SummaryBuiltinNominal::Vault => 1,
+                    SummaryBuiltinNominal::Mine => 2,
+                    SummaryBuiltinNominal::Yours => 3,
                     SummaryBuiltinNominal::Status => 4,
                 },
             )

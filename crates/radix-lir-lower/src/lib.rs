@@ -2036,7 +2036,7 @@ impl FnLowerer<'_> {
                         | MirUnOp::Gelu
                         | MirUnOp::Tanh
                         | MirUnOp::Exp
-                        | MirUnOp::Log => Ok(self.lower_unary_math(
+                        | MirUnOp::Log => self.lower_unary_math(
                             *op,
                             src,
                             src_info,
@@ -2044,7 +2044,7 @@ impl FnLowerer<'_> {
                             value.ty.semantic_id(),
                             cursor,
                             completed_blocks,
-                        )),
+                        ),
                         MirUnOp::F16Round => Ok(self.lower_f16_round(
                             src,
                             src_info,
@@ -4409,18 +4409,5 @@ mod parity_tests;
 mod store_trap_tests;
 
 #[cfg(test)]
-#[path = "structural_eq_test.rs"]
-mod structural_eq_tests;
-
-#[cfg(test)]
 #[path = "valor_text_windowing_test.rs"]
 mod valor_text_windowing_test;
-
-#[cfg(test)]
-#[cfg(test)]
-#[path = "wide_int_ops_test.rs"]
-mod wide_int_ops_tests;
-
-#[cfg(test)]
-#[path = "array_lifts_test.rs"]
-mod array_lifts_test;

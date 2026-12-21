@@ -347,10 +347,10 @@ fn canonical_format_1_admission_gates_features_before_stdin_and_keeps_legacy_169
         .expect_err("feature-bearing program must fail with E1979");
         assert_eq!(err.status, faber_cli::exit_status::DATA_ERROR);
         assert!(err.rendered);
+        let rendered = err.to_string();
         assert!(
-            err.message.contains("rational-v1"),
-            "diagnostic must name missing feature: {}",
-            err.message
+            rendered.contains("rational-v1"),
+            "diagnostic must name missing feature: {rendered}"
         );
         assert!(
             !rec_fail.exists(),

@@ -113,7 +113,7 @@ fn benign_pure_static_and_empty_kernel_device_bodies_are_eligible() {
     // `@ nucleum` metadata present => refused fail-closed.
     assert!(matches!(
         check_summary_eligible_for_non_device_skip(&summary, false, true, false, false),
-        Err(FrontendSkipMissReason::NucleumMetadataPresent { .. })
+        Err(FrontendSkipMissReason::KernelMetadataPresent { .. })
     ));
     // `comptime` present => refused fail-closed.
     assert!(matches!(
@@ -428,7 +428,7 @@ fn library_summary_template_deps_eligibility_admits_norma_shapes_and_refuses_uns
     ));
     assert!(matches!(
         check_library_summary_eligible_with_template_deps(&summary, false, true, false),
-        Err(FrontendSkipMissReason::NucleumMetadataPresent { .. })
+        Err(FrontendSkipMissReason::KernelMetadataPresent { .. })
     ));
     assert!(matches!(
         check_library_summary_eligible_with_template_deps(&summary, false, false, true),

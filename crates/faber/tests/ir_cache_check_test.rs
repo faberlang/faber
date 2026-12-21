@@ -292,6 +292,7 @@ fn check_ir_cache_warnings_locales_deny_warnings_and_errors_match_clean_bytes() 
     let (clean_expanded, _) = run_check(&home, &["--no-ir-cache"], &pkg, true, false, None);
     assert_eq!(clean_expanded.status.code(), Some(0));
     let clean_stderr = String::from_utf8_lossy(&clean_expanded.stderr);
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
         clean_stderr.contains("W0046"),
         "expected W0046 in:\n{clean_stderr}"

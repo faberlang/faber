@@ -312,6 +312,10 @@ pub struct ManifestTarget {
     /// Architecture to build for, set in the build tool's environment under
     /// the variable the backend recipe names for `arch`. `None` supplies no override.
     pub arch: Option<String>,
+
+    /// Linker executable override for native builds (`[target.clif] linker = "..."`).
+    /// `None` uses platform defaults; overridden by CLI `--linker`.
+    pub linker: Option<String>,
 }
 
 /// Runtime host policy for a generated Rust application, from

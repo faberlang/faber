@@ -294,7 +294,7 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         let Type::Range(element, _) = self.type_kind(aggregate_ty) else {
-            self.error(span, "interval aggregate type is not intervallum");
+            self.error(span, "interval aggregate type is not interval");
             return;
         };
         let element = MirType::semantic(*element);

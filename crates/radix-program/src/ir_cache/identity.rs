@@ -286,7 +286,8 @@ pub enum HirInitMode {
     /// Ordinary analysis evaluating initializers eagerly under the active policy.
     Eager,
     /// Imported `praefixum` initializers remain deferred for downstream evaluation.
-    DeferredImportedPraefixum,
+    #[serde(rename = "deferred_imported_praefixum")]
+    DeferredImportedPrefix,
     /// Authored constant forms are preserved without folding away initializer definitions.
     KeepAuthoredConstants,
 }
@@ -295,7 +296,7 @@ impl HirInitMode {
     pub(crate) const fn tag_byte(self) -> u8 {
         match self {
             Self::Eager => 1,
-            Self::DeferredImportedPraefixum => 2,
+            Self::DeferredImportedPrefix => 2,
             Self::KeepAuthoredConstants => 3,
         }
     }

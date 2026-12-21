@@ -279,6 +279,7 @@ fn misplaced_section_after_signature_fails_with_e1977() {
         .unwrap();
     assert!(!clean.status.success());
     let stderr_clean = String::from_utf8_lossy(&clean.stderr);
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(stderr_clean.contains("E1977"), "stderr={stderr_clean}");
 
     let cached = faber_cmd(&plugin_dir)

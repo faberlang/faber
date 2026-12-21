@@ -84,7 +84,7 @@ pub(super) struct OutputTargetOptions {
     /// Basename of the primary build artifact when known (embedded in `browser.mjs` glue).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) entry_file_name: Option<String>,
-    /// Whether `FABER_EXPERIMENTAL_BFAB=1` was active.
+    /// Whether `--experimental-bfab` was active.
     pub(super) experimental_bfab: bool,
     /// Whether `--with-tests` test emission was requested.
     #[serde(default)]
