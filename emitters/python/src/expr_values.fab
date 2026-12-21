@@ -127,6 +127,8 @@ fn decimal_word_store(state.Emitter em, int target, string expr_code, string con
     if tag ≡ "sized-numeric" and fields.length() ≡ 3 {
         let _ raw_w ← em.atom(fields[2])
 
+        if raw_w ≡ "inf" then return expr_code
+
         if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(raw_w) then width ← raw_w
         else {
             let _ wk ← em.kids(fields[2])
@@ -671,6 +673,28 @@ fn is_modular_operand(state.Emitter em, int expr_node) → bool {
 }
 
 @ public
+fn is_modular_expr(state.Emitter em, int expr_node) → bool {
+    if is_modular_operand(em, expr_node) then return true
+
+    let _ ks ← em.kids(expr_node)
+
+    if ks.length() ≺ 5 then return false
+
+    let _ inner ← em.kids(ks[4])
+    let _ tag ← em.tag(ks[4])
+
+    if tag ≡ "binary" and inner.length() ≽ 4 {
+        let _ op ← em.atom(inner[1])
+
+        if ["bit-xor", "bit-and", "bit-or", "shl", "shr", "add", "sub"].contains(op) {
+            return is_modular_expr(em, inner[2]) or is_modular_expr(em, inner[3])
+        }
+    }
+
+    return false
+}
+
+@ public
 fn integer_op(state.Emitter em, int result, string op, string left, string right, bool modular_div) → string ⇥ string {
     let _ ty ← em.type_node(result)
     let _ kind ← em.tag(ty)
@@ -1137,6 +1161,231 @@ fn json_value(state.Emitter em, int node) → string ⇥ string {
     }
 
     throw "unsupported json literal " + tag
+}
+
+fn find_struct_decl(state.Emitter em, int type_atom) → int {
+    let _ tnode ← hir.resolve_alias_node(em.tree, em.types, hir.parse_int_atom(em.tree, type_atom))
+    let _ tks ← em.kids(tnode)
+
+    if tks.length() ≺ 2 then return -1
+
+    let _ target_def ← hir.decode_def_id(em.tree, tks[1])
+
+    if target_def ≺ 0 then return -1
+
+    let _ mod_node ← hir.find_child_by_tag(em.tree, em.tree.root, "module")
+
+    if mod_node ≺ 0 then return -1
+
+    let _ items_node ← hir.find_child_by_tag(em.tree, mod_node, "items")
+
+    if items_node ≺ 0 then return -1
+
+    let _ items ← em.kids(items_node)
+
+    for range 1 ‥ items.length() let i {
+        let _ ik ← em.kids(items[i])
+
+        if ik.length() ≺ 5 or em.tag(items[i]) ≢ "item" then continue
+
+        if em.tag(ik[4]) ≡ "struct" and hir.decode_def_id(em.tree, ik[2]) ≡ target_def then return ik[4]
+    }
+
+    return -1
+}
+
+fn json_field_wire_name(state.Emitter em, int anns_node, string default_name) → string {
+    if hir.is_nil(em.tree, anns_node) or em.tag(anns_node) ≢ "annotations" then return default_name
+
+    let _ anns ← em.kids(anns_node)
+
+    for range 1 ‥ anns.length() let i {
+        let _ ak ← em.kids(anns[i])
+
+        if ak.length() ≺ 3 or em.tag(anns[i]) ≢ "annotation" then continue
+
+        if em.atom(ak[1]) ≢ "json" then continue
+
+        let _ flds ← em.kids(ak[2])
+
+        for range 1 ‥ flds.length() let j {
+            let _ fk ← em.kids(flds[j])
+
+            if fk.length() ≺ 3 or em.tag(flds[j]) ≢ "field" then continue
+
+            let _ kname ← em.atom(fk[1])
+
+            if kname ≢ "nomen" and kname ≢ "name" then continue
+
+            if em.tag(fk[2]) ≡ "expr" and em.kids(fk[2]).length() ≽ 2 {
+                let _ ek ← em.kids(em.kids(fk[2])[1])
+
+                if ek.length() ≽ 5 and em.tag(ek[4]) ≡ "literal" {
+                    let _ lk ← em.kids(ek[4])
+
+                    if lk.length() ≽ 2 and em.tag(lk[1]) ≡ "string" and em.kids(lk[1]).length() ≽ 2 then return em.atom(em.kids(lk[1])[1])
+                }
+            }
+        }
+    }
+
+    return default_name
+}
+
+fn json_encode_field_expr(state.Emitter em, int type_atom, string var_expr, int depth) → string ⇥ string {
+    if depth ≻ 8 then return var_expr
+
+    let _ tnode ← hir.resolve_alias_node(em.tree, em.types, hir.parse_int_atom(em.tree, type_atom))
+    let _ ttag ← em.tag(tnode)
+    let _ tname ← em.type_name(hir.parse_int_atom(em.tree, type_atom))
+
+    if ttag ≡ "option" and em.kids(tnode).length() ≡ 2 {
+        let _ inner ← json_encode_field_expr(em, em.kids(tnode)[1], "_ov", depth + 1)
+        return "(lambda _ov: None if _ov is None else §)(§)"(inner, var_expr)
+    }
+
+    if tname ≡ "struct" {
+        let _ nested ← json_encode_struct(em, type_atom, "_sv", depth + 1)
+
+        if nested ≢ "" then return "(lambda _sv: §)(§)"(nested, var_expr)
+    }
+
+    if tname ≡ "array" or tname ≡ "bounded-array" {
+        let _ tks ← em.kids(tnode)
+
+        if tks.length() ≽ 2 {
+            let _ elem ← json_encode_field_expr(em, tks[1], "_ev", depth + 1)
+            return "[§ for _ev in (§)]"(elem, var_expr)
+        }
+    }
+
+    if tname ≡ "map" and em.kids(tnode).length() ≡ 3 {
+        let _ val ← json_encode_field_expr(em, em.kids(tnode)[2], "_mv", depth + 1)
+        return "{_mk: § for _mk, _mv in (§).items()}"(val, var_expr)
+    }
+
+    if tname ≡ "d64" then return "float(§)"(var_expr)
+
+    if tname ≡ "b8" or tname ≡ "bits" then return "int(§)"(var_expr)
+
+    return var_expr
+}
+
+@ public
+fn json_encode_struct(state.Emitter em, int type_atom, string src_expr, int depth coalesce 0) → string ⇥ string {
+    let _ sdecl ← find_struct_decl(em, type_atom)
+
+    if sdecl ≺ 0 then return ""
+
+    let _ sks ← em.kids(sdecl)
+
+    if sks.length() ≺ 4 or em.tag(sks[3]) ≢ "fields" then return ""
+
+    let _ flds ← em.kids(sks[3])
+    mut list<string> pairs ← []
+
+    for range 1 ‥ flds.length() let i {
+        let _ fk ← em.kids(flds[i])
+
+        if fk.length() ≺ 7 or em.tag(flds[i]) ≢ "field" then continue
+
+        let _ fname ← em.atom(fk[2])
+        let _ wname ← json_field_wire_name(em, fk[6], fname)
+        let _ fval ← json_encode_field_expr(em, fk[3], "_o[§]"(state.literal(fname)), depth + 1)
+        pairs.append("§: §"(state.literal(wname), fval))
+    }
+
+    return "(lambda _o: {§})(§)"(pairs.join(", "), src_expr)
+}
+
+fn json_decode_field_expr(state.Emitter em, int type_atom, string var_expr, string ctx, int depth) → string ⇥ string {
+    if depth ≻ 8 then return var_expr
+
+    let _ tnode ← hir.resolve_alias_node(em.tree, em.types, hir.parse_int_atom(em.tree, type_atom))
+    let _ ttag ← em.tag(tnode)
+    let _ tname ← em.type_name(hir.parse_int_atom(em.tree, type_atom))
+
+    if ttag ≡ "option" and em.kids(tnode).length() ≡ 2 {
+        let _ inner ← json_decode_field_expr(em, em.kids(tnode)[1], "_ov", ctx, depth + 1)
+        return "(lambda _ov: None if _ov is None else §)(§)"(inner, var_expr)
+    }
+
+    if tname ≡ "struct" {
+        let _ nested ← json_decode_struct(em, type_atom, "_sv", ctx, depth + 1)
+
+        if nested ≢ "" then return "(lambda _sv: §)(§)"(nested, var_expr)
+    }
+
+    if tname ≡ "array" or tname ≡ "bounded-array" {
+        let _ tks ← em.kids(tnode)
+
+        if tks.length() ≽ 2 {
+            let _ elem ← json_decode_field_expr(em, tks[1], "_ev", ctx, depth + 1)
+            return "(lambda _lv: [§ for _ev in _lv] if isinstance(_lv, list) else (_ for _ in ()).throw(_Failure('json to list conversion failed', 65, 'ERR016')))(§)"(elem, var_expr)
+        }
+    }
+
+    if tname ≡ "map" and em.kids(tnode).length() ≡ 3 {
+        let _ val ← json_decode_field_expr(em, em.kids(tnode)[2], "_mv", ctx, depth + 1)
+        return "(lambda _dv: {_mk: § for _mk, _mv in _dv.items()} if isinstance(_dv, dict) else (_ for _ in ()).throw(_Failure('json to map conversion failed', 65, 'ERR016')))(§)"(val, var_expr)
+    }
+
+    if tname ≡ "int" or tname ≡ "ranged-int" {
+        let _ checked ← em.word(type_atom, "_iv", ctx)
+        return "(lambda _iv: § if (isinstance(_iv, int) and not isinstance(_iv, bool)) else (_ for _ in ()).throw(_Failure('json to integer conversion failed', 65, 'ERR016')))(§)"(checked, var_expr)
+    }
+
+    if tname ≡ "f16" then return "(lambda _fv: _f16(float(_fv)) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('json to float conversion failed', 65, 'ERR016')))(§)"(var_expr)
+
+    if tname ≡ "bf16" then return "(lambda _fv: _bf16(float(_fv)) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('json to float conversion failed', 65, 'ERR016')))(§)"(var_expr)
+
+    if tname ≡ "f32" then return "(lambda _fv: _f32(float(_fv)) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('json to float conversion failed', 65, 'ERR016')))(§)"(var_expr)
+
+    if ["f64", "float"].contains(tname) then return "(lambda _fv: float(_fv) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('json to float conversion failed', 65, 'ERR016')))(§)"(var_expr)
+
+    if tname ≡ "bool" then return "(lambda _bv: _bv if isinstance(_bv, bool) else (_ for _ in ()).throw(_Failure('json to bool conversion failed', 65, 'ERR016')))(§)"(var_expr)
+
+    if ["string", "ascii"].contains(tname) {
+        let _ guarded ← guard_bounded_text(em, type_atom, "_tv")
+        return "(lambda _tv: § if isinstance(_tv, str) else (_ for _ in ()).throw(_Failure('json to text conversion failed', 65, 'ERR016')))(§)"(guarded, var_expr)
+    }
+
+    if tname ≡ "d64" then return "(lambda _dv: _decimal_store(Decimal(str(_dv)), §) if (isinstance(_dv, (Decimal, int, float)) and not isinstance(_dv, bool)) else (_ for _ in ()).throw(_Failure('json to decimal conversion failed', 65, 'ERR016')))(§)"(state.literal(ctx), var_expr)
+
+    return var_expr
+}
+
+@ public
+fn json_decode_struct(state.Emitter em, int type_atom, string src_expr, string ctx, int depth coalesce 0) → string ⇥ string {
+    let _ sdecl ← find_struct_decl(em, type_atom)
+
+    if sdecl ≺ 0 then return ""
+
+    let _ sks ← em.kids(sdecl)
+
+    if sks.length() ≺ 4 or em.tag(sks[3]) ≢ "fields" then return ""
+
+    let _ owner ← em.object_kind(type_atom)
+    let _ label ← when em.classes.has(owner) then em.classes[owner] else owner
+    let _ flds ← em.kids(sks[3])
+    mut list<string> pairs ← []
+
+    for range 1 ‥ flds.length() let i {
+        let _ fk ← em.kids(flds[i])
+
+        if fk.length() ≺ 7 or em.tag(flds[i]) ≢ "field" then continue
+
+        let _ fname ← em.atom(fk[2])
+        let _ wname ← json_field_wire_name(em, fk[6], fname)
+        let _ ftag ← em.tag(hir.resolve_alias_node(em.tree, em.types, hir.parse_int_atom(em.tree, fk[3])))
+        let _ is_opt ← ftag ≡ "option" or em.atom(fk[5]) ≡ "#true"
+        let _ fval_src ← when is_opt then "_j.get(§)"(state.literal(wname)) else "(_j[§] if § in _j else (_ for _ in ()).throw(_Failure(§, 65, 'ERR016')))"(state.literal(wname), state.literal(wname), state.literal("missing json field " + wname))
+        let _ raw_fval ← json_decode_field_expr(em, fk[3], when is_opt and ftag ≢ "option" then "_ov" else fval_src, ctx, depth + 1)
+        let _ fval ← when is_opt and ftag ≢ "option" then "(lambda _ov: None if _ov is None else §)(§)"(raw_fval, fval_src) else raw_fval
+        pairs.append("§: §"(state.literal(fname), fval))
+    }
+
+    return "(lambda _j: _Object(§, {§}, §) if isinstance(_j, dict) else (_ for _ in ()).throw(_Failure('json to struct conversion failed', 65, 'ERR016')))(§)"(state.literal(owner), pairs.join(", "), state.literal(label), src_expr)
 }
 
 fn find_binding_name_in(state.Emitter em, int node, int target_def) → string {

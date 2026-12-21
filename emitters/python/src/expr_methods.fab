@@ -164,8 +164,6 @@ fn reduction_op_expr(string op, string res_ty, string items_expr, int bits coale
 
         if res_ty ≡ "f32" then return "__import__('functools').reduce(lambda _a, _b: _f32(_a + _b), §, _f32(0.0))"(items_expr)
 
-        if res_ty ≡ "int" then return "_sum(§)"(items_expr)
-
         return "sum(§)"(items_expr)
     }
 
@@ -579,6 +577,8 @@ fn complex_method(string operation, string base, list<string> args, string el) �
 
         if operation ≡ "sin" then return expr_values.complex_wrap(el, "__import__('cmath').sin(§)"(base))
 
+        if operation ≡ "__faber_glyph_imaginary" then return expr_values.complex_wrap(el, "(§ * 1j)"(base))
+
         if operation ≡ "cos" then return expr_values.complex_wrap(el, "__import__('cmath').cos(§)"(base))
     }
 
@@ -596,7 +596,7 @@ fn range_method(string operation, string base, list<string> args) → string ⇥
     if args.length() ≡ 1 {
         if ["continet", "contains"].contains(operation) then return "(lambda _r, _v: _v in _r)(§, §)"(base, args[0])
 
-        if operation ≡ "clamp" then return "(lambda _r, _v: ((range(0) if not _r or not _v or max(min(_r[0], _r[-1]), min(_v[0], _v[-1])) > min(max(_r[0], _r[-1]), max(_v[0], _v[-1])) else range(max(min(_r[0], _r[-1]), min(_v[0], _v[-1])), min(max(_r[0], _r[-1]), max(_v[0], _v[-1])) + 1)) if isinstance(_v, range) else (_v if not _r else min(max(_v, min(_r[0], _r[-1])), max(_r[0], _r[-1]))))(§, §)"(base, args[0])
+        if operation ≡ "clamp" then return "(lambda _r, _v: ((lambda _lo, _hi: range(_lo, _hi + 1) if _lo <= _hi else _trap('interval clamp produced an empty interval', 70))(max(min(_r[0], _r[-1]), min(_v[0], _v[-1])), min(max(_r[0], _r[-1]), max(_v[0], _v[-1]))) if _r and _v else _trap('interval clamp produced an empty interval', 70)) if isinstance(_v, range) else (_v if not _r else min(max(_v, min(_r[0], _r[-1])), max(_r[0], _r[-1]))))(§, §)"(base, args[0])
 
         if operation ≡ "subset" then return range_bin_expr("lt", base, args[0])
 
@@ -662,4 +662,117 @@ fn seq_cell_op(string op, string lhs, string rhs, bool is_float) → string {
     if op ≡ "bit-xor" then return "(§ ^ §)"(lhs, rhs)
 
     return ""
+}
+
+@ public
+fn int_power_expr(string base, string exp, string wrapped_res) → string {
+    let _ neg_err ← "(_ for _ in ()).throw(_Failure('integer power failed: negative exponent', 70, 'ERR037'))"
+    let _ big_err ← "_trap('inf size exhausted in multiplication', 70)"
+    let _ raw ← "(§ if _e < 0 else (§ if abs(_b) > 1 and _e * _b.bit_length() > 1048576 else (_b ** _e)))"(neg_err, big_err)
+
+    if wrapped_res ≢ "" then return "(lambda _b, _e: (lambda _p: §)(§))(§, §)"(wrapped_res, raw, base, exp)
+
+    return "(lambda _b, _e: §)(§, §)"(raw, base, exp)
+}
+
+@ public
+fn imaginary_expr(string base, string float_kind) → string {
+    if float_kind ≡ "f16" then return expr_values.complex_wrap("f16", "complex(0.0, float(_f16(§)))"(base))
+
+    if float_kind ≡ "bf16" then return expr_values.complex_wrap("bf16", "complex(0.0, float(_bf16(§)))"(base))
+
+    if float_kind ≡ "f32" then return expr_values.complex_wrap("f32", "complex(0.0, float(_f32(§)))"(base))
+
+    return "complex(0.0, float(§))"(base)
+}
+
+@ public
+fn regex_literal(string pattern, string flags) → string ⇥ string {
+    mut list<string> flag_parts ← []
+
+    for from flags let ch {
+        let _ s ← ch ↦ string
+
+        if s ≡ "i" and ¬ flag_parts.contains("2") then flag_parts.append("2")
+        elif s ≡ "m" and ¬ flag_parts.contains("8") then flag_parts.append("8")
+        elif s ≡ "s" and ¬ flag_parts.contains("16") then flag_parts.append("16")
+    }
+
+    let _ f_str ← when flag_parts.length() ≻ 0 then flag_parts.join(" | ") else "0"
+    return regex_compile_expr(state.literal(pattern), f_str)
+}
+
+@ public
+fn regex_from_text(string src) → string {
+    return regex_compile_expr(src, "0")
+}
+
+fn regex_compile_expr(string pat_expr, string flag_expr) → string {
+    return "(lambda _p, _fl: (lambda _re: (_ for _ in ()).throw(_Failure('unsupported_flag: unsupported inline flag', 65, 'ERR016')) if _re.search(r'\\(\\?[a-zA-Z-]*u[a-zA-Z-]*[:)]', _p) else ((_ for _ in ()).throw(_Failure('lookbehind: lookbehind is not supported', 65, 'ERR016')) if ('(?<=' in _p or '(?<!' in _p) else ((_ for _ in ()).throw(_Failure('lookahead: lookahead is not supported', 65, 'ERR016')) if ('(?=' in _p or '(?!' in _p) else ((_ for _ in ()).throw(_Failure('atomic_group: atomic group is not supported', 65, 'ERR016')) if '(?>' in _p else ((_ for _ in ()).throw(_Failure('backreference: backreference is not supported', 65, 'ERR016')) if _re.search(r'(?<!\\\\)\\\\[1-9]', _p) else ((_ for _ in ()).throw(_Failure('syntax: unclosed group', 65, 'ERR016')) if (lambda _s: (lambda _d: any(_c == '(' and not _e for _c, _e in _d) and (sum(1 for _c, _e in _d if _c == '(' and not _e) != sum(1 for _c, _e in _d if _c == ')' and not _e)))(list(zip(_s, [False] + [False for _ in range(len(_s))]))))(_p.replace('\\\\(', '').replace('\\\\)', '')) else _re.compile(_p, _fl)))))))(__import__('re')))(§, §)"(pat_expr, flag_expr)
+}
+
+@ public
+fn regex_method(string operation, string base, list<string> args) → string ⇥ string {
+    let _ mk_match ← "_Object('match', {'text': _m.group(0), 'start': _m.start(), 'end': _m.end(), 'groups': [_g for _g in _m.groups()], 'named': _m.groupdict()})"
+
+    if args.length() ≡ 1 {
+        if ["find", "reperi", "inventa"].contains(operation) then return "(lambda _r, _s: (lambda _m: None if _m is None else §)(_r.search(_s)))(§, §)"(mk_match, base, args[0])
+
+        if ["matches", "test", "congruit", "consentit"].contains(operation) then return "(lambda _r, _s: _r.search(_s) is not None)(§, §)"(base, args[0])
+
+        if ["find_all", "reperi_omnia", "collecta"].contains(operation) then return "(lambda _r, _s: [§ for _m in _r.finditer(_s)])(§, §)"(mk_match, base, args[0])
+
+        if ["split", "divide"].contains(operation) then return "(lambda _r, _s: _r.split(_s))(§, §)"(base, args[0])
+    }
+
+    if args.length() ≡ 2 and ["replace", "muta"].contains(operation) then return "(lambda _r, _s, _rep: _r.sub(_rep, _s))(§, §, §)"(base, args[0], args[1])
+
+    if args.length() ≡ 0 and ["pattern", "text", "textus"].contains(operation) then return "(§).pattern"(base)
+
+    throw "unsupported regex method " + operation
+}
+
+@ public
+fn match_method(string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if ["text", "textus", "inventum"].contains(operation) then return "(§)['text']"(base)
+
+        if ["start", "initium", "principium"].contains(operation) then return "(§)['start']"(base)
+
+        if ["end", "finis", "terminus"].contains(operation) then return "(§)['end']"(base)
+
+        if ["groups", "greges"].contains(operation) then return "(§)['groups']"(base)
+    }
+
+    if args.length() ≡ 1 and ["group", "grex", "coetus"].contains(operation) then return "(lambda _m, _i: _m['text'] if _i == 0 else (_m['groups'][_i - 1] if 1 <= _i <= len(_m['groups']) else None))(§, §)"(base, args[0])
+
+    if args.length() ≡ 1 and ["named", "nominatus"].contains(operation) then return "(lambda _m, _k: _m['named'].get(_k))(§, §)"(base, args[0])
+
+    throw "unsupported match method " + operation
+}
+
+@ public
+fn big_int_literal(string raw) → string ⇥ string {
+    mut string clean ← ""
+
+    for from raw let ch {
+        let _ s ← ch ↦ string
+
+        if s ≢ "_" then clean ← clean + s
+    }
+
+    if clean.length() ≡ 0 then throw "invalid big-int literal"
+
+    if clean.starts_with("0x") or clean.starts_with("0X") or clean.starts_with("0b") or clean.starts_with("0B") or clean.starts_with("0o") or clean.starts_with("0O") then return clean
+
+    for from clean let ch {
+        if ¬ "0123456789-".contains(ch ↦ string) then throw "invalid big-int literal"
+    }
+
+    return clean
+}
+
+@ public
+fn d64_div_expr(string lhs, string rhs) → string {
+    return "(lambda _a, _b: _trap('integer division failed', 70, 'ERR032') if _b == 0 else (lambda _s: (lambda _dm: (_a / _b).quantize(_dm.Decimal(1).scaleb(-_s), rounding=ROUND_HALF_EVEN, context=_dm.Context(prec=max(64, abs((_a.adjusted() if _a != 0 else 0) - (_b.adjusted() if _b != 0 else 0)) + _s + 32))))(__import__('decimal')))(max(8, max(0, -_a.as_tuple().exponent) if isinstance(_a.as_tuple().exponent, int) else 0, max(0, -_b.as_tuple().exponent) if isinstance(_b.as_tuple().exponent, int) else 0)))(§, §)"(lhs, rhs)
 }
