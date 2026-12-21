@@ -910,19 +910,32 @@ impl FnLowerer<'_> {
         {
             return Err(refuse("runtime-call-convert", &self.name));
         }
-        let Some(src_info) = super::classify_type(self.types, conv.source_ty, &self.name)? else {
+        let target_ty = conv.target_ty.semantic_id();
+        let resolved_target = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
+        let source_ty = conv.source_ty.semantic_id();
+        let resolved_source = peel_aliases(self.mir_ctx, source_ty).unwrap_or(source_ty);
+        let Some(src_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(resolved_source),
+            &self.name,
+        )?
+        else {
             return Err(refuse("runtime-call-convert", &self.name));
         };
-        let Some(dst_info) = super::classify_type(self.types, conv.target_ty, &self.name)? else {
+        let Some(dst_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(resolved_target),
+            &self.name,
+        )?
+        else {
             return Err(refuse("runtime-call-convert", &self.name));
         };
         let Some(arg) = args.first() else {
             return Err(refuse("runtime-call-convert", &self.name));
         };
         let (src, _) = self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
-        let target_ty = conv.target_ty.semantic_id();
         let store_trap_info = conv.store.as_ref().map(|site| StoreTrapInfo {
-            suffix: self.store_trap_suffix(site, target_ty, dst_info, true),
+            suffix: self.store_trap_suffix(site, resolved_target, dst_info, true),
             unsigned_slot: dst_info.is_unsigned(),
         });
         let overflow_trap = match store_trap_info.as_ref() {
@@ -930,14 +943,42 @@ impl FnLowerer<'_> {
             None => ScalarOverflowTrap::ConversionOutOfRange,
         };
         let val = if !src_info.ty.is_float() && !dst_info.ty.is_float() {
-            self.finish_scalar_to_dst_with_store(
+            if let Type::RangedInt { policy, lo, hi, .. } = *self.types.get(resolved_target) {
+                self.finish_ranged_int_store(
+                    cursor,
+                    completed,
+                    src,
+                    src_info,
+                    dst_info,
+                    policy,
+                    lo,
+                    hi,
+                    overflow_trap,
+                )?
+            } else {
+                self.finish_scalar_to_dst_with_store(
+                    cursor,
+                    completed,
+                    src,
+                    src_info,
+                    dst_info,
+                    overflow_trap,
+                )
+            }
+        } else if let Type::RangedInt { policy, lo, hi, .. } = *self.types.get(resolved_target) {
+            self.lower_float_to_ranged_int(
                 cursor,
                 completed,
                 src,
                 src_info,
                 dst_info,
+                policy,
+                lo,
+                hi,
+                resolved_target,
+                conv,
                 overflow_trap,
-            )
+            )?
         } else {
             let val = self.emit_scalar_convert(&mut cursor.insts, src, src_info, dst_info, conv)?;
             if matches!(
@@ -985,6 +1026,18 @@ impl FnLowerer<'_> {
             | Type::ModularWord(width)
             | Type::SaturatingWord(width)
             | Type::PolicyFloat(_, width) => width.faber_marker().into_owned(),
+            Type::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+            } => {
+                if let Some(excl_hi) = hi.checked_add(1) {
+                    format!("{}<{}, {lo}‥{excl_hi}>", policy.word(), width.rust_type())
+                } else {
+                    format!("{}<{}, {lo}…{hi}>", policy.word(), width.rust_type())
+                }
+            }
             Type::Primitive(Primitive::Int) => NumericWidth::I64.faber_marker().into_owned(),
             Type::Primitive(Primitive::Float) => NumericWidth::F64.faber_marker().into_owned(),
             _ => match dst_info.ty {
