@@ -11,7 +11,7 @@ use radix_mir::{
     MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue,
     MirValueId, MirValueKind,
 };
-use radix_types::{IntPolicy, NumericWidth, Primitive, Type, TypeTable};
+use radix_types::{BitsWidth, IntPolicy, NumericWidth, Primitive, Type, TypeTable};
 
 use crate::lower::{ProgramInput, lower_program_jit_value, lower_test::with_captured_ir};
 use crate::{StructMeta, abi};
@@ -390,4 +390,97 @@ fn returned_value_saturating_and_ranged_u64_gate_on_return_ty() {
         !ranged_to_i64.contains("uextend.i128"),
         "ranged<u64> returned as i64 must not take u64_pattern path:\n{ranged_to_i64}"
     );
+}
+
+#[test]
+fn bits_literal_in_option_some_keeps_bits_cell_tag() {
+    let mut types = TypeTable::new();
+    for width in [
+        BitsWidth::B8,
+        BitsWidth::B16,
+        BitsWidth::B32,
+        BitsWidth::B64,
+        BitsWidth::Width(4),
+    ] {
+        let bits_ty = types.bits(width);
+        assert_eq!(
+            crate::lower::FunctionLower::cell_tag(
+                &types,
+                crate::lower::Rep::Int,
+                MirType::semantic(bits_ty),
+            )
+            .unwrap(),
+            abi::bits_tag(width),
+            "cell_tag for Rep::Int into {width:?}"
+        );
+    }
+    let wide_bits_ty = types.bits(BitsWidth::Width(128));
+    assert_eq!(
+        crate::lower::FunctionLower::cell_tag(
+            &types,
+            crate::lower::Rep::Int,
+            MirType::semantic(wide_bits_ty),
+        )
+        .unwrap(),
+        abi::TAG_INT,
+        "unboxed Rep::Int must not emit TAG_WIDE_BITS for wide bits"
+    );
+
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let span = Span::default();
+    for (width, expected_tag) in [
+        (BitsWidth::B8, abi::bits_tag(BitsWidth::B8)),
+        (BitsWidth::B32, abi::bits_tag(BitsWidth::B32)),
+    ] {
+        let bits_ty = types.bits(width);
+        let opt_bits = MirType::semantic(types.option(bits_ty));
+        let function = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: opt_bits,
+                mutable: false,
+                span,
+            }],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![assign(
+                    MirPlace::local(MirLocalId(0)),
+                    0,
+                    int_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                )],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    )))),
+                    span,
+                },
+                span,
+            }],
+            return_ty: opt_bits,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        };
+        LAST_OPT_SOME.with(|cell| cell.set(None));
+        let (jit, _) = run_single(&types, function);
+        let mut cell = [0_i64; 2];
+        // SAFETY: the fixture imports only local stubs that never dereference the arena.
+        let status = unsafe { (jit.value_entry())(std::ptr::null(), cell.as_mut_ptr()) };
+        assert_eq!(status, 0);
+        assert_eq!(
+            LAST_OPT_SOME.with(Cell::get),
+            Some((expected_tag, 0)),
+            "OPT_SOME tag/payload for {width:?} ∪ none ← 0x0"
+        );
+    }
 }
