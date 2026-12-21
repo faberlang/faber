@@ -500,7 +500,7 @@ fn emit_json_tree(
             if hir.head_sym(htree, vks[i]) ≢ "member" or mk.length() ≺ 4 then continue
 
             st.local_get(map_loc)
-            es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, mk[2]))
+            es.emit_text_const(mut st, mut mod, hir.unescape_hir_string(hir.string_atom_text(htree, mk[2])))
             emit_json_tree(htree, mut st, mut mod, mut err, mk[3])
             st.call(mod.imp_val_map_put)
         }

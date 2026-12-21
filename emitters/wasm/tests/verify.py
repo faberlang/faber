@@ -3734,6 +3734,27 @@ def test_wave10_ops_and_verify():
     print(r.stdout.strip())
 
 
+def test_wave11_ops_and_graph():
+    """Verify Wave 11 PR 3 signed floor div/mod methods, u128 high-bit ops, JSON key escapes, and const field checks."""
+    script = WASM_DIR / "tests" / "wave11_ops_and_graph_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"wave11_ops_and_graph test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_wave10_vector_polish_and_hooks():
     """Verify Wave 10 PR 1 emit/core split, vector/matrix polish, and emitter hooks."""
     script = WASM_DIR / "tests" / "wave10_vector_polish_and_hooks_test.mjs"
@@ -4719,6 +4740,7 @@ if __name__ == "__main__":
     test_wave9_ops_and_collections()
     test_wave10_range_and_ops()
     test_wave10_ops_and_verify()
+    test_wave11_ops_and_graph()
     test_wave10_vector_polish_and_hooks()
     test_vector_and_matrix()
     test_radix_traps_wide()
