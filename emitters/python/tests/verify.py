@@ -570,12 +570,13 @@ stored_r = _store_ranged(_Byte(5), "u8", "trapping", 1, 10, "")
 assert type(stored_r) is int and stored_r == 5
 assert _store_ranged(_Byte(20), "u8", "saturating", 1, 10, "") == 10
 
-# _store always appends (integer overflow) after negative-unsigned detail.
+# _store places negative-unsigned detail before (integer overflow) on declarations
+# and after (integer overflow) on assignments/non-declarations.
 buf = io.StringIO()
 try:
     with redirect_stderr(buf):
         _store(-1, "u64", "checked", " (declaration of `result`)")
-    raise AssertionError("expected negative unsigned trap")
+    raise AssertionError("expected negative unsigned declaration trap")
 except SystemExit as exc:
     assert exc.code == 70, exc.code
 assert buf.getvalue() == "error: -1 does not fit in `u64` (declaration of `result`) (a negative value cannot be stored in an unsigned slot) (integer overflow)\n", buf.getvalue()
@@ -583,11 +584,29 @@ assert buf.getvalue() == "error: -1 does not fit in `u64` (declaration of `resul
 buf = io.StringIO()
 try:
     with redirect_stderr(buf):
+        _store(-1, "u8", "checked", " (assignment to `x`)")
+    raise AssertionError("expected negative unsigned assignment trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: -1 does not fit in `u8` (assignment to `x`) (integer overflow) (a negative value cannot be stored in an unsigned slot)\n", buf.getvalue()
+
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
         _store(_shift(-1, 100000, True), "u64", "checked", " (declaration of `result`)")
-    raise AssertionError("expected shifted negative unsigned trap")
+    raise AssertionError("expected shifted negative unsigned declaration trap")
 except SystemExit as exc:
     assert exc.code == 70, exc.code
 assert buf.getvalue().endswith(" (declaration of `result`) (a negative value cannot be stored in an unsigned slot) (integer overflow)\n"), buf.getvalue()
+
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(_shift(-1, 100000, True), "u64", "checked", " (assignment to `x`)")
+    raise AssertionError("expected shifted negative unsigned assignment trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue().endswith(" (assignment to `x`) (integer overflow) (a negative value cannot be stored in an unsigned slot)\n"), buf.getvalue()
 
 # _put and _filled deepcopy list elements so tensor rows do not alias.
 row = [1.0, 2.0]

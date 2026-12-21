@@ -389,9 +389,11 @@ fn prelude() → string {
                     top_s, top_c = value.terms[-1]
                     display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
                     detail = f'{display} does not fit in `{width}`{rendered}'
-                    if top_c < 0 and not signed:
-                        detail += ' (a negative value cannot be stored in an unsigned slot)'
-                    detail += ' (integer overflow)'
+                    neg_unsigned = ' (a negative value cannot be stored in an unsigned slot)' if top_c < 0 and not signed else ''
+                    if context.startswith(' (declaration of '):
+                        detail += neg_unsigned + ' (integer overflow)'
+                    else:
+                        detail += ' (integer overflow)' + neg_unsigned
                     _trap(detail)
                 value = value._materialize()
             if isinstance(value, _Byte):
@@ -406,9 +408,11 @@ fn prelude() → string {
                 raise _Failure('integer conversion out of range', 65, 'ERR017')
             rendered = context.replace(' was inferred from ', f' was inferred as `{width}` from ', 1)
             detail = f'{value} does not fit in `{width}`{rendered}'
-            if value < 0 and width[0] == 'u':
-                detail += ' (a negative value cannot be stored in an unsigned slot)'
-            detail += ' (integer overflow)'
+            neg_unsigned = ' (a negative value cannot be stored in an unsigned slot)' if value < 0 and width[0] == 'u' else ''
+            if context.startswith(' (declaration of '):
+                detail += neg_unsigned + ' (integer overflow)'
+            else:
+                detail += ' (integer overflow)' + neg_unsigned
             _trap(detail)
 
         def _store_inf(value):
