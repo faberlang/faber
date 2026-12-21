@@ -227,9 +227,11 @@ import copy, math, runpy, sys
 from decimal import Decimal
 m = runpy.run_path(sys.argv[1])
 _Object, _CLASS_DEFAULTS = m["_Object"], m["_CLASS_DEFAULTS"]
+_METHODS = m["_METHODS"]
+_Failure, _recover, _tensor = m["_Failure"], m["_recover"], m["_tensor"]
 _lockstep, _range_len = m["_lockstep"], m["_range_len"]
 _order, _show, _equal = m["_order"], m["_show"], m["_equal"]
-_cell, _expand, _Byte = m["_cell"], m["_expand"], m["_Byte"]
+_cell, _expand, _Byte, _Bits = m["_cell"], m["_expand"], m["_Byte"], m["_Bits"]
 
 calls = 0
 def _foo_defaults():
@@ -287,6 +289,37 @@ assert _cell(-5, "saturating-word:u8") == 0
 assert isinstance(_cell(7, "b8"), _Byte)
 assert _expand({}, [2], "d64") == [Decimal(0), Decimal(0)]
 assert _expand({}, [2], "string") == ["", ""]
+
+assert isinstance(_METHODS, dict)
+assert _tensor([1, 2, 3, 4], [2, 2]) == [1, 2, 3, 4]
+try:
+    _tensor([1, 2, 3], [4])
+    raise AssertionError("expected _Failure on tensor count mismatch")
+except _Failure as exc:
+    assert str(exc) == "tensor conversion expected 4 elements, got 3"
+    assert exc.exit_code == 65
+    assert exc.error_code is None
+assert _recover(lambda: _tensor([1, 2, 3], [4]), lambda: [0, 0, 0, 0]) == [0, 0, 0, 0]
+
+assert _Object("f", {"from": "textus", "to": "numerus"}, "ConversioFault.Failed", True)["nuntius"] == "text to integer conversion failed"
+assert _Object("f", {}, "IndexFault.NegativeIndex", True)["nuntius"] == "expected non-negative integer index"
+assert _Object("f", {}, "IndexFault.ListWindowOutOfBounds", True)["nuntius"] == "list window out of bounds"
+assert _Object("f", {}, "IndexFault.TextWindowOutOfBounds", True)["nuntius"] == "text window out of bounds"
+assert _Object("f", {"nuntius": "custom"}, "IndexFault.NegativeIndex", True)["nuntius"] == "custom"
+
+assert str(_Bits(0xff, 8)) == "0xff"
+assert str(_Bits(0x201, 16)) == "0x0201"
+assert str(_Bits(0xdeadbeef, 32)) == "0xdeadbeef"
+assert str(_Bits(1, 64)) == "0x0000000000000001"
+assert _Bits(0x1ff, 8) == 0xff
+assert isinstance(_cell(0x201, "b16"), _Bits)
+assert str(_cell(0x201, "b16")) == "0x0201"
+assert _expand({}, [2], "b16") == [_Bits(0, 16), _Bits(0, 16)]
+assert str(_expand({}, [1], "b64")[0]) == "0x0000000000000000"
+assert _show(_Bits(0x201, 16), words) == "0x0201"
+assert _show(_Bits(1, 64), words) == "0x0000000000000001"
+assert copy.deepcopy(_Bits(0x201, 16)) == _Bits(0x201, 16)
+assert str(copy.deepcopy(_Bits(0x201, 16))) == "0x0201"
 '''
     run("python3", "-c", runtime_check, scalar_script)
 

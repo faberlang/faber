@@ -45,6 +45,7 @@ fn prelude() → string {
         getcontext().prec = max(getcontext().prec, 1024)
 
         _CLASS_DEFAULTS = {}
+        _METHODS = {}
 
         class _Object(dict):
             def __init__(self, kind, fields, name='record', variant=False):
@@ -76,6 +77,15 @@ fn prelude() → string {
 
             def __ne__(self, other):
                 return not self.__eq__(other)
+
+            def __getitem__(self, key):
+                if key == 'nuntius' and self.variant and key not in self:
+                    fault = _fault_display(self)
+                    if fault is not None:
+                        if fault.startswith('[') and '] ' in fault:
+                            return fault.split('] ', 1)[1]
+                        return fault
+                return super().__getitem__(key)
 
         def _equal(left, right):
             if left is None or right is None:
@@ -587,6 +597,8 @@ fn prelude() → string {
         def _expand(cells, shape, element):
             if element == 'b8':
                 zero = _Byte(0)
+            elif element in ('b16', 'b32', 'b64'):
+                zero = _Bits(0, int(element[1:]))
             else:
                 zero = {
                     'bool': False,
@@ -602,8 +614,7 @@ fn prelude() → string {
         def _tensor(values, shape):
             count = math.prod(shape)
             if len(values) != count:
-                print(f'error: tensor conversion expected {count} elements, got {len(values)}', file=sys.stderr)
-                raise SystemExit(65)
+                raise _Failure(f'tensor conversion expected {count} elements, got {len(values)}', 65)
             return list(values)
 
         def _mean(items):
@@ -618,6 +629,9 @@ fn prelude() → string {
                 return _decimal_store(value, ' (collection element)') if isinstance(value, Decimal) else value
             if element == 'b8':
                 return value if isinstance(value, _Byte) else _Byte(value)
+            if element in ('b16', 'b32', 'b64'):
+                width = int(element[1:])
+                return value if isinstance(value, _Bits) and value.width == width else _Bits(value, width)
             if ':' in element:
                 policy, width = element.split(':', 1)
                 return _store(value, width, policy, ' (collection element)')
@@ -675,6 +689,19 @@ fn prelude() → string {
         class _Byte(int):
             def __str__(self):
                 return f'0x{self:02x}'
+
+        class _Bits(int):
+            def __new__(cls, value, width=8):
+                mask = (1 << width) - 1
+                obj = super().__new__(cls, int(value) & mask)
+                obj.width = width
+                return obj
+
+            def __str__(self):
+                return f'0x{int(self):0{self.width // 4}x}'
+
+            def __deepcopy__(self, memo):
+                return self
 
         def _between(text, lower, upper, keep):
             def inside(ch):
