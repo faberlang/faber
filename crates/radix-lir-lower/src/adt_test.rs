@@ -1603,3 +1603,227 @@ fn applied_enum_and_variant_type_check_compares_applied_args() {
     assert!(!run_check(union_maybe_i64_or_bool, true, some_bool));
     assert!(run_check(union_maybe_i64_or_bool, true, some_bare));
 }
+
+#[test]
+fn valor_type_check_matches_boxed_ledger_struct_fields_on_oracle() {
+    use radix_abi::{
+        SYMBOL_MAP_CONTAINS, SYMBOL_MAP_GET, SYMBOL_MAP_LENGTH, SYMBOL_MAP_NEW,
+        SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_IS, VALOR_CLASS_GENUS,
+        VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA,
+    };
+    use radix_lir::Import;
+    use radix_lir_oracle::{OracleMemory, RuntimeHost};
+    use std::collections::BTreeMap;
+
+    #[derive(Clone)]
+    enum MockVal {
+        Int,
+        Ledger(BTreeMap<String, MockVal>),
+    }
+
+    struct ValorStructHost {
+        vals: Vec<MockVal>,
+        maps: Vec<BTreeMap<String, usize>>,
+    }
+
+    impl ValorStructHost {
+        fn new(root: MockVal) -> Self {
+            Self {
+                vals: vec![root],
+                maps: vec![],
+            }
+        }
+        fn read_text(mem: &OracleMemory, ptr: u64) -> String {
+            let len_bytes = mem.read(ptr, 8).expect("len bytes");
+            let len = u64::from_le_bytes(len_bytes.try_into().expect("8 bytes")) as usize;
+            let raw = mem.read(ptr + 8, len).expect("text bytes");
+            String::from_utf8(raw.to_vec()).expect("utf8")
+        }
+    }
+
+    impl RuntimeHost for ValorStructHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            match import.name.as_str() {
+                SYMBOL_VALOR_IS => {
+                    let Scalar::Ptr(vp) = args[1] else {
+                        panic!("expected ptr")
+                    };
+                    let Scalar::I32(cls) = args[2] else {
+                        panic!("expected i32")
+                    };
+                    let cls = cls as u32;
+                    let hit = match self.vals.get(vp as usize - 0x100) {
+                        Some(MockVal::Int) => cls == VALOR_CLASS_NUMERUS,
+                        Some(MockVal::Ledger(_)) => cls == VALOR_CLASS_TABULA,
+                        None => false,
+                    };
+                    let _ = VALOR_CLASS_GENUS;
+                    Ok(Some(Scalar::I8(i8::from(hit))))
+                }
+                SYMBOL_MAP_NEW => {
+                    let idx = self.maps.len();
+                    self.maps.push(BTreeMap::new());
+                    Ok(Some(Scalar::Ptr((0x200 + idx) as u64)))
+                }
+                SYMBOL_VALOR_GET_MAP_OR => {
+                    let Scalar::Ptr(vp) = args[1] else {
+                        panic!("expected ptr")
+                    };
+                    let Some(MockVal::Ledger(entries)) =
+                        self.vals.get(vp as usize - 0x100).cloned()
+                    else {
+                        return Ok(Some(args[2]));
+                    };
+                    let mut out = BTreeMap::new();
+                    for (k, v) in entries {
+                        let vid = 0x100 + self.vals.len();
+                        self.vals.push(v);
+                        out.insert(k, vid);
+                    }
+                    let mid = 0x200 + self.maps.len();
+                    self.maps.push(out);
+                    Ok(Some(Scalar::Ptr(mid as u64)))
+                }
+                SYMBOL_MAP_CONTAINS => {
+                    let Scalar::Ptr(mp) = args[1] else {
+                        panic!("expected ptr")
+                    };
+                    let Scalar::I64(kp) = args[2] else {
+                        panic!("expected i64")
+                    };
+                    let mid = mp as usize - 0x200;
+                    let key = Self::read_text(mem, kp as u64);
+                    let found = self.maps.get(mid).is_some_and(|m| m.contains_key(&key));
+                    Ok(Some(Scalar::I8(i8::from(found))))
+                }
+                SYMBOL_MAP_GET => {
+                    let Scalar::Ptr(mp) = args[1] else {
+                        panic!("expected ptr")
+                    };
+                    let Scalar::I64(kp) = args[2] else {
+                        panic!("expected i64")
+                    };
+                    let mid = mp as usize - 0x200;
+                    let key = Self::read_text(mem, kp as u64);
+                    let vid = self.maps[mid][&key] as i64;
+                    Ok(Some(Scalar::I64(vid)))
+                }
+                SYMBOL_VALOR_GET_I64_OR => {
+                    let Scalar::Ptr(vp) = args[1] else {
+                        panic!("expected ptr")
+                    };
+                    match self.vals.get(vp as usize - 0x100) {
+                        Some(MockVal::Int) => Ok(Some(Scalar::I64(3))),
+                        _ => Ok(Some(args[2])),
+                    }
+                }
+                SYMBOL_MAP_LENGTH => {
+                    let Scalar::Ptr(mp) = args[1] else {
+                        panic!("expected ptr")
+                    };
+                    let mid = mp as usize - 0x200;
+                    let len = self.maps.get(mid).map_or(0, BTreeMap::len) as i64;
+                    Ok(Some(Scalar::I64(len)))
+                }
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_x = interner.intern("x");
+    let sym_y = interner.intern("y");
+    let sym_id = interner.intern("id");
+    let i64_t = i64_ty(&mut types);
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let val_ty = MirType::semantic(types.primitive(Primitive::Value));
+
+    let punctum_def = DefId(9201);
+    let other_def = DefId(9202);
+    let sub_def = DefId(9203);
+    let punctum_ty = MirType::semantic(types.intern(Type::Struct(punctum_def)));
+    let other_ty = MirType::semantic(types.intern(Type::Struct(other_def)));
+    let sub_ty = MirType::semantic(types.intern(Type::Struct(sub_def)));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_field_order
+        .insert(punctum_def, vec![sym_x, sym_y]);
+    ctx.struct_fields.insert(
+        punctum_def,
+        [(sym_x, i64_t), (sym_y, i64_t)].into_iter().collect(),
+    );
+    ctx.struct_field_order.insert(other_def, vec![sym_id]);
+    ctx.struct_fields
+        .insert(other_def, [(sym_id, i64_t)].into_iter().collect());
+    ctx.struct_field_order.insert(sub_def, vec![sym_x]);
+    ctx.struct_fields
+        .insert(sub_def, [(sym_x, i64_t)].into_iter().collect());
+
+    let run_check = |target_ty: MirType| -> bool {
+        let prog = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: val_ty,
+                    mode: MirParamMode::Owned,
+                    span: span(),
+                }],
+                locals: vec![local(0, val_ty), local(1, bool_t)],
+                temps: vec![],
+                blocks: vec![block(
+                    0,
+                    vec![type_check_stmt(
+                        place(1),
+                        MirOperand::Place(place(0)),
+                        target_ty,
+                        true,
+                        bool_t,
+                    )],
+                    ret(1),
+                )],
+                return_ty: bool_t,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: span(),
+            }],
+        };
+        let validated = ValidatedMir::new(prog, ctx.clone()).expect("valid MIR");
+        let lir = decode_lowered(&validated);
+        let checked = validate(&lir).expect("valid LIR");
+        let punctum_val = MockVal::Ledger(BTreeMap::from([
+            ("x".to_owned(), MockVal::Int),
+            ("y".to_owned(), MockVal::Int),
+        ]));
+        let mut host = ValorStructHost::new(punctum_val);
+        match run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::Ptr(0x100)],
+            &mut host,
+        )
+        .expect("oracle")
+        {
+            Outcome::Returned(v) => v[0] != Scalar::I8(0),
+            other => panic!("unexpected {other:?}"),
+        }
+    };
+
+    assert!(run_check(punctum_ty));
+    assert!(!run_check(other_ty));
+    assert!(!run_check(sub_ty));
+    assert!(!run_check(i64_t));
+}

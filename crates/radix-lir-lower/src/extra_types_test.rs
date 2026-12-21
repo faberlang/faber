@@ -6,8 +6,11 @@ use crate::layout::{HandleKind, ValueRepr, classify_repr};
 use crate::{LowerError, ScalarPolicy, lower_program, sexp, validate};
 use radix_abi::{
     SYMBOL_ARENA_ALLOC, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_IS_EMPTY, SYMBOL_ARRAY_LENGTH,
-    SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_OPT_OUT, SYMBOL_ARRAY_PUSH, SYMBOL_TEXT_EQ, SYMBOL_TRAP,
-    TRAP_KIND_PROGRAM_LOGIC,
+    SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_OPT_OUT, SYMBOL_ARRAY_PUSH, SYMBOL_INTERVAL_END,
+    SYMBOL_INTERVAL_INCLUSIVE, SYMBOL_INTERVAL_NEW, SYMBOL_INTERVAL_NEW_STEPPED,
+    SYMBOL_INTERVAL_START, SYMBOL_INTERVAL_STEP, SYMBOL_NUMERIC_PARSE_STATUS, SYMBOL_PARSE_STATUS,
+    SYMBOL_TEXT_EQ, SYMBOL_TEXT_FROM_ASCII, SYMBOL_TRAP, SYMBOL_WIDE_LIMBS_FROM_I128,
+    SYMBOL_WIDE_LIMBS_STORE, SYMBOL_WIDE_LIMBS_TO_NARROW_STORE, TRAP_KIND_PROGRAM_LOGIC,
 };
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
@@ -127,8 +130,11 @@ fn simple_fn(
 #[derive(Default)]
 struct ExtraHost {
     arrays: BTreeMap<u64, Vec<i64>>,
+    intervals: BTreeMap<u64, (i64, i64, i32, i64)>,
     next_id: u64,
+    parse_status: i32,
     traps: Vec<(String, i32)>,
+    text_from_ascii_calls: usize,
 }
 
 fn s_i64(s: Scalar) -> i64 {
@@ -223,6 +229,11 @@ impl RuntimeHost for ExtraHost {
                 let out_slot = s_ptr(args[4]);
                 let arr = self.arrays.get_mut(&id).ok_or(TrapKind::ProgramLogic)?;
                 let popped = match mode {
+                    x if x == radix_abi::ARRAY_OPTION_INDEX as i32 => {
+                        usize::try_from(s_i64(args[3]))
+                            .ok()
+                            .and_then(|i| arr.get(i).copied())
+                    }
                     x if x == radix_abi::ARRAY_OPTION_FIRST as i32 => arr.first().copied(),
                     x if x == radix_abi::ARRAY_OPTION_LAST as i32 => arr.last().copied(),
                     x if x == radix_abi::ARRAY_OPTION_REMOVE_FIRST as i32 => {
@@ -243,6 +254,93 @@ impl RuntimeHost for ExtraHost {
                     Ok(Some(Scalar::I8(0)))
                 }
             }
+            SYMBOL_INTERVAL_NEW | SYMBOL_INTERVAL_NEW_STEPPED => {
+                let start = s_i64(args[1]);
+                let end = s_i64(args[2]);
+                let inclusive = s_i32(args[3]);
+                let step = if import.name == SYMBOL_INTERVAL_NEW_STEPPED {
+                    s_i64(args[4])
+                } else {
+                    1
+                };
+                self.next_id += 1;
+                let id = self.next_id;
+                let ptr = mem.alloc_bytes(8, 8);
+                mem.write(ptr, &id.to_le_bytes()).unwrap();
+                self.intervals.insert(id, (start, end, inclusive, step));
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            SYMBOL_INTERVAL_START => {
+                let id = self.array_id(mem, s_ptr(args[1]));
+                Ok(Some(Scalar::I64(self.intervals[&id].0)))
+            }
+            SYMBOL_INTERVAL_END => {
+                let id = self.array_id(mem, s_ptr(args[1]));
+                Ok(Some(Scalar::I64(self.intervals[&id].1)))
+            }
+            SYMBOL_INTERVAL_INCLUSIVE => {
+                let id = self.array_id(mem, s_ptr(args[1]));
+                Ok(Some(Scalar::I32(self.intervals[&id].2)))
+            }
+            SYMBOL_INTERVAL_STEP => {
+                let id = self.array_id(mem, s_ptr(args[1]));
+                Ok(Some(Scalar::I64(self.intervals[&id].3)))
+            }
+            SYMBOL_WIDE_LIMBS_FROM_I128 => {
+                let dst = s_ptr(args[1]);
+                let lo = s_i64(args[2]) as u64;
+                let hi = s_i64(args[3]) as u64;
+                let val = ((u128::from(hi) << 64) | u128::from(lo)) as i128;
+                mem.write(dst + 8, &val.to_le_bytes()).unwrap();
+                Ok(None)
+            }
+            SYMBOL_WIDE_LIMBS_STORE => {
+                let dst = s_ptr(args[1]);
+                let src = s_ptr(args[2]);
+                let raw: [u8; 16] = mem.read(src + 8, 16).unwrap().try_into().unwrap();
+                mem.write(dst + 8, &raw).unwrap();
+                self.parse_status = 0;
+                Ok(None)
+            }
+            SYMBOL_WIDE_LIMBS_TO_NARROW_STORE => {
+                let operand = s_ptr(args[1]);
+                let lo_lo = s_i64(args[2]) as u64;
+                let lo_hi = s_i64(args[3]) as u64;
+                let hi_lo = s_i64(args[4]) as u64;
+                let hi_hi = s_i64(args[5]) as u64;
+                let lo = ((u128::from(lo_hi) << 64) | u128::from(lo_lo)) as i128;
+                let hi = ((u128::from(hi_hi) << 64) | u128::from(hi_lo)) as i128;
+                let raw: [u8; 16] = mem.read(operand + 8, 16).unwrap().try_into().unwrap();
+                let val = i128::from_le_bytes(raw);
+                if val >= lo && val <= hi {
+                    self.parse_status = 0;
+                    Ok(Some(Scalar::I64(val as i64)))
+                } else {
+                    self.parse_status = 1;
+                    Ok(Some(Scalar::I64(0)))
+                }
+            }
+            SYMBOL_NUMERIC_PARSE_STATUS | SYMBOL_PARSE_STATUS => {
+                Ok(Some(Scalar::I32(self.parse_status)))
+            }
+            SYMBOL_TEXT_FROM_ASCII => {
+                self.text_from_ascii_calls += 1;
+                let src = s_ptr(args[1]);
+                let mut raw = Vec::new();
+                let mut off = 0_u64;
+                loop {
+                    let b = mem.read(src + off, 1).unwrap()[0];
+                    if b == 0 {
+                        break;
+                    }
+                    raw.push(b);
+                    off += 1;
+                }
+                let dst = mem.alloc_bytes(8 + raw.len(), 8);
+                mem.write(dst, &(raw.len() as u64).to_le_bytes()).unwrap();
+                mem.write(dst + 8, &raw).unwrap();
+                Ok(Some(Scalar::Ptr(dst)))
+            }
             SYMBOL_TEXT_EQ => {
                 let a = Self::read_bytes(mem, s_ptr(args[1]));
                 let b = Self::read_bytes(mem, s_ptr(args[2]));
@@ -255,7 +353,7 @@ impl RuntimeHost for ExtraHost {
                 self.traps.push((msg, kind));
                 Ok(None)
             }
-            _ => Err(TrapKind::ProgramLogic),
+            other => panic!("unexpected import in ExtraHost: {other}"),
         }
     }
 }
@@ -1059,4 +1157,631 @@ fn mut_ref_bounded_stack_push_traps_at_capacity() {
             TRAP_KIND_PROGRAM_LOGIC,
         )]
     );
+}
+
+#[test]
+fn bytes_projection_index_read_write_and_oob_traps() {
+    use radix_mir::MirProjection;
+    let mut types = TypeTable::new();
+    let cap4 = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let bb_t = MirType::semantic(types.intern(Type::BoundedBytes { capacity: cap4 }));
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let u8_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::U8,
+    )));
+    let b8_t = MirType::semantic(types.intern(Type::Bits(BitsWidth::B8)));
+
+    let bytes_t = MirType::semantic(types.primitive(Primitive::Bytes));
+    let step1 = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let range_t = MirType::semantic(types.intern(Type::Range(i64_t.semantic_id(), step1)));
+    let _ = b8_t;
+
+    // Copy literal bytes into a mutable arena buffer via `[0..3]`, write `w[0] = 0x5A`,
+    // then read `w[idx]` via `MirProjection::Index`.
+    let make_prog = |idx_ty: MirType| MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, idx_ty, MirParamMode::Owned)],
+            vec![
+                local(0, idx_ty),
+                local(1, bb_t),
+                local(2, range_t),
+                local(3, bytes_t),
+                local(4, u8_t),
+            ],
+            u8_t,
+            vec![blk(
+                0,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Bytes(vec![
+                            0x11, 0x22, 0x33,
+                        ]))),
+                        bb_t,
+                    ),
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(2)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Interval { inclusive: false },
+                                ty: range_t,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(0),
+                                    )),
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(3),
+                                    )),
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    coll_stmt(
+                        Some(MirPlace::local(MirLocalId(3))),
+                        MirCollectionOp::Index,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                        ],
+                        bytes_t,
+                    ),
+                    assign(
+                        MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(3)),
+                            projections: vec![MirProjection::Index(MirOperand::Constant(
+                                MirConstant::Int(0),
+                            ))],
+                        },
+                        1,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(0x5A))),
+                        u8_t,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(4)),
+                        2,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(3)),
+                            projections: vec![MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(0)),
+                            ))],
+                        })),
+                        u8_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(4)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+
+    let (_, r0) = lower_decode_run(
+        make_prog(i64_t),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(0)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(r0, Outcome::Returned(vec![Scalar::I8(0x5A)]));
+
+    let (_, r1) = lower_decode_run(
+        make_prog(i64_t),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(2)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(r1, Outcome::Returned(vec![Scalar::I8(0x33)]));
+
+    let (_, neg) = lower_decode_run(
+        make_prog(i64_t),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(-1)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(
+        neg,
+        Outcome::Trapped {
+            kind: TrapKind::IndexOutOfBounds,
+            site: 0
+        }
+    );
+
+    let (_, hi) = lower_decode_run(
+        make_prog(i64_t),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(3)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(
+        hi,
+        Outcome::Trapped {
+            kind: TrapKind::IndexOutOfBounds,
+            site: 0
+        }
+    );
+
+    let u64_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::U64,
+    )));
+    let (_, oob_u64) = lower_decode_run(
+        make_prog(u64_t),
+        MirValidationContext::new(&types),
+        &[Scalar::I64((1_u64 << 63) as i64)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(
+        oob_u64,
+        Outcome::Trapped {
+            kind: TrapKind::IndexOutOfBounds,
+            site: 0
+        }
+    );
+}
+
+#[test]
+fn bytes_interval_window_exclusive_inclusive_stepped_empty_and_oob() {
+    let mut types = TypeTable::new();
+    let cap5 = types.intern_index(radix_types::IndexExpr::Literal(5));
+    let bb_t = MirType::semantic(types.intern(Type::BoundedBytes { capacity: cap5 }));
+    let bytes_t = MirType::semantic(types.primitive(Primitive::Bytes));
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let u8_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::U8,
+    )));
+    let step1 = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let range_t = MirType::semantic(types.intern(Type::Range(i64_t.semantic_id(), step1)));
+
+    // Slice `[10, 20, 30, 40, 50]` with interval `(start, end, inclusive, step)`,
+    // then return `window[pick]` (when `pick >= 0`) or `window.length()` (when `pick < 0`).
+    let make_prog = |inclusive: bool, step: Option<i64>, pick: i64| {
+        let mut fields = vec![
+            MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+            MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+        ];
+        if let Some(s) = step {
+            fields.push(MirAggregateItem::Operand(MirOperand::Constant(
+                MirConstant::Int(s),
+            )));
+        }
+        let ret_ty = if pick < 0 { i64_t } else { u8_t };
+        let mut stmts = vec![
+            assign(
+                MirPlace::local(MirLocalId(2)),
+                0,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Bytes(vec![
+                    10, 20, 30, 40, 50,
+                ]))),
+                bb_t,
+            ),
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(3)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Interval { inclusive },
+                        ty: range_t,
+                        fields: MirAggregateFields::Ordered(fields),
+                    },
+                },
+                span: span(),
+            },
+            coll_stmt(
+                Some(MirPlace::local(MirLocalId(4))),
+                MirCollectionOp::Index,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                ],
+                bytes_t,
+            ),
+        ];
+        let ret_local = if pick < 0 {
+            stmts.push(coll_stmt(
+                Some(MirPlace::local(MirLocalId(5))),
+                MirCollectionOp::Length,
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(4)))],
+                i64_t,
+            ));
+            MirLocalId(5)
+        } else {
+            stmts.push(coll_stmt(
+                Some(MirPlace::local(MirLocalId(6))),
+                MirCollectionOp::Index,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                    MirOperand::Constant(MirConstant::Int(pick)),
+                ],
+                u8_t,
+            ));
+            MirLocalId(6)
+        };
+        MirProgram {
+            functions: vec![simple_fn(
+                0,
+                vec![
+                    param(0, i64_t, MirParamMode::Owned),
+                    param(1, i64_t, MirParamMode::Owned),
+                ],
+                vec![
+                    local(0, i64_t),
+                    local(1, i64_t),
+                    local(2, bb_t),
+                    local(3, range_t),
+                    local(4, bytes_t),
+                    local(5, i64_t),
+                    local(6, u8_t),
+                ],
+                ret_ty,
+                vec![blk(
+                    0,
+                    stmts,
+                    ret(MirOperand::Place(MirPlace::local(ret_local))),
+                )],
+            )],
+            ..MirProgram::default()
+        }
+    };
+
+    let (_, empty) = lower_decode_run(
+        make_prog(false, None, -1),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(2), Scalar::I64(2)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(empty, Outcome::Returned(vec![Scalar::I64(0)]));
+
+    let (_, exc) = lower_decode_run(
+        make_prog(false, None, 1),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(1), Scalar::I64(3)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(exc, Outcome::Returned(vec![Scalar::I8(30)]));
+
+    let (_, inc) = lower_decode_run(
+        make_prog(true, None, 2),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(1), Scalar::I64(3)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(inc, Outcome::Returned(vec![Scalar::I8(40)]));
+
+    let (_, stepped) = lower_decode_run(
+        make_prog(false, Some(2), 2),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(0), Scalar::I64(5)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(stepped, Outcome::Returned(vec![Scalar::I8(50)]));
+
+    let mut host = ExtraHost::default();
+    let (_, oob) = lower_decode_run(
+        make_prog(false, None, 0),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(0), Scalar::I64(6)],
+        &mut host,
+    );
+    assert_eq!(
+        oob,
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            site: 0
+        }
+    );
+    assert_eq!(
+        host.traps,
+        vec![(
+            radix_runtime_contract::trap::text::LIST_WINDOW_OUT_OF_BOUNDS.to_owned(),
+            TRAP_KIND_PROGRAM_LOGIC,
+        )]
+    );
+
+    let mut neg_host = ExtraHost::default();
+    let (_, neg) = lower_decode_run(
+        make_prog(false, None, 0),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(-1), Scalar::I64(2)],
+        &mut neg_host,
+    );
+    assert_eq!(
+        neg,
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            site: 0
+        }
+    );
+    assert_eq!(
+        neg_host.traps,
+        vec![(
+            radix_runtime_contract::trap::text::NEGATIVE_INDEX.to_owned(),
+            TRAP_KIND_PROGRAM_LOGIC,
+        )]
+    );
+}
+
+#[test]
+fn wide_and_i128_indices_check_full_width_on_runtime_and_bounded_arrays() {
+    use radix_mir::MirProjection;
+    let mut types = TypeTable::new();
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let i128_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::SignedBits(128),
+    )));
+    let w129_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::SignedBits(129),
+    )));
+    let list_t = MirType::semantic(types.intern(Type::Array(i64_t.semantic_id())));
+    let cap2 = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let barr_t = MirType::semantic(types.intern(Type::BoundedArray {
+        element: i64_t.semantic_id(),
+        capacity: cap2,
+    }));
+    let opt_i64_t = MirType::semantic(types.intern(Type::Option(i64_t.semantic_id())));
+
+    // 1. RuntimeArray indexed by `signed[129]` (via MirProjection::Index)
+    let make_rt_prog = || MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, i128_t, MirParamMode::Owned)],
+            vec![
+                local(0, i128_t),
+                local(1, w129_t),
+                local(2, list_t),
+                local(3, i64_t),
+            ],
+            i64_t,
+            vec![blk(
+                0,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                        w129_t,
+                    ),
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(2)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Array,
+                                ty: list_t,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(42),
+                                    )),
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(99),
+                                    )),
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        MirPlace::local(MirLocalId(3)),
+                        1,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(2)),
+                            projections: vec![MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(1)),
+                            ))],
+                        })),
+                        i64_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+
+    let (_, ok) = lower_decode_run(
+        make_rt_prog(),
+        MirValidationContext::new(&types),
+        &[Scalar::I128(1)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(ok, Outcome::Returned(vec![Scalar::I64(99)]));
+
+    let mut rt_host = ExtraHost::default();
+    let (_, trapped) = lower_decode_run(
+        make_rt_prog(),
+        MirValidationContext::new(&types),
+        &[Scalar::I128(1_i128 << 64)],
+        &mut rt_host,
+    );
+    assert_eq!(
+        trapped,
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            site: 0
+        }
+    );
+    assert_eq!(
+        rt_host.traps,
+        vec![(
+            radix_runtime_contract::trap::text::INTEGER_INDEX_OUT_OF_RANGE.to_owned(),
+            TRAP_KIND_PROGRAM_LOGIC,
+        )]
+    );
+
+    // 2. Option-returning RuntimeArray `MirCollectionOp::Index` with `signed[129]` = 2^64 yields None.
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let opt_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, i128_t, MirParamMode::Owned)],
+            vec![
+                local(0, i128_t),
+                local(1, w129_t),
+                local(2, list_t),
+                local(3, opt_i64_t),
+                local(4, bool_t),
+            ],
+            bool_t,
+            vec![blk(
+                0,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                        w129_t,
+                    ),
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(2)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Array,
+                                ty: list_t,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(42),
+                                    )),
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    coll_stmt(
+                        Some(MirPlace::local(MirLocalId(3))),
+                        MirCollectionOp::Index,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        ],
+                        opt_i64_t,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(4)),
+                        1,
+                        MirValueKind::Option(radix_mir::MirOptionOp::IsNotNil(MirOperand::Place(
+                            MirPlace::local(MirLocalId(3)),
+                        ))),
+                        bool_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(4)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let (_, none_out) = lower_decode_run(
+        opt_prog,
+        MirValidationContext::new(&types),
+        &[Scalar::I128(1_i128 << 64)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(none_out, Outcome::Returned(vec![Scalar::I8(0)]));
+
+    // 3. BoundedArray indexed by `u64` = 2^63 must trap `IndexOutOfBounds` (not wrap negative).
+    let u64_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::U64,
+    )));
+    let barr_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, u64_t, MirParamMode::Owned)],
+            vec![local(0, u64_t), local(1, barr_t), local(2, i64_t)],
+            i64_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(1)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Array,
+                                ty: barr_t,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(7),
+                                    )),
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(8),
+                                    )),
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        MirPlace::local(MirLocalId(2)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(1)),
+                            projections: vec![MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(0)),
+                            ))],
+                        })),
+                        i64_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut b_host = ExtraHost::default();
+    let (_, b_oob) = lower_decode_run(
+        barr_prog,
+        MirValidationContext::new(&types),
+        &[Scalar::I64((1_u64 << 63) as i64)],
+        &mut b_host,
+    );
+    assert_eq!(
+        b_oob,
+        Outcome::Trapped {
+            kind: TrapKind::IndexOutOfBounds,
+            site: 0
+        }
+    );
+}
+
+#[test]
+fn write_resolved_place_coerces_ascii_to_text_slot() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let salve = interner.intern("salve");
+    let ascii_t = MirType::semantic(types.primitive(Primitive::Ascii));
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, ascii_t), local(1, text_t)],
+            text_t,
+            vec![blk(
+                0,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(0)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Ascii(salve))),
+                        ascii_t,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        1,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                        text_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let mut host = ExtraHost::default();
+    let (_, out) = lower_decode_run(prog, ctx, &[], &mut host);
+    assert!(matches!(out, Outcome::Returned(ref v) if v.len() == 1));
+    assert_eq!(host.text_from_ascii_calls, 1);
 }

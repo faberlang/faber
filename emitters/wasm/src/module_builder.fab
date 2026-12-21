@@ -336,6 +336,19 @@ class WasmModule {
     mut int imp_cli_has
     mut int imp_cli_get_i64
     mut int imp_cli_get_ptr
+    mut int imp_d64_from_str
+    mut int imp_d64_from_i64
+    mut int imp_d64_from_f64
+    mut int imp_d64_from_inf
+    mut int imp_d64_to_i64
+    mut int imp_d64_to_f64
+    mut int imp_d64_to_inf
+    mut int imp_d64_to_string
+    mut int imp_d64_format_spec
+    mut int imp_d64_store
+    mut int imp_d64_binop
+    mut int imp_d64_cmp
+    mut int imp_d64_unary
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -684,6 +697,19 @@ class WasmModule {
         self.imp_inf_fuzzy_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_fuzzy_eq", [i32, i32], [i32])
         self.imp_f64_ldexp ← self.add_import("faber_rt_v1", "__faber_rt_v1_f64_ldexp", [f64, i64], [f64])
         self.imp_i64_pow ← self.add_import("faber_rt_v1", "__faber_rt_v1_i64_pow", [i64, i64, i32], [i64])
+        self.imp_d64_from_str ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_from_str", [i32], [i32])
+        self.imp_d64_from_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_from_i64", [i64, i32], [i32])
+        self.imp_d64_from_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_from_f64", [f64], [i32])
+        self.imp_d64_from_inf ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_from_inf", [i32], [i32])
+        self.imp_d64_to_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_to_i64", [i32, i32, i32, i32], [i64])
+        self.imp_d64_to_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_to_f64", [i32], [f64])
+        self.imp_d64_to_inf ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_to_inf", [i32, i32], [i32])
+        self.imp_d64_to_string ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_to_string", [i32], [i32])
+        self.imp_d64_format_spec ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_format_spec", [i32, i32], [i32])
+        self.imp_d64_store ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_store", [i32, i32], [i32])
+        self.imp_d64_binop ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_binop", [i32, i32, i32], [i32])
+        self.imp_d64_cmp ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_cmp", [i32, i32, i32], [i32])
+        self.imp_d64_unary ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_unary", [i32, i32], [i32])
     }
 
     fn register_console_imports() → void {
@@ -1139,6 +1165,19 @@ fn new_module() → WasmModule {
         imp_inf_fuzzy_eq ← -1,
         imp_f64_ldexp ← -1,
         imp_i64_pow ← -1,
+        imp_d64_from_str ← -1,
+        imp_d64_from_i64 ← -1,
+        imp_d64_from_f64 ← -1,
+        imp_d64_from_inf ← -1,
+        imp_d64_to_i64 ← -1,
+        imp_d64_to_f64 ← -1,
+        imp_d64_to_inf ← -1,
+        imp_d64_to_string ← -1,
+        imp_d64_format_spec ← -1,
+        imp_d64_store ← -1,
+        imp_d64_binop ← -1,
+        imp_d64_cmp ← -1,
+        imp_d64_unary ← -1,
         imp_genus_id ← -1,
         imp_field_get_i64 ← -1,
         imp_field_get_f64 ← -1,
