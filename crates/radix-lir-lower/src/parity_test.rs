@@ -1581,7 +1581,7 @@ fn parity_float_arith_and_switch_and_calls() {
 }
 
 #[test]
-fn decoded_wide_switch_is_refused() {
+fn decoded_wide_switch_lowers_and_validates() {
     use radix_mir::sexp::serde_codec::{decode_validated, encode_document};
 
     let mut types = TypeTable::new();
@@ -1604,10 +1604,8 @@ fn decoded_wide_switch_is_refused() {
         let text = encode_document(&program).expect("encode MIR");
         let mir = decode_validated(&text, MirValidationContext::new(&types))
             .expect("decode and validate MIR");
-        match lower_program(&mir).expect_err("wide switch must be refused") {
-            LowerError::Unsupported { feature, .. } => assert_eq!(feature, "wide-int-switch"),
-            other => panic!("unexpected error: {other:?}"),
-        }
+        let lir = lower_program(&mir).expect("wide switch lowers");
+        validate(&lir).expect("wide switch validates");
     }
     for width in [NumericWidth::I64, NumericWidth::U64] {
         let ty = int_ty(&mut types, width);

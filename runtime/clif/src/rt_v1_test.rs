@@ -897,3 +897,147 @@ fn float_store_message_rt_v1_formats_f32_and_f64() {
         assert_eq!(std::str::from_utf8(rendered).expect("utf8"), expected);
     }
 }
+
+#[test]
+fn rt_v1_map_set_key_desc_handles_struct_option_and_magnus_keys() {
+    use crate::rt_v1::__faber_rt_v1_map_set_key_desc;
+    use crate::rt_v1_collections::{
+        __faber_rt_v1_map_contains, __faber_rt_v1_map_delete, __faber_rt_v1_map_length,
+    };
+    use crate::rt_v1_containers::{
+        __faber_rt_v1_set_add, __faber_rt_v1_set_contains, __faber_rt_v1_set_new,
+    };
+    use crate::rt_v1_numerics::{__faber_rt_v1_inf_digits, __faber_rt_v1_inf_int};
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+
+    unsafe {
+        // 1. Struct key `{ string name }` at offset 0: compares by text bytes, not pointer.
+        let mut struct_desc = Vec::<u8>::new();
+        for word in [2u32, 1, 0, 1, 14] {
+            struct_desc.extend_from_slice(&word.to_le_bytes());
+        }
+        let m = __faber_rt_v1_map_new(arena_ptr, 7, 4);
+        __faber_rt_v1_map_set_key_desc(arena_ptr, m, struct_desc.as_ptr());
+        let name1 = make_static_text(b"a");
+        let name2 = make_static_text(b"a");
+        let name3 = make_static_text(b"b");
+        let k1: [*const u8; 1] = [name1];
+        let k2: [*const u8; 1] = [name2];
+        let k3: [*const u8; 1] = [name3];
+        assert_ne!(name1, name2);
+        __faber_rt_v1_map_put(arena_ptr, m, k1.as_ptr() as i64, 42);
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, k2.as_ptr() as i64),
+            1
+        );
+        assert_eq!(__faber_rt_v1_map_get(arena_ptr, m, k2.as_ptr() as i64), 42);
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m, k3.as_ptr() as i64),
+            0
+        );
+        assert_eq!(
+            __faber_rt_v1_map_delete(arena_ptr, m, k2.as_ptr() as i64),
+            1
+        );
+        assert_eq!(__faber_rt_v1_map_length(arena_ptr, m), 0);
+
+        // 2. Option key `int | none` (`tag_offset = 0`, `payload_offset = 8`, `VALUE_KIND_I64 = 4`).
+        let mut opt_desc = Vec::<u8>::new();
+        for word in [3u32, 0, 8, 1, 4] {
+            opt_desc.extend_from_slice(&word.to_le_bytes());
+        }
+        #[repr(C)]
+        struct OptI64 {
+            tag: u8,
+            _pad: [u8; 7],
+            val: i64,
+        }
+        let m_opt = __faber_rt_v1_map_new(arena_ptr, 7, 4);
+        __faber_rt_v1_map_set_key_desc(arena_ptr, m_opt, opt_desc.as_ptr());
+        let none_a = OptI64 {
+            tag: 0,
+            _pad: [0; 7],
+            val: 0,
+        };
+        let none_b = OptI64 {
+            tag: 0,
+            _pad: [0; 7],
+            val: 99,
+        };
+        let five_a = OptI64 {
+            tag: 1,
+            _pad: [0; 7],
+            val: 5,
+        };
+        let five_b = OptI64 {
+            tag: 1,
+            _pad: [0; 7],
+            val: 5,
+        };
+        __faber_rt_v1_map_put(arena_ptr, m_opt, std::ptr::from_ref(&none_a) as i64, 10);
+        __faber_rt_v1_map_put(arena_ptr, m_opt, std::ptr::from_ref(&five_a) as i64, 50);
+        assert_eq!(__faber_rt_v1_map_length(arena_ptr, m_opt), 2);
+        assert_eq!(
+            __faber_rt_v1_map_get(arena_ptr, m_opt, std::ptr::from_ref(&none_b) as i64),
+            10
+        );
+        assert_eq!(
+            __faber_rt_v1_map_get(arena_ptr, m_opt, std::ptr::from_ref(&five_b) as i64),
+            50
+        );
+        assert_eq!(
+            __faber_rt_v1_map_delete(arena_ptr, m_opt, std::ptr::from_ref(&none_b) as i64),
+            1
+        );
+        assert_eq!(__faber_rt_v1_map_length(arena_ptr, m_opt), 1);
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m_opt, std::ptr::from_ref(&none_b) as i64),
+            0
+        );
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, m_opt, std::ptr::from_ref(&five_b) as i64),
+            1
+        );
+
+        // 3. `set<inf>` using `VALUE_KIND_MAGNUS = 19` compares arbitrary-precision values.
+        let s = __faber_rt_v1_set_new(arena_ptr, 19);
+        let big1 = __faber_rt_v1_inf_digits(arena_ptr, make_static_text(b"18446744073709551616"));
+        let big2 = __faber_rt_v1_inf_digits(arena_ptr, make_static_text(b"18446744073709551616"));
+        let small1 = __faber_rt_v1_inf_int(arena_ptr, 5);
+        let small2 = __faber_rt_v1_inf_int(arena_ptr, 5);
+        let six = __faber_rt_v1_inf_int(arena_ptr, 6);
+        __faber_rt_v1_set_add(arena_ptr, s, big1 as i64);
+        __faber_rt_v1_set_add(arena_ptr, s, small1 as i64);
+        assert_eq!(__faber_rt_v1_set_contains(arena_ptr, s, big2 as i64), 1);
+        assert_eq!(__faber_rt_v1_set_contains(arena_ptr, s, small2 as i64), 1);
+        assert_eq!(__faber_rt_v1_set_contains(arena_ptr, s, six as i64), 0);
+
+        // 4. `map<inf, i64>` promoted via `KEY_DESC_ROOT_MAGNUS = 5`.
+        let root_magnus = 5u32.to_le_bytes();
+        let m_inf = __faber_rt_v1_map_new(arena_ptr, 7, 4);
+        __faber_rt_v1_map_set_key_desc(arena_ptr, m_inf, root_magnus.as_ptr());
+        __faber_rt_v1_map_put(arena_ptr, m_inf, big1 as i64, 99);
+        assert_eq!(__faber_rt_v1_map_contains(arena_ptr, m_inf, big2 as i64), 1);
+        assert_eq!(__faber_rt_v1_map_get(arena_ptr, m_inf, big2 as i64), 99);
+        assert_eq!(__faber_rt_v1_map_contains(arena_ptr, m_inf, six as i64), 0);
+    }
+}
+
+fn make_static_text(bytes: &[u8]) -> *const u8 {
+    let mut buf = Vec::with_capacity(8 + bytes.len());
+    buf.extend_from_slice(&(bytes.len() as i64).to_le_bytes());
+    buf.extend_from_slice(bytes);
+    Box::leak(buf.into_boxed_slice()).as_ptr()
+}
+
+#[test]
+fn rt_v1_unhandled_io_fault_with_payload_uses_error_prefix() {
+    let msg = "ERR011 IoFault.Io { path = \"refused item\" }";
+    let (line, _code) = format_trap_outcome(msg, TRAP_KIND_ABORT);
+    assert!(
+        line.starts_with("error: "),
+        "expected error: prefix for unhandled IoFault with payload, got {line:?}"
+    );
+}

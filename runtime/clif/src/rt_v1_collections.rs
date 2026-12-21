@@ -133,6 +133,7 @@ pub unsafe extern "C" fn __faber_rt_v1_map_duplicate(
         key_tag: src.key_tag,
         val_tag: src.val_tag,
         map: cloned,
+        key_desc: src.key_desc,
     })
 }
 
@@ -507,6 +508,12 @@ pub unsafe extern "C" fn __faber_rt_v1_map_contains(
     key: i64,
 ) -> i8 {
     let map = unsafe { &*handle };
+    if !map.key_desc.is_null() {
+        let inner = unsafe { &*map.map };
+        return i8::from(
+            unsafe { crate::rt_v1::rt_map_find_desc(inner, map.key_desc, key) }.is_some(),
+        );
+    }
     unsafe { __faber_clif_v1_map_has(arena, map.map, map.key_tag, key) }
 }
 
@@ -522,6 +529,9 @@ pub unsafe extern "C" fn __faber_rt_v1_map_delete(
     key: i64,
 ) -> i8 {
     let map = unsafe { &*handle };
+    if !map.key_desc.is_null() {
+        return unsafe { crate::rt_v1::rt_map_remove_desc(map, key) };
+    }
     unsafe { __faber_clif_v1_map_remove(arena, map.map, map.key_tag, key) }
 }
 
@@ -603,6 +613,16 @@ pub unsafe extern "C" fn __faber_rt_v1_map_get_opt_out(
     out_val: *mut i64,
 ) -> i8 {
     let map = unsafe { &*handle };
+    if !map.key_desc.is_null() {
+        let inner = unsafe { &*map.map };
+        return if let Some(at) = unsafe { crate::rt_v1::rt_map_find_desc(inner, map.key_desc, key) }
+        {
+            unsafe { *out_val = inner.entries[at].3 };
+            1
+        } else {
+            0
+        };
+    }
     let present =
         unsafe { crate::map::__faber_clif_v1_map_get_opt(arena, map.map, map.key_tag, key) };
     if let Some(p) = unsafe { present.as_ref() } {

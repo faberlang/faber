@@ -8,7 +8,7 @@ use crate::aggregate::{LoweredValue, ResolvedPlace};
 use crate::collections::{bool_info, i64_info};
 use crate::layout::{
     AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, classify_enum_unboxed,
-    classify_repr_with_channels, classify_struct_unboxed, peel_aliases, repr_abi_value_kind,
+    classify_repr_with_channels, classify_struct_unboxed, peel_aliases,
 };
 use crate::runtime::{DisplayCtx, holds_dynamic_data};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarPolicy, refuse};
@@ -426,10 +426,13 @@ impl FnLowerer<'_> {
         )?;
         let e_kind = self.emit_const(
             &mut cursor.insts,
-            Constant::I32(i32::try_from(repr_abi_value_kind(&elem_repr)).unwrap_or(0)),
+            Constant::I32(
+                i32::try_from(crate::ad_routes::container_abi_value_kind(&elem_repr)).unwrap_or(0),
+            ),
         );
         let new_imp = self.imports.set_new();
         let mut handle = self.call_rt_import_val(&mut cursor.insts, new_imp, &[e_kind], Ty::Ptr);
+        handle = self.maybe_attach_key_desc(handle, Some(*elem_ty), &elem_repr, cursor);
 
         match &aggregate.fields {
             MirAggregateFields::Ordered(items) => {
@@ -471,12 +474,14 @@ impl FnLowerer<'_> {
         &mut self,
         destination: &Option<MirPlace>,
         op: &MirCollectionOp,
+        recv_op: &MirOperand,
         set_ptr: ValId,
         args: &[MirOperand],
         _return_ty: MirType,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        let key_info = self.container_key_info(recv_op)?;
         match op {
             MirCollectionOp::Length => {
                 let imp = self.imports.map_length();
@@ -502,21 +507,31 @@ impl FnLowerer<'_> {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-set", &self.name));
                 };
-                let item = self.lower_typed_operand(item_op, cursor, completed, None)?;
-                let encoded = self.encode_handle_or_scalar_i64(item, &mut cursor.insts)?;
+                let (encoded, ptr) = self.prepare_container_key(
+                    set_ptr,
+                    item_op,
+                    key_info.as_ref(),
+                    cursor,
+                    completed,
+                )?;
                 let imp = self.imports.set_add();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr, encoded], Ty::Ptr);
+                self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, encoded], Ty::Ptr);
                 self.write_opt_dest(destination, LoweredValue::Void, cursor, completed)
             }
             MirCollectionOp::Contains => {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-set", &self.name));
                 };
-                let item = self.lower_typed_operand(item_op, cursor, completed, None)?;
-                let encoded = self.encode_handle_or_scalar_i64(item, &mut cursor.insts)?;
+                let (encoded, ptr) = self.prepare_container_key(
+                    set_ptr,
+                    item_op,
+                    key_info.as_ref(),
+                    cursor,
+                    completed,
+                )?;
                 let imp = self.imports.set_contains();
                 let found =
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr, encoded], Ty::I8);
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, encoded], Ty::I8);
                 self.write_opt_dest(
                     destination,
                     LoweredValue::Scalar(found, bool_info()),
@@ -528,11 +543,16 @@ impl FnLowerer<'_> {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-set", &self.name));
                 };
-                let item = self.lower_typed_operand(item_op, cursor, completed, None)?;
-                let encoded = self.encode_handle_or_scalar_i64(item, &mut cursor.insts)?;
+                let (encoded, ptr) = self.prepare_container_key(
+                    set_ptr,
+                    item_op,
+                    key_info.as_ref(),
+                    cursor,
+                    completed,
+                )?;
                 let imp = self.imports.set_delete();
                 let removed =
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr, encoded], Ty::I8);
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, encoded], Ty::I8);
                 self.write_opt_dest(
                     destination,
                     LoweredValue::Scalar(removed, bool_info()),

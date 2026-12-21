@@ -363,11 +363,19 @@ pub(crate) fn classify_scalar_type(
         }
         Type::ModularWord(width) => classify_int_width(*width, true, false, context),
         Type::SaturatingWord(width) => classify_int_width(*width, false, true, context),
-        Type::RangedInt { policy, width, .. } => match policy {
-            radix_types::IntPolicy::Trapping => classify_int_width(*width, false, false, context),
-            radix_types::IntPolicy::Wrapping => classify_int_width(*width, true, false, context),
-            radix_types::IntPolicy::Saturating => classify_int_width(*width, false, true, context),
-        },
+        Type::RangedInt { policy, width, .. } | Type::WitnessRangedInt { policy, width, .. } => {
+            match policy {
+                radix_types::IntPolicy::Trapping => {
+                    classify_int_width(*width, false, false, context)
+                }
+                radix_types::IntPolicy::Wrapping => {
+                    classify_int_width(*width, true, false, context)
+                }
+                radix_types::IntPolicy::Saturating => {
+                    classify_int_width(*width, false, true, context)
+                }
+            }
+        }
         Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         | Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32) => {
             Ok(scalar(Ty::F32, ScalarPolicy::Float, 32))
@@ -1604,12 +1612,7 @@ impl FnLowerer<'_> {
             MirConstant::Function(_) => Err(refuse("constant-function", &self.name)),
             MirConstant::ShapeSize { .. } => Err(refuse("constant-shape-size", &self.name)),
             MirConstant::Magnus(digits) => {
-                if let Some(info) = expected
-                    && let Some(constant) = crate::wide::parse_magnus_for_i128(digits, info)
-                {
-                    return Ok((self.emit_const(insts, constant), info));
-                }
-                Err(refuse("constant-magnus", &self.name))
+                self.lower_magnus_scalar_fallback(digits, expected, insts)
             }
             MirConstant::Rational { .. } => Err(refuse("constant-rational", &self.name)),
             MirConstant::Decimal { .. } => Err(refuse("constant-decimal", &self.name)),
