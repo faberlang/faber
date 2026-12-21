@@ -2672,8 +2672,15 @@ class WasmEmitter {
 
         let list<int> eks ← hir.kids_or_empty(self.htree, ks[1])
         let int ety ← when eks.length() ≽ 4 then hir.parse_int_atom(self.htree, eks[3]) else -1
+        let string ekind ← self.type_kind(ety)
         let int ewty ← self.wasm_val_type(ety)
         self.emit_expr(mut st, ks[1])
+
+        if ekind ≡ "string" {
+            st.call(self.mod.imp_err_throw_text)
+            self.emit_err_unwind(mut st)
+            return
+        }
 
         if ewty ≡ binary.VAL_F64 {
             st.op(binary.OP_I64_REINTERPRET_F64)

@@ -370,14 +370,16 @@ try {
     const r = runHostCli(
       tmpDir,
       "start_trap",
-      makeMainInstrs([0x41, 0, 0x41, 0, 0x10, 0], {
-        extraTypes: [funcType([I32, I32], [])],
-        imports: [fnImport("faber_rt_v1", "__faber_rt_v1_trap", 0)],
-        isStart: true,
-      }),
+      makeMainWithText(
+        "__faber_rt_v1_trap",
+        funcType([I32, I32], []),
+        "start boom",
+        () => [0x41, 0, 0x10, 1],
+        { isStart: true },
+      ),
     );
     assert.equal(r.status, 70);
-    assert.equal(r.stderr, "abort: \n");
+    assert.equal(r.stderr, "abort: start boom\n");
   }
   {
     const r = runHostCli(tmpDir, "start_unreachable", makeMainInstrs([0x00], { isStart: true }));
@@ -440,40 +442,38 @@ try {
     assert.match(r.stderr, /LinkError: synthetic link mismatch/);
   }
 
-  // 6. err_throw must distinguish numeric payloads from interned text handles.
+  // 6. err_throw vs err_throw_text preserve true payload type without handle-base collisions.
   {
-    // Intern "unrelated", then throw integer 1 -> must report "error: 1", NOT "error: unrelated".
-    const wNum = makeMainWithText(
-      "__faber_rt_v1_err_throw",
-      funcType([I64], []),
-      "unrelated",
-      () => [0x1a, 0x42, 1, 0x10, 1],
-    );
-    const rNum = runHostCli(tmpDir, "err_throw_int", wNum);
-    assert.equal(rNum.status, 70);
-    assert.equal(rNum.stderr, "error: 1\n");
+    // Intern "unrelated" (handle 1), then throw integers 1, 0, and 1073741825 via err_throw.
+    for (const [tag, val] of [["1", 1n], ["0", 0n], ["1073741825", 1073741825n]]) {
+      const wNum = makeMainWithText(
+        "__faber_rt_v1_err_throw",
+        funcType([I64], []),
+        "unrelated",
+        () => [0x1a, 0x42, ...sleb64(val), 0x10, 1],
+      );
+      const rNum = runHostCli(tmpDir, `err_throw_int_${tag}`, wNum);
+      assert.equal(rNum.status, 70, tag);
+      assert.equal(rNum.stderr, `error: ${tag}\n`, tag);
+    }
 
-    // Throw integer 0 when "unrelated" is interned -> must report "error: 0".
-    const wZero = makeMainWithText(
-      "__faber_rt_v1_err_throw",
-      funcType([I64], []),
-      "unrelated",
-      () => [0x1a, 0x42, 0, 0x10, 1],
-    );
-    const rZero = runHostCli(tmpDir, "err_throw_zero", wZero);
-    assert.equal(rZero.status, 70);
-    assert.equal(rZero.stderr, "error: 0\n");
-
-    // Throw an actual interned text handle -> must report "error: negative input".
+    // Throw an actual text value via err_throw_text -> must report "error: negative input".
     const wText = makeMainWithText(
-      "__faber_rt_v1_err_throw",
-      funcType([I64], []),
+      "__faber_rt_v1_err_throw_text",
+      funcType([I32], []),
       "negative input",
-      () => [0xad, 0x10, 1], // i64.extend_i32_s -> err_throw
+      () => [0x10, 1],
     );
     const rText = runHostCli(tmpDir, "err_throw_text", wText);
     assert.equal(rText.status, 70);
     assert.equal(rText.stderr, "error: negative input\n");
+
+    // Verify clean 1-based text handles are preserved.
+    const checkInst = instantiateFaber(
+      makeMainInstrs([]),
+    );
+    assert.equal(checkInst.texts.intern("first"), 1);
+    assert.equal(checkInst.texts.intern("second"), 2);
   }
 
   // 7. Library callers via instantiateFaber preserve Error/RangeError, message, and metadata.

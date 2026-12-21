@@ -622,9 +622,108 @@ function formatDisplayElem(kind, bits, texts, handles, displayTokens, quoteStrin
   }
 }
 
-const TEXT_HANDLE_BASE = 0x40000000;
+function extractStartMemory(rawInput) {
+  if (!rawInput || rawInput instanceof WebAssembly.Module) return null;
+  const bytes = rawInput instanceof Uint8Array
+    ? new Uint8Array(rawInput.buffer, rawInput.byteOffset, rawInput.byteLength)
+    : rawInput instanceof ArrayBuffer
+      ? new Uint8Array(rawInput)
+      : ArrayBuffer.isView(rawInput)
+        ? new Uint8Array(rawInput.buffer, rawInput.byteOffset, rawInput.byteLength)
+        : null;
+  if (!bytes || bytes.length < 8) return null;
+  if (
+    bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 || bytes[5] !== 0x00 || bytes[6] !== 0x00 || bytes[7] !== 0x00
+  ) {
+    return null;
+  }
 
-function createTextStore(getMemory, decodedMemCache = new Map()) {
+  let pos = 8;
+  const readUleb = (end) => {
+    let result = 0;
+    let shift = 0;
+    while (pos < end) {
+      const b = bytes[pos++];
+      result |= (b & 0x7f) << shift;
+      if ((b & 0x80) === 0) return result >>> 0;
+      shift += 7;
+      if (shift > 35) return -1;
+    }
+    return -1;
+  };
+  const readSleb32 = (end) => {
+    let result = 0;
+    let shift = 0;
+    let b = 0;
+    while (pos < end) {
+      b = bytes[pos++];
+      result |= (b & 0x7f) << shift;
+      shift += 7;
+      if ((b & 0x80) === 0) break;
+      if (shift > 35) return null;
+    }
+    if (shift < 32 && (b & 0x40) !== 0) result |= (~0) << shift;
+    return result | 0;
+  };
+
+  let hasStart = false;
+  let memInitialPages = 0;
+  const segments = [];
+  let maxEnd = 0;
+
+  while (pos < bytes.length) {
+    const id = bytes[pos++];
+    const size = readUleb(bytes.length);
+    if (size < 0 || pos + size > bytes.length) return null;
+    const secEnd = pos + size;
+    if (id === 5) {
+      const count = readUleb(secEnd);
+      if (count > 0) {
+        const flags = readUleb(secEnd);
+        if (flags < 0) return null;
+        const min = readUleb(secEnd);
+        if (min < 0) return null;
+        memInitialPages = min;
+      }
+    } else if (id === 8) {
+      hasStart = true;
+    } else if (id === 11 && hasStart) {
+      const count = readUleb(secEnd);
+      if (count < 0) return null;
+      for (let i = 0; i < count; i += 1) {
+        const mode = readUleb(secEnd);
+        if (mode !== 0) return null;
+        if (pos >= secEnd || bytes[pos++] !== 0x41) return null;
+        const offset = readSleb32(secEnd);
+        if (offset === null || pos >= secEnd || bytes[pos++] !== 0x0b) return null;
+        const dataLen = readUleb(secEnd);
+        if (dataLen < 0 || pos + dataLen > secEnd) return null;
+        if (offset >= 0 && dataLen > 0) {
+          const end = offset + dataLen;
+          if (end > maxEnd) maxEnd = end;
+          segments.push({ offset, data: bytes.subarray(pos, pos + dataLen) });
+        }
+        pos += dataLen;
+      }
+    }
+    pos = secEnd;
+  }
+
+  if (!hasStart || segments.length === 0 || maxEnd <= 0) return null;
+  const memBytes = memInitialPages * 65536;
+  const imageLen = Math.min(maxEnd, memBytes);
+  if (imageLen <= 0 || imageLen > 64 * 1024 * 1024) return null;
+  const image = new Uint8Array(imageLen);
+  for (const seg of segments) {
+    if (seg.offset + seg.data.length <= memBytes) {
+      image.set(seg.data, seg.offset);
+    }
+  }
+  return { buffer: image.buffer };
+}
+
+function createTextStore(getMemory, decodedMemCache = new Map(), isLiveMemory = () => true) {
   const strings = [""]; // handle 0 = ""
   const byValue = new Map([["", 0]]);
   const memHandles = new Map();
@@ -633,16 +732,14 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
     const s = typeof str === "string" ? str : String(str);
     const existing = byValue.get(s);
     if (existing !== undefined) return existing;
-    const id = TEXT_HANDLE_BASE + strings.length;
+    const id = strings.length;
     strings.push(s);
     byValue.set(s, id);
     return id;
   }
 
   function read(handle) {
-    if (handle === 0) return "";
-    const idx = handle - TEXT_HANDLE_BASE;
-    if (Number.isInteger(idx) && idx > 0 && idx < strings.length) return strings[idx];
+    if (handle >= 0 && handle < strings.length) return strings[handle];
     return "";
   }
 
@@ -650,14 +747,17 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
     const p = ptr >>> 0;
     const l = len >>> 0;
     if (l === 0) return "";
+    const live = isLiveMemory();
     const key = p * 4294967296 + l;
-    let s = decodedMemCache.get(key);
-    if (s !== undefined) return s;
+    if (live) {
+      const cached = decodedMemCache.get(key);
+      if (cached !== undefined) return cached;
+    }
     const mem = getMemory();
     if (!mem) throw new Error("wasm module does not export linear memory");
     const bytes = new Uint8Array(mem.buffer, p, l);
-    s = UTF8_DECODER.decode(bytes);
-    decodedMemCache.set(key, s);
+    const s = UTF8_DECODER.decode(bytes);
+    if (live) decodedMemCache.set(key, s);
     return s;
   }
 
@@ -665,28 +765,18 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
     const p = ptr >>> 0;
     const l = len >>> 0;
     if (l === 0) return 0;
+    const live = isLiveMemory();
     const key = p * 4294967296 + l;
-    const cached = memHandles.get(key);
-    if (cached !== undefined) return cached;
+    if (live) {
+      const cached = memHandles.get(key);
+      if (cached !== undefined) return cached;
+    }
     const id = intern(readMem(p, l));
-    memHandles.set(key, id);
+    if (live) memHandles.set(key, id);
     return id;
   }
 
-  function tryRead(handle) {
-    if (typeof handle === "bigint") {
-      if (handle <= BigInt(TEXT_HANDLE_BASE) || handle >= BigInt(TEXT_HANDLE_BASE + strings.length)) {
-        return null;
-      }
-      return strings[Number(handle) - TEXT_HANDLE_BASE];
-    }
-    if (Number.isInteger(handle) && handle > TEXT_HANDLE_BASE && handle < TEXT_HANDLE_BASE + strings.length) {
-      return strings[handle - TEXT_HANDLE_BASE];
-    }
-    return null;
-  }
-
-  return { intern, internMem, read, tryRead, readMem };
+  return { intern, internMem, read, readMem };
 }
 
 function createHandleTable() {
@@ -1424,9 +1514,11 @@ export function buildFaberHost({
   const activeIo = io ?? memStdin;
   let stdoutPartial = "";
   let stderrPartial = "";
-  const getMemory = () => instanceRef?.exports?.memory ?? null;
+  let startMemory = null;
+  const isLiveMemory = () => instanceRef?.exports?.memory != null;
+  const getMemory = () => instanceRef?.exports?.memory ?? startMemory ?? null;
   const decodedMemCache = new Map();
-  let texts = createTextStore(getMemory, decodedMemCache);
+  let texts = createTextStore(getMemory, decodedMemCache, isLiveMemory);
   let handles = createHandleTable();
   let displayTokens = { true: "true", false: "false", none: "none", tuple: "tuple" };
   let errActive = 0;
@@ -2437,9 +2529,16 @@ export function buildFaberHost({
         errPayload = BigInt(payload);
         return;
       }
-      const text = texts.tryRead(BigInt(payload));
-      const rendered = text !== null && text.length > 0 ? text : String(payload);
-      throw faberError(`uncaught faber error: ${payload}`, `error: ${rendered}`, 70);
+      throw faberError(`uncaught faber error: ${payload}`, `error: ${payload}`, 70);
+    },
+    __faber_rt_v1_err_throw_text(textH) {
+      if (catchDepth > 0) {
+        errActive = 1;
+        errPayload = BigInt(textH);
+        return;
+      }
+      const msg = texts.read(textH);
+      throw faberError(`uncaught faber error: ${msg}`, `error: ${msg}`, 70);
     },
     __faber_rt_v1_err_is_set() {
       return errActive;
@@ -4600,7 +4699,7 @@ export function buildFaberHost({
   }
 
   function createSession({ routes: sessionRoutes = null, onDiagnostic: sessionDiag = null } = {}) {
-    const sTexts = createTextStore(getMemory, decodedMemCache);
+    const sTexts = createTextStore(getMemory, decodedMemCache, isLiveMemory);
     const sHandles = createHandleTable();
     const sDisplayTokens = { true: "true", false: "false", none: "none", tuple: "tuple" };
     let sErrActive = 0;
@@ -4668,7 +4767,13 @@ export function buildFaberHost({
     const mod = input instanceof WebAssembly.Module ? input : new WebAssembly.Module(input);
     routeTable = typeof routes === "function" ? routes(answer) : routes;
     const importObject = buildImportsForModule(mod);
-    const instance = new WebAssembly.Instance(mod, importObject);
+    startMemory = extractStartMemory(input);
+    let instance;
+    try {
+      instance = new WebAssembly.Instance(mod, importObject);
+    } finally {
+      startMemory = null;
+    }
     instanceRef = instance;
     return { module: mod, instance, exports: instance.exports, answer, texts, handles, createSession };
   }
@@ -4678,18 +4783,25 @@ export function buildFaberHost({
       throw new TypeError("instantiateFaberAsync does not accept an existing WebAssembly.Instance");
     }
     let mod;
+    let rawBytes = null;
     if (input instanceof WebAssembly.Module) {
       mod = input;
     } else if (typeof Response !== "undefined" && input instanceof Response) {
-      const bytes = await input.arrayBuffer();
-      mod = await WebAssembly.compile(bytes);
+      rawBytes = new Uint8Array(await input.arrayBuffer());
+      mod = await WebAssembly.compile(rawBytes);
     } else {
-      const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-      mod = await WebAssembly.compile(bytes);
+      rawBytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+      mod = await WebAssembly.compile(rawBytes);
     }
     routeTable = typeof routes === "function" ? routes(answer) : routes;
     const importObject = buildImportsForModule(mod);
-    const instance = await WebAssembly.instantiate(mod, importObject);
+    startMemory = extractStartMemory(rawBytes);
+    let instance;
+    try {
+      instance = await WebAssembly.instantiate(mod, importObject);
+    } finally {
+      startMemory = null;
+    }
     instanceRef = instance;
     return { module: mod, instance, exports: instance.exports, answer, texts, handles, createSession };
   }
