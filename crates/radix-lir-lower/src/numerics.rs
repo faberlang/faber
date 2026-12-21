@@ -29,8 +29,8 @@ use radix_abi::{
     SYMBOL_RATIONAL_PARSE, SYMBOL_RATIONAL_TEXT, SYMBOL_RATIONAL_TO_FLOAT, SYMBOL_RATIONAL_UNARY,
 };
 use radix_lir::{
-    BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, MemFlags, Op,
-    Term, TrapKind, Ty, ValId,
+    BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, IntBinOp,
+    MemFlags, Op, Term, TrapKind, Ty, ValId,
 };
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirBlockId, MirComplexPart,
@@ -2772,12 +2772,12 @@ impl FnLowerer<'_> {
             let f64_val = if src_info.ty.is_float() {
                 self.widen_scalar(&mut cursor.insts, src, src_info, Ty::F64)
             } else {
-                let op = if src_info.is_unsigned() {
-                    ConvertOp::UIntToFloat
-                } else {
-                    ConvertOp::SIntToFloat
-                };
-                self.emit_convert(&mut cursor.insts, op, src, Ty::F64)
+                self.convert_int_exact_for_narrow_float(
+                    &mut cursor.insts,
+                    src,
+                    src_info,
+                    fmt.mant_bits(),
+                )
             };
             let policy = float_policy_of_type(self.types, dst_ty);
             let pf = self.emit_const(&mut cursor.insts, Constant::I32(pack_float_format(fmt)));
@@ -2788,38 +2788,17 @@ impl FnLowerer<'_> {
                 let imp = self.imports.param_float_round();
                 self.call_rt_import_val(&mut cursor.insts, imp, &[f64_val, pf], Ty::F64)
             };
-            if matches!(policy, Some(FloatPolicy::Trapping)) {
-                let pos_inf = self.emit_const(&mut cursor.insts, Constant::F64(f64::INFINITY));
-                let neg_inf = self.emit_const(&mut cursor.insts, Constant::F64(f64::NEG_INFINITY));
-                let is_pos = self.emit_cmp(&mut cursor.insts, CmpOp::FEq, rounded, pos_inf);
-                let is_neg = self.emit_cmp(&mut cursor.insts, CmpOp::FEq, rounded, neg_inf);
-                let is_nan = self.emit_cmp(&mut cursor.insts, CmpOp::FNe, rounded, rounded);
-                let is_inf = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, is_pos, is_neg);
-                let bad = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, is_inf, is_nan);
-                let suffix = conv.store.as_ref().map_or_else(
-                    || format!(" -> {}", fmt.format_spelling("float")),
-                    |site| {
-                        let slot = site
-                            .slot
-                            .and_then(|sym| self.interner.map(|i| i.resolve(sym)));
-                        radix_mir::store_trap::store_trap_suffix(
-                            site,
-                            slot,
-                            &fmt.format_spelling("float"),
-                            false,
-                        )
-                    },
-                );
-                self.emit_float_store_trap_branch(
-                    cursor,
-                    completed,
-                    bad,
-                    rounded,
-                    f64_info(),
-                    &suffix,
-                );
-            }
-            let out = self.finish_scalar_to_dst(cursor, completed, rounded, f64_info(), dst_info);
+            let checked = self.apply_float_policy_or_range(
+                cursor,
+                completed,
+                rounded,
+                f64_info(),
+                rounded,
+                f64_info(),
+                dst_ty,
+                conv,
+            )?;
+            let out = self.finish_scalar_to_dst(cursor, completed, checked, f64_info(), dst_info);
             self.write_optional_dest(
                 destination,
                 LoweredValue::Scalar(out, dst_info),
@@ -2831,8 +2810,22 @@ impl FnLowerer<'_> {
 
         // Param float -> native float or int
         let f64_val = self.widen_scalar(&mut cursor.insts, src, src_info, Ty::F64);
-        let out =
+        let val =
             self.emit_scalar_convert(&mut cursor.insts, f64_val, f64_info(), dst_info, conv)?;
+        let out = if dst_info.ty.is_float() {
+            self.apply_float_policy_or_range(
+                cursor,
+                completed,
+                f64_val,
+                f64_info(),
+                val,
+                dst_info,
+                dst_ty,
+                conv,
+            )?
+        } else {
+            val
+        };
         self.write_optional_dest(
             destination,
             LoweredValue::Scalar(out, dst_info),
@@ -2840,6 +2833,151 @@ impl FnLowerer<'_> {
             completed,
         )?;
         Ok(true)
+    }
+
+    /// Branchless count-leading-zeros on `Ty::I64` (returns `64` for `0`).
+    fn emit_clz64(&mut self, insts: &mut Vec<Inst>, val: ValId) -> ValId {
+        let zero = self.emit_const(insts, Constant::I64(0));
+        let mut x = val;
+        let mut n = zero;
+        for step in [32_i64, 16, 8, 4, 2, 1] {
+            let shift = self.emit_const(insts, Constant::I64(step));
+            let hi = self.emit_bit(insts, BitOp::LShr, Ty::I64, x, shift);
+            let hi_is_zero = self.emit_cmp(insts, CmpOp::Eq, hi, zero);
+            let shifted_x = self.emit_bit(insts, BitOp::Shl, Ty::I64, x, shift);
+            x = self.emit_select(insts, Ty::I64, hi_is_zero, shifted_x, x);
+            let n_plus = self.emit_tagged(
+                insts,
+                Ty::I64,
+                Op::IntBin {
+                    op: IntBinOp::Add,
+                    lhs: n,
+                    rhs: shift,
+                },
+            );
+            n = self.emit_select(insts, Ty::I64, hi_is_zero, n_plus, n);
+        }
+        let is_zero = self.emit_cmp(insts, CmpOp::Eq, val, zero);
+        let sixty_four = self.emit_const(insts, Constant::I64(64));
+        self.emit_select(insts, Ty::I64, is_zero, sixty_four, n)
+    }
+
+    /// Convert an integer to `f64` with round-to-odd conditioning so a downstream
+    /// rounding to `mant_bits <= 50` never double-rounds (ties-to-even for `mant_bits == 51`).
+    fn convert_int_exact_for_narrow_float(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        src: ValId,
+        src_info: ScalarInfo,
+        mant_bits: u8,
+    ) -> ValId {
+        let unsigned = src_info.is_unsigned();
+        if src_info.ty == Ty::I128 || mant_bits >= 52 {
+            let value = if src_info.ty == Ty::I128 {
+                src
+            } else {
+                self.fit_extend(insts, src, src_info, Ty::I64)
+            };
+            let op = if unsigned {
+                ConvertOp::UIntToFloat
+            } else {
+                ConvertOp::SIntToFloat
+            };
+            return self.emit_convert(insts, op, value, Ty::F64);
+        }
+        let value = self.fit_extend(insts, src, src_info, Ty::I64);
+        let zero = self.emit_const(insts, Constant::I64(0));
+        let (neg, mag) = if unsigned {
+            let f = self.emit_const(insts, Constant::I8(0));
+            (f, value)
+        } else {
+            let neg = self.emit_cmp(insts, CmpOp::SLt, value, zero);
+            let negated = self.emit_tagged(
+                insts,
+                Ty::I64,
+                Op::IntBin {
+                    op: IntBinOp::Sub,
+                    lhs: zero,
+                    rhs: value,
+                },
+            );
+            let mag = self.emit_select(insts, Ty::I64, neg, negated, value);
+            (neg, mag)
+        };
+        let lz = self.emit_clz64(insts, mag);
+        let cond_bits = if mant_bits == 51 { 12_i64 } else { 11_i64 };
+        let limit = self.emit_const(insts, Constant::I64(cond_bits));
+        let needs_cond = self.emit_cmp(insts, CmpOp::ULt, lz, limit);
+        let raw_shift = self.emit_tagged(
+            insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Sub,
+                lhs: limit,
+                rhs: lz,
+            },
+        );
+        let shift = self.emit_select(insts, Ty::I64, needs_cond, raw_shift, zero);
+        let one = self.emit_const(insts, Constant::I64(1));
+        let bit_at_shift = self.emit_bit(insts, BitOp::Shl, Ty::I64, one, shift);
+        let neg_one = self.emit_const(insts, Constant::I64(-1));
+        let low_mask = self.emit_tagged(
+            insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: bit_at_shift,
+                rhs: neg_one,
+            },
+        );
+        let low_bits = self.emit_bit(insts, BitOp::And, Ty::I64, mag, low_mask);
+        let high_mask = self.emit_bit(insts, BitOp::Xor, Ty::I64, low_mask, neg_one);
+        let cleared = self.emit_bit(insts, BitOp::And, Ty::I64, mag, high_mask);
+        let conditioned = if mant_bits == 51 {
+            let raw_shift_m1 = self.emit_tagged(
+                insts,
+                Ty::I64,
+                Op::IntBin {
+                    op: IntBinOp::Add,
+                    lhs: shift,
+                    rhs: neg_one,
+                },
+            );
+            let shift_m1 = self.emit_select(insts, Ty::I64, needs_cond, raw_shift_m1, zero);
+            let half = self.emit_bit(insts, BitOp::Shl, Ty::I64, one, shift_m1);
+            let gt_half = self.emit_cmp(insts, CmpOp::UGt, low_bits, half);
+            let eq_half = self.emit_cmp(insts, CmpOp::Eq, low_bits, half);
+            let lsb_bit = self.emit_bit(insts, BitOp::And, Ty::I64, mag, bit_at_shift);
+            let lsb_odd = self.emit_cmp(insts, CmpOp::Ne, lsb_bit, zero);
+            let tie_up = self.emit_bit(insts, BitOp::And, Ty::I8, eq_half, lsb_odd);
+            let round_up = self.emit_bit(insts, BitOp::Or, Ty::I8, gt_half, tie_up);
+            let inc = self.emit_select(insts, Ty::I64, round_up, bit_at_shift, zero);
+            self.emit_tagged(
+                insts,
+                Ty::I64,
+                Op::IntBin {
+                    op: IntBinOp::Add,
+                    lhs: cleared,
+                    rhs: inc,
+                },
+            )
+        } else {
+            let has_low = self.emit_cmp(insts, CmpOp::Ne, low_bits, zero);
+            let sticky = self.emit_select(insts, Ty::I64, has_low, bit_at_shift, zero);
+            self.emit_bit(insts, BitOp::Or, Ty::I64, cleared, sticky)
+        };
+        let final_mag = self.emit_select(insts, Ty::I64, needs_cond, conditioned, mag);
+        let f_mag = self.emit_convert(insts, ConvertOp::UIntToFloat, final_mag, Ty::F64);
+        let f_mag = if mant_bits == 51 {
+            let wrapped = self.emit_cmp(insts, CmpOp::Eq, final_mag, zero);
+            let carry_out = self.emit_bit(insts, BitOp::And, Ty::I8, needs_cond, wrapped);
+            let two_64 = self.emit_const(insts, Constant::F64(18_446_744_073_709_551_616.0));
+            self.emit_select(insts, Ty::F64, carry_out, two_64, f_mag)
+        } else {
+            f_mag
+        };
+        let f_neg = self.emit_float_neg(insts, f_mag, Ty::F64);
+        self.emit_select(insts, Ty::F64, neg, f_neg, f_mag)
     }
 
     fn try_lower_complex_convert(
@@ -3178,17 +3316,51 @@ impl FnLowerer<'_> {
                         self.finish_scalar_to_dst(cursor, completed, raw, i64_info(), *dst_info);
                     LoweredValue::Scalar(out, *dst_info)
                 } else if dst_info.ty.is_float() {
-                    let narrow = self.emit_const(
-                        &mut cursor.insts,
-                        Constant::I32(i32::from(dst_info.ty == Ty::F32)),
-                    );
-                    let imp = self.imports.dec_to_float();
-                    let f64_val =
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, narrow], Ty::F64);
+                    let dst_fmt = any_float_format(self.types, dst_ty);
+                    let is_non_native =
+                        dst_fmt.is_some_and(|f| f != FloatFormat::F32 && f != FloatFormat::F64);
+                    let rounded = if is_non_native {
+                        let narrow = self.emit_const(&mut cursor.insts, Constant::I32(0));
+                        let imp = self.imports.dec_to_float();
+                        let f64_val = self.call_rt_import_val(
+                            &mut cursor.insts,
+                            imp,
+                            &[ptr, narrow],
+                            Ty::F64,
+                        );
+                        let fmt = dst_fmt.unwrap_or(FloatFormat::F64);
+                        let pf = self
+                            .emit_const(&mut cursor.insts, Constant::I32(pack_float_format(fmt)));
+                        let policy = float_policy_of_type(self.types, dst_ty);
+                        if matches!(policy, Some(FloatPolicy::Saturating)) {
+                            let imp = self.imports.param_float_saturating_round();
+                            self.call_rt_import_val(&mut cursor.insts, imp, &[f64_val, pf], Ty::F64)
+                        } else {
+                            let imp = self.imports.param_float_round();
+                            self.call_rt_import_val(&mut cursor.insts, imp, &[f64_val, pf], Ty::F64)
+                        }
+                    } else {
+                        let narrow = self.emit_const(
+                            &mut cursor.insts,
+                            Constant::I32(i32::from(dst_info.ty == Ty::F32)),
+                        );
+                        let imp = self.imports.dec_to_float();
+                        self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, narrow], Ty::F64)
+                    };
+                    let checked = self.apply_float_policy_or_range(
+                        cursor,
+                        completed,
+                        rounded,
+                        f64_info(),
+                        rounded,
+                        f64_info(),
+                        dst_ty,
+                        conv,
+                    )?;
                     let out = self.finish_scalar_to_dst(
                         cursor,
                         completed,
-                        f64_val,
+                        checked,
                         f64_info(),
                         *dst_info,
                     );
