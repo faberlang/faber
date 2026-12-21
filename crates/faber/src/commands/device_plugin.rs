@@ -4,9 +4,12 @@
 //! Resolves installed `faber-device-*` and `faber-emit-*` executables across standard search
 //! directories without linking any backend runtime crates. Directory precedence is deterministic:
 //!
-//! - Device plugins: `<home>/.faber/devices`, sibling directory of the running `faber` binary,
-//!   then `PATH`.
-//! - Emitter plugins: `<home>/.faber/emitters`, then `PATH`.
+//! 1. `<home>/.faber/development-links` (explicit local development overrides)
+//! 2. Running toolchain's own `<canon_exe_dir>/../{devices,emitters}` (and sibling `<canon_exe_dir>`
+//!    for device runtimes, matching both `~/.faber/toolchains/<version>/` and Homebrew Cellar layouts)
+//! 3. `<home>/.faber/current/{devices,emitters}` (active managed toolchain; also supports `target/` builds)
+//! 4. `<home>/.faber/{devices,emitters}` (legacy flat fallback during migration)
+//! 5. Entries from `PATH`
 //!
 //! Lookup accepts only executable regular files and validates plugin target/backend names before
 //! joining paths.
@@ -56,12 +59,21 @@ pub(crate) fn backend_name_for_selection(
     }
 }
 
+/// Append `candidate` to `dirs` if not already present.
+fn push_unique(dirs: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !dirs.iter().any(|existing| existing == &candidate) {
+        dirs.push(candidate);
+    }
+}
+
 /// Build device-plugin search directories in precedence order from explicit inputs.
 ///
 /// Order:
-/// 1. `<home>/.faber/devices`
-/// 2. `exe_dir` (sibling directory of the running `faber` executable)
-/// 3. Entries from `PATH`
+/// 1. `<home>/.faber/development-links`
+/// 2. `<canon_exe_dir>/../devices` and `<canon_exe_dir>` (running toolchain / Homebrew Cellar / `target/`)
+/// 3. `<home>/.faber/current/devices`
+/// 4. `<home>/.faber/devices` (legacy fallback)
+/// 5. Entries from `PATH`
 pub(crate) fn device_plugin_dirs_from(
     home: Option<&Path>,
     exe_dir: Option<&Path>,
@@ -69,51 +81,52 @@ pub(crate) fn device_plugin_dirs_from(
 ) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = home {
-        dirs.push(home.join(".faber/devices"));
+        push_unique(&mut dirs, home.join(".faber/development-links"));
     }
     if let Some(exe_dir) = exe_dir {
-        dirs.push(exe_dir.to_path_buf());
+        if let Some(parent) = exe_dir.parent() {
+            push_unique(&mut dirs, parent.join("devices"));
+        }
+        push_unique(&mut dirs, exe_dir.to_path_buf());
+    }
+    if let Some(home) = home {
+        push_unique(&mut dirs, home.join(".faber/current/devices"));
+        push_unique(&mut dirs, home.join(".faber/devices"));
     }
     if let Some(path_env) = path_env {
-        dirs.extend(std::env::split_paths(path_env));
+        for entry in std::env::split_paths(path_env) {
+            push_unique(&mut dirs, entry);
+        }
     }
     dirs
 }
 
 /// Resolve ambient device-plugin search directories from home (`HOME` / Windows `USERPROFILE`),
-/// `current_exe`, and `PATH`.
+/// canonicalized `current_exe`, and `PATH`.
 pub(crate) fn device_plugin_dirs() -> Vec<PathBuf> {
     let home = faber_cli::library::user_home_dir();
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let exe_dir = std::env::current_exe().ok().and_then(|exe| {
+        let resolved = std::fs::canonicalize(&exe).unwrap_or(exe);
+        resolved.parent().map(Path::to_path_buf)
+    });
     let path_env = std::env::var_os("PATH");
     device_plugin_dirs_from(home.as_deref(), exe_dir.as_deref(), path_env.as_deref())
 }
 
 /// Build emitter-plugin search directories in precedence order from explicit inputs.
 ///
-/// Order: `<home>/.faber/emitters`, then entries from `PATH`.
+/// Shares the exact precedence of [`faber_emitter_protocol::search_dirs_from`].
 pub(crate) fn emitter_plugin_dirs_from(
     home: Option<&Path>,
     path_env: Option<&OsStr>,
 ) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(home) = home {
-        dirs.push(home.join(".faber/emitters"));
-    }
-    if let Some(path_env) = path_env {
-        dirs.extend(std::env::split_paths(path_env));
-    }
-    dirs
+    faber_emitter_protocol::search_dirs_from(home, None, None, path_env)
 }
 
-/// Resolve ambient emitter-plugin search directories from home (`HOME` / Windows `USERPROFILE`)
-/// and `PATH`.
+/// Resolve ambient emitter-plugin search directories from home (`HOME` / Windows `USERPROFILE`),
+/// canonicalized `current_exe`, `FABER_TOOLCHAIN_DIR`, and `PATH`.
 pub(crate) fn emitter_plugin_dirs() -> Vec<PathBuf> {
-    let home = faber_cli::library::user_home_dir();
-    let path_env = std::env::var_os("PATH");
-    emitter_plugin_dirs_from(home.as_deref(), path_env.as_deref())
+    faber_emitter_protocol::search_dirs()
 }
 
 /// Return whether `path` is an executable regular file.
@@ -194,6 +207,21 @@ pub(crate) fn missing_device_plugin_message(backend: Option<&str>) -> String {
     }
 }
 
+/// Determine the toolchain root directory to propagate via `FABER_TOOLCHAIN_DIR` when forwarding
+/// to `plugin` (preferring `plugin`'s own `<tc>/devices/` parent if it has an `emitters/` sibling,
+/// else the running `faber` executable's toolchain root).
+fn toolchain_root_for_device_invocation(plugin: &Path) -> Option<PathBuf> {
+    if let Some(plugin_dir) = plugin.parent()
+        && plugin_dir.file_name().and_then(OsStr::to_str) == Some("devices")
+        && let Some(tc_root) = plugin_dir.parent()
+        && tc_root.join("emitters").is_dir()
+    {
+        return Some(tc_root.to_path_buf());
+    }
+    let exe = std::env::current_exe().ok()?;
+    faber_cli::package::toolchain::toolchain_root_from_exe(&exe)
+}
+
 /// Forward `raw_args` verbatim to a device runtime plugin discovered in `dirs`, returning its
 /// exit code or an actionable error message if absent or unexecutable.
 pub(crate) fn forward_device_plugin_in(
@@ -204,15 +232,21 @@ pub(crate) fn forward_device_plugin_in(
     let Some(plugin) = find_device_plugin_in(dirs, backend) else {
         return Err(missing_device_plugin_message(backend));
     };
-    let status = Command::new(&plugin)
-        .args(raw_args)
-        .status()
-        .map_err(|err| {
-            format!(
-                "failed to execute device plugin `{}`: {err}",
-                plugin.display()
-            )
-        })?;
+    let mut command = Command::new(&plugin);
+    command.args(raw_args);
+    // Propagate the owning toolchain root so a device runtime binary stored under
+    // `~/.faber/store/packages/` resolves GPU emitters from the invoking toolchain.
+    if std::env::var_os(faber_emitter_protocol::TOOLCHAIN_DIR_ENV).is_none()
+        && let Some(tc_root) = toolchain_root_for_device_invocation(&plugin)
+    {
+        command.env(faber_emitter_protocol::TOOLCHAIN_DIR_ENV, tc_root);
+    }
+    let status = command.status().map_err(|err| {
+        format!(
+            "failed to execute device plugin `{}`: {err}",
+            plugin.display()
+        )
+    })?;
     if let Some(code) = status.code() {
         return Ok(code);
     }

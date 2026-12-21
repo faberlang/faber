@@ -30,9 +30,9 @@ fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 #[test]
-fn device_plugin_dirs_follow_home_exe_dir_path_order() {
+fn device_plugin_dirs_follow_versioned_toolchain_precedence() {
     let home = Path::new("/home/tester");
-    let exe_dir = Path::new("/workspace/target/debug");
+    let exe_dir = Path::new("/home/tester/.faber/toolchains/1.38.0/bin");
     let path_env =
         std::env::join_paths([Path::new("/usr/local/bin"), Path::new("/opt/bin")]).expect("path");
 
@@ -41,8 +41,11 @@ fn device_plugin_dirs_follow_home_exe_dir_path_order() {
     assert_eq!(
         dirs,
         vec![
+            PathBuf::from("/home/tester/.faber/development-links"),
+            PathBuf::from("/home/tester/.faber/toolchains/1.38.0/devices"),
+            PathBuf::from("/home/tester/.faber/toolchains/1.38.0/bin"),
+            PathBuf::from("/home/tester/.faber/current/devices"),
             PathBuf::from("/home/tester/.faber/devices"),
-            PathBuf::from("/workspace/target/debug"),
             PathBuf::from("/usr/local/bin"),
             PathBuf::from("/opt/bin"),
         ]
@@ -50,7 +53,7 @@ fn device_plugin_dirs_follow_home_exe_dir_path_order() {
 }
 
 #[test]
-fn emitter_plugin_dirs_follow_home_then_path_order() {
+fn emitter_plugin_dirs_follow_versioned_toolchain_precedence() {
     let home = Path::new("/home/tester");
     let path_env = std::env::join_paths([Path::new("/usr/local/bin")]).expect("path");
 
@@ -59,6 +62,8 @@ fn emitter_plugin_dirs_follow_home_then_path_order() {
     assert_eq!(
         dirs,
         vec![
+            PathBuf::from("/home/tester/.faber/development-links"),
+            PathBuf::from("/home/tester/.faber/current/emitters"),
             PathBuf::from("/home/tester/.faber/emitters"),
             PathBuf::from("/usr/local/bin"),
         ]
@@ -66,28 +71,58 @@ fn emitter_plugin_dirs_follow_home_then_path_order() {
 }
 
 #[test]
-fn device_plugin_search_precedence_prefers_home_then_exe_dir_then_path() {
+fn device_plugin_search_precedence_prefers_dev_links_toolchain_current_legacy_then_path() {
     let root = tempfile::tempdir().expect("temp dir");
     let home = root.path().join("home");
-    let home_devices = home.join(".faber/devices");
-    let exe_dir = root.path().join("target/debug");
+    let dev_links = home.join(".faber/development-links");
+    let tc_devices = home.join(".faber/toolchains/1.38.0/devices");
+    let tc_bin = home.join(".faber/toolchains/1.38.0/bin");
+    let current_devices = home.join(".faber/current/devices");
+    let legacy_devices = home.join(".faber/devices");
     let path_dir = root.path().join("path-bin");
 
     let path_bin = write_executable(&path_dir, "faber-device-runtime", "#!/bin/sh\nexit 0\n");
-    let exe_bin = write_executable(&exe_dir, "faber-device-runtime", "#!/bin/sh\nexit 0\n");
-    let home_bin = write_executable(&home_devices, "faber-device-runtime", "#!/bin/sh\nexit 0\n");
+    let legacy_bin = write_executable(
+        &legacy_devices,
+        "faber-device-runtime",
+        "#!/bin/sh\nexit 0\n",
+    );
+    let current_bin = write_executable(
+        &current_devices,
+        "faber-device-runtime",
+        "#!/bin/sh\nexit 0\n",
+    );
+    let tc_bin_exe = write_executable(&tc_devices, "faber-device-runtime", "#!/bin/sh\nexit 0\n");
 
     let path_env = std::env::join_paths([&path_dir]).expect("join PATH");
-    let all_dirs = device_plugin_dirs_from(Some(&home), Some(&exe_dir), Some(path_env.as_os_str()));
+    let with_tc = device_plugin_dirs_from(Some(&home), Some(&tc_bin), Some(path_env.as_os_str()));
     assert_eq!(
-        find_exact_device_plugin_in(&all_dirs, "runtime"),
-        Some(home_bin)
+        find_exact_device_plugin_in(&with_tc, "runtime"),
+        Some(tc_bin_exe)
     );
 
-    let without_home = device_plugin_dirs_from(None, Some(&exe_dir), Some(path_env.as_os_str()));
+    // Explicit development link overrides even the running binary's own toolchain.
+    let dev_bin = write_executable(&dev_links, "faber-device-runtime", "#!/bin/sh\nexit 0\n");
     assert_eq!(
-        find_exact_device_plugin_in(&without_home, "runtime"),
-        Some(exe_bin)
+        find_exact_device_plugin_in(&with_tc, "runtime"),
+        Some(dev_bin)
+    );
+    std::fs::remove_file(dev_links.join("faber-device-runtime")).expect("remove dev link");
+
+    // Local cargo dev build (no sibling `devices/`) falls back to `current/devices`.
+    let dev_exe_dir = root.path().join("workspace/target/debug");
+    let from_cargo =
+        device_plugin_dirs_from(Some(&home), Some(&dev_exe_dir), Some(path_env.as_os_str()));
+    assert_eq!(
+        find_exact_device_plugin_in(&from_cargo, "runtime"),
+        Some(current_bin)
+    );
+
+    // Removing `current/devices` falls back to legacy `.faber/devices`.
+    std::fs::remove_dir_all(&current_devices).expect("remove current/devices");
+    assert_eq!(
+        find_exact_device_plugin_in(&from_cargo, "runtime"),
+        Some(legacy_bin)
     );
 
     let path_only = device_plugin_dirs_from(None, None, Some(path_env.as_os_str()));

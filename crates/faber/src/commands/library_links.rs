@@ -24,7 +24,7 @@ pub(crate) struct InstallArgs {
     /// Select a declared member of a local workspace.
     #[arg(long)]
     member: Option<String>,
-    /// Executable local development plugin, named faber-emit-NAME[.fab] or faber-lift-NAME[.fab].
+    /// Executable local development plugin, named faber-emit-NAME[.fab], faber-device-NAME, or faber-lift-NAME[.fab].
     #[arg(long)]
     link: Option<PathBuf>,
 }
@@ -60,6 +60,7 @@ fn valid_name(name: &str) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Role {
     Emitter,
+    Device,
     Lifter,
 }
 
@@ -67,12 +68,14 @@ impl Role {
     fn prefix(self) -> &'static str {
         match self {
             Self::Emitter => "faber-emit-",
+            Self::Device => "faber-device-",
             Self::Lifter => "faber-lift-",
         }
     }
     fn directory(self) -> &'static str {
         match self {
             Self::Emitter => "emitters",
+            Self::Device => "devices",
             Self::Lifter => "lifters",
         }
     }
@@ -85,10 +88,14 @@ fn plugin_name(path: &Path) -> Result<(Role, &str), String> {
         .ok_or("invalid plugin filename")?;
     let (role, name) = if let Some(name) = file.strip_prefix("faber-emit-") {
         (Role::Emitter, name)
+    } else if let Some(name) = file.strip_prefix("faber-device-") {
+        (Role::Device, name)
     } else if let Some(name) = file.strip_prefix("faber-lift-") {
         (Role::Lifter, name)
     } else {
-        return Err("link filename must start with faber-emit- or faber-lift-".into());
+        return Err(
+            "link filename must start with faber-emit-, faber-device-, or faber-lift-".into(),
+        );
     };
     let name = name.strip_suffix(".fab").unwrap_or(name);
     if !valid_name(name) {
@@ -114,14 +121,24 @@ fn install_link(home: &Path, source: &Path) -> Result<(), String> {
         return Err("link source must be an executable regular file".into());
     }
     let registry = home.join("development-links");
+    let use_versioned_override = role != Role::Lifter
+        && (faber_cli::package::toolchain::current_link_path(home).exists()
+            || faber_cli::package::toolchain::current_marker_path(home).is_file());
     let emitters = home.join(role.directory());
     std::fs::create_dir_all(&registry).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&emitters).map_err(|e| e.to_string())?;
+    if !use_versioned_override {
+        std::fs::create_dir_all(&emitters).map_err(|e| e.to_string())?;
+    }
     let file = format!("{}{name}", role.prefix());
     let record = registry.join(&file);
     let active = emitters.join(&file);
     // Refuse collisions before executing the candidate's capabilities command.
-    for path in [&record, &active] {
+    let check_paths: &[&Path] = if use_versioned_override {
+        &[&record]
+    } else {
+        &[&record, &active]
+    };
+    for path in check_paths {
         match std::fs::symlink_metadata(path) {
             Ok(_) => {
                 return Err(format!(
@@ -138,7 +155,7 @@ fn install_link(home: &Path, source: &Path) -> Result<(), String> {
     }
     // symlink() is create-new: neither unmanaged files nor another installation are replaced.
     symlink(&source, &record).map_err(|e| format!("cannot register `{name}`: {e}"))?;
-    if let Err(e) = symlink(&record, &active) {
+    if !use_versioned_override && let Err(e) = symlink(&record, &active) {
         if let Err(cleanup) = std::fs::remove_file(&record) {
             return Err(format!(
                 "cannot activate `{name}`: {e}; cannot remove registration: {cleanup}"
@@ -205,21 +222,32 @@ fn remove_link(home: &Path, name: &str) -> Result<(), String> {
     for (name, prefix, _) in matches {
         let role = if prefix == Role::Emitter.prefix() {
             Role::Emitter
+        } else if prefix == Role::Device.prefix() {
+            Role::Device
         } else {
             Role::Lifter
         };
         let file = format!("{prefix}{name}");
         let record = home.join("development-links").join(&file);
         let active = home.join(role.directory()).join(&file);
-        let target =
-            std::fs::read_link(&active).map_err(|e| format!("cannot read active link: {e}"))?;
-        if target != record {
-            return Err("active plugin no longer points to the managed link".into());
-        }
-        links.push((active, record));
+        let remove_active = match std::fs::symlink_metadata(&active) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(format!("cannot inspect active link: {e}")),
+            Ok(_) => {
+                let target = std::fs::read_link(&active)
+                    .map_err(|e| format!("cannot read active link: {e}"))?;
+                if target != record {
+                    return Err("active plugin no longer points to the managed link".into());
+                }
+                true
+            }
+        };
+        links.push((remove_active.then_some(active), record));
     }
     for (active, record) in links {
-        std::fs::remove_file(&active).map_err(|e| e.to_string())?;
+        if let Some(active) = active {
+            std::fs::remove_file(&active).map_err(|e| e.to_string())?;
+        }
         std::fs::remove_file(&record).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -317,20 +345,36 @@ pub(crate) fn install(args: InstallArgs) {
                 let scoped = release_registry::ScopedSpec::parse(&spec)?;
                 let compat = release_registry::FaberCompatibility::current()?;
                 let home_dir = home()?;
+                let active_tc = faber_cli::package::toolchain::active_toolchain_dir(
+                    &home_dir,
+                    std::env::current_exe().ok().as_deref(),
+                );
                 let mut transport = release_registry::LiveTransport::new();
                 let install_options = release_registry::InstallOptions {
                     force: args.force,
                     host_triple: None,
                     base_url: None,
                 };
-                return match release_registry::install_scoped(
-                    &home_dir,
-                    &scoped,
-                    &compat,
-                    &install_options,
-                    &mut transport,
-                    &verify_emitter_plugin,
-                )? {
+                let outcome = match active_tc.as_deref() {
+                    Some(tc_dir) => release_registry::install_scoped_in_toolchain(
+                        &home_dir,
+                        tc_dir,
+                        &scoped,
+                        &compat,
+                        &install_options,
+                        &mut transport,
+                        &verify_emitter_plugin,
+                    )?,
+                    None => release_registry::install_scoped(
+                        &home_dir,
+                        &scoped,
+                        &compat,
+                        &install_options,
+                        &mut transport,
+                        &verify_emitter_plugin,
+                    )?,
+                };
+                return match outcome {
                     release_registry::ScopedInstallOutcome::Installed(summary) => {
                         println!(
                             "installed {} {} -> {}",
@@ -433,9 +477,16 @@ pub(crate) fn list() {
                 package.path.display()
             );
         }
+        let active_tc = faber_cli::package::toolchain::active_toolchain_dir(
+            &home,
+            std::env::current_exe().ok().as_deref(),
+        );
         for receipt in release_registry::list_installed(&home)? {
-            let active = receipt
-                .active_path(&home)
+            let active = active_tc
+                .as_deref()
+                .and_then(|tc_dir| receipt.active_path(tc_dir))
+                .filter(|path| std::fs::symlink_metadata(path).is_ok())
+                .or_else(|| receipt.active_path(&home))
                 .map_or_else(|| "-".to_owned(), |path| path.display().to_string());
             println!(
                 "{}\t{}\t{}\trelease:{}@{}\troles={}\tfaber={}\t{}",
@@ -504,15 +555,30 @@ pub(crate) fn update(args: UpdateArgs) {
             let compat = release_registry::FaberCompatibility::current()?;
             let mut transport = release_registry::LiveTransport::new();
             let install_options = release_registry::InstallOptions::default();
+            let active_tc = faber_cli::package::toolchain::active_toolchain_dir(
+                &home,
+                std::env::current_exe().ok().as_deref(),
+            );
             for receipt in selected_releases {
-                let summary = release_registry::update_scoped(
-                    &home,
-                    &receipt.package,
-                    &compat,
-                    &install_options,
-                    &mut transport,
-                    &verify_emitter_plugin,
-                )?;
+                let summary = match active_tc.as_deref() {
+                    Some(tc_dir) => release_registry::update_scoped_in_toolchain(
+                        &home,
+                        tc_dir,
+                        &receipt.package,
+                        &compat,
+                        &install_options,
+                        &mut transport,
+                        &verify_emitter_plugin,
+                    )?,
+                    None => release_registry::update_scoped(
+                        &home,
+                        &receipt.package,
+                        &compat,
+                        &install_options,
+                        &mut transport,
+                        &verify_emitter_plugin,
+                    )?,
+                };
                 if summary.previous_version.as_deref() == Some(summary.version.as_str()) {
                     println!("{}: up to date ({})", summary.package, summary.version);
                 } else {
@@ -559,7 +625,16 @@ pub(crate) fn remove(args: RemoveArgs) {
         if let Some(package) = selected.first() {
             faber_cli::package::local_install::remove(&home, &package.key)
         } else if let Some(receipt) = selected_releases.first() {
-            release_registry::remove_scoped(&home, &receipt.package)
+            let active_tc = faber_cli::package::toolchain::active_toolchain_dir(
+                &home,
+                std::env::current_exe().ok().as_deref(),
+            );
+            match active_tc.as_deref() {
+                Some(tc_dir) => {
+                    release_registry::remove_scoped_in_toolchain(&home, tc_dir, &receipt.package)
+                }
+                None => release_registry::remove_scoped(&home, &receipt.package),
+            }
         } else {
             remove_link(&home, &args.name)
         }

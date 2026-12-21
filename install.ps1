@@ -1,9 +1,9 @@
 ﻿# Faber installer for Windows (PowerShell 5.1+ / PowerShell 7+).
 #
-# Installs one released binary as <prefix>\bin\faber-<version>.exe, copies/links
-# <prefix>\bin\faber.exe and <prefix>\bin\fsh.exe, and records the active build
-# in <prefix>\bin\.faber-active so `faber update` and `faber versions` manage
-# upgrades without requiring Developer Mode or Administrator privileges.
+# Installs one released binary under <prefix>\toolchains\<version>\bin\faber.exe,
+# records the active toolchain in <prefix>\.faber-current, and updates
+# <prefix>\bin\faber.exe and <prefix>\bin\fsh.exe so `faber update` and
+# `faber versions` manage upgrades without requiring Developer Mode or Administrator privileges.
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/faberlang/faber/main/install.ps1 | iex
@@ -75,9 +75,11 @@ $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("faber-install-" + [Syste
 New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 
 try {
+    $ToolchainDir = Join-Path (Join-Path $Prefix "toolchains") $Version
+    $ToolchainBinDir = Join-Path $ToolchainDir "bin"
     Write-Host "faber install — $Version ($Triple)"
-    Write-Host "  prefix:   $(Join-Path $Prefix 'bin')"
-    Write-Host "  download: $Url"
+    Write-Host "  toolchain: $ToolchainDir"
+    Write-Host "  download:  $Url"
 
     $ArchivePath = Join-Path $TmpDir $Archive
     $ChecksumPath = Join-Path $TmpDir "$Archive.sha256"
@@ -105,22 +107,26 @@ try {
     }
 
     $BinDir = Join-Path $Prefix "bin"
+    New-Item -ItemType Directory -Path $ToolchainBinDir -Force | Out-Null
     New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
 
-    $VersionedName = "faber-$Version.exe"
-    $VersionedPath = Join-Path $BinDir $VersionedName
-    Copy-Item -Path $ExtractedExe -Destination $VersionedPath -Force
+    $ToolchainFaber = Join-Path $ToolchainBinDir "faber.exe"
+    $ToolchainFsh = Join-Path $ToolchainBinDir "fsh.exe"
+    Copy-Item -Path $ExtractedExe -Destination $ToolchainFaber -Force
+    Copy-Item -Path $ToolchainFaber -Destination $ToolchainFsh -Force
+
+    Set-Content -Path (Join-Path $Prefix ".faber-current") -Value "toolchains/$Version" -NoNewline
 
     foreach ($Slot in @("faber.exe", "fsh.exe")) {
         $SlotPath = Join-Path $BinDir $Slot
         $OldPath = Join-Path $BinDir "$Slot.old"
         if (Test-Path $OldPath) { Remove-Item -Path $OldPath -Force -ErrorAction SilentlyContinue }
         if (Test-Path $SlotPath) { Move-Item -Path $SlotPath -Destination $OldPath -Force -ErrorAction SilentlyContinue }
-        Copy-Item -Path $VersionedPath -Destination $SlotPath -Force
+        Copy-Item -Path $ToolchainFaber -Destination $SlotPath -Force
         if (Test-Path $OldPath) { Remove-Item -Path $OldPath -Force -ErrorAction SilentlyContinue }
     }
 
-    Set-Content -Path (Join-Path $BinDir ".faber-active") -Value $VersionedName -NoNewline
+    Set-Content -Path (Join-Path $BinDir ".faber-active") -Value $Version -NoNewline
 
     $FaberExe = Join-Path $BinDir "faber.exe"
     if (-not $NoDevice) {
@@ -141,8 +147,8 @@ try {
         Write-Host "added to user PATH: $BinDir"
     }
 
-    Write-Host "installed $VersionedPath"
-    Write-Host "active:    $FaberExe (faber-$Version)"
+    Write-Host "installed $ToolchainFaber"
+    Write-Host "active:    $FaberExe (toolchains/$Version)"
     & $FaberExe --version
 } finally {
     if (Test-Path $TmpDir) {

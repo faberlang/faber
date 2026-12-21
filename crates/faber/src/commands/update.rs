@@ -44,6 +44,9 @@
 //! exposed by `cli` and dispatched by `commands/mod.rs`; `faber_leaf::http::fetch` owns HTTP/TLS
 //! and redirect handling, while compiler/package flows do not participate here.
 
+#[path = "update_toolchain.rs"]
+mod toolchain_ops;
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -208,7 +211,7 @@ impl RollingChannel {
     }
 
     /// Temporary symlink filename used for atomic replacement of the channel link.
-    #[cfg(unix)]
+    #[cfg(all(test, unix))]
     const fn staged_link_name(self) -> &'static str {
         match self {
             Self::Edge => ".faber-edge.link.tmp",
@@ -703,6 +706,9 @@ pub(crate) fn cmd_uninstall(args: &UninstallArgs) {
 /// cached rolling builds, and descending semver releases, marking the active `faber` symlink
 /// target with `*`.
 pub(crate) fn format_versions_lines(bin_dir: &Path) -> Vec<String> {
+    if let Some(lines) = toolchain_ops::format_versioned_lines(bin_dir) {
+        return lines;
+    }
     let active = active_version(bin_dir);
     let targets = installed_targets(bin_dir);
     let mut lines = Vec::new();
@@ -919,6 +925,7 @@ pub(crate) fn run_update_with(
         None => latest_release()?.version,
     };
     let bin_dir = managed_bin_dir(args.prefix.as_deref())?;
+    let prefix = toolchain_ops::resolve_prefix(args.prefix.as_deref(), &bin_dir)?;
     let triple = match host_triple_override {
         Some(triple) => triple,
         None => current_triple()?,
@@ -928,51 +935,52 @@ pub(crate) fn run_update_with(
         .as_deref()
         .unwrap_or(DOWNLOAD_BASE)
         .trim_end_matches('/');
-    let target_name = release_binary_file_name(&target);
-    let target_path = bin_dir.join(&target_name);
-    let active = active_version(&bin_dir);
+    let prev_active = faber_cli::package::toolchain::active_toolchain_id(&prefix);
 
     println!("faber update — {current} -> {target} ({triple})");
-    println!("  bin:      {}", bin_dir.display());
+    println!(
+        "  toolchain: {}",
+        prefix.join("toolchains").join(target.to_string()).display()
+    );
 
-    // The staged binary and the active link have separate rename boundaries. Keeping the old
-    // link until installation succeeds avoids activating a partial download; a later link
-    // failure can still leave the new version installed but inactive.
-    if target_path.is_file() {
-        println!("  binary:   {} (already installed)", target_path.display());
+    // Stage the target toolchain and its compatible plugins BEFORE flipping `current`, so
+    // concurrent `faber` processes never observe a half-switched compiler/plugin pair.
+    let (tc_id, tc_dir, tc_bin, already_installed) =
+        toolchain_ops::stage_release_toolchain(base, &target, triple, &prefix, &bin_dir)?;
+    if already_installed {
+        println!("  binary:   {} (already installed)", tc_bin.display());
+    }
+
+    let sync_outcome = if args.no_emitters {
+        None
     } else {
-        let archive = format!("faber-v{target}-{triple}.tar.gz");
-        println!("  download: {base}/faber-v{target}/{archive}");
-        install_release(base, &target, triple, &bin_dir)?;
-    }
-
-    if active.as_deref() == Some(target_name.as_str()) {
-        ensure_fsh_symlink(&bin_dir)?;
-        println!("{}", format_active_release_line(&target_name, true));
-    } else {
-        point_symlink(&bin_dir, &target)?;
-        println!("{}", format_active_release_line(&target_name, false));
-    }
-
-    if args.no_emitters {
-        return Ok(None);
-    }
-
-    let ctx = PostSyncContext {
-        prefix: args.prefix.as_deref(),
-        bin_dir: &bin_dir,
-        activated_binary: &target_path,
-        target_version: &target,
-        running_version: &current,
-        is_edge: false,
-        identity_schemas: None,
-        triple,
-        base_url: args.base_url.as_deref(),
-        with_emitters: with_emitters.as_ref(),
+        let ctx = PostSyncContext {
+            prefix: Some(&prefix),
+            bin_dir: &bin_dir,
+            toolchain_dir: &tc_dir,
+            activated_binary: &tc_bin,
+            target_version: &target,
+            running_version: &current,
+            is_edge: false,
+            identity_schemas: None,
+            triple,
+            base_url: args.base_url.as_deref(),
+            with_emitters: with_emitters.as_ref(),
+        };
+        Some(sync_packages_after_activation(&ctx, transport))
     };
-    let outcome = sync_packages_after_activation(&ctx, transport);
-    print_sync_outcome(&outcome);
-    Ok(Some(outcome))
+
+    let already_active = prev_active.as_ref() == Some(&tc_id);
+    faber_cli::package::toolchain::activate_toolchain(&prefix, &tc_id)
+        .map_err(UpdateError::cant_create)?;
+    println!(
+        "{}",
+        format_active_release_line(&tc_id.dir_name(), already_active)
+    );
+    if let Some(ref outcome) = sync_outcome {
+        toolchain_ops::print_sync_outcome(outcome);
+    }
+    Ok(sync_outcome)
 }
 
 /// Resolve the rolling build (`faber-edge` or `faber-danger-zone`) for this host, replace the
@@ -1004,6 +1012,7 @@ pub(crate) fn run_update_edge_with(
     let with_emitters = parse_optional_with_emitters(args.with_emitters.as_deref())?;
     let current = current_version()?;
     let bin_dir = managed_bin_dir(args.prefix.as_deref())?;
+    let prefix = toolchain_ops::resolve_prefix(args.prefix.as_deref(), &bin_dir)?;
     let triple = match host_triple_override {
         Some(triple) => triple,
         None => current_triple()?,
@@ -1013,10 +1022,7 @@ pub(crate) fn run_update_edge_with(
         .as_deref()
         .unwrap_or(DOWNLOAD_BASE)
         .trim_end_matches('/');
-    let cached_name = rolling_binary_file_name(channel, &edge.binary_sha256);
-    let cached_path = bin_dir.join(&cached_name);
-    let slot_link_path = bin_dir.join(&slot_name);
-    let active = active_version(&bin_dir);
+    let prev_active = faber_cli::package::toolchain::active_toolchain_id(&prefix);
 
     let current_label = match current_build_commit() {
         Some(commit) => format!(
@@ -1037,68 +1043,60 @@ pub(crate) fn run_update_edge_with(
         "faber update {} — {current_label} -> {remote_label} ({triple})",
         channel.flag()
     );
-    println!("  bin:      {}", bin_dir.display());
+    println!("  prefix:   {}", prefix.display());
     if let Some(built_at) = edge.built_at.as_deref() {
         println!("  built:    {built_at}");
     }
 
-    let will_download = !edge_binary_matches(&cached_path, &edge.binary_sha256)
-        && !(is_regular_file_not_symlink(&slot_link_path)
-            && edge_binary_matches(&slot_link_path, &edge.binary_sha256));
-    if will_download {
-        println!("  download: {base}/{}/{}", edge.tag, edge.archive_name);
-    }
-    let outcome = install_edge_release(base, edge, &bin_dir)?;
+    let (tc_id, tc_dir, tc_bin, outcome) =
+        toolchain_ops::stage_rolling_toolchain(base, edge, &prefix, &bin_dir)?;
     let changed = match outcome {
         EdgeInstallOutcome::Installed => {
-            println!("  binary:   {}", cached_path.display());
+            println!("  binary:   {}", tc_bin.display());
             true
         }
         EdgeInstallOutcome::SwitchedLocal => {
-            println!("  binary:   {} (cached)", cached_path.display());
+            println!("  binary:   {} (cached)", tc_bin.display());
             true
         }
         EdgeInstallOutcome::AlreadyUpToDate => {
-            println!("  binary:   {} (already up to date)", cached_path.display());
+            println!("  binary:   {} (already up to date)", tc_bin.display());
             false
         }
     };
 
-    if active.as_deref() == Some(slot_name.as_str()) {
-        ensure_fsh_symlink(&bin_dir)?;
-        println!(
-            "{}",
-            format_active_rolling_line(&slot_name, &cached_name, !changed)
-        );
+    let sync_outcome = if args.no_emitters {
+        None
     } else {
-        point_symlink_name(&bin_dir, &slot_name)?;
-        println!(
-            "{}",
-            format_active_rolling_line(&slot_name, &cached_name, false)
-        );
-    }
-
-    if args.no_emitters {
-        return Ok(None);
-    }
-
-    let identity_schemas = (!edge.schema_versions.is_empty())
-        .then_some((&edge.schema_versions, edge.protocol_version));
-    let ctx = PostSyncContext {
-        prefix: args.prefix.as_deref(),
-        bin_dir: &bin_dir,
-        activated_binary: &cached_path,
-        target_version: &edge.version,
-        running_version: &current,
-        is_edge: true,
-        identity_schemas,
-        triple,
-        base_url: args.base_url.as_deref(),
-        with_emitters: with_emitters.as_ref(),
+        let identity_schemas = (!edge.schema_versions.is_empty())
+            .then_some((&edge.schema_versions, edge.protocol_version));
+        let ctx = PostSyncContext {
+            prefix: Some(&prefix),
+            bin_dir: &bin_dir,
+            toolchain_dir: &tc_dir,
+            activated_binary: &tc_bin,
+            target_version: &edge.version,
+            running_version: &current,
+            is_edge: true,
+            identity_schemas,
+            triple,
+            base_url: args.base_url.as_deref(),
+            with_emitters: with_emitters.as_ref(),
+        };
+        Some(sync_packages_after_activation(&ctx, transport))
     };
-    let outcome = sync_packages_after_activation(&ctx, transport);
-    print_sync_outcome(&outcome);
-    Ok(Some(outcome))
+
+    let already_active = prev_active.as_ref() == Some(&tc_id) && !changed;
+    faber_cli::package::toolchain::activate_toolchain(&prefix, &tc_id)
+        .map_err(UpdateError::cant_create)?;
+    println!(
+        "{}",
+        format_active_rolling_line(&slot_name, &tc_id.dir_name(), already_active)
+    );
+    if let Some(ref sync) = sync_outcome {
+        toolchain_ops::print_sync_outcome(sync);
+    }
+    Ok(sync_outcome)
 }
 
 /// Collect a rolling channel's slot link (`faber-edge` / `faber-danger-zone`, when present, or
@@ -1147,6 +1145,9 @@ fn collect_rolling_uninstall_targets(
 /// Progress reporting can panic on a failed stdout write.
 pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
     let bin_dir = managed_bin_dir(args.prefix.as_deref())?;
+    if toolchain_ops::try_run_versioned_uninstall(args, &bin_dir)? {
+        return Ok(());
+    }
     let active = active_version(&bin_dir);
     let targets: Vec<InstalledTarget> = if args.all {
         let mut all = installed_targets(&bin_dir);
@@ -1714,6 +1715,7 @@ fn fetch_location_with_progress(location: &str) -> Result<Vec<u8>, UpdateError> 
 ///
 /// Download, checksum, archive, and filesystem errors return `UpdateError`; destination writes
 /// use `CANT_CREATE`, local asset reads use `NO_INPUT`, and other failures are generic.
+#[cfg(test)]
 pub(crate) fn install_release(
     base: &str,
     version: &Version,
@@ -1773,6 +1775,7 @@ pub(crate) fn install_release(
 /// Download, checksum, rotation-mismatch, archive, and filesystem errors return `UpdateError`;
 /// destination writes use `CANT_CREATE`, local asset reads use `NO_INPUT`, and other failures are
 /// generic.
+#[cfg(test)]
 pub(crate) fn install_edge_release(
     base: &str,
     edge: &EdgeRelease,
@@ -1853,12 +1856,14 @@ pub(crate) fn install_edge_release(
 }
 
 /// Return whether `path` is a regular file on disk and not a symlink.
+#[cfg(test)]
 fn is_regular_file_not_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
 }
 
 /// If `slot_link` is a legacy regular file (from installs before hashed caching), preserve a
 /// hashed copy at `faber-<channel>-<sha256-12>` before replacing the slot with a symlink.
+#[cfg(test)]
 fn migrate_legacy_rolling_file(
     bin_dir: &Path,
     channel: RollingChannel,
@@ -1883,6 +1888,7 @@ fn migrate_legacy_rolling_file(
 }
 
 /// Atomically place a copy (preferring a zero-copy hard link) of `src` at `bin_dir/<dest_name>`.
+#[cfg(test)]
 fn copy_or_link_staged(src: &Path, bin_dir: &Path, dest_name: &str) -> Result<(), UpdateError> {
     let staged = bin_dir.join(format!(".{dest_name}.tmp"));
     let dest = bin_dir.join(dest_name);
@@ -2069,7 +2075,7 @@ fn set_executable(_path: &Path) -> Result<(), UpdateError> {
 /// # Errors
 ///
 /// Creation/rename errors carry `CANT_CREATE`; rename failure removes the staged link best-effort.
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), UpdateError> {
     point_symlink_name(bin_dir, &release_binary_file_name(version))
 }
@@ -2080,7 +2086,7 @@ pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), Upd
 /// # Errors
 ///
 /// Creation/rename errors carry `CANT_CREATE`; rename failure removes the staged link best-effort.
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 pub(crate) fn point_symlink_name(bin_dir: &Path, target_name: &str) -> Result<(), UpdateError> {
     let link = bin_dir.join("faber");
     let staged = bin_dir.join(".faber.link.tmp");
@@ -2101,7 +2107,7 @@ pub(crate) fn point_symlink_name(bin_dir: &Path, target_name: &str) -> Result<()
 
 /// Ensure `<bin_dir>/fsh` points at `faber` with a relative symlink so switching `faber` switches
 /// `fsh` in lockstep. Leaves an unrelated non-symlink file named `fsh` untouched.
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 pub(crate) fn ensure_fsh_symlink(bin_dir: &Path) -> Result<(), UpdateError> {
     let link = bin_dir.join("fsh");
     match fs::symlink_metadata(&link) {
@@ -2129,7 +2135,7 @@ pub(crate) fn ensure_fsh_symlink(bin_dir: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 fn replace_windows_exe(source: &Path, dest: &Path) -> Result<(), UpdateError> {
     let staged = dest.with_extension("exe.tmp");
     let backup = dest.with_extension("exe.old");
@@ -2159,7 +2165,7 @@ fn replace_windows_exe(source: &Path, dest: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 pub(crate) fn ensure_fsh_symlink(bin_dir: &Path) -> Result<(), UpdateError> {
     let faber = bin_dir.join("faber.exe");
     if !faber.is_file() {
@@ -2168,19 +2174,19 @@ pub(crate) fn ensure_fsh_symlink(bin_dir: &Path) -> Result<(), UpdateError> {
     replace_windows_exe(&faber, &bin_dir.join("fsh.exe"))
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(all(test, not(any(unix, windows))))]
 pub(crate) fn ensure_fsh_symlink(_bin_dir: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
 /// Activate `faber-<version>` on Windows by placing `faber.exe` / `fsh.exe` and recording the
 /// active target in `.faber-active` (no Developer Mode symlink privilege required).
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), UpdateError> {
     point_symlink_name(bin_dir, &release_binary_file_name(version))
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 pub(crate) fn point_symlink_name(bin_dir: &Path, target_name: &str) -> Result<(), UpdateError> {
     let source = bin_dir.join(target_name);
     replace_windows_exe(&source, &bin_dir.join("faber.exe"))?;
@@ -2192,13 +2198,13 @@ pub(crate) fn point_symlink_name(bin_dir: &Path, target_name: &str) -> Result<()
 }
 
 /// Refuse activation on non-Unix, non-Windows platforms rather than installing a different layout.
-#[cfg(not(any(unix, windows)))]
+#[cfg(all(test, not(any(unix, windows))))]
 pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), UpdateError> {
     point_symlink_name(bin_dir, &release_binary_file_name(version))
 }
 
 /// Refuse activation on non-Unix, non-Windows platforms rather than installing a different layout.
-#[cfg(not(any(unix, windows)))]
+#[cfg(all(test, not(any(unix, windows))))]
 pub(crate) fn point_symlink_name(_bin_dir: &Path, _target_name: &str) -> Result<(), UpdateError> {
     Err("faber updates require a Unix or Windows filesystem"
         .to_owned()
@@ -2211,7 +2217,7 @@ pub(crate) fn point_symlink_name(_bin_dir: &Path, _target_name: &str) -> Result<
 /// # Errors
 ///
 /// Creation/rename errors carry `CANT_CREATE`; rename failure removes the staged link best-effort.
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 pub(crate) fn point_rolling_symlink(
     bin_dir: &Path,
     channel: RollingChannel,
@@ -2234,7 +2240,7 @@ pub(crate) fn point_rolling_symlink(
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 pub(crate) fn point_rolling_symlink(
     bin_dir: &Path,
     channel: RollingChannel,
@@ -2254,7 +2260,7 @@ pub(crate) fn point_rolling_symlink(
 }
 
 /// Refuse rolling channel symlink updates on unsupported platforms.
-#[cfg(not(any(unix, windows)))]
+#[cfg(all(test, not(any(unix, windows))))]
 pub(crate) fn point_rolling_symlink(
     _bin_dir: &Path,
     _channel: RollingChannel,
@@ -2411,6 +2417,9 @@ pub(crate) fn resolve_bin_dir(
         return Ok(prefix.join("bin"));
     }
     let exe = exe.ok_or_else(|| "cannot locate the running faber binary".to_owned())?;
+    if let Some(managed_prefix) = faber_cli::package::toolchain::managed_prefix_from_exe(exe) {
+        return Ok(managed_prefix.join("bin"));
+    }
     let parent = exe
         .parent()
         .ok_or_else(|| format!("cannot derive an install directory from {}", exe.display()))?;
@@ -2510,6 +2519,7 @@ pub(crate) fn parse_checksum(bytes: &[u8]) -> Result<String, String> {
 struct PostSyncContext<'a> {
     prefix: Option<&'a Path>,
     bin_dir: &'a Path,
+    toolchain_dir: &'a Path,
     activated_binary: &'a Path,
     target_version: &'a Version,
     running_version: &'a Version,
@@ -2854,14 +2864,19 @@ fn sync_packages_after_activation(
     let mut warnings = Vec::new();
     let mut handled = BTreeSet::new();
 
-    match release_registry::sync_installed_packages_for_faber(
-        &home, &compat, &options, transport, &verify,
+    match release_registry::sync_installed_packages_in_toolchain(
+        &home,
+        ctx.toolchain_dir,
+        &compat,
+        &options,
+        transport,
+        &verify,
     ) {
         Ok(sync_reports) => {
             for report in sync_reports {
                 handled.insert(report.package.clone());
                 if let PackageSyncStatus::Failed { reason } = &report.status {
-                    warnings.push(format_sync_warning(
+                    warnings.push(toolchain_ops::format_sync_warning(
                         &report.package,
                         &compat.version,
                         reason,
@@ -2877,6 +2892,7 @@ fn sync_packages_after_activation(
     if let Some(selection) = ctx.with_emitters {
         install_requested_emitters(
             &home,
+            ctx.toolchain_dir,
             &compat,
             &options,
             selection,
@@ -2899,6 +2915,7 @@ fn sync_packages_after_activation(
 #[allow(clippy::too_many_arguments)]
 fn install_requested_emitters(
     home: &Path,
+    toolchain_dir: &Path,
     compat: &FaberCompatibility,
     options: &InstallOptions<'_>,
     selection: &WithEmitters,
@@ -2935,7 +2952,15 @@ fn install_requested_emitters(
             });
             continue;
         }
-        match release_registry::install_scoped(home, &spec, compat, options, transport, verify) {
+        match release_registry::install_scoped_in_toolchain(
+            home,
+            toolchain_dir,
+            &spec,
+            compat,
+            options,
+            transport,
+            verify,
+        ) {
             Ok(ScopedInstallOutcome::Installed(summary)) => {
                 let status = match summary.previous_version {
                     None => PackageSyncStatus::Installed {
@@ -2964,7 +2989,7 @@ fn install_requested_emitters(
                 let reason = format!(
                     "package `{canonical}` has no published release catalog or identity-backed releases"
                 );
-                warnings.push(format_sync_warning(
+                warnings.push(toolchain_ops::format_sync_warning(
                     &canonical,
                     &compat.version,
                     &reason,
@@ -2976,7 +3001,7 @@ fn install_requested_emitters(
                 });
             }
             Err(reason) => {
-                warnings.push(format_sync_warning(
+                warnings.push(toolchain_ops::format_sync_warning(
                     &canonical,
                     &compat.version,
                     &reason,
@@ -2988,58 +3013,5 @@ fn install_requested_emitters(
                 });
             }
         }
-    }
-}
-
-/// Format a clear, non-fatal warning when a package has no compatible release or fails to sync.
-fn format_sync_warning(
-    package: &str,
-    faber_version: &Version,
-    reason: &str,
-    is_new_install: bool,
-) -> String {
-    let command = if is_new_install {
-        format!("faber library install {package}")
-    } else {
-        format!("faber library update {package}")
-    };
-    if reason.contains("no compatible release") || reason.contains("incompatible") {
-        format!(
-            "{package} has no release compatible with faber {faber_version} ({reason}); run '{command}' once published"
-        )
-    } else {
-        format!(
-            "could not sync {package} for faber {faber_version} ({reason}); run '{command}' once published"
-        )
-    }
-}
-
-/// Print post-activation sync status lines to stdout and non-fatal warnings to stderr.
-fn print_sync_outcome(outcome: &PostUpdateSyncOutcome) {
-    for report in &outcome.reports {
-        match &report.status {
-            PackageSyncStatus::UpToDate { version } => {
-                println!("  package:  {} {version} (up to date)", report.package);
-            }
-            PackageSyncStatus::SwitchedLocal { from, to } => {
-                println!("  package:  {} {from} -> {to} (cached)", report.package);
-            }
-            PackageSyncStatus::Updated { from, to } => {
-                println!("  package:  {} {from} -> {to} (updated)", report.package);
-            }
-            PackageSyncStatus::Installed { version } => {
-                println!("  package:  {} {version} (installed)", report.package);
-            }
-            PackageSyncStatus::SkippedDevLink { target } => {
-                println!(
-                    "  package:  {} skipped (active development link for `{target}`)",
-                    report.package
-                );
-            }
-            PackageSyncStatus::Failed { .. } => {}
-        }
-    }
-    for warning in &outcome.warnings {
-        eprintln!("warning: {warning}");
     }
 }

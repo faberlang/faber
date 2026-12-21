@@ -1185,14 +1185,35 @@ fn danger_zone_install_versions_and_uninstall_coexist_with_edge() {
         "2222222222222222222222222222222222222222",
     );
 
-    let edge_cached = rolling_binary_file_name(RollingChannel::Edge, &edge.binary_sha256);
-    let danger_cached = rolling_binary_file_name(RollingChannel::DangerZone, &danger.binary_sha256);
-    assert!(danger_cached.starts_with("faber-danger-zone-"));
+    let edge_tc =
+        faber_cli::package::toolchain::ToolchainId::from_rolling_sha("edge", &edge.binary_sha256)
+            .expect("edge tc id");
+    let danger_tc = faber_cli::package::toolchain::ToolchainId::from_rolling_sha(
+        "danger-zone",
+        &danger.binary_sha256,
+    )
+    .expect("danger-zone tc id");
+    assert!(danger_tc.dir_name().starts_with("danger-zone-"));
 
-    assert_eq!(
-        install_edge_release(mirror_str, &edge, &bin_dir).expect("install edge"),
-        EdgeInstallOutcome::Installed
-    );
+    let edge_args = UpdateArgs {
+        check: false,
+        edge: true,
+        danger_zone: false,
+        version: None,
+        base_url: Some(mirror_str.to_owned()),
+        prefix: Some(prefix.clone()),
+        with_emitters: None,
+        no_emitters: true,
+    };
+    let mut transport = LiveTransport::new();
+    run_update_edge_with(
+        &edge_args,
+        &edge,
+        Some("aarch64-apple-darwin"),
+        &mut transport,
+    )
+    .expect("update --edge");
+
     let danger_args = UpdateArgs {
         check: false,
         edge: false,
@@ -1203,7 +1224,6 @@ fn danger_zone_install_versions_and_uninstall_coexist_with_edge() {
         with_emitters: None,
         no_emitters: true,
     };
-    let mut transport = LiveTransport::new();
     run_update_edge_with(
         &danger_args,
         &danger,
@@ -1212,26 +1232,34 @@ fn danger_zone_install_versions_and_uninstall_coexist_with_edge() {
     )
     .expect("update --danger-zone");
     assert_eq!(
-        fs::read_link(bin_dir.join("faber")).expect("faber danger-zone link"),
-        PathBuf::from(DANGER_ZONE_BINARY_NAME)
+        fs::read_link(prefix.join("current")).expect("current danger-zone link"),
+        PathBuf::from(format!("toolchains/{}", danger_tc.dir_name()))
+    );
+    assert_eq!(
+        fs::read_link(bin_dir.join("faber")).expect("faber link"),
+        PathBuf::from("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
     );
     assert_eq!(
         fs::read_link(bin_dir.join(DANGER_ZONE_BINARY_NAME)).expect("danger-zone target link"),
-        PathBuf::from(&danger_cached)
+        PathBuf::from(format!("../toolchains/{}/bin/faber", danger_tc.dir_name())) // radix-self-contained: allow(relative symlink inside installed PREFIX)
+    );
+    assert_eq!(
+        fs::read_link(bin_dir.join(EDGE_BINARY_NAME)).expect("edge target link"),
+        PathBuf::from(format!("../toolchains/{}/bin/faber", edge_tc.dir_name())) // radix-self-contained: allow(relative symlink inside installed PREFIX)
     );
     fs::write(bin_dir.join("faber-1.38.0"), b"stable").expect("stable");
 
     assert_eq!(
         format_versions_lines(&bin_dir),
         vec![
-            format!("  edge -> {edge_cached}"),
-            format!("* danger-zone -> {danger_cached}"),
+            format!("  edge -> {}", edge_tc.dir_name()),
+            format!("* danger-zone -> {}", danger_tc.dir_name()),
             "  1.38.0".to_owned(),
         ]
     );
 
-    // Explicit --danger-zone removes only danger-zone slot, cached danger-zone build, and active
-    // faber link, leaving edge and stable untouched.
+    // Explicit --danger-zone removes only danger-zone slot, toolchain dir, and active `current`
+    // link, leaving edge and stable untouched.
     run_uninstall(&UninstallArgs {
         version: None,
         edge: false,
@@ -1241,26 +1269,36 @@ fn danger_zone_install_versions_and_uninstall_coexist_with_edge() {
     })
     .expect("uninstall --danger-zone");
     assert!(fs::symlink_metadata(bin_dir.join(DANGER_ZONE_BINARY_NAME)).is_err());
-    assert!(!bin_dir.join(&danger_cached).exists());
-    assert!(fs::symlink_metadata(bin_dir.join("faber")).is_err());
+    assert!(
+        !prefix
+            .join("toolchains")
+            .join(danger_tc.dir_name())
+            .exists()
+    );
+    assert!(fs::symlink_metadata(prefix.join("current")).is_err());
     assert!(bin_dir.join(EDGE_BINARY_NAME).is_file());
-    assert!(bin_dir.join(&edge_cached).is_file());
+    assert!(prefix.join("toolchains").join(edge_tc.dir_name()).is_dir());
     assert!(bin_dir.join("faber-1.38.0").is_file());
 
     // --all removes both edge and a dangling danger-zone symlink along with semver releases.
-    std::os::unix::fs::symlink(&danger_cached, bin_dir.join(DANGER_ZONE_BINARY_NAME))
-        .expect("dangling danger-zone");
+    std::os::unix::fs::symlink(
+        format!("../toolchains/{}/bin/faber", danger_tc.dir_name()), // radix-self-contained: allow(relative symlink inside installed PREFIX)
+        bin_dir.join(DANGER_ZONE_BINARY_NAME),
+    )
+    .expect("dangling danger-zone");
     run_uninstall(&UninstallArgs {
         version: None,
         edge: false,
         danger_zone: false,
         all: true,
-        prefix: Some(prefix),
+        prefix: Some(prefix.clone()),
     })
     .expect("uninstall --all");
+    assert!(faber_cli::package::toolchain::installed_toolchains(&prefix).is_empty());
     assert_eq!(installed_targets(&bin_dir), Vec::<InstalledTarget>::new());
     assert!(fs::symlink_metadata(bin_dir.join(DANGER_ZONE_BINARY_NAME)).is_err());
     assert!(fs::symlink_metadata(bin_dir.join(EDGE_BINARY_NAME)).is_err());
+    assert!(fs::symlink_metadata(bin_dir.join("faber")).is_err());
 }
 
 #[test]
@@ -1580,11 +1618,23 @@ mod phase3_sync_tests {
             }]
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("rust link"),
-            PathBuf::from("faber-emit-rust-1.0.0")
+            fs::read_link(prefix.join("current")).expect("current 1.35.0"),
+            PathBuf::from("toolchains/1.35.0")
+        );
+        assert_eq!(
+            fs::read_link(prefix.join("bin/faber")).expect("bin/faber"),
+            PathBuf::from("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
+        );
+        assert_eq!(
+            fs::read_link(prefix.join("toolchains/1.35.0/emitters/faber-emit-rust"))
+                .expect("rust link"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.0.0")
+            )
         );
 
-        // 2. Default `faber update --version 1.36.0` (schema 157 -> 158) upgrades emitter to 1.1.0.
+        // 2. Default `faber update --version 1.36.0` (schema 157 -> 158) upgrades emitter to 1.1.0
+        //    in `toolchains/1.36.0` while leaving `toolchains/1.35.0` intact on 1.0.0.
         let mut upgrade_transport = CountingTransport::new();
         let upgraded = run_update_with(
             &update_args("1.36.0", &mirror, &prefix, None, false),
@@ -1609,15 +1659,25 @@ mod phase3_sync_tests {
             }]
         );
         assert_eq!(
-            fs::read_link(prefix.join("bin/faber")).expect("faber link"),
-            PathBuf::from("faber-1.36.0")
+            fs::read_link(prefix.join("current")).expect("current 1.36.0"),
+            PathBuf::from("toolchains/1.36.0")
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("rust link 1.1.0"),
-            PathBuf::from("faber-emit-rust-1.1.0")
+            fs::read_link(prefix.join("toolchains/1.36.0/emitters/faber-emit-rust"))
+                .expect("rust link 1.1.0"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.1.0")
+            )
+        );
+        assert_eq!(
+            fs::read_link(prefix.join("toolchains/1.35.0/emitters/faber-emit-rust"))
+                .expect("1.35.0 emitter stays isolated on 1.0.0"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.0.0")
+            )
         );
 
-        // 3. Downgrading back to 1.35.0 flips symlink back to cached 1.0.0 offline with ZERO fetches.
+        // 3. Downgrading back to 1.35.0 flips `current` back to 1.35.0 offline with ZERO fetches.
         let mut offline = OfflineTransport::new();
         let downgraded = run_update_with(
             &update_args("1.35.0", &mirror, &prefix, None, false),
@@ -1643,12 +1703,35 @@ mod phase3_sync_tests {
             }]
         );
         assert_eq!(
-            fs::read_link(prefix.join("bin/faber")).expect("faber link 1.35.0"),
-            PathBuf::from("faber-1.35.0")
+            fs::read_link(prefix.join("current")).expect("current back to 1.35.0"),
+            PathBuf::from("toolchains/1.35.0")
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("rust link 1.0.0"),
-            PathBuf::from("faber-emit-rust-1.0.0")
+            fs::read_link(prefix.join("current/emitters/faber-emit-rust"))
+                .expect("rust link 1.0.0"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.0.0")
+            )
+        );
+
+        // 4. Uninstalling 1.36.0 removes its toolchain and prunes unreferenced rust 1.1.0 from store
+        //    while keeping rust 1.0.0 referenced by 1.35.0.
+        run_uninstall(&UninstallArgs {
+            version: Some("1.36.0".to_owned()),
+            edge: false,
+            danger_zone: false,
+            all: false,
+            prefix: Some(prefix.clone()),
+        })
+        .expect("uninstall 1.36.0");
+        assert!(!prefix.join("toolchains/1.36.0").exists());
+        assert!(
+            !faber_cli::package::toolchain::store_emitter_dir(&prefix, "rust", "1.1.0").exists(),
+            "unreferenced rust 1.1.0 must be pruned from store"
+        );
+        assert!(
+            faber_cli::package::toolchain::store_emitter_binary(&prefix, "rust", "1.0.0").is_file(),
+            "rust 1.0.0 referenced by 1.35.0 must stay in store"
         );
     }
 
@@ -1704,12 +1787,21 @@ mod phase3_sync_tests {
         assert!(outcome.is_none(), "--no-emitters must skip sync");
         assert!(offline.fetches.is_empty());
         assert_eq!(
-            fs::read_link(prefix.join("bin/faber")).expect("faber link"),
-            PathBuf::from("faber-1.36.0")
+            fs::read_link(prefix.join("current")).expect("current 1.36.0"),
+            PathBuf::from("toolchains/1.36.0")
+        );
+        assert!(
+            !prefix
+                .join("toolchains/1.36.0/emitters/faber-emit-rust")
+                .exists(),
+            "--no-emitters must not populate emitters in 1.36.0"
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("rust untouched"),
-            PathBuf::from("faber-emit-rust-1.0.0")
+            fs::read_link(prefix.join("toolchains/1.35.0/emitters/faber-emit-rust"))
+                .expect("1.35.0 rust untouched"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.0.0")
+            )
         );
     }
 
@@ -1774,12 +1866,16 @@ mod phase3_sync_tests {
             ]
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("rust link"),
-            PathBuf::from("faber-emit-rust-1.0.0")
+            fs::read_link(prefix.join("current/emitters/faber-emit-rust")).expect("rust link"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.0.0")
+            )
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-ts")).expect("ts link"),
-            PathBuf::from("faber-emit-ts-1.0.0")
+            fs::read_link(prefix.join("current/emitters/faber-emit-ts")).expect("ts link"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("ts", "1.0.0")
+            )
         );
     }
 
@@ -1886,12 +1982,16 @@ mod phase3_sync_tests {
             ]
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-zig")).expect("zig link"),
-            PathBuf::from("faber-emit-zig-1.2.0")
+            fs::read_link(prefix.join("current/emitters/faber-emit-zig")).expect("zig link"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("zig", "1.2.0")
+            )
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("rust link"),
-            PathBuf::from("faber-emit-rust-1.1.0")
+            fs::read_link(prefix.join("current/emitters/faber-emit-rust")).expect("rust link"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.1.0")
+            )
         );
     }
 
@@ -1937,13 +2037,16 @@ mod phase3_sync_tests {
         .expect("faber update must still succeed when emitter release is pending")
         .expect("sync outcome");
         assert_eq!(
-            fs::read_link(prefix.join("bin/faber")).expect("faber upgraded"),
-            PathBuf::from("faber-1.37.0")
+            fs::read_link(prefix.join("current")).expect("faber upgraded"),
+            PathBuf::from("toolchains/1.37.0")
         );
-        // Prior emitter symlink stays intact.
+        // Prior toolchain emitter symlink stays intact.
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("prior rust preserved"),
-            PathBuf::from("faber-emit-rust-1.0.0")
+            fs::read_link(prefix.join("toolchains/1.35.0/emitters/faber-emit-rust"))
+                .expect("prior rust preserved"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.0.0")
+            )
         );
         assert_eq!(upgraded.reports.len(), 1);
         assert!(matches!(
@@ -2006,16 +2109,13 @@ mod phase3_sync_tests {
         )
         .expect("initial install");
 
-        // Replace active symlink with a managed `--link` development plugin.
+        // Register a managed `--link` development plugin under `development-links/`.
         let dev_links = prefix.join("development-links");
         fs::create_dir_all(&dev_links).expect("dev links dir");
         let dev_source = temp.path().join("dev-faber-emit-rust");
         fs::write(&dev_source, b"#!/bin/sh\necho dev\n").expect("dev binary");
         let dev_record = dev_links.join("faber-emit-rust");
         std::os::unix::fs::symlink(&dev_source, &dev_record).expect("dev record link");
-        let active_emitter = prefix.join("emitters/faber-emit-rust");
-        fs::remove_file(&active_emitter).expect("remove managed link");
-        std::os::unix::fs::symlink(&dev_record, &active_emitter).expect("active dev link");
 
         let upgraded = run_update_with(
             &update_args("1.36.0", &mirror, &prefix, None, false),
@@ -2035,8 +2135,8 @@ mod phase3_sync_tests {
             }]
         );
         assert_eq!(
-            fs::read_link(&active_emitter).expect("dev link intact"),
-            dev_record
+            fs::read_link(&dev_record).expect("dev link intact"),
+            dev_source
         );
     }
 
@@ -2083,8 +2183,10 @@ mod phase3_sync_tests {
         )
         .expect("install 1.36.0 + rust 1.1.0");
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("rust 1.1.0"),
-            PathBuf::from("faber-emit-rust-1.1.0")
+            fs::read_link(prefix.join("current/emitters/faber-emit-rust")).expect("rust 1.1.0"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.1.0")
+            )
         );
 
         // Downgrading to legacy 1.34.0 (which exits 2 on `targets --json`) must degrade to
@@ -2110,8 +2212,10 @@ mod phase3_sync_tests {
             }]
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("rust 1.0.0"),
-            PathBuf::from("faber-emit-rust-1.0.0")
+            fs::read_link(prefix.join("current/emitters/faber-emit-rust")).expect("rust 1.0.0"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.0.0")
+            )
         );
     }
 
@@ -2189,17 +2293,29 @@ mod phase3_sync_tests {
                 },
             }]
         );
+        let edge_tc = faber_cli::package::toolchain::ToolchainId::from_rolling_sha(
+            "edge",
+            &edge.binary_sha256,
+        )
+        .expect("edge tc id");
         assert_eq!(
-            fs::read_link(prefix.join("bin/faber")).expect("faber edge link"),
-            PathBuf::from(EDGE_BINARY_NAME)
+            fs::read_link(prefix.join("current")).expect("current edge link"),
+            PathBuf::from(format!("toolchains/{}", edge_tc.dir_name()))
+        );
+        assert_eq!(
+            fs::read_link(prefix.join("bin/faber")).expect("faber link"),
+            PathBuf::from("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
         );
         assert_eq!(
             fs::read_link(prefix.join("bin/faber-edge")).expect("edge target link"),
-            PathBuf::from(edge_binary_file_name(&edge.binary_sha256))
+            PathBuf::from(format!("../toolchains/{}/bin/faber", edge_tc.dir_name())) // radix-self-contained: allow(relative symlink inside installed PREFIX)
         );
         assert_eq!(
-            fs::read_link(prefix.join("emitters/faber-emit-rust")).expect("rust updated for edge"),
-            PathBuf::from("faber-emit-rust-1.1.0")
+            fs::read_link(prefix.join("current/emitters/faber-emit-rust"))
+                .expect("rust updated for edge"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.1.0")
+            )
         );
     }
 
@@ -2335,8 +2451,15 @@ mod phase3_sync_tests {
             }]
         );
         assert_eq!(
-            fs::read_link(prefix.join("libraries/@faberlang/gradus")).expect("gradus 1.1.0 link"),
-            PathBuf::from("gradus-1.1.0")
+            fs::read_link(prefix.join("current/libraries/@faberlang/gradus"))
+                .expect("gradus 1.1.0 link"),
+            PathBuf::from(
+                faber_cli::package::toolchain::library_store_relative_target(
+                    "faberlang",
+                    "gradus",
+                    "1.1.0"
+                )
+            )
         );
 
         let mut offline = OfflineTransport::new();
@@ -2360,8 +2483,91 @@ mod phase3_sync_tests {
             }]
         );
         assert_eq!(
-            fs::read_link(prefix.join("libraries/@faberlang/gradus")).expect("gradus rolled back"),
-            PathBuf::from("gradus-1.0.0")
+            fs::read_link(prefix.join("current/libraries/@faberlang/gradus"))
+                .expect("gradus rolled back"),
+            PathBuf::from(
+                faber_cli::package::toolchain::library_store_relative_target(
+                    "faberlang",
+                    "gradus",
+                    "1.0.0"
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn patch_bump_reuses_compatible_store_emitter_offline_and_versions_lists_toolchains() {
+        let temp = tempfile::tempdir().expect("tmp");
+        let mirror = temp.path().join("mirror");
+        let prefix = temp.path().join("prefix");
+
+        write_faber_mirror_release(&mirror, "1.35.0", &fake_faber_script("1.35.0", 157));
+        write_faber_mirror_release(&mirror, "1.35.1", &fake_faber_script("1.35.1", 157));
+        let rust_v1 = write_emitter_mirror_release(
+            &mirror,
+            "faberlang",
+            "faber-emit-rust",
+            "rust",
+            "1.0.0",
+            ">=1.35.0, <2.0.0",
+            157,
+        );
+        write_emitter_catalog(
+            &mirror,
+            "faberlang",
+            "faber-emit-rust",
+            "rust",
+            vec![rust_v1],
+        );
+
+        let mut transport = CountingTransport::new();
+        run_update_with(
+            &update_args("1.35.0", &mirror, &prefix, Some("rust"), false),
+            Some(TEST_TRIPLE),
+            &mut transport,
+        )
+        .expect("install 1.35.0");
+
+        // Patch bump 1.35.0 -> 1.35.1 shares HIR=157: reuses store/packages/faber-emit-rust-1.0.0
+        // with ZERO emitter network fetches!
+        let mut offline = OfflineTransport::new();
+        let patch = run_update_with(
+            &update_args("1.35.1", &mirror, &prefix, None, false),
+            Some(TEST_TRIPLE),
+            &mut offline,
+        )
+        .expect("patch bump 1.35.1")
+        .expect("sync outcome");
+        assert!(patch.warnings.is_empty(), "{:?}", patch.warnings);
+        assert!(offline.fetches.is_empty(), "{:?}", offline.fetches);
+        assert_eq!(
+            patch.reports,
+            vec![PackageSyncReport {
+                package: "@faberlang/faber-emit-rust".to_owned(),
+                status: PackageSyncStatus::UpToDate {
+                    version: "1.0.0".to_owned(),
+                },
+            }]
+        );
+        assert_eq!(
+            fs::read_link(prefix.join("toolchains/1.35.1/emitters/faber-emit-rust"))
+                .expect("1.35.1 rust link"),
+            PathBuf::from(
+                faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.0.0")
+            )
+        );
+
+        // `faber versions` shows both toolchains newest-first with `*` on active 1.35.1.
+        assert_eq!(
+            format_versions_lines(&prefix.join("bin")),
+            vec!["* 1.35.1".to_owned(), "  1.35.0".to_owned()]
+        );
+
+        // `resolve_bin_dir` recognizes running directly from `toolchains/1.35.0/bin/faber`.
+        let tc_exe = prefix.join("toolchains/1.35.0/bin/faber");
+        assert_eq!(
+            resolve_bin_dir(None, Some(&tc_exe)).expect("resolve toolchain exe"),
+            fs::canonicalize(&prefix).expect("canon prefix").join("bin")
         );
     }
 }

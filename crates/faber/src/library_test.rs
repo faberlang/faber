@@ -443,3 +443,44 @@ fn user_home_dir_prefers_nonempty_home_and_falls_back_to_userprofile() {
     assert_eq!(user_home_dir_from(None, Some(OsStr::new(""))), None);
     assert_eq!(user_home_dir_from(None, None), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn managed_library_home_prefers_running_toolchain_then_current_then_legacy() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path();
+    let faber_home = home.join(".faber");
+    let tc_38 = faber_home.join("toolchains/1.38.0");
+    let tc_39 = faber_home.join("toolchains/1.39.0");
+    let tc_38_bin = tc_38.join("bin/faber");
+    let tc_39_bin = tc_39.join("bin/faber");
+    std::fs::create_dir_all(tc_38.join("bin")).expect("38 bin");
+    std::fs::create_dir_all(tc_38.join("libraries")).expect("38 libs");
+    std::fs::create_dir_all(tc_39.join("bin")).expect("39 bin");
+    std::fs::create_dir_all(tc_39.join("libraries")).expect("39 libs");
+    std::fs::create_dir_all(faber_home.join("libraries")).expect("legacy libs");
+    std::fs::write(&tc_38_bin, b"").expect("38 exe");
+    std::fs::write(&tc_39_bin, b"").expect("39 exe");
+    std::os::unix::fs::symlink("toolchains/1.39.0", faber_home.join("current"))
+        .expect("current link");
+
+    // Running 1.38.0 binary uses 1.38.0's own libraries dir even though `current` is 1.39.0.
+    assert_eq!(
+        managed_library_home_from(Some(home), Some(&tc_38_bin)),
+        Some(std::fs::canonicalize(tc_38.join("libraries")).expect("canon 38 libs"))
+    );
+
+    // Local cargo dev binary outside any toolchain uses `current/libraries`.
+    let dev_bin = tmp.path().join("workspace/target/debug/faber");
+    assert_eq!(
+        managed_library_home_from(Some(home), Some(&dev_bin)),
+        Some(faber_home.join("current/libraries"))
+    );
+
+    // Removing `current` falls back to legacy `.faber/libraries`.
+    std::fs::remove_file(faber_home.join("current")).expect("rm current");
+    assert_eq!(
+        managed_library_home_from(Some(home), Some(&dev_bin)),
+        Some(faber_home.join("libraries"))
+    );
+}

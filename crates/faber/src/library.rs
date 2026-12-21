@@ -351,13 +351,35 @@ fn user_home_dir_from(
 }
 
 /// Managed library home, when already present.
+///
+/// Precedence:
+/// 1. Running toolchain's `libraries/` (`<canon_exe_dir>/../libraries`)
+/// 2. Active managed toolchain (`~/.faber/current/libraries`)
+/// 3. Legacy flat `~/.faber/libraries`
 fn managed_library_home() -> Option<PathBuf> {
-    let home = user_home_dir()?;
-    if !home.is_absolute() {
-        return None;
+    let exe = std::env::current_exe().ok();
+    let home = user_home_dir().filter(|dir| dir.is_absolute());
+    managed_library_home_from(home.as_deref(), exe.as_deref())
+}
+
+/// Resolve the managed library home from explicit `home` and `exe` inputs.
+#[must_use]
+pub fn managed_library_home_from(home: Option<&Path>, exe: Option<&Path>) -> Option<PathBuf> {
+    if let Some(exe) = exe
+        && let Some(tc_root) = crate::package::toolchain::toolchain_root_from_exe(exe)
+    {
+        let tc_libs = tc_root.join("libraries");
+        if tc_libs.is_dir() {
+            return Some(tc_libs);
+        }
     }
-    let libraries = home.join(".faber").join("libraries");
-    libraries.is_dir().then_some(libraries)
+    let home = home?;
+    let current_libs = home.join(".faber").join("current").join("libraries");
+    if current_libs.is_dir() {
+        return Some(current_libs);
+    }
+    let legacy_libs = home.join(".faber").join("libraries");
+    legacy_libs.is_dir().then_some(legacy_libs)
 }
 
 /// `lib/` under the materialized runtime root, preserving any cache extraction failure.

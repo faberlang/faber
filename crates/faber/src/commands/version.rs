@@ -47,8 +47,21 @@ pub(crate) fn channel_from_exe_name(file_name: &str) -> Option<RuntimeChannel> {
 }
 
 /// Infer the installed channel from an executable path, following symlinks when possible.
+///
+/// Recognizes both versioned toolchain paths (`toolchains/edge-<hash>/bin/faber`,
+/// `toolchains/danger-zone-<hash>/bin/faber`) and legacy flat filenames (`faber-edge-*`,
+/// `faber-danger-zone-*`).
 #[must_use]
 pub(crate) fn channel_from_exe_path(path: &Path) -> Option<RuntimeChannel> {
+    if let Some(id) = faber_cli::package::toolchain::toolchain_id_from_exe(path) {
+        return match id {
+            faber_cli::package::toolchain::ToolchainId::Edge(_) => Some(RuntimeChannel::Edge),
+            faber_cli::package::toolchain::ToolchainId::DangerZone(_) => {
+                Some(RuntimeChannel::DangerZone)
+            }
+            faber_cli::package::toolchain::ToolchainId::Release(_) => None,
+        };
+    }
     if let Ok(resolved) = std::fs::canonicalize(path)
         && let Some(name) = resolved.file_name().and_then(|value| value.to_str())
         && let Some(channel) = channel_from_exe_name(name)

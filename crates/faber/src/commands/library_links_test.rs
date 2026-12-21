@@ -193,3 +193,20 @@ fn managed_emitter_verifier_checks_air_preparation() {
         radix::services::air_validation::AVAILABLE
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn versioned_toolchain_dev_link_registers_in_development_links_without_touching_legacy_emitters() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join("toolchains/1.39.0/bin")).unwrap();
+    std::os::unix::fs::symlink("toolchains/1.39.0", home.join("current")).unwrap();
+    let source = plugin(dir.path(), "odin", "odin");
+
+    install_link(&home, &source).unwrap();
+    assert!(home.join("development-links/faber-emit-odin").is_symlink());
+    assert!(!home.join("emitters/faber-emit-odin").exists());
+
+    remove_link(&home, "odin").unwrap();
+    assert!(!home.join("development-links/faber-emit-odin").exists());
+}
