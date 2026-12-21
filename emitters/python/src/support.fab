@@ -33,6 +33,29 @@ fn prelude() → string {
                 self.name = name
                 self.variant = variant
 
+            def __eq__(self, other):
+                return (isinstance(other, _Object) and self.kind == other.kind
+                        and len(self) == len(other)
+                        and all(k in other and _equal(self[k], other[k]) for k in self))
+
+            def __ne__(self, other):
+                return not self.__eq__(other)
+
+        def _equal(left, right):
+            if left is None or right is None:
+                return left is right
+            if isinstance(left, bool) or isinstance(right, bool):
+                return type(left) is type(right) and left == right
+            if isinstance(left, _Object) or isinstance(right, _Object):
+                return left.__eq__(right) if isinstance(left, _Object) else False
+            if isinstance(left, list) and isinstance(right, list):
+                return len(left) == len(right) and all(_equal(a, b) for a, b in zip(left, right))
+            if isinstance(left, tuple) and isinstance(right, tuple):
+                return len(left) == len(right) and all(_equal(a, b) for a, b in zip(left, right))
+            if isinstance(left, dict) and isinstance(right, dict):
+                return len(left) == len(right) and all(k in right and _equal(left[k], right[k]) for k in left)
+            return left == right
+
         def _is_kind(value, kind):
             return isinstance(value, _Object) and value.kind == kind
 
@@ -199,7 +222,7 @@ fn prelude() → string {
             try:
                 return float(value)
             except OverflowError:
-                return math.copysign(math.inf, value)
+                return -math.inf if value < 0 else math.inf
 
         def _frac_to_f32(value):
             if value == 0:

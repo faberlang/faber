@@ -1305,9 +1305,9 @@ class Emitter {
             }
 
             if left_type ≡ "option" and right_type ≡ "option" {
-                if op ≡ "eq" then return "((§) == (§))"(self.expr(parts[2]), self.expr(parts[3]))
+                if op ≡ "eq" then return "_equal(§, §)"(self.expr(parts[2]), self.expr(parts[3]))
 
-                if op ≡ "ne" then return "((§) != (§))"(self.expr(parts[2]), self.expr(parts[3]))
+                if op ≡ "ne" then return "(not _equal(§, §))"(self.expr(parts[2]), self.expr(parts[3]))
             }
 
             let _ floats ← ["float", "f32", "f64"]
