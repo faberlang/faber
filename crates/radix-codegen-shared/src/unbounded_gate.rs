@@ -85,6 +85,7 @@ pub fn reject_unbounded_integer_for_plugin(
 ) -> Result<(), CodegenError> {
     if (target == "rust" && plugin == "faber-emit-rust")
         || (matches!(target, "wasm" | "wasm-text") && plugin == "faber-emit-wasm")
+        || (target == "isa" && plugin == "faber-emit-isa")
     {
         return Ok(());
     }
