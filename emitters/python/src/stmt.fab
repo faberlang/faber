@@ -2204,12 +2204,12 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
     if em.tag(node) ≢ "block" or ks.length() ≺ 3 then throw "malformed block"
 
     let _ statements ← em.kids(ks[1])
-    let _ total ← statements.length() - 1
-    let _ slice_lo ← when start_idx ≻ 0 then start_idx else 0
-    let _ slice_hi ← when end_idx ≽ 0 and end_idx ≺ total then end_idx else total
+    # `statements[0]` is the `"statements"` head tag, so `1 ‥ statements.length()` covers all statements.
+    let _ first ← when start_idx ≻ 0 then 1 + start_idx else 1
+    let _ stop ← when end_idx ≽ 0 and 1 + end_idx ≺ statements.length() then 1 + end_idx else statements.length()
     mut list<string> out ← []
 
-    for range (slice_lo + 1) ‥ (slice_hi + 1) let i {
+    for range first ‥ stop let i {
         let _ st ← em.kids(statements[i])
 
         if st.length() ≺ 4 then throw "malformed statement"
