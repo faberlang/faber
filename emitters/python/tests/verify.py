@@ -68,7 +68,13 @@ main { console.out ⇇ "§\\n"(greeting()) }
 
     power = root / "power.fab"
     power.write_text('import from "norma:console"\nmain { console.out ⇇ "§"(3.power(4)) }\n')
-    request = run(FABER, "emit", "--target", "hir", power).stdout
+    power_doc = run(FABER, "emit", "--target", "hir", power).stdout
+    script.write_text(run(PLUGIN, "emit", data=power_doc).stdout)
+    assert run("python3", script).stdout == "81"
+
+    gap_src = root / "gap.fab"
+    gap_src.write_text('import from "norma:time"\nmain { let _ t ← time.now() }\n')
+    request = run(FABER, "emit", "--target", "hir", gap_src).stdout
     gap = run(PLUGIN, "emit", data=request, status=2)
     assert not gap.stdout and json.loads(gap.stderr)["category"] == "not_yet"
 
