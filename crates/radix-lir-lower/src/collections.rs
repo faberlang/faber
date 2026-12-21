@@ -1965,6 +1965,13 @@ impl FnLowerer<'_> {
                         policy: ScalarPolicy::TrappingSigned,
                         bit_width: if work_ty == Ty::I128 { 128 } else { 64 },
                     };
+                    if info.ty == Ty::I128 {
+                        // Narrower signed values widen into a larger carrier above, so only
+                        // `i128::MIN` can overflow negation when taking its absolute value.
+                        let min_val = self.emit_const(&mut cursor.insts, Constant::I128(i128::MIN));
+                        let is_min = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, work_val, min_val);
+                        self.emit_trap_branch(cursor, completed, is_min, TrapKind::StoreOverflow);
+                    }
                     let zero = self.emit_const(&mut cursor.insts, crate::zero_constant(work_ty));
                     let is_neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, work_val, zero);
                     let negated = self.emit_tagged(

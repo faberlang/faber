@@ -1457,4 +1457,17 @@ fn exact_message_and_status_traps_for_modular_div_shift_unwrap_abs_and_parse() {
         .expect("run i128 abs"),
         Outcome::Returned(vec![Scalar::I128(42)])
     );
+    assert_eq!(
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I128(i128::MIN)],
+            &mut host
+        )
+        .expect("run i128 min abs"),
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
 }
