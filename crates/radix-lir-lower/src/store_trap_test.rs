@@ -2454,22 +2454,71 @@ fn ranged_int_trapping_saturating_and_wrapping_stores_match_clif_semantics() {
         );
     }
 
-    // 7. Wrapping float residue reduces against the actual ranged span (2^64 mod 5 == 1).
+    // 7. Wrapping float residue reduces against the actual ranged span even beyond i128.
     let i64_wrap_neg2_2 = MirType::semantic(types.intern(Type::RangedInt {
         policy: IntPolicy::Wrapping,
         width: NumericWidth::I64,
         lo: -2,
         hi: 2,
     }));
+    let two_128 = 340_282_366_920_938_463_463_374_607_431_768_211_456.0_f64;
+    for (input_f, expected) in [
+        (18_446_744_073_709_551_616.0_f64, 1_i64), // 2^64 mod 5 == 1
+        (two_128, 1_i64),                          // 2^128 mod 5 == 1
+        (-two_128, -1_i64),                        // -2^128 -> 4 mod 5 -> -1 in [-2, 2]
+        (f64::MAX, -2_i64),                        // (2^53 - 1) * 2^971 ≡ 3 mod 5 -> -2
+        (f64::NAN, 0_i64),
+    ] {
+        let (out, events) = run_ranged(
+            &types,
+            &mut interner,
+            f64_ty,
+            i64_wrap_neg2_2,
+            Scalar::F64(input_f),
+            true,
+        );
+        assert_eq!(
+            out,
+            Outcome::Returned(vec![Scalar::I64(expected)]),
+            "wrapping float failed for {input_f}"
+        );
+        assert!(events.is_empty());
+    }
+
+    // Power-of-two span <= 2^75 shortcut: 2^128 is an exact multiple of 2^64 -> 0.
+    let u64_wrap_full = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Wrapping,
+        width: NumericWidth::U64,
+        lo: 0,
+        hi: i128::from(u64::MAX),
+    }));
     let (out, events) = run_ranged(
         &types,
         &mut interner,
         f64_ty,
-        i64_wrap_neg2_2,
-        Scalar::F64(18_446_744_073_709_551_616.0),
+        u64_wrap_full,
+        Scalar::F64(two_128),
         true,
     );
-    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(1)]));
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(0)]));
+    assert!(events.is_empty());
+
+    // Wide span > u64::MAX (doubling loop): 2^128 ≡ 1 (mod 2^128 - 1) in [i128::MIN, i128::MAX-1].
+    let i128_wrap_wide = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Wrapping,
+        width: NumericWidth::SignedBits(128),
+        lo: i128::MIN,
+        hi: i128::MAX - 1,
+    }));
+    let (out, events) = run_ranged(
+        &types,
+        &mut interner,
+        f64_ty,
+        i128_wrap_wide,
+        Scalar::F64(two_128),
+        true,
+    );
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I128(1)]));
     assert!(events.is_empty());
 
     // 8. Saturating ranged float handles non-finite values without trapping.

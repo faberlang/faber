@@ -4408,6 +4408,7 @@ mod lifecycle;
 mod numerics;
 mod option;
 mod provider;
+mod ranged_int;
 mod runtime;
 mod scalar_math;
 mod wide;
