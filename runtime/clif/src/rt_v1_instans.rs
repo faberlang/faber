@@ -18,8 +18,9 @@ use crate::rt_v1::{RtArray, RtMap};
 use crate::rt_v1_collections::__faber_rt_v1_ascii_from_text;
 use crate::text::{empty_text_handle, text_bytes};
 use crate::values::{
-    __faber_clif_v1_record_new, __faber_clif_v1_record_set, Present, Record, TAG_LEDGER, TAG_LIST,
-    TAG_MAP, TAG_OPT, TAG_PACKED_BYTES, TAG_STRUCT, TAG_TEXT, is_bits_tag,
+    __faber_clif_v1_record_new, __faber_clif_v1_record_set, Present, Record, TAG_INF, TAG_INT,
+    TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_OPT, TAG_PACKED_BYTES, TAG_STRUCT, TAG_TEXT, TAG_U64,
+    is_bits_tag,
 };
 
 // ---------------------------------------------------------------------------
@@ -522,6 +523,64 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_struct_map_or(
             crate::rt_v1::__faber_rt_v1_valor_get_map_or(arena, val, fallback)
         },
         _ => fallback,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unsigned 64-bit dynamic value (`valor_u64`)
+// ---------------------------------------------------------------------------
+
+/// Box an unsigned 64-bit integer into an arena-owned `Present`, storing values
+/// that fit signed `i64` as `TAG_INT` and values above `i64::MAX` as `TAG_U64`
+/// (matching CLIF `dynamic.rs`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_valor_u64(arena: *const Arena, value: u64) -> *mut Present {
+    let (tag, bits) = match i64::try_from(value) {
+        Ok(signed) => (TAG_INT, signed),
+        Err(_) => (TAG_U64, value.cast_signed()),
+    };
+    arena.put(Present { tag, bits })
+}
+
+/// Extract a `u64` from a non-negative `TAG_INT`, any `TAG_U64`, or an in-range
+/// `TAG_INF` [`Present`], writing `1` to `ok_out` (if non-null) on success.
+/// Otherwise writes `0` to `ok_out` and returns `fallback`.
+///
+/// # Safety
+///
+/// `val` is null or addresses a live [`Present`], and `ok_out` is null or
+/// writable for one `i8`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_u64_or(
+    _arena: *const Arena,
+    val: *const Present,
+    fallback: u64,
+    ok_out: *mut i8,
+) -> u64 {
+    let parsed = match unsafe { val.as_ref() } {
+        Some(p) if p.tag == TAG_INT => u64::try_from(p.bits).ok(),
+        Some(p) if p.tag == TAG_U64 => Some(p.bits.cast_unsigned()),
+        Some(p) if p.tag == TAG_INF => {
+            let inf_ptr =
+                std::ptr::with_exposed_provenance::<u8>(usize::try_from(p.bits).unwrap_or(0));
+            if inf_ptr.is_null() {
+                None
+            } else {
+                unsafe { crate::inf::magnus(inf_ptr) }.to_u64()
+            }
+        }
+        _ => None,
+    };
+    if let Some(value) = parsed {
+        if !ok_out.is_null() {
+            unsafe { ok_out.write(1) };
+        }
+        value
+    } else {
+        if !ok_out.is_null() {
+            unsafe { ok_out.write(0) };
+        }
+        fallback
     }
 }
 
