@@ -285,6 +285,35 @@ function runCorpusCase(relPath, expectedStdout, expectedRc = 0, stderrSubstr = n
   }
 }
 
+function runInlineCase(sourceText, expectedStdout) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "faber-dw-inline-"));
+  const fakeHome = path.join(tmpDir, "home");
+  const outDir = path.join(tmpDir, "out");
+  const srcPath = path.join(tmpDir, "main.fab");
+  fs.mkdirSync(fakeHome, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(srcPath, sourceText, "utf8");
+  try {
+    const env = {
+      ...process.env,
+      HOME: fakeHome,
+      PATH: `${path.dirname(EMITTER_BIN)}:${process.env.PATH || ""}`,
+    };
+    const b = spawnSync(FABER_BIN, ["build", "-t", "wasm", "-o", outDir, srcPath], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(b.status, 0, `inline build failed: ${b.stderr}\n${b.stdout}`);
+    const wasmFile = fs.readdirSync(outDir).find((f) => f.endsWith(".wasm"));
+    assert.ok(wasmFile, "no .wasm emitted for inline case");
+    const r = spawnSync("node", [HOST_MJS, path.join(outDir, wasmFile)], { encoding: "utf8" });
+    assert.equal(r.status, 0, `inline run failed: ${r.stderr}`);
+    assert.equal(r.stdout, expectedStdout, "inline stdout mismatch");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 await runDirectUnitTests();
 
 if (fs.existsSync(EMITTER_BIN) && fs.existsSync(FABER_BIN)) {
@@ -331,6 +360,36 @@ if (fs.existsSync(EMITTER_BIN) && fs.existsSync(FABER_BIN)) {
   runCorpusCase(
     "corpus/behavior/complex/imaginary/main.fab",
     "0.0 + 2.0i\n0.0 + 3.0i\n0.0 + 4.5i\n0.0 + 3.0i\n0.0 + 6.0i\n0.0 + 2.0i\n1.0 + 2.0i\n-4.0 + 3.0i\n2.5 + 1.5i\ntrue\ntrue\ntrue\nonce\n-2.0 + 1.0i\n"
+  );
+  runInlineCase(
+    [
+      "+++ toml",
+      'locale = "en"',
+      "+++ faber",
+      'import from "norma:console"',
+      "main {",
+      "    let d64 pos ← 1.5",
+      "    let d64 neg ← -1.5",
+      "    let d64 tie ← 2.5",
+      "    mut int n ← 0",
+      "    n ↤ pos via floor",
+      '    console.out ⇇ "§\\n"(n)',
+      "    n ↤ pos via ceil",
+      '    console.out ⇇ "§\\n"(n)',
+      "    n ↤ pos via half_even",
+      '    console.out ⇇ "§\\n"(n)',
+      "    n ↤ neg via floor",
+      '    console.out ⇇ "§\\n"(n)',
+      "    n ↤ neg via ceil",
+      '    console.out ⇇ "§\\n"(n)',
+      "    n ↤ neg via half_even",
+      '    console.out ⇇ "§\\n"(n)',
+      "    n ↤ tie via half_even",
+      '    console.out ⇇ "§\\n"(n)',
+      "}",
+      "",
+    ].join("\n"),
+    "1\n2\n2\n-2\n-1\n-2\n2\n"
   );
   console.log("[PASS] decimal_and_wide end-to-end corpus tests");
 } else {

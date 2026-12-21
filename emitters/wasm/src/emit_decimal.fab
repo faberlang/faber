@@ -302,6 +302,14 @@ fn emit_d64_store_if_needed(
     es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
 }
 
+fn d64_round_mode(sexp.Tree htree, int conv_or_params) → int {
+    if conv_or_params ≺ 0 or hir.is_nil(htree, conv_or_params) then return 0
+
+    if hir.head_sym(htree, conv_or_params) ≡ "parameters" then return eso.conv_params_round_mode(htree, conv_or_params)
+
+    return et.conv_round_mode(htree, conv_or_params)
+}
+
 @ public
 fn try_emit_d64_conversion(
     sexp.Tree htree,
@@ -318,7 +326,7 @@ fn try_emit_d64_conversion(
 ) → bool {
     if sk ≢ "d64" and tk ≢ "d64" then return false
 
-    let int mode ← et.conv_round_mode(htree, conv_node)
+    let int mode ← d64_round_mode(htree, conv_node)
 
     if tk ≡ "d64" {
         if sk ≡ "d64" {
