@@ -1077,7 +1077,7 @@ impl FnLowerer<'_> {
             }
             let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
             let is_null = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, compiled, null_ptr);
-            self.emit_trap_if_regex_null(is_null, cursor, completed);
+            self.emit_regex_null_failure(is_null, cursor, completed)?;
             self.write_opt_dest(
                 destination,
                 LoweredValue::Handle {
@@ -1375,13 +1375,13 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn emit_trap_if_regex_null(
+    fn emit_regex_null_failure(
         &mut self,
         is_null: ValId,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
-    ) {
-        let trap_blk = self.alloc_block();
+    ) -> Result<(), LowerError> {
+        let fail_blk = self.alloc_block();
         let ok_blk = self.alloc_block();
         let old_id = cursor.cur_bb_id;
         let old_params = std::mem::take(&mut cursor.cur_bb_params);
@@ -1394,42 +1394,75 @@ impl FnLowerer<'_> {
             insts: old_insts,
             term: Term::Branch {
                 cond: is_null,
-                then_bb: trap_blk,
+                then_bb: fail_blk,
                 then_args: vec![],
                 else_bb: ok_blk,
                 else_args: vec![],
             },
         });
-        let mut trap_insts = Vec::new();
+        let mut fail_cursor = BlockCursor {
+            cur_bb_id: fail_blk,
+            cur_bb_params: vec![],
+            insts: vec![],
+            block_vals: std::collections::HashMap::new(),
+        };
         let err_imp = self.imports.regex_error();
-        let err_msg = self.call_rt_import_val(&mut trap_insts, err_imp, &[], Ty::Ptr);
-        let trap_imp = self.imports.bounded_range_trap();
-        let mut args = Vec::with_capacity(2);
-        if let Some(arena) = self.arena_val {
-            args.push(arena);
-        }
-        args.push(err_msg);
-        trap_insts.push(Inst {
-            results: vec![],
-            op: Op::CallImport {
-                import: trap_imp,
-                args,
-            },
-        });
+        let err_msg = self.call_rt_import_val(&mut fail_cursor.insts, err_imp, &[], Ty::Ptr);
+        let term = match self.err_repr.clone() {
+            Some(ValueRepr::Handle(HandleKind::Text)) => self.emit_failable_error_return(
+                LoweredValue::Handle {
+                    ptr: err_msg,
+                    kind: HandleKind::Text,
+                },
+                &mut fail_cursor,
+                completed,
+            )?,
+            Some(ValueRepr::Handle(HandleKind::Value)) => {
+                let box_imp = self.imports.value_text();
+                let boxed =
+                    self.call_rt_import_val(&mut fail_cursor.insts, box_imp, &[err_msg], Ty::Ptr);
+                self.emit_failable_error_return(
+                    LoweredValue::Handle {
+                        ptr: boxed,
+                        kind: HandleKind::Value,
+                    },
+                    &mut fail_cursor,
+                    completed,
+                )?
+            }
+            None => {
+                let trap_imp = self.imports.bounded_range_trap();
+                let mut args = Vec::with_capacity(2);
+                if let Some(arena) = self.arena_val {
+                    args.push(arena);
+                }
+                args.push(err_msg);
+                fail_cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::CallImport {
+                        import: trap_imp,
+                        args,
+                    },
+                });
+                Term::Trap {
+                    kind: TrapKind::ProgramLogic,
+                    site: 0,
+                }
+            }
+            Some(_) => return Err(refuse("regex-error-channel", &self.name)),
+        };
         completed.push(Block {
-            id: trap_blk,
+            id: fail_cursor.cur_bb_id,
             hint: BlockHint::Cold,
-            params: vec![],
-            insts: trap_insts,
-            term: Term::Trap {
-                kind: TrapKind::ProgramLogic,
-                site: 0,
-            },
+            params: fail_cursor.cur_bb_params,
+            insts: fail_cursor.insts,
+            term,
         });
         cursor.cur_bb_id = ok_blk;
         cursor.cur_bb_params = Vec::new();
         cursor.insts = Vec::new();
         cursor.block_vals = old_vals;
+        Ok(())
     }
 
     pub(crate) fn emit_bounded_trap_if(
