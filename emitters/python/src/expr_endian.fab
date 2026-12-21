@@ -58,11 +58,11 @@ fn decode_scalar_expr(list<string> info, string bo, string sp, string bs_expr) �
 
     if kind ≡ "b8" then return "_Byte(§[0])"(bs_expr)
 
-    if kind.starts_with("b") then return "_Bits(int.from_bytes(§, byteorder='§', signed=False), §)"(bs_expr, bo, kind[1 ‥ kind.length()])
-
     if kind ≡ "f16" then return "_bits_to_f16(struct.unpack('§H', bytes(§))[0])"(sp, bs_expr)
 
     if kind ≡ "bf16" then return "_bits_to_bf16(struct.unpack('§H', bytes(§))[0])"(sp, bs_expr)
+
+    if kind.starts_with("b") then return "_Bits(int.from_bytes(§, byteorder='§', signed=False), §)"(bs_expr, bo, kind[1 ‥ kind.length()])
 
     if kind ≡ "f32" then return "_F32(struct.unpack('§f', bytes(§))[0])"(sp, bs_expr)
 
@@ -90,11 +90,11 @@ fn decode_seq_expr(list<string> el_info, string bo, string sp, string src) → s
 
     if kind ≡ "b8" then return "(lambda _bs: [_Byte(int(_b)) for _b in _bs])(§)"(src)
 
-    if kind.starts_with("b") then return "(lambda _bs: [_Bits(int.from_bytes(_bs[_i:_i + §], byteorder='§', signed=False), §) for _i in range(0, len(_bs), §)] if len(_bs) % § == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(width_n, bo, kind[1 ‥ kind.length()], width_n, width_n, src)
-
     if kind ≡ "f16" then return "(lambda _bs: [_bits_to_f16(_x) for _x in struct.unpack('§' + 'H' * (len(_bs) // 2), bytes(_bs))] if len(_bs) % 2 == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, src)
 
     if kind ≡ "bf16" then return "(lambda _bs: [_bits_to_bf16(_x) for _x in struct.unpack('§' + 'H' * (len(_bs) // 2), bytes(_bs))] if len(_bs) % 2 == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, src)
+
+    if kind.starts_with("b") then return "(lambda _bs: [_Bits(int.from_bytes(_bs[_i:_i + §], byteorder='§', signed=False), §) for _i in range(0, len(_bs), §)] if len(_bs) % § == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(width_n, bo, kind[1 ‥ kind.length()], width_n, width_n, src)
 
     if kind ≡ "f32" then return "(lambda _bs: [_F32(_x) for _x in struct.unpack('§' + 'f' * (len(_bs) // 4), bytes(_bs))] if len(_bs) % 4 == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, src)
 
@@ -122,11 +122,11 @@ fn encode_seq_expr(list<string> el_info, string bo, string sp, string src) → s
 
     if kind ≡ "b8" then return "(lambda _xs: [_Byte(int(_x) & 0xff) for _x in _xs])(§)"(src)
 
-    if kind.starts_with("b") then return "[_Byte(_b) for _x in (§) for _b in int(_x).to_bytes(§, byteorder='§', signed=False)]"(src, el_info[1], bo)
-
     if kind ≡ "f16" then return "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'H' * len(_xs), *[_f16_to_bits(_x) for _x in _xs])])(§)"(sp, src)
 
     if kind ≡ "bf16" then return "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'H' * len(_xs), *[_bf16_to_bits(_x) for _x in _xs])])(§)"(sp, src)
+
+    if kind.starts_with("b") then return "[_Byte(_b) for _x in (§) for _b in int(_x).to_bytes(§, byteorder='§', signed=False)]"(src, el_info[1], bo)
 
     if kind ≡ "f32" then return "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'f' * len(_xs), *_xs)])(§)"(sp, src)
 
@@ -153,11 +153,11 @@ fn encode_scalar_expr(list<string> info, string bo, string sp, string src) → s
 
     if kind ≡ "b8" then return "[_Byte(int(§) & 0xff)]"(src)
 
-    if kind.starts_with("b") then return "[_Byte(_b) for _b in int(§).to_bytes(§, byteorder='§', signed=False)]"(src, info[1], bo)
-
     if kind ≡ "f16" then return "[_Byte(_b) for _b in struct.pack('§H', _f16_to_bits(§))]"(sp, src)
 
     if kind ≡ "bf16" then return "[_Byte(_b) for _b in struct.pack('§H', _bf16_to_bits(§))]"(sp, src)
+
+    if kind.starts_with("b") then return "[_Byte(_b) for _b in int(§).to_bytes(§, byteorder='§', signed=False)]"(src, info[1], bo)
 
     if kind ≡ "f32" then return "[_Byte(_b) for _b in struct.pack('§f', §)]"(sp, src)
 
