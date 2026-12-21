@@ -1387,4 +1387,74 @@ fn exact_message_and_status_traps_for_modular_div_shift_unwrap_abs_and_parse() {
         }
     );
     assert_eq!(range_host.statuses, vec![2]);
+
+    // 6. i128.abs() must not emit a same-width SExt (I128 -> I128) and must validate cleanly.
+    let i128_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(128),
+    )));
+    let abs_i128_prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: i128_ty,
+                mode: MirParamMode::Owned,
+                span,
+            }],
+            locals: vec![MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: i128_ty,
+                mutable: true,
+                span,
+            }],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(
+                                radix_mir::MirCollectionOp::Absolute,
+                            ),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: i128_ty,
+                        },
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span,
+                },
+                span,
+            }],
+            return_ty: i128_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let lir = lower_and_validate(&types, &interner, abs_i128_prog, LowerConfig::default());
+    let checked = validate(&lir).expect("validate i128 abs");
+    assert_eq!(
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I128(-42)],
+            &mut host
+        )
+        .expect("run i128 abs"),
+        Outcome::Returned(vec![Scalar::I128(42)])
+    );
 }

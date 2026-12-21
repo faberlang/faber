@@ -1258,6 +1258,36 @@ impl FnLowerer<'_> {
         val_info: ScalarInfo,
         info: &StoreTrapInfo,
     ) {
+        // Unsigned `u128` values above `i128::MAX` (e.g. `u64::MAX * u64::MAX`) cannot be
+        // passed to `__faber_rt_v1_trap_store_wide`, which formats `(low, high)` as signed
+        // `i128`. Format via `__faber_rt_v1_text_wide(..., unsigned = 1)` + `text_concat` +
+        // `__faber_rt_v1_trap(..., TRAP_KIND_PROGRAM_LOGIC)` instead.
+        if val_info.ty == Ty::I128 && val_info.is_unsigned() {
+            let low = self.emit_convert(trap_insts, ConvertOp::Trunc, val, Ty::I64);
+            let shift = self.emit_const(trap_insts, Constant::I128(64));
+            let shifted = self.emit_bit(trap_insts, BitOp::LShr, Ty::I128, val, shift);
+            let high = self.emit_convert(trap_insts, ConvertOp::Trunc, shifted, Ty::I64);
+            let u_flag = self.emit_const(trap_insts, Constant::I8(1));
+            let num_imp = self.imports.text_wide();
+            let num_txt =
+                self.call_rt_import_val(trap_insts, num_imp, &[low, high, u_flag], Ty::Ptr);
+            let suffix_text_id = self.data.intern_text(&info.suffix);
+            let suffix_text_ptr = self.emit_data_addr(trap_insts, suffix_text_id);
+            let concat_imp = self.imports.text_concat();
+            let msg_ptr = self.call_rt_import_val(
+                trap_insts,
+                concat_imp,
+                &[num_txt, suffix_text_ptr],
+                Ty::Ptr,
+            );
+            let kind_val = self.emit_const(
+                trap_insts,
+                Constant::I32(radix_abi::TRAP_KIND_PROGRAM_LOGIC),
+            );
+            let trap_imp = self.imports.trap();
+            self.call_rt_import_void(trap_insts, trap_imp, &[msg_ptr, kind_val]);
+            return;
+        }
         let suffix_id = self.data.intern_raw_utf8(&info.suffix);
         let suffix_ptr = self.emit_data_addr(trap_insts, suffix_id);
         let suffix_len = self.emit_const(
@@ -1394,9 +1424,15 @@ impl FnLowerer<'_> {
                 rhs: w_rhs,
             },
         });
+        let is_unsigned_wide_mul =
+            wide_ty == Ty::I128 && !op_info.is_signed_int() && op == MirBinOp::Mul;
         let wide_info = ScalarInfo {
             ty: wide_ty,
-            policy: ScalarPolicy::TrappingSigned,
+            policy: if is_unsigned_wide_mul {
+                ScalarPolicy::TrappingUnsigned
+            } else {
+                ScalarPolicy::TrappingSigned
+            },
             bit_width: if wide_ty == Ty::I128 { 128 } else { 64 },
         };
         self.emit_store_trap_call(&mut trap_insts, exact, wide_info, info);

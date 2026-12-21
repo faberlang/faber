@@ -675,8 +675,25 @@ fn chained_wide_i128_avoids_false_intermediate_trap_and_traps_at_narrowing() {
 struct FusedTrapHost {
     store: Vec<(i64, String, i8)>,
     store_wide: Vec<(i128, String, i8)>,
+    traps: Vec<(String, i32)>,
+    texts: Vec<String>,
     sum_modes: Vec<i32>,
     wide_hi_val: i64,
+}
+
+impl FusedTrapHost {
+    fn read_text(&self, mem: &OracleMemory, ptr: u64) -> String {
+        if ptr >= 0x2000_0000 {
+            let idx = usize::try_from(ptr - 0x2000_0000).expect("text handle idx");
+            return self.texts[idx].clone();
+        }
+        let len_bytes = mem.read(ptr, 8).expect("read text len");
+        let len = i64::from_le_bytes(len_bytes.try_into().expect("8 bytes"));
+        let raw = mem
+            .read(ptr + 8, usize::try_from(len).expect("len"))
+            .expect("read text payload");
+        String::from_utf8(raw.to_vec()).expect("utf8 text")
+    }
 }
 
 impl RuntimeHost for FusedTrapHost {
@@ -739,6 +756,39 @@ impl RuntimeHost for FusedTrapHost {
                     self.wide_hi_val = 0;
                     Ok(Some(Scalar::I64(128)))
                 }
+            }
+            radix_abi::SYMBOL_TEXT_WIDE => {
+                let [Scalar::I64(lo), Scalar::I64(hi), Scalar::I8(unsigned)] = rest else {
+                    panic!("bad text_wide args: {rest:?}");
+                };
+                let rendered = if *unsigned != 0 {
+                    let val =
+                        (u128::from(hi.cast_unsigned()) << 64) | u128::from(lo.cast_unsigned());
+                    val.to_string()
+                } else {
+                    let val = (i128::from(*hi) << 64) | i128::from(lo.cast_unsigned());
+                    val.to_string()
+                };
+                let ptr = 0x2000_0000_u64 + u64::try_from(self.texts.len()).expect("len");
+                self.texts.push(rendered);
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            radix_abi::SYMBOL_TEXT_CONCAT => {
+                let [Scalar::Ptr(a), Scalar::Ptr(b)] = rest else {
+                    panic!("bad text_concat args: {rest:?}");
+                };
+                let joined = format!("{}{}", self.read_text(mem, *a), self.read_text(mem, *b));
+                let ptr = 0x2000_0000_u64 + u64::try_from(self.texts.len()).expect("len");
+                self.texts.push(joined);
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            radix_abi::SYMBOL_TRAP => {
+                let [Scalar::Ptr(p), Scalar::I32(kind)] = rest else {
+                    panic!("bad trap args: {rest:?}");
+                };
+                let msg = self.read_text(mem, *p);
+                self.traps.push((msg, *kind));
+                Ok(None)
             }
             radix_abi::SYMBOL_WIDE_HI => Ok(Some(Scalar::I64(self.wide_hi_val))),
             other => panic!("unexpected import {other}"),
@@ -1009,6 +1059,85 @@ fn fused_store_trap_preserves_exact_value_for_i8_i64_u64_and_neg() {
     assert_eq!(h.store_wide.len(), 1);
     assert_eq!(h.store_wide[0].0, i128::from(u64::MAX) + 1);
     assert_eq!(h.store_wide[0].2, 1);
+
+    // Same-width trapping u64::MAX * u64::MAX (bit 127 = 1, > i128::MAX) must format as exact
+    // unsigned u128 via text_wide(unsigned=1) + text_concat + trap, NOT negative i128.
+    let u64_mul_prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![local(0, u64t), local(1, u64t)],
+            temps: vec![temp(0, u64t)],
+            blocks: vec![block(
+                0,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(0)),
+                        MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(
+                                u64::MAX,
+                            ))),
+                            ty: u64t,
+                            span: span(),
+                        },
+                    ),
+                    assign(
+                        MirPlace::temp(MirTempId(0)),
+                        MirValue {
+                            id: MirValueId(1),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Mul,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            },
+                            ty: u64t,
+                            span: span(),
+                        },
+                    ),
+                    store_convert_stmt(
+                        MirPlace::local(MirLocalId(1)),
+                        MirOperand::Temp(MirTempId(0)),
+                        u64t,
+                        u64t,
+                        x_sym,
+                    ),
+                ],
+                MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: span(),
+                },
+            )],
+            return_ty: u64t,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+    let h = run_fused_store_case(&types, &interner, u64_mul_prog);
+    let expected_product = u128::from(u64::MAX) * u128::from(u64::MAX);
+    assert!(h.store_wide.is_empty());
+    assert_eq!(h.traps.len(), 1);
+    assert_eq!(h.traps[0].1, radix_abi::TRAP_KIND_PROGRAM_LOGIC);
+    assert!(
+        h.traps[0]
+            .0
+            .starts_with(&format!("{expected_product} does not fit in")),
+        "expected unsigned product {expected_product}, got {:?}",
+        h.traps[0].0
+    );
+    assert!(
+        !h.traps[0].0.contains("negative value"),
+        "unsigned u64 mul overflow must not report negative note: {:?}",
+        h.traps[0].0
+    );
 
     // Wide exact -i64::MIN -> s65 -> Convert(store: Some, i64) -> trap_store_wide(2^63).
     let neg_prog = MirProgram {

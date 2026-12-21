@@ -1955,8 +1955,11 @@ impl FnLowerer<'_> {
                     } else {
                         Ty::I128
                     };
-                    let work_val =
-                        self.emit_convert(&mut cursor.insts, ConvertOp::SExt, val, work_ty);
+                    let work_val = if info.ty == work_ty {
+                        val
+                    } else {
+                        self.emit_convert(&mut cursor.insts, ConvertOp::SExt, val, work_ty)
+                    };
                     let work_info = ScalarInfo {
                         ty: work_ty,
                         policy: ScalarPolicy::TrappingSigned,
