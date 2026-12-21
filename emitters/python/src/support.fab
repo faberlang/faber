@@ -290,8 +290,8 @@ fn prelude() → string {
                 return bool(self.terms)
 
             def _materialize(self):
-                if self.terms[-1][0] > 65536:
-                    _trap('integer overflow')
+                if self.terms and self.terms[-1][0] > 1_048_576:
+                    _trap('inf size exhausted in shift', 70)
                 total = 0
                 for s, c in self.terms:
                     total += c << s
@@ -425,14 +425,12 @@ fn prelude() → string {
 
         def _store_inf(value):
             if isinstance(value, _Shifted):
-                if value.terms and value.terms[-1][0] > 1_048_576:
-                    _trap('inf size exhausted in shift', 70)
                 return value._materialize()
             if isinstance(value, _Byte):
                 return int(value)
             return value
 
-        def _store_ranged(value, width, policy, lo, hi, context):
+        def _store_ranged(value, width, policy, lo, hi, context, range_label=None):
             if isinstance(value, _Shifted):
                 if policy == 'saturating':
                     if value < lo:
@@ -456,10 +454,11 @@ fn prelude() → string {
                     if not context:
                         raise _Failure('integer conversion out of range', 65, 'ERR017')
                     label = _width_label(width)
-                    rendered = context.replace(' was inferred from ', f' was inferred as `trapping<{label}, {lo}‥{hi + 1}>` from ', 1)
+                    spec = f'trapping<{label}, {range_label}>' if range_label else f'trapping<{label}, {lo}‥{hi + 1}>'
+                    rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
                     top_s, top_c = value.terms[-1]
                     display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                    _trap(f'{display} does not fit in `trapping<{label}, {lo}‥{hi + 1}>`{rendered} (integer overflow)')
+                    _trap(f'{display} does not fit in `{spec}`{rendered} (integer overflow)')
             if isinstance(value, _Byte):
                 value = int(value)
             if lo <= value <= hi:
@@ -472,8 +471,32 @@ fn prelude() → string {
             if not context:
                 raise _Failure('integer conversion out of range', 65, 'ERR017')
             label = _width_label(width)
-            rendered = context.replace(' was inferred from ', f' was inferred as `trapping<{label}, {lo}‥{hi + 1}>` from ', 1)
-            _trap(f'{value} does not fit in `trapping<{label}, {lo}‥{hi + 1}>`{rendered} (integer overflow)')
+            spec = f'trapping<{label}, {range_label}>' if range_label else f'trapping<{label}, {lo}‥{hi + 1}>'
+            rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
+            _trap(f'{value} does not fit in `{spec}`{rendered} (integer overflow)')
+
+        def _store_witness_ranged(value, width, policy, lo, hi, context):
+            bits = int(width[1:])
+            size = 1 << bits
+            signed = width[0] == 'i'
+            width_lo = -(size // 2) if signed else 0
+            width_hi = width_lo + size - 1
+            eff_lo = max(lo, width_lo)
+            eff_hi = min(hi, width_hi)
+            if eff_lo > eff_hi:
+                if not context:
+                    raise _Failure('integer conversion out of range', 65, 'ERR017')
+                label = _width_label(width)
+                spec = f'{policy}<{label}, witness range>'
+                rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
+                if isinstance(value, _Shifted):
+                    top_s, top_c = value.terms[-1]
+                    display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
+                else:
+                    display = str(int(value) if isinstance(value, _Byte) else value)
+                suffix = ' (integer overflow)' if policy == 'trapping' else ''
+                _trap(f'{display} does not fit in `{spec}`{rendered}{suffix}')
+            return _store_ranged(value, width, policy, eff_lo, eff_hi, context, 'witness range')
 
         def _walk(begin, end, step, inclusive, implied, descending):
             if step <= 0:
@@ -559,6 +582,8 @@ fn prelude() → string {
             return value >> count
 
         def _index(items, i):
+            if not -(1 << 63) <= i < (1 << 63):
+                _trap('integer index out of range')
             if not 0 <= i < len(items):
                 _trap('array index out of bounds')
             return items[i]
@@ -764,7 +789,7 @@ fn prelude() → string {
                 zero = _f16(0.0)
             elif element == 'bf16':
                 zero = _bf16(0.0)
-            elif element == 'complex' or element.startswith('complex:'):
+            elif element == 'complex':
                 zero = 0j
             elif element == 'option':
                 zero = None
@@ -801,7 +826,7 @@ fn prelude() → string {
                 return _f16(value)
             if element == 'bf16':
                 return _bf16(value)
-            if element == 'complex' or element.startswith('complex:'):
+            if element == 'complex':
                 return complex(value)
             if element.startswith('ranged:'):
                 _, policy, width, lo, hi = element.split(':')
@@ -983,8 +1008,6 @@ fn prelude() → string {
             if isinstance(value, float):
                 return _float_text(value, isinstance(value, (_F32, _F16, _BF16)))
             if isinstance(value, _Shifted):
-                if value.terms and value.terms[-1][0] > 1_048_576:
-                    _trap('inf size exhausted in shift', 70)
                 return str(value._materialize())
             if isinstance(value, range):
                 if value.step == 1:

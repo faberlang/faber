@@ -553,6 +553,48 @@ class Emitter {
         throw "unsupported integer width"
     }
 
+    fn witness_bound(int index, int depth) → string ⇥ string {
+        if depth ≻ 32 then throw "unsupported numeric destination"
+
+        let _ table ← hir.find_child_by_tag(self.tree, self.tree.root, "type-table")
+        let _ indices ← self.kids(hir.find_child_by_tag(self.tree, table, "indices"))
+
+        if index ≺ 0 or index ≽ indices.length() - 1 then throw "unsupported numeric destination"
+
+        let _ entry ← indices[index + 1]
+        let _ parts ← self.kids(entry)
+        let _ entry_tag ← self.tag(entry)
+
+        if entry_tag ≡ "literal" and parts.length() ≡ 2 {
+            let _ raw ← self.atom(parts[1])
+
+            if is_signed_int_text(raw) then return normalize_int_text(raw)
+        }
+
+        if entry_tag ≡ "affine" and parts.length() ≡ 3 {
+            let _ base_idx ← hir.parse_int_atom(self.tree, parts[1])
+            let _ offset ← self.atom(parts[2])
+
+            if is_signed_int_text(offset) then return "(§ + §)"(self.witness_bound(base_idx, depth + 1), normalize_int_text(offset))
+        }
+
+        if entry_tag ≡ "runtime" and parts.length() ≡ 2 {
+            let _ inner ← self.kids(parts[1])
+
+            if self.tag(parts[1]) ≡ "scalar-binding" and inner.length() ≡ 2 {
+                let int def ← hir.decode_def_id(self.tree, inner[1])
+                let string key ← "§"(def)
+
+                if def ≽ 0 and self.names.has(key) {
+                    let _ name ← self.names[key]
+                    return when self.cells.has(name) then name + "[0]" else name
+                }
+            }
+        }
+
+        throw "unsupported numeric destination"
+    }
+
     fn word(int type_atom, string expression, string context) → string ⇥ string {
         let _ node ← self.type_node(type_atom)
         let _ fields ← self.kids(node)
@@ -572,6 +614,19 @@ class Emitter {
             if ¬ is_signed_int_text(lo) or ¬ is_signed_int_text(hi) then throw "invalid ranged integer bound"
 
             return "_store_ranged(§, §, §, §, §, §)"(expression, literal(width), literal(policy), normalize_int_text(lo), normalize_int_text(hi), literal(context))
+        }
+
+        if tag ≡ "witness-ranged-int" and fields.length() ≡ 5 {
+            let _ policy ← self.atom(fields[1])
+
+            if ¬ ["trapping", "saturating", "wrapping"].contains(policy) then throw "unsupported ranged integer policy"
+
+            let _ width ← self.word_width(fields[2])
+            let _ lo_idx ← hir.parse_int_atom(self.tree, fields[3])
+            let _ hi_idx ← hir.parse_int_atom(self.tree, fields[4])
+            let _ lo_expr ← self.witness_bound(lo_idx, 0)
+            let _ hi_expr ← self.witness_bound(hi_idx, 0)
+            return "_store_witness_ranged(§, §, §, §, §, §)"(expression, literal(width), literal(policy), lo_expr, hi_expr, literal(context))
         }
 
         if ¬ ["sized-numeric", "modular-word", "saturating-word"].contains(tag) then throw "unsupported numeric destination"

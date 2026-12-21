@@ -684,6 +684,122 @@ assert _cell(complex(1.5, -2.5), "complex") == complex(1.5, -2.5)
 '''
     run("python3", "-c", wave11_check, scalar_script)
 
+    wave12_check = r'''
+import io, runpy, sys
+from contextlib import redirect_stderr
+m = runpy.run_path(sys.argv[1])
+_store_inf, _store_ranged = m["_store_inf"], m["_store_ranged"]
+_store_witness_ranged = m["_store_witness_ranged"]
+_shift, _show, _index, _Byte, _recover = m["_shift"], m["_show"], m["_index"], m["_Byte"], m["_recover"]
+words = ("true", "false", "none", "tuple")
+
+# _Shifted._materialize aligns with _store_inf and _show at 1_048_576 bits.
+assert _store_inf(_shift(1, 100_000, True)).bit_length() == 100_001
+for label, call in [
+    ("_materialize", lambda: _shift(1, 1_048_577, True)._materialize()),
+    ("_store_inf", lambda: _store_inf(_shift(1, 1_048_577, True))),
+    ("_show", lambda: _show(_shift(1, 1_048_577, True), words)),
+]:
+    buf = io.StringIO()
+    try:
+        with redirect_stderr(buf):
+            call()
+        raise AssertionError(f"expected runaway shift trap in {label}")
+    except SystemExit as exc:
+        assert exc.code == 70, (label, exc.code)
+    assert buf.getvalue() == "error: inf size exhausted in shift\n", (label, buf.getvalue())
+
+# _index reports integer index out of range outside signed i64.
+for bad in (1 << 64, -(1 << 63) - 1, _shift(1, 64, True)):
+    buf = io.StringIO()
+    try:
+        with redirect_stderr(buf):
+            _index([41, 42], bad)
+        raise AssertionError(f"expected wide index trap for {bad}")
+    except SystemExit as exc:
+        assert exc.code == 70, exc.code
+    assert buf.getvalue() == "error: integer index out of range\n", buf.getvalue()
+for oob in (-1, 2):
+    buf = io.StringIO()
+    try:
+        with redirect_stderr(buf):
+            _index([41, 42], oob)
+        raise AssertionError(f"expected bounds trap for {oob}")
+    except SystemExit as exc:
+        assert exc.code == 70, exc.code
+    assert buf.getvalue() == "error: array index out of bounds\n", buf.getvalue()
+
+# _store_witness_ranged: clipping to width, policies, empty intersections, _Byte/_Shifted.
+assert _store_witness_ranged(3, "i32", "trapping", 0, 5, " (declaration of `ok`)") == 3
+assert _store_witness_ranged(_Byte(4), "u8", "trapping", 0, 5, "") == 4
+assert _store_witness_ranged(260, "u8", "saturating", 0, 299, "") == 255
+assert _store_witness_ranged(260, "u8", "wrapping", 0, 299, "") == 4
+assert _store_witness_ranged(8, "u32", "wrapping", 0, 5, "") == 2
+assert _store_witness_ranged(_shift(1, 2000, True), "u8", "saturating", 0, 300, "") == 255
+assert _store_witness_ranged(_shift(1, 2000, True) + 5, "u8", "wrapping", 0, 299, "") == 5
+assert _recover(lambda: _store_witness_ranged(0, "i32", "trapping", 1, 0, ""), lambda: 99) == 99
+
+for args, expected in [
+    ((260, "u8", "trapping", 0, 299, " (declaration of `cell`)"),
+     "error: 260 does not fit in `trapping<u8, witness range>` (declaration of `cell`) (integer overflow)\n"),
+    ((0, "i32", "trapping", 1, 0, " (declaration of `boom`)"),
+     "error: 0 does not fit in `trapping<i32, witness range>` (declaration of `boom`) (integer overflow)\n"),
+    ((0, "u32", "saturating", 1, 0, " (declaration of `cap`)"),
+     "error: 0 does not fit in `saturating<u32, witness range>` (declaration of `cap`)\n"),
+    ((0, "u32", "wrapping", 1, 0, " (declaration of `ring`)"),
+     "error: 0 does not fit in `wrapping<u32, witness range>` (declaration of `ring`)\n"),
+]:
+    buf = io.StringIO()
+    try:
+        with redirect_stderr(buf):
+            _store_witness_ranged(*args)
+        raise AssertionError(f"expected trap for {args}")
+    except SystemExit as exc:
+        assert exc.code == 70, exc.code
+    assert buf.getvalue() == expected, (args, buf.getvalue(), expected)
+
+# In-bounds witness-ranged-int check preserves inferred-slot message format.
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store_witness_ranged(9, "i32", "trapping", 0, 5, " (declaration of `x`) was inferred from `int`")
+    raise AssertionError("expected inferred witness trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: 9 does not fit in `trapping<i32, witness range>` (declaration of `x`) was inferred as `trapping<i32, witness range>` from `int` (integer overflow)\n", buf.getvalue()
+'''
+    run("python3", "-c", wave12_check, scalar_script)
+
+    assert execute("for_fields_break", r'''
+class Pair {
+    let int a
+    let int b
+    let int c
+}
+main {
+    let Pair p ← Pair { a ← 10, b ← 20, c ← 30 }
+    for from p at [name] let val {
+        console.out ⇇ "§=§\n"(name, val)
+        if name ≡ "a" { break }
+    }
+    console.out ⇇ "after\n"
+}
+''') == (b"a=10\nafter\n", b"")
+
+    assert execute("witness_ranged_local", r'''
+fn ext(int v) → int { return v }
+main {
+    let size N ← ext(6)
+    mut trapping<i32, 0 ‥ N> ok ← 3
+    let int marker ← 1
+    console.out ⇇ "§\n"(marker)
+    let trapping<i32, 0 ‥ N> bad ← 6
+}
+''', status=70) == (
+        b"1\n",
+        b"error: 6 does not fit in `trapping<i32, witness range>` (declaration of `bad`) (integer overflow)\n",
+    )
+
     assert execute("cli_exit_fixed", r'''
 @ cli { name = "tool" }
 main args args exit 7 {
