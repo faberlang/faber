@@ -535,8 +535,8 @@ fn float_method(string float_kind, string operation, string base, list<string> a
         elif operation ≡ "acosh" then raw ← "(lambda _x: math.nan if not (_x >= 1.0) else math.acosh(_x))(§)"(base)
         elif operation ≡ "atanh" then raw ← "(lambda _x: math.copysign(math.inf, _x) if abs(_x) == 1.0 else (math.nan if not (-1.0 < _x < 1.0) else math.atanh(_x)))(§)"(base)
         elif operation ≡ "sign" then raw ← "(lambda _x: math.nan if math.isnan(_x) else math.copysign(1.0, _x))(§)"(base)
-        elif operation ≡ "sigmoid" then raw ← "(lambda _x: 0.0 if _x < -745.1332191019412 else (1.0 if _x > 709.782712893384 else 1.0 / (1.0 + math.exp(-_x))))(§)"(base)
-        elif operation ≡ "silu" then raw ← "(lambda _x: math.copysign(0.0, _x) if _x < -709.782712893384 else _x / (1.0 + math.exp(-_x)))(§)"(base)
+        elif operation ≡ "sigmoid" then raw ← "(lambda _x: 1.0 / (1.0 + math.exp(-_x)) if _x >= 0.0 else (math.exp(_x) / (1.0 + math.exp(_x)) if _x < 0.0 else _x))(§)"(base)
+        elif operation ≡ "silu" then raw ← "(lambda _x: _x / (1.0 + math.exp(-_x)) if _x >= 0.0 else (_x * (math.exp(_x) / (1.0 + math.exp(_x))) if _x < 0.0 else _x))(§)"(base)
         elif operation ≡ "gelu" then raw ← "(lambda _x: 0.5 * _x * (1.0 + math.tanh(math.sqrt(2.0 / math.pi) * (_x + 0.044715 * _x * _x * _x))))(§)"(base)
         else {
             throw "unsupported float method " + operation
@@ -553,7 +553,7 @@ fn float_method(string float_kind, string operation, string base, list<string> a
         elif operation ≡ "hypot" then raw ← "math.hypot(§, §)"(base, args[0])
         elif operation ≡ "minimus" then raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a < _b or (_a == _b and math.copysign(1.0, _a) < 0) else _b))(§, §)"(base, args[0])
         elif operation ≡ "maximus" then raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a > _b or (_a == _b and math.copysign(1.0, _a) > 0) else _b))(§, §)"(base, args[0])
-        elif operation ≡ "ldexp" then raw ← "(lambda _x, _k: _x if not math.isfinite(_x) or _x == 0.0 else (math.copysign(math.inf, _x) if _k > 2100 else (math.copysign(0.0, _x) if _k < -2100 else math.ldexp(_x, _k))))(§, §)"(base, args[0])
+        elif operation ≡ "ldexp" then raw ← "(lambda _x, _k: _x if not math.isfinite(_x) or _x == 0.0 else (math.copysign(math.inf, _x) if math.frexp(_x)[1] + _k > 1024 else (math.copysign(0.0, _x) if math.frexp(_x)[1] + _k < -1075 else math.ldexp(_x, _k))))(§, §)"(base, args[0])
         else {
             throw "unsupported float method " + operation
         }
