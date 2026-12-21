@@ -336,41 +336,9 @@ fn scalar(ty: Ty, policy: ScalarPolicy, bit_width: u16) -> ScalarInfo {
     }
 }
 
-/// Choose the widest integer carrier across operands and destination so narrower
-/// destinations never truncate operands before exact or saturating computation.
-fn widest_int_op_info(lhs: ScalarInfo, rhs: ScalarInfo, dst: ScalarInfo) -> ScalarInfo {
-    let widest = [lhs.ty, rhs.ty, dst.ty]
-        .into_iter()
-        .max_by_key(|ty| ty.int_bits().unwrap_or(0))
-        .unwrap_or(dst.ty);
-    if widest == dst.ty {
-        return dst;
-    }
-    let unsigned = lhs.is_unsigned() && rhs.is_unsigned();
-    let policy = match (dst.policy, unsigned) {
-        (ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned, true) => {
-            ScalarPolicy::TrappingUnsigned
-        }
-        (ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned, false) => {
-            ScalarPolicy::TrappingSigned
-        }
-        (ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned, true) => {
-            ScalarPolicy::SaturatingUnsigned
-        }
-        (ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned, false) => {
-            ScalarPolicy::SaturatingSigned
-        }
-        (ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned, true) => {
-            ScalarPolicy::WrappingUnsigned
-        }
-        (ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned, false) => {
-            ScalarPolicy::WrappingSigned
-        }
-        (other, _) => other,
-    };
-    let bits = u16::try_from(widest.int_bits().unwrap_or(64)).unwrap_or(64);
-    scalar(widest, policy, bits)
-}
+/// Choose the widest integer carrier across operands and destination, widening
+/// mixed-sign operands at the widest carrier width (`< 128`) to the next larger signed carrier.
+use wide_int_ops::widest_int_op_info;
 
 pub(crate) fn classify_scalar_type(
     types: &TypeTable,
@@ -954,6 +922,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) temp_storage: HashMap<MirTempId, LocalStorage>,
     pub(crate) local_tys: HashMap<MirLocalId, TypeId>,
     pub(crate) temp_tys: HashMap<MirTempId, TypeId>,
+    pub(crate) wrapping_temps: HashMap<MirTempId, NumericWidth>,
     pub(crate) val_reprs: HashMap<MirValueId, ValueRepr>,
     pub(crate) block_val_tys: HashMap<MirValueId, TypeId>,
     pub(crate) block_map: HashMap<MirBlockId, BlockId>,
@@ -1639,6 +1608,15 @@ impl FnLowerer<'_> {
         match c {
             MirConstant::Int(n) => {
                 let info = expected.unwrap_or(scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64));
+                if !info.ty.is_float()
+                    && info.int_range().is_some_and(|(lo, hi)| {
+                        let v = i128::from(*n);
+                        v < lo || v > hi
+                    })
+                {
+                    let wide = scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64);
+                    return Ok((self.emit_const(insts, Constant::I64(*n)), wide));
+                }
                 let constant = emit::constant_in_range(
                     info,
                     i128::from(*n),
@@ -1863,28 +1841,161 @@ impl FnLowerer<'_> {
                 }
             }
             MirValueKind::Unary { op, operand } => {
-                let (src, src_info) =
-                    self.lower_scalar_operand(operand, cursor, completed_blocks, Some(dst_info))?;
-                match op {
-                    MirUnOp::Neg => {
-                        let op_info = if src_info.ty.is_float() || dst_info.ty.is_float() {
-                            let op_ty = if src_info.ty == Ty::F64 || dst_info.ty == Ty::F64 {
-                                Ty::F64
+                if matches!(op, MirUnOp::Neg)
+                    && dst_info.is_signed_int()
+                    && let MirOperand::Constant(MirConstant::UInt(n)) = operand
+                    && let Some((lo, hi)) = dst_info.int_range()
+                    && (lo..=hi).contains(&-i128::from(*n))
+                {
+                    let neg = -i128::from(*n);
+                    (
+                        self.emit_const(&mut cursor.insts, emit::encode_constant(dst_info.ty, neg)),
+                        dst_info,
+                    )
+                } else {
+                    let op_hint = if matches!(
+                        op,
+                        MirUnOp::Sqrt | MirUnOp::Gelu | MirUnOp::Tanh | MirUnOp::Exp | MirUnOp::Log
+                    ) {
+                        None
+                    } else {
+                        Some(dst_info)
+                    };
+                    let (src, src_info) =
+                        self.lower_scalar_operand(operand, cursor, completed_blocks, op_hint)?;
+                    match op {
+                        MirUnOp::Neg => {
+                            let op_info = if src_info.ty.is_float() || dst_info.ty.is_float() {
+                                let op_ty = if src_info.ty == Ty::F64 || dst_info.ty == Ty::F64 {
+                                    Ty::F64
+                                } else {
+                                    Ty::F32
+                                };
+                                scalar(
+                                    op_ty,
+                                    ScalarPolicy::Float,
+                                    if op_ty == Ty::F64 { 64 } else { 32 },
+                                )
                             } else {
-                                Ty::F32
+                                widest_int_op_info(src_info, src_info, dst_info)
                             };
-                            scalar(
-                                op_ty,
-                                ScalarPolicy::Float,
-                                if op_ty == Ty::F64 { 64 } else { 32 },
-                            )
-                        } else {
-                            widest_int_op_info(src_info, src_info, dst_info)
-                        };
-                        let src = self.widen_scalar(&mut cursor.insts, src, src_info, op_info.ty);
-                        let op_ty = op_info.ty;
-                        if op_info.policy == ScalarPolicy::Float {
-                            let out = self.emit_float_neg(&mut cursor.insts, src, op_ty);
+                            let src =
+                                self.widen_scalar(&mut cursor.insts, src, src_info, op_info.ty);
+                            let op_ty = op_info.ty;
+                            if op_info.policy == ScalarPolicy::Float {
+                                let out = self.emit_float_neg(&mut cursor.insts, src, op_ty);
+                                let out = self.finish_scalar_to_dst(
+                                    cursor,
+                                    completed_blocks,
+                                    out,
+                                    op_info,
+                                    dst_info,
+                                );
+                                Ok((out, dst_info))
+                            } else {
+                                let zero = self.emit_const(&mut cursor.insts, zero_constant(op_ty));
+                                match op_info.policy {
+                                    ScalarPolicy::TrappingSigned
+                                    | ScalarPolicy::TrappingUnsigned => {
+                                        let ovf_op = if op_info.is_unsigned() {
+                                            IntOvfOp::USubOvf
+                                        } else {
+                                            IntOvfOp::SSubOvf
+                                        };
+                                        let out = self.alloc_val();
+                                        let ovf = self.alloc_val();
+                                        cursor.insts.push(Inst {
+                                            results: vec![(out, op_ty), (ovf, Ty::I8)],
+                                            op: Op::IntBinOvf {
+                                                op: ovf_op,
+                                                lhs: zero,
+                                                rhs: src,
+                                            },
+                                        });
+                                        self.emit_trap_branch(
+                                            cursor,
+                                            completed_blocks,
+                                            ovf,
+                                            TrapKind::StoreOverflow,
+                                        );
+                                        let out = self.finish_scalar_to_dst(
+                                            cursor,
+                                            completed_blocks,
+                                            out,
+                                            op_info,
+                                            dst_info,
+                                        );
+                                        Ok((out, dst_info))
+                                    }
+                                    ScalarPolicy::SaturatingSigned
+                                    | ScalarPolicy::SaturatingUnsigned => {
+                                        let sat_op = if op_info.is_unsigned() {
+                                            IntSatOp::USubSat
+                                        } else {
+                                            IntSatOp::SSubSat
+                                        };
+                                        let out = self.alloc_val();
+                                        cursor.insts.push(Inst {
+                                            results: vec![(out, op_ty)],
+                                            op: Op::IntBinSat {
+                                                op: sat_op,
+                                                lhs: zero,
+                                                rhs: src,
+                                            },
+                                        });
+                                        let out = self.finish_scalar_to_dst(
+                                            cursor,
+                                            completed_blocks,
+                                            out,
+                                            op_info,
+                                            dst_info,
+                                        );
+                                        Ok((out, dst_info))
+                                    }
+                                    _ => {
+                                        let out = self.alloc_val();
+                                        cursor.insts.push(Inst {
+                                            results: vec![(out, op_ty)],
+                                            op: Op::IntBin {
+                                                op: IntBinOp::Sub,
+                                                lhs: zero,
+                                                rhs: src,
+                                            },
+                                        });
+                                        let out = self.finish_scalar_to_dst(
+                                            cursor,
+                                            completed_blocks,
+                                            out,
+                                            op_info,
+                                            dst_info,
+                                        );
+                                        Ok((out, dst_info))
+                                    }
+                                }
+                            }
+                        }
+                        MirUnOp::Not => {
+                            let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                            let out = self.alloc_val();
+                            cursor.insts.push(Inst {
+                                results: vec![(out, Ty::I8)],
+                                op: Op::Bit {
+                                    op: BitOp::Xor,
+                                    lhs: src,
+                                    rhs: one,
+                                },
+                            });
+                            Ok((out, dst_info))
+                        }
+                        MirUnOp::BitNot => {
+                            let op_info = widest_int_op_info(src_info, src_info, dst_info);
+                            let src =
+                                self.widen_scalar(&mut cursor.insts, src, src_info, op_info.ty);
+                            let out = self.alloc_val();
+                            cursor.insts.push(Inst {
+                                results: vec![(out, op_info.ty)],
+                                op: Op::BitNot(src),
+                            });
                             let out = self.finish_scalar_to_dst(
                                 cursor,
                                 completed_blocks,
@@ -1893,155 +2004,59 @@ impl FnLowerer<'_> {
                                 dst_info,
                             );
                             Ok((out, dst_info))
-                        } else {
-                            let zero = self.emit_const(&mut cursor.insts, zero_constant(op_ty));
-                            match op_info.policy {
-                                ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned => {
-                                    let ovf_op = if op_info.is_unsigned() {
-                                        IntOvfOp::USubOvf
-                                    } else {
-                                        IntOvfOp::SSubOvf
-                                    };
-                                    let out = self.alloc_val();
-                                    let ovf = self.alloc_val();
-                                    cursor.insts.push(Inst {
-                                        results: vec![(out, op_ty), (ovf, Ty::I8)],
-                                        op: Op::IntBinOvf {
-                                            op: ovf_op,
-                                            lhs: zero,
-                                            rhs: src,
-                                        },
-                                    });
-                                    self.emit_trap_branch(
-                                        cursor,
-                                        completed_blocks,
-                                        ovf,
-                                        TrapKind::StoreOverflow,
-                                    );
-                                    let out = self.finish_scalar_to_dst(
-                                        cursor,
-                                        completed_blocks,
-                                        out,
-                                        op_info,
-                                        dst_info,
-                                    );
-                                    Ok((out, dst_info))
-                                }
-                                ScalarPolicy::SaturatingSigned
-                                | ScalarPolicy::SaturatingUnsigned => {
-                                    let sat_op = if op_info.is_unsigned() {
-                                        IntSatOp::USubSat
-                                    } else {
-                                        IntSatOp::SSubSat
-                                    };
-                                    let out = self.alloc_val();
-                                    cursor.insts.push(Inst {
-                                        results: vec![(out, op_ty)],
-                                        op: Op::IntBinSat {
-                                            op: sat_op,
-                                            lhs: zero,
-                                            rhs: src,
-                                        },
-                                    });
-                                    let out = self.finish_scalar_to_dst(
-                                        cursor,
-                                        completed_blocks,
-                                        out,
-                                        op_info,
-                                        dst_info,
-                                    );
-                                    Ok((out, dst_info))
-                                }
-                                _ => {
-                                    let out = self.alloc_val();
-                                    cursor.insts.push(Inst {
-                                        results: vec![(out, op_ty)],
-                                        op: Op::IntBin {
-                                            op: IntBinOp::Sub,
-                                            lhs: zero,
-                                            rhs: src,
-                                        },
-                                    });
-                                    let out = self.finish_scalar_to_dst(
-                                        cursor,
-                                        completed_blocks,
-                                        out,
-                                        op_info,
-                                        dst_info,
-                                    );
-                                    Ok((out, dst_info))
-                                }
-                            }
                         }
-                    }
-                    MirUnOp::Not => {
-                        let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
-                        let out = self.alloc_val();
-                        cursor.insts.push(Inst {
-                            results: vec![(out, Ty::I8)],
-                            op: Op::Bit {
-                                op: BitOp::Xor,
-                                lhs: src,
-                                rhs: one,
-                            },
-                        });
-                        Ok((out, dst_info))
-                    }
-                    MirUnOp::BitNot => {
-                        let op_info = widest_int_op_info(src_info, src_info, dst_info);
-                        let src = self.widen_scalar(&mut cursor.insts, src, src_info, op_info.ty);
-                        let out = self.alloc_val();
-                        cursor.insts.push(Inst {
-                            results: vec![(out, op_info.ty)],
-                            op: Op::BitNot(src),
-                        });
-                        let out = self.finish_scalar_to_dst(
-                            cursor,
-                            completed_blocks,
-                            out,
-                            op_info,
-                            dst_info,
-                        );
-                        Ok((out, dst_info))
-                    }
-                    MirUnOp::Relu => {
-                        let op_info = if src_info.ty.is_float() || dst_info.ty.is_float() {
-                            let op_ty = if src_info.ty == Ty::F64 || dst_info.ty == Ty::F64 {
-                                Ty::F64
+                        MirUnOp::Relu => {
+                            let op_info = if src_info.ty.is_float() || dst_info.ty.is_float() {
+                                let op_ty = if src_info.ty == Ty::F64 || dst_info.ty == Ty::F64 {
+                                    Ty::F64
+                                } else {
+                                    Ty::F32
+                                };
+                                scalar(
+                                    op_ty,
+                                    ScalarPolicy::Float,
+                                    if op_ty == Ty::F64 { 64 } else { 32 },
+                                )
                             } else {
-                                Ty::F32
+                                widest_int_op_info(src_info, src_info, dst_info)
                             };
-                            scalar(
-                                op_ty,
-                                ScalarPolicy::Float,
-                                if op_ty == Ty::F64 { 64 } else { 32 },
-                            )
-                        } else {
-                            widest_int_op_info(src_info, src_info, dst_info)
-                        };
-                        let src = self.widen_scalar(&mut cursor.insts, src, src_info, op_info.ty);
-                        let out = self.lower_relu(&mut cursor.insts, src, op_info)?;
-                        let out = self.finish_scalar_to_dst(
+                            let src =
+                                self.widen_scalar(&mut cursor.insts, src, src_info, op_info.ty);
+                            let out = self.lower_relu(&mut cursor.insts, src, op_info)?;
+                            let out = self.finish_scalar_to_dst(
+                                cursor,
+                                completed_blocks,
+                                out,
+                                op_info,
+                                dst_info,
+                            );
+                            Ok((out, dst_info))
+                        }
+                        MirUnOp::IsNil | MirUnOp::IsNotNil => {
+                            Err(refuse("option-nil-test", &self.name))
+                        }
+                        MirUnOp::Sqrt
+                        | MirUnOp::Gelu
+                        | MirUnOp::Tanh
+                        | MirUnOp::Exp
+                        | MirUnOp::Log => Ok(self.lower_unary_math(
+                            *op,
+                            src,
+                            src_info,
+                            dst_info,
+                            value.ty.semantic_id(),
                             cursor,
                             completed_blocks,
-                            out,
-                            op_info,
+                        )),
+                        MirUnOp::F16Round => Ok(self.lower_f16_round(
+                            src,
+                            src_info,
                             dst_info,
-                        );
-                        Ok((out, dst_info))
-                    }
-                    MirUnOp::IsNil | MirUnOp::IsNotNil => {
-                        Err(refuse("option-nil-test", &self.name))
-                    }
-                    MirUnOp::Sqrt => Err(refuse("unary-math-sqrt", &self.name)),
-                    MirUnOp::Gelu => Err(refuse("unary-math-gelu", &self.name)),
-                    MirUnOp::Tanh => Err(refuse("unary-math-tanh", &self.name)),
-                    MirUnOp::Exp => Err(refuse("unary-math-exp", &self.name)),
-                    MirUnOp::Log => Err(refuse("unary-math-log", &self.name)),
-                    MirUnOp::F16Round => {
-                        Ok(self.lower_f16_round(src, src_info, dst_info, cursor, completed_blocks))
-                    }
-                }?
+                            cursor,
+                            completed_blocks,
+                        )),
+                    }?
+                }
             }
             MirValueKind::Binary { op, lhs, rhs } => {
                 self.lower_binary(*op, lhs, rhs, dst_info, cursor, completed_blocks)?
@@ -2171,7 +2186,17 @@ impl FnLowerer<'_> {
                 MirBinOp::Sub => FloatBinOp::Sub,
                 MirBinOp::Mul => FloatBinOp::Mul,
                 MirBinOp::Div => FloatBinOp::Div,
-                MirBinOp::Mod => return Err(refuse("float-mod", &self.name)),
+                MirBinOp::Mod => {
+                    return Ok(self.lower_float_rem(
+                        lhs,
+                        lhs_info,
+                        rhs,
+                        rhs_info,
+                        dst_info,
+                        cursor,
+                        completed_blocks,
+                    ));
+                }
                 _ => return Err(refuse("float-bin-op", &self.name)),
             };
             let op_ty =
@@ -3052,6 +3077,7 @@ fn lower_function(
         temp_storage: HashMap::new(),
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
+        wrapping_temps: wide_int_ops::compute_wrapping_temps(func, types),
         block_val_tys: HashMap::new(),
         block_map: HashMap::new(),
         val_reprs: HashMap::new(),
@@ -3065,6 +3091,13 @@ fn lower_function(
         .map(|b| (b.id, collect_referenced_value_ids(b)))
         .collect();
     let fusion_plan = fusion::analyze_fusions(func, mir_ctx, &referenced_per_block);
+    let wide_exact_slots = wide_int_ops::analyze_wide_exact_slots(
+        func,
+        mir_ctx,
+        &special_slots,
+        &fusion_plan.fused_temps,
+    );
+    let reachable_blocks = wide_int_ops::compute_reachable_blocks(func);
     let channel_entry_states = if !handler_routes.is_empty() {
         Some(ad_routes::analyze_channel_handlers(
             func,
@@ -3096,12 +3129,18 @@ fn lower_function(
         if lowerer.local_storage.contains_key(&local.id) {
             continue;
         }
-        let storage = closures::alloc_slot_with_override(
-            &mut lowerer,
-            special_slots.get_local(local.id),
-            local.ty,
-            &name,
-        )?;
+        let storage = if wide_exact_slots.contains(&closures::SlotKey::Local(local.id)) {
+            let info = wide_int_ops::wide_exact_slot_info();
+            let slot = lowerer.alloc_slot(info.ty);
+            LocalStorage::Scalar { slot, info }
+        } else {
+            closures::alloc_slot_with_override(
+                &mut lowerer,
+                special_slots.get_local(local.id),
+                local.ty,
+                &name,
+            )?
+        };
         lowerer.local_storage.insert(local.id, storage);
     }
     for temp in &func.temps {
@@ -3109,12 +3148,18 @@ fn lower_function(
         if fusion_plan.fused_temps.contains(&temp.id) {
             continue;
         }
-        let storage = closures::alloc_slot_with_override(
-            &mut lowerer,
-            special_slots.get_temp(temp.id),
-            temp.ty,
-            &name,
-        )?;
+        let storage = if wide_exact_slots.contains(&closures::SlotKey::Temp(temp.id)) {
+            let info = wide_int_ops::wide_exact_slot_info();
+            let slot = lowerer.alloc_slot(info.ty);
+            LocalStorage::Scalar { slot, info }
+        } else {
+            closures::alloc_slot_with_override(
+                &mut lowerer,
+                special_slots.get_temp(temp.id),
+                temp.ty,
+                &name,
+            )?
+        };
         lowerer.temp_storage.insert(temp.id, storage);
     }
 
@@ -3123,6 +3168,9 @@ fn lower_function(
     // any loop back-edge to MIR `bb0` never re-runs entry initialization.
     let prologue_bb = entry_prologue.map(|_| lowerer.alloc_block());
     for block in &func.blocks {
+        if !reachable_blocks.contains(&block.id) {
+            continue;
+        }
         let bid = lowerer.alloc_block();
         lowerer.block_map.insert(block.id, bid);
     }
@@ -3218,6 +3266,9 @@ fn lower_function(
     }
 
     for (block_idx, mir_block) in func.blocks.iter().enumerate() {
+        if !reachable_blocks.contains(&mir_block.id) {
+            continue;
+        }
         lowerer.block_val_tys.clear();
         if let Some(states) = &channel_entry_states {
             lowerer.channel_handlers = states.get(&mir_block.id).cloned().unwrap_or_default();
@@ -3255,7 +3306,23 @@ fn lower_function(
             stmt_idx += 1;
             match &stmt.kind {
                 MirStatementKind::Assign { place, value } => {
-                    let lowered = lowerer.lower_value(value, &mut cursor, &mut completed_blocks)?;
+                    let lowered = if let Some(val) = lowerer.try_lower_checked_wrapping_product(
+                        place,
+                        value,
+                        &mut cursor,
+                        &mut completed_blocks,
+                    )? {
+                        val
+                    } else if let Some(val) = lowerer.try_lower_wide_exact_assign(
+                        place,
+                        value,
+                        &mut cursor,
+                        &mut completed_blocks,
+                    )? {
+                        val
+                    } else {
+                        lowerer.lower_value(value, &mut cursor, &mut completed_blocks)?
+                    };
                     let recorded = if referenced_vals.contains(&value.id) {
                         match &lowered {
                             LoweredValue::Physical {
@@ -3498,7 +3565,22 @@ fn lower_function(
                                 &mut completed_blocks,
                                 Some(*info),
                             )?;
-                            let v = lowerer.widen_scalar(&mut cursor.insts, v, v_info, info.ty);
+                            let v = if v_info
+                                .ty
+                                .int_bits()
+                                .zip(info.ty.int_bits())
+                                .is_some_and(|(a, b)| a > b)
+                            {
+                                lowerer.finish_scalar_to_dst(
+                                    &mut cursor,
+                                    &mut completed_blocks,
+                                    v,
+                                    v_info,
+                                    *info,
+                                )
+                            } else {
+                                lowerer.widen_scalar(&mut cursor.insts, v, v_info, info.ty)
+                            };
                             child = lowerer.emit_arena_detach(&mut cursor.insts)?;
                             vals.push(v);
                         }
@@ -4173,7 +4255,16 @@ pub(crate) fn lower_call_args(
                     }
                     None => lowerer.lower_scalar_operand(arg, cursor, completed, Some(*info))?,
                 };
-                let v = lowerer.widen_scalar(&mut cursor.insts, v, v_info, info.ty);
+                let v = if v_info
+                    .ty
+                    .int_bits()
+                    .zip(info.ty.int_bits())
+                    .is_some_and(|(a, b)| a > b)
+                {
+                    lowerer.finish_scalar_to_dst(cursor, completed, v, v_info, *info)
+                } else {
+                    lowerer.widen_scalar(&mut cursor.insts, v, v_info, info.ty)
+                };
                 if by_ref {
                     let cell_slot = lowerer.alloc_slot(info.ty);
                     lowerer.store_slot(&mut cursor.insts, cell_slot, v);
@@ -4298,6 +4389,7 @@ mod ranged_int;
 mod runtime;
 mod scalar_math;
 mod wide;
+mod wide_int_ops;
 
 #[cfg(test)]
 #[path = "lib_test.rs"]
@@ -4310,3 +4402,7 @@ mod parity_tests;
 #[cfg(test)]
 #[path = "store_trap_test.rs"]
 mod store_trap_tests;
+
+#[cfg(test)]
+#[path = "wide_int_ops_test.rs"]
+mod wide_int_ops_tests;

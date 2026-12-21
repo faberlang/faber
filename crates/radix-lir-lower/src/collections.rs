@@ -1081,6 +1081,10 @@ impl FnLowerer<'_> {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }
                 let is_float = matches!(elem_repr, Some(ValueRepr::Scalar(s)) if s.ty.is_float());
+                let is_u64 = matches!(
+                    elem_repr,
+                    Some(ValueRepr::Scalar(s)) if s.is_unsigned() && s.bit_width == 64
+                );
                 if is_float {
                     let imp = self.imports.array_sum_f64();
                     let sum = self.call_rt_import_val(&mut cursor.insts, imp, &[handle], Ty::F64);
@@ -1090,6 +1094,8 @@ impl FnLowerer<'_> {
                         cursor,
                         completed,
                     )
+                } else if is_u64 {
+                    self.lower_u64_array_sum(destination, handle, cursor, completed)
                 } else {
                     let imp = self.imports.array_sum();
                     let sum = self.call_rt_import_val(&mut cursor.insts, imp, &[handle], Ty::I64);
