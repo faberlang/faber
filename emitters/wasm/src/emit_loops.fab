@@ -755,3 +755,97 @@ fn emit_field_set_op(mut es.FnState st, mb.WasmModule mod, int fty) → void {
         st.call(mod.imp_field_set_i32)
     }
 }
+
+@ public
+fn emit_inf_range_step_trap(mut es.FnState st, mut mb.WasmModule mod, int step_loc, bool descending, int asc_loc) → void {
+    st.local_get(step_loc)
+    st.i64_const(0)
+    st.call(mod.imp_inf_int)
+    st.call(mod.imp_inf_compare)
+    st.i32_const(0)
+    st.op(binary.OP_I32_LE_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    es.emit_text_const(mut st, mut mod, "range step must be positive")
+    st.i32_const(0)
+    st.call(mod.imp_trap)
+    st.op(binary.OP_END)
+    st.i32_const(when descending then 0 else 1)
+    st.local_set(asc_loc)
+}
+
+@ public
+fn emit_inf_range_init_idx(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    bool descending,
+    bool inclusive,
+    int lower_loc,
+    int end_loc,
+    int idx_loc
+) → void {
+    if descending {
+        st.local_get(end_loc)
+
+        if ¬inclusive {
+            st.i64_const(1)
+            st.call(mod.imp_inf_int)
+            st.i32_const(1)
+            st.call(mod.imp_inf_binop)
+        }
+
+        st.local_set(idx_loc)
+    }
+    else {
+        st.local_get(lower_loc)
+        st.local_set(idx_loc)
+    }
+}
+
+@ public
+fn emit_inf_range_exit_check(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    bool inclusive,
+    int idx_loc,
+    int lower_loc,
+    int end_loc,
+    int asc_loc
+) → void {
+    st.local_get(asc_loc)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I32)
+    st.local_get(idx_loc)
+    st.local_get(end_loc)
+    st.call(mod.imp_inf_compare)
+    st.i32_const(0)
+    st.op(when inclusive then binary.OP_I32_GT_S else binary.OP_I32_GE_S)
+    st.op(binary.OP_ELSE)
+    st.local_get(idx_loc)
+    st.local_get(lower_loc)
+    st.call(mod.imp_inf_compare)
+    st.i32_const(0)
+    st.op(binary.OP_I32_LT_S)
+    st.op(binary.OP_END)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+}
+
+@ public
+fn emit_inf_range_advance(mut es.FnState st, mb.WasmModule mod, int idx_loc, int step_loc, int asc_loc) → void {
+    st.local_get(asc_loc)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(idx_loc)
+    st.local_get(step_loc)
+    st.i32_const(0)
+    st.call(mod.imp_inf_binop)
+    st.local_set(idx_loc)
+    st.op(binary.OP_ELSE)
+    st.local_get(idx_loc)
+    st.local_get(step_loc)
+    st.i32_const(1)
+    st.call(mod.imp_inf_binop)
+    st.local_set(idx_loc)
+    st.op(binary.OP_END)
+}
