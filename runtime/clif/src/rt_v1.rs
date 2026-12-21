@@ -49,8 +49,9 @@ use crate::{
     __faber_clif_v1_conversion_fault_text, __faber_clif_v1_main,
     __faber_clif_v1_set_display_tokens, __faber_clif_v1_text_from_bits,
     __faber_clif_v1_text_from_bool, __faber_clif_v1_text_from_f64,
-    __faber_clif_v1_text_tuple_prefix, __faber_clif_v1_trap_float_store,
-    __faber_clif_v1_trap_store, __faber_clif_v1_trap_store_wide, Incipit, emit, flush, with_tokens,
+    __faber_clif_v1_text_tuple_prefix, __faber_clif_v1_trap_conversion_status,
+    __faber_clif_v1_trap_float_store, __faber_clif_v1_trap_store, __faber_clif_v1_trap_store_wide,
+    Incipit, emit, flush, with_tokens,
 };
 
 // Mirrors `radix_abi::TRAP_KIND_*` (runtime crates cannot depend on `radix-abi`),
@@ -283,6 +284,13 @@ pub unsafe extern "C" fn __faber_rt_v1_trap(
 pub extern "C" fn __faber_rt_v1_trap_kind_site(_arena: *const Arena, kind: i32, site: i32) -> ! {
     let (line, code) = format_trap_kind_site(kind, site);
     exit_with_formatted_trap(&line, code);
+}
+
+/// Report a failed conversion from its runtime status through
+/// [`__faber_clif_v1_trap_conversion_status`] (exit 65).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_trap_conversion_status(arena: *const Arena, status: i32) -> ! {
+    __faber_clif_v1_trap_conversion_status(arena, status)
 }
 
 /// Report a failed implicit integer store through [`__faber_clif_v1_trap_store`].

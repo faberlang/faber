@@ -13,8 +13,8 @@ use crate::list::{
     __faber_clif_v1_list_contains, __faber_clif_v1_list_eq, __faber_clif_v1_list_extend,
     __faber_clif_v1_list_len, __faber_clif_v1_list_reverse_in_place, __faber_clif_v1_list_reversed,
     __faber_clif_v1_list_slice, __faber_clif_v1_list_sorted, __faber_clif_v1_list_sorted_by_keys,
-    __faber_clif_v1_list_sum_f64, __faber_clif_v1_list_sum_i64, __faber_clif_v1_list_window,
-    list_mut, list_new_from, list_ref,
+    __faber_clif_v1_list_sum_f64, __faber_clif_v1_list_sum_i64, __faber_clif_v1_list_sum_wide,
+    __faber_clif_v1_list_window, list_mut, list_new_from, list_ref,
 };
 use crate::map::{
     __faber_clif_v1_map_has, __faber_clif_v1_map_keys, __faber_clif_v1_map_len,
@@ -37,7 +37,8 @@ use crate::text::{
     __faber_clif_v1_text_test, text_bytes, text_new, text_str,
 };
 use crate::values::{Present, TAG_BITS, TAG_TEXT};
-use crate::{__faber_clif_v1_read_all, __faber_clif_v1_trap_conversion_status};
+use crate::{__faber_clif_v1_read_all, exit_contract_trap};
+use radix_runtime_contract::trap::{ConversionTrap, Trap, TrapKind};
 
 // Mirrors `radix_abi::ARRAY_RANGE_*`.
 const ARRAY_RANGE_SLICE: i32 = 1;
@@ -344,6 +345,24 @@ pub unsafe extern "C" fn __faber_rt_v1_array_sum_f64(
 ) -> f64 {
     let arr = unsafe { &*handle };
     unsafe { __faber_clif_v1_list_sum_f64(arena, arr.list) }
+}
+
+/// Return the low 64 bits of the exact integer sum of `handle`, storing the high 64 bits
+/// in the wide-result TLS slot read by `__faber_rt_v1_wide_hi`.
+///
+/// `mode == 1` interprets each element as an unsigned 64-bit integer; other modes are signed.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` addresses a live integer [`RtArray`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_array_sum_wide(
+    arena: *const Arena,
+    handle: *const RtArray,
+    mode: i32,
+) -> i64 {
+    let arr = unsafe { &*handle };
+    unsafe { __faber_clif_v1_list_sum_wide(arena, arr.list, mode) }
 }
 
 /// Optional array access/removal selected by `radix_abi::ARRAY_OPTION_*`.
@@ -966,7 +985,10 @@ pub unsafe extern "C" fn __faber_rt_v1_text_from_bytes(
 ) -> *const u8 {
     let raw = unsafe { length_prefixed_bytes(handle) };
     if std::str::from_utf8(raw).is_err() {
-        __faber_clif_v1_trap_conversion_status(arena, 1);
+        exit_contract_trap(
+            Trap::Conversion(ConversionTrap::failed("list<b8>", "textus")),
+            TrapKind::Conversion,
+        );
     }
     text_new(arena, raw)
 }
@@ -1020,7 +1042,10 @@ pub unsafe extern "C" fn __faber_rt_v1_ascii_from_text(
 ) -> *mut u8 {
     let raw = unsafe { text_bytes(handle) };
     if raw.iter().any(|&b| b == 0 || b >= 128) {
-        __faber_clif_v1_trap_conversion_status(arena, 1);
+        exit_contract_trap(
+            Trap::Conversion(ConversionTrap::failed("textus", "ascii")),
+            TrapKind::Conversion,
+        );
     }
     let ptr = arena_ref(arena).alloc_raw(raw.len() + 1, 1);
     unsafe {
