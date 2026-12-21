@@ -1195,7 +1195,7 @@ function valToCompactString(v, displayTokens) {
     case "array":
       return "[" + v.v.map((x) => x.tag === "string" ? jsonEscapeString(x.v) : valToCompactString(x, displayTokens)).join(", ") + "]";
     case "map": {
-      const keys = Array.from(v.v.keys()).sort(utf8Cmp);
+      const keys = v.genusId !== undefined ? Array.from(v.v.keys()) : Array.from(v.v.keys()).sort(utf8Cmp);
       return "{" + keys.map((k) => {
         const item = v.v.get(k);
         const vs = item.tag === "string" ? jsonEscapeString(item.v) : valToCompactString(item, displayTokens);
@@ -1203,48 +1203,48 @@ function valToCompactString(v, displayTokens) {
       }).join(", ") + "}";
     }
     default:
-      if (desc.startsWith("tup[") && desc.endsWith("]")) {
-      const tup = handles.get(Number(raw));
-      const parts = [];
-      const inner = desc.slice(4, -1);
-      let depth = 0;
-      let start = 0;
-      const elems = [];
-      for (let i = 0; i < inner.length; i += 1) {
-        const ch = inner[i];
-        if (ch === "[") depth += 1;
-        else if (ch === "]") depth -= 1;
-        else if (ch === "," && depth === 0) {
-          elems.push(inner.slice(start, i));
-          start = i + 1;
-        }
-      }
-      if (inner.length > start) elems.push(inner.slice(start));
-      for (let i = 0; i < elems.length; i += 1) {
-        parts.push(formatDisplayDesc(tup.items[i], elems[i], true));
-      }
-      return `${displayTokens.tuple} [${parts.join(", ")}]`;
-    }
-    if (desc === "cplx") {
-      const c = handles.get(Number(raw));
-      const negIm = c.im < 0 || Object.is(c.im, -0);
-      const imAbs = negIm ? -c.im : c.im;
-      return `${formatFloat(c.re)} ${negIm ? "-" : "+"} ${formatFloat(imAbs)}i`;
-    }
-    if (desc.startsWith("que:") || desc.startsWith("stk:") || desc.startsWith("hep:")) {
-      const inner = desc.slice(4);
-      const col = handles.get(Number(raw));
-      return "[" + col.items.map((item) => {
-        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
-        return formatDisplayDesc(valBits, inner, true);
-      }).join(", ") + "]";
-    }
-    if (desc === "rng") {
-      const r = handles.get(Number(raw));
-      return `${r.start}${r.inclusive ? "…" : "‥"}${r.end}`;
-    }
-    return "";
+      return "";
   }
+}
+
+// Keep in sync with `crates/radix-runtime-contract/src/{fault_codes,trap}.rs`.
+const ABORT_FAULT_EXIT_CODES = {
+  ERR001: 66,
+  ERR002: 77,
+  ERR003: 74,
+  ERR004: 74,
+  ERR005: 70,
+  ERR006: 73,
+  ERR007: 75,
+  ERR008: 69,
+  ERR009: 74,
+  ERR010: 73,
+  ERR011: 74,
+  ERR012: 74,
+  ERR013: 70,
+  ERR014: 69,
+  ERR015: 75,
+};
+
+function abortExitClass(reason) {
+  const m = /^(\S+)\s/.exec(String(reason));
+  if (m && Object.prototype.hasOwnProperty.call(ABORT_FAULT_EXIT_CODES, m[1])) {
+    return ABORT_FAULT_EXIT_CODES[m[1]];
+  }
+  return 70;
+}
+
+function splitMapDesc(rest) {
+  let depth = 0;
+  for (let i = 0; i < rest.length - 1; i += 1) {
+    const ch = rest[i];
+    if (ch === "[") depth += 1;
+    else if (ch === "]") depth -= 1;
+    else if (depth === 0 && ch === "=" && rest[i + 1] === ">") {
+      return [rest.slice(0, i), rest.slice(i + 2)];
+    }
+  }
+  return ["str", rest];
 }
 
 function unescapeSchemaField(s) {
@@ -1276,6 +1276,7 @@ function parseSchemaSpec(spec) {
       wire: unescapeSchemaField(parts[1]),
       opt: parts[2] === "1",
       desc: parts[3],
+      defSpec: parts.length >= 5 ? parts[4] : "",
     });
   }
   return fields;
@@ -1418,10 +1419,19 @@ export function buildFaberHost({
   const structSchemas = new Map();
 
   function getValueObj(h) {
-    if (h === 0) return VAL_NULL;
-    const obj = handles.tryGet(h);
-    if (!obj) return VAL_NULL;
-    if (obj.kind === "value" || obj.kind === "json") return obj.v;
+    let cur = Number(h);
+    for (let depth = 0; depth < 8; depth += 1) {
+      if (cur === 0) return VAL_NULL;
+      const obj = handles.tryGet(cur);
+      if (!obj) return VAL_NULL;
+      if (obj.kind === "value" || obj.kind === "json") return obj.v;
+      if (obj.kind === "option") {
+        if (!obj.present) return VAL_NULL;
+        cur = Number(obj.value);
+        continue;
+      }
+      return VAL_NULL;
+    }
     return VAL_NULL;
   }
 
@@ -1450,8 +1460,9 @@ export function buildFaberHost({
       const h = Number(raw);
       if (h === 0) return VAL_NULL;
       const opt = handles.get(h);
-      if (!opt.present) return VAL_NULL;
       const inner = desc.slice(4);
+      if (opt.kind !== "option") return valFromDescRaw(raw, inner);
+      if (!opt.present) return VAL_NULL;
       const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(opt.value)) : opt.value;
       return valFromDescRaw(valBits, inner);
     }
@@ -1478,11 +1489,11 @@ export function buildFaberHost({
       };
     }
     if (desc.startsWith("map:")) {
-      const inner = desc.slice(4);
+      const [kdesc, inner] = splitMapDesc(desc.slice(4));
       const mp = handles.get(Number(raw));
       const out = new Map();
       for (const [k, item] of mp.entries.entries()) {
-        const keyStr = texts.read(Number(k));
+        const keyStr = kdesc === "str" ? texts.read(Number(k)) : formatDisplayDesc(k, kdesc, false);
         const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
         out.set(keyStr, valFromDescRaw(valBits, inner));
       }
@@ -1515,12 +1526,36 @@ export function buildFaberHost({
           out.set(f.wire, valFromDescRaw(innerBits, f.desc));
         }
       }
-      return { tag: "map", v: out };
+      const isAnon = !schema.name || schema.name.startsWith("__record_");
+      return isAnon ? { tag: "map", v: out } : { tag: "map", v: out, genusId: gid };
     }
     return VAL_NULL;
   }
 
-  function defaultValueForDesc(desc) {
+  function defaultValueForDesc(desc, defSpec = "") {
+    if (defSpec) {
+      if (defSpec.startsWith("s:") && desc === "str") {
+        return { ok: true, raw: BigInt(texts.intern(unescapeSchemaField(defSpec.slice(2)))) };
+      }
+      if (defSpec.startsWith("b:") && desc === "bool") {
+        return { ok: true, raw: defSpec === "b:1" ? 1n : 0n };
+      }
+      if (defSpec.startsWith("i:")) {
+        const bi = BigInt(defSpec.slice(2));
+        if (desc === "inf") return { ok: true, raw: BigInt(handles.alloc({ kind: "inf", value: bi })) };
+        const range = intRangeOfDesc(desc);
+        if (range && bi >= range[0] && bi <= range[1]) {
+          return { ok: true, raw: desc === "u64" ? BigInt.asIntN(64, bi) : bi };
+        }
+      }
+      if (defSpec.startsWith("f:") && (desc === "f64" || desc === "f32")) {
+        return { ok: true, raw: BigInt.asIntN(64, BigInt(defSpec.slice(2))) };
+      }
+      if (defSpec === "n:" && desc.startsWith("opt:")) {
+        const inner = desc.slice(4);
+        return { ok: true, raw: BigInt(handles.alloc({ kind: "option", elemKind: descHostKindCode(inner), present: false, value: 0n })) };
+      }
+    }
     if (desc === "bool") return { ok: true, raw: 0n };
     if (desc === "str") return { ok: true, raw: BigInt(texts.intern("")) };
     if (desc === "f64" || desc === "f32") return { ok: true, raw: f64ToI64Bits(0.0) };
@@ -1529,6 +1564,18 @@ export function buildFaberHost({
     if (desc.startsWith("opt:")) {
       const inner = desc.slice(4);
       return { ok: true, raw: BigInt(handles.alloc({ kind: "option", elemKind: descHostKindCode(inner), present: false, value: 0n })) };
+    }
+    if (desc.startsWith("arr:")) {
+      const inner = desc.slice(4);
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "array", elemKind: descHostKindCode(inner), items: [] })) };
+    }
+    if (desc.startsWith("map:")) {
+      const [kdesc, inner] = splitMapDesc(desc.slice(4));
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "map", keyKind: descHostKindCode(kdesc), valKind: descHostKindCode(inner), ordered: false, entries: new Map() })) };
+    }
+    if (desc.startsWith("set:")) {
+      const inner = desc.slice(4);
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "set", elemKind: descHostKindCode(inner), items: new Set() })) };
     }
     return { ok: false, raw: 0n };
   }
@@ -1623,7 +1670,8 @@ export function buildFaberHost({
     }
     if (desc.startsWith("map:")) {
       if (v.tag !== "map") return { ok: false, raw: 0n };
-      const inner = desc.slice(4);
+      const [kdesc, inner] = splitMapDesc(desc.slice(4));
+      const kk = descHostKindCode(kdesc);
       const vk = descHostKindCode(inner);
       const entries = new Map();
       for (const [k, item] of v.v.entries()) {
@@ -1632,13 +1680,17 @@ export function buildFaberHost({
         const mv = (inner === "f64" || inner === "f32") ? i64BitsToF64(res.raw) : res.raw;
         entries.set(BigInt(texts.intern(k)), mv);
       }
-      return { ok: true, raw: BigInt(handles.alloc({ kind: "map", keyKind: descHostKindCode("str"), valKind: vk, entries })) };
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "map", keyKind: kk, valKind: vk, entries })) };
     }
     if (desc.startsWith("rec:")) {
       if (v.tag !== "map") return { ok: false, raw: 0n };
       const gid = Number(desc.slice(4));
       const schema = structSchemas.get(gid);
       if (!schema) return { ok: false, raw: 0n };
+      const isAnon = !schema.name || schema.name.startsWith("__record_");
+      if (v.genusId !== undefined && !isAnon && v.genusId !== gid) {
+        return { ok: false, raw: 0n };
+      }
       const fields = [];
       let fieldKinds = "";
       for (let i = 0; i < schema.fields.length; i += 1) {
@@ -1667,7 +1719,7 @@ export function buildFaberHost({
           }
         } else if (!has) {
           if (strict) return { ok: false, raw: 0n };
-          const def = defaultValueForDesc(f.desc);
+          const def = defaultValueForDesc(f.desc, f.defSpec);
           if (!def.ok) return { ok: false, raw: 0n };
           if (f.desc === "f64" || f.desc === "f32") fields.push(i64BitsToF64(def.raw));
           else if (intRangeOfDesc(f.desc)) fields.push(def.raw);
@@ -1716,8 +1768,11 @@ export function buildFaberHost({
       const h = Number(raw);
       if (h === 0) return displayTokens.none;
       const opt = handles.get(h);
-      if (!opt.present) return displayTokens.none;
       const inner = desc.slice(4);
+      if (opt.kind !== "option") {
+        return formatDisplayDesc(raw, inner, quoteStrings);
+      }
+      if (!opt.present) return displayTokens.none;
       const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(opt.value)) : opt.value;
       return formatDisplayDesc(valBits, inner, quoteStrings);
     }
@@ -1732,27 +1787,31 @@ export function buildFaberHost({
     if (desc.startsWith("set:")) {
       const inner = desc.slice(4);
       const s = handles.get(Number(raw));
-      return "{" + Array.from(s.items).map((item) => {
+      return "[" + Array.from(s.items).map((item) => {
         const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
         return formatDisplayDesc(valBits, inner, true);
-      }).join(", ") + "}";
+      }).join(", ") + "]";
     }
     if (desc.startsWith("map:")) {
-      const inner = desc.slice(4);
+      const [kdesc, inner] = splitMapDesc(desc.slice(4));
       const mp = handles.get(Number(raw));
       const pairs = Array.from(mp.entries.entries()).map(([k, item]) => {
-        const ks = texts.read(Number(k));
+        const kBits = (kdesc === "f64" || kdesc === "f32") ? f64ToI64Bits(Number(k)) : k;
+        const displayKey = formatDisplayDesc(kBits, kdesc, true);
+        const sortKey = kdesc === "str" ? texts.read(Number(k)) : displayKey;
         const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
-        return [ks, formatDisplayDesc(valBits, inner, true)];
+        return [sortKey, displayKey, formatDisplayDesc(valBits, inner, true)];
       });
       if (!mp.ordered) pairs.sort((a, b) => utf8Cmp(a[0], b[0]));
-      return "{" + pairs.map(([k, vs]) => `${jsonEscapeString(k)}: ${vs}`).join(", ") + "}";
+      return "{" + pairs.map(([, dk, vs]) => `${dk}: ${vs}`).join(", ") + "}";
     }
     if (desc.startsWith("rec:")) {
       const gid = Number(desc.slice(4));
       const st = handles.get(Number(raw));
       const schema = structSchemas.get(gid);
       if (!schema) return `Record#${gid}`;
+      const isAnon = !schema.name || schema.name.startsWith("__record_");
+      if (schema.fields.length === 0) return isAnon ? "{}" : schema.name;
       const parts = [];
       for (let i = 0; i < schema.fields.length; i += 1) {
         const f = schema.fields[i];
@@ -1761,7 +1820,23 @@ export function buildFaberHost({
         const bits = (fdesc === "f64" || fdesc === "f32") ? f64ToI64Bits(Number(fraw)) : fraw;
         parts.push(`${f.name} = ${formatDisplayDesc(bits, fdesc, true)}`);
       }
-      return `${schema.name} { ${parts.join(", ")} }`;
+      return isAnon ? `{ ${parts.join(", ")} }` : `${schema.name} { ${parts.join(", ")} }`;
+    }
+    if (desc === "enum") {
+      const st = handles.get(Number(raw));
+      const schema = structSchemas.get(st.genusId);
+      if (!schema) return `Enum#${st.genusId}`;
+      const displayName = schema.name.replace("::", ".");
+      if (schema.fields.length === 0) return displayName;
+      const parts = [];
+      for (let i = 0; i < schema.fields.length; i += 1) {
+        const f = schema.fields[i];
+        const fdesc = f.opt ? `opt:${f.desc}` : f.desc;
+        const fraw = st.fields[i];
+        const bits = (fdesc === "f64" || fdesc === "f32") ? f64ToI64Bits(Number(fraw)) : fraw;
+        parts.push(`${f.name} = ${formatDisplayDesc(bits, fdesc, true)}`);
+      }
+      return `${displayName} { ${parts.join(", ")} }`;
     }
     if (desc.startsWith("tup[") && desc.endsWith("]")) {
       const tup = handles.get(Number(raw));
@@ -2420,7 +2495,7 @@ export function buildFaberHost({
       } else {
         line = `abort: ${msg}`;
       }
-      throw faberError(`faber trap(${kind}): ${msg}`, line, 70);
+      throw faberError(`faber trap(${kind}): ${msg}`, line, line.startsWith("abort: ") ? abortExitClass(msg) : 70);
     },
     __faber_rt_v1_err_enter() {
       catchDepth += 1;
@@ -4266,8 +4341,19 @@ export function buildFaberHost({
       return handles.alloc({ kind: "value", v: valFromDescRaw(raw, texts.read(descH)) });
     },
     __faber_rt_v1_val_to_desc(valH, descH, strict) {
-      const v = getValueObj(valH);
       const desc = texts.read(descH);
+      const obj = handles.tryGet(Number(valH));
+      let v;
+      if (obj && obj.kind === "array" && desc.startsWith("arr:")) {
+        const inner = desc.slice(4);
+        const compatible =
+          (obj.elemKind === 1 && Boolean(intRangeOfDesc(inner))) ||
+          (obj.elemKind === 2 && (inner === "f64" || inner === "f32")) ||
+          (obj.elemKind === 3 && inner === "inf");
+        v = compatible ? valFromDescRaw(valH, desc) : getValueObj(valH);
+      } else {
+        v = getValueObj(valH);
+      }
       const res = convertValToDesc(v, desc, strict !== 0);
       if (!res.ok) {
         failValueConv("value to record conversion failed");

@@ -35,6 +35,26 @@ fn section(string doc) → sexp.Tree ⇥ string {
     }
 }
 
+fn import_class_methods(mut state.Emitter em, int field_node, string owner_class) → void {
+    let _ methods_node ← hir.find_child_by_tag(em.tree, field_node, "methods")
+
+    if methods_node ≺ 0 then return
+
+    let _ mrows ← em.kids(methods_node)
+
+    for range 1 ‥ mrows.length() let m {
+        let _ mrow ← em.kids(mrows[m])
+
+        if mrow.length() ≺ 3 then continue
+
+        let _ mname ← em.atom(mrow[2])
+        let _ mkey ← "§:§"(owner_class, mname)
+        let _ ekey ← "method:" + mkey
+
+        if em.exports.has(ekey) and ¬ em.methods.has(mkey) then em.methods[mkey] ← em.exports[ekey]
+    }
+}
+
 # A selective binding and its nominal type have separate compiler IDs.
 # Resolve the type through the declaring file interface, even for aliases.
 fn imported_class(mut state.Emitter em, int resolver, string source, string symbol, string owner) → void ⇥ string {
@@ -63,6 +83,7 @@ fn imported_class(mut state.Emitter em, int resolver, string source, string symb
 
             em.names[key] ← owner
             em.classes[owner] ← symbol
+            import_class_methods(mut em, field[2], owner)
             return
         }
     }
@@ -114,19 +135,55 @@ fn import_namespace_classes(mut state.Emitter em, int resolver, string source, s
 
             em.names[key] ← owner_class
             em.classes[owner_class] ← symbol
+            import_class_methods(mut em, field[2], owner_class)
         }
     }
 }
 
-fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string> imports) → void ⇥ string {
+fn is_console_module(string source) → bool {
+    return source ≡ "norma:console" or source ≡ "faber:console"
+}
+
+fn is_text_module(string source) → bool {
+    return source ≡ "norma:text" or source ≡ "faber:text"
+}
+
+fn bind_console_selective(mut state.Emitter em, list<int> bindings, mut list<string> console_shims) → void ⇥ string {
+    for range 1 ‥ bindings.length() let j {
+        let _ selected ← em.kids(bindings[j])
+
+        if selected.length() ≢ 4 or (¬ hir.is_nil(em.tree, selected[3]) and ¬ sexp.is_string(em.tree, selected[3])) then throw "unsupported selective import"
+
+        let _ member ← em.atom(selected[2])
+        let _ id ← hir.decode_def_id(em.tree, selected[1])
+        let _ local ← "§"(id)
+
+        if id ≺ 0 or em.names.has(local) then throw "invalid selective binding"
+
+        if ¬ ["write_partial", "write_line", "write_bytes"].contains(member) then state.unsupported_feature("unsupported console member " + member)
+
+        let _ shim ← "_console_" + member
+        em.names[local] ← shim
+
+        if ¬ console_shims.contains(member) then console_shims.append(member)
+    }
+}
+
+fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string> imports, mut list<string> console_shims) → void ⇥ string {
     let _ imp ← em.kids(node)
 
     if imp.length() ≺ 5 then throw "invalid import"
 
     let _ bindings ← em.kids(imp[3])
+    let _ source_name ← em.atom(imp[1])
 
-    if em.atom(imp[4]) ≡ "#true" and imports.has(em.atom(imp[1])) {
-        let _ owner ← imports[em.atom(imp[1])]
+    if em.atom(imp[4]) ≡ "#true" and is_console_module(source_name) {
+        bind_console_selective(mut em, bindings, mut console_shims)
+        return
+    }
+
+    if em.atom(imp[4]) ≡ "#true" and imports.has(source_name) {
+        let _ owner ← imports[source_name]
 
         for range 1 ‥ bindings.length() let j {
             let _ selected ← em.kids(bindings[j])
@@ -140,7 +197,6 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
             if id ≺ 0 or em.names.has(local) then throw "invalid selective binding"
 
             if em.exports.has("class:" + key) {
-                let _ source_name ← em.atom(imp[1])
                 let _ symbol_name ← em.atom(selected[2])
                 let _ owner_class ← em.exports["class:" + key]
                 imported_class(mut em, resolver, source_name, symbol_name, owner_class)
@@ -169,20 +225,19 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
 
     let _ name ← when hir.is_nil(em.tree, binding[3]) then em.atom(binding[2]) else em.atom(binding[3])
 
-    if em.atom(imp[1]) ≡ "norma:console" and name ≡ "console" {
-        em.console_def ← id
+    if is_console_module(source_name) {
+        if em.console_def ≺ 0 then em.console_def ← id
     }
-    elif em.atom(imp[1]) ≡ "norma:text" and em.atom(imp[4]) ≡ "#false" {
+    elif is_text_module(source_name) and em.atom(imp[4]) ≡ "#false" {
         em.text_def ← id
     }
     elif imports.has(name) {
         let _ owner ← imports[name]
-        let _ source_name ← em.atom(imp[1])
         em.namespaces["§"(id)] ← owner
         import_namespace_classes(mut em, resolver, source_name, name, owner)
     }
-    elif em.atom(imp[1]).starts_with("norma:") {
-        state.unsupported_feature("unsupported provider " + em.atom(imp[1]))
+    elif source_name.starts_with("norma:") or source_name.starts_with("faber:") {
+        state.unsupported_feature("unsupported provider " + source_name)
     }
     else {
         throw "unsupported import"
@@ -495,6 +550,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
     let _ items ← em.kids(mks[1])
     let _ user_annotations ← collect_user_annotations(em, mks[1])
+    mut list<string> console_shims ← []
 
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
@@ -548,10 +604,23 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         elif kind ≡ "struct" {
             let _ owner ← em.bind(item[2])
             register_class(mut em, owner, item[4])
+            let _ is_public ← check_item_annotations(em, item[3], user_annotations)
             publish_item(em, item, "class:§§"(prefix, em.classes[owner]), mut exports, user_annotations)
+
+            if is_public {
+                let _ decl ← em.kids(item[4])
+                let _ methods ← em.kids(decl[4])
+
+                for range 1 ‥ methods.length() let m {
+                    let _ method ← em.kids(methods[m])
+                    let _ function ← em.kids(method[2])
+                    let _ mkey ← "method:§:§"(owner, em.atom(function[1]))
+                    exports[mkey] ← em.name(method[1])
+                }
+            }
         }
         elif kind ≡ "import" {
-            bind_import(mut em, item[4], resolver, imports)
+            bind_import(mut em, item[4], resolver, imports, mut console_shims)
         }
         else {
             throw "unsupported module item"
@@ -566,6 +635,18 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         if ¬ shared_runtime then out.append(support.prelude())
 
         if libraries ≢ "" then out.append(libraries)
+    }
+
+    for from console_shims let member {
+        if member ≡ "write_partial" {
+            out.append("def _console_write_partial(value):\n    sys.stdout.write(value)\n")
+        }
+        elif member ≡ "write_line" {
+            out.append("def _console_write_line(value):\n    sys.stdout.write(value + '\\n')\n")
+        }
+        elif member ≡ "write_bytes" {
+            out.append("def _console_write_bytes(value):\n    sys.stdout.flush()\n    sys.stdout.buffer.write(bytes(value))\n    sys.stdout.buffer.flush()\n")
+        }
     }
 
     let _ class_consts ← emit_class_defaults(mut em, items, mut out)
@@ -614,6 +695,10 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
                 for from definition(mut em, method_name, method_parts, receiver_name) let line {
                     out.append(line)
                 }
+
+                let _ method_sym ← em.atom(method_parts[1])
+                out.append("globals().setdefault('_METHODS', {})[(§, §)] = §"(state.literal(receiver_name), state.literal(method_sym), method_name))
+                out.append("")
             }
         }
 
