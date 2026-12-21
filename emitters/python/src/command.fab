@@ -19,8 +19,7 @@ fn runtime() → string {
 
             def fail(message, command=name, flags=shared, args=(), root=True):
                 print('error: ' + message, file=sys.stderr)
-                if mounted:
-                    print(usage(command, flags, args, root), file=sys.stderr)
+                print(usage(command, flags, args, root), file=sys.stderr)
                 raise SystemExit(64 if mounted else 2)
 
             def spellings(flag):
@@ -65,7 +64,9 @@ fn runtime() → string {
                     if item == '--version' and root and version:
                         print(version)
                         raise SystemExit(0)
-                    if item == '--' and not (root and commands):
+                    if item == '--':
+                        if root and commands:
+                            return raw[i+1:]
                         positional.extend(raw[i+1:])
                         break
                     if item.startswith('-') and len(item) > 1:
@@ -99,9 +100,18 @@ fn runtime() → string {
             if not commands:
                 return values
             if tail:
-                for route, aliases, text, function, takes_args, flags, args in commands:
-                    size = len(route)
-                    if tail[:size] == route or (tail[:size-1] == route[:-1] and len(tail) >= size and tail[size-1] in aliases):
+                candidates = []
+                for entry in commands:
+                    route, aliases = entry[0], entry[1]
+                    candidates.append((route, entry))
+                    for alias in aliases:
+                        parts = [part for part in alias.split('/') if part]
+                        if parts:
+                            candidates.append((parts, entry))
+                candidates.sort(key=lambda item: -len(item[0]))
+                for pattern, (route, aliases, text, function, takes_args, flags, args) in candidates:
+                    size = len(pattern)
+                    if tail[:size] == pattern:
                         parse(tail[size:], name + ' ' + ' '.join(route), text, shared + flags, args, False)
                         function(values) if takes_args else function()
                         raise SystemExit(0)
