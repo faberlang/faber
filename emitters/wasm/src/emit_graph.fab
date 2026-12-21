@@ -979,10 +979,12 @@ fn new_graph_builder(
     list<ug.UnitInfo> units,
     mb.WasmModule mod
 ) → GraphBuilder {
-    let ug.UnitInfo u0 ← units[0]
+    mut list<ug.UnitInfo> all_units ← copy units
+    eha.populate_console_defs(trees, mut all_units)
+    let ug.UnitInfo u0 ← all_units[0]
     return GraphBuilder {
         trees ← trees,
-        units ← units,
+        units ← all_units,
         cur_unit ← 0,
         htree ← trees[u0.tree_idx],
         type_nodes ← u0.type_nodes,
