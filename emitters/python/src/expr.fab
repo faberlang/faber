@@ -28,7 +28,7 @@ fn bounded_capacity(state.Emitter em, int type_atom) → int ⇥ string {
 }
 
 fn capacity_guard(string val, int cap, string msg) → string ⇥ string {
-    if cap ≺ 0 then return val
+    if cap ≺ 0 then throw "unsupported dynamic bounded capacity"
 
     return "(lambda _v: (_ for _ in ()).throw(_Failure(§, 65, 'ERR017')) if len(_v) > § else _v)(§)"(state.literal(msg), cap, val)
 }
@@ -380,13 +380,23 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
 
         if arr_kids.length() ≺ 2 or em.type_name(hir.parse_int_atom(em.tree, arr_kids[1])) ≢ "b8" then throw "unsupported text conversion"
 
+        let _ dst_tag ← em.tag(em.type_node(target_atom))
         let _ src ← emit_expr(mut em, source)
+        mut string decoded ← ""
 
         if dst_ty ≡ "ascii" {
-            return "(lambda _bs: (lambda _b: _b.decode('ascii', 'ignore') if all(_x < 128 for _x in _b) else (_ for _ in ()).throw(_Failure('list<b8> to ascii conversion failed', 65, 'ERR016')))(bytes(_bs)))(§)"(src)
+            decoded ← "(lambda _bs: (lambda _b: _b.decode('ascii', 'ignore') if all(_x < 128 for _x in _b) else (_ for _ in ()).throw(_Failure('list<b8> to ascii conversion failed', 65, 'ERR016')))(bytes(_bs)))(§)"(src)
+        }
+        else {
+            decoded ← "(lambda _bs: (lambda _b: _b.decode('utf-8') if _b.decode('utf-8', 'replace').encode('utf-8') == _b else (_ for _ in ()).throw(_Failure('list<b8> to text conversion failed', 65, 'ERR016')))(bytes(_bs)))(§)"(src)
         }
 
-        return "(lambda _bs: (lambda _b: _b.decode('utf-8') if _b.decode('utf-8', 'replace').encode('utf-8') == _b else (_ for _ in ()).throw(_Failure('list<b8> to text conversion failed', 65, 'ERR016')))(bytes(_bs)))(§)"(src)
+        if ["bounded-string", "bounded-ascii"].contains(dst_tag) {
+            let _ cap ← bounded_capacity(em, target_atom)
+            return capacity_guard(decoded, cap, "text exceeds bounded capacity")
+        }
+
+        return decoded
     }
 
     if ["array", "bounded-array"].contains(src_ty) and ["array", "bounded-array"].contains(dst_ty) then return list_conversion(mut em, source, target_atom)
