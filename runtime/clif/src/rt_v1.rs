@@ -54,8 +54,8 @@ use crate::values::{
     TAG_UNIT, TAG_WIDE_INT, is_bits_tag, is_float_tag,
 };
 use crate::{
-    __faber_clif_v1_conversion_fault_text, __faber_clif_v1_main,
-    __faber_clif_v1_set_display_tokens, __faber_clif_v1_text_from_bits,
+    __faber_clif_v1_conversion_fault_text, __faber_clif_v1_float_store_message,
+    __faber_clif_v1_main, __faber_clif_v1_set_display_tokens, __faber_clif_v1_text_from_bits,
     __faber_clif_v1_text_from_bool, __faber_clif_v1_text_from_f64,
     __faber_clif_v1_text_tuple_prefix, __faber_clif_v1_trap_conversion_status,
     __faber_clif_v1_trap_float_store, __faber_clif_v1_trap_store, __faber_clif_v1_trap_store_wide,
@@ -365,6 +365,22 @@ pub unsafe extern "C" fn __faber_rt_v1_trap_float_store(
     length: i64,
 ) -> ! {
     unsafe { __faber_clif_v1_trap_float_store(arena, value, suffix, length) }
+}
+
+/// Format a recoverable float-store failure text through [`__faber_clif_v1_float_store_message`].
+///
+/// # Safety
+///
+/// `arena` is live and `suffix` is null or points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_float_store_message(
+    arena: *const Arena,
+    value: f64,
+    suffix: *const u8,
+    length: i64,
+    narrow: i8,
+) -> *const u8 {
+    unsafe { __faber_clif_v1_float_store_message(arena, value, suffix, length, narrow) }
 }
 
 /// Write one text line to stdout.

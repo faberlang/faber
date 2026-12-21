@@ -643,6 +643,10 @@ abi_string_family! {
         // report a failed trapping-float store (`error: <display_fractus(value)><suffix>`)
         // and exit 70.
         SYMBOL_TRAP_FLOAT_STORE = "__faber_rt_v1_trap_float_store",
+        // `(ctx, value: f64, suffix: ptr, length: i64, narrow: i8) -> ptr`:
+        // format a recoverable ranged-float store failure (`FormatFloat(..., 'g', -1, bits)`)
+        // concatenated with `suffix` into an arena-owned text handle.
+        SYMBOL_FLOAT_STORE_MESSAGE = "__faber_rt_v1_float_store_message",
         // `(ctx, text: ptr, length: i64) -> i32`: emit generated `--help` text when
         // captured arguments request `-h` / `--help` before `--`.
         SYMBOL_CLI_HELP = "__faber_rt_v1_cli_help",

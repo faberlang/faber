@@ -856,3 +856,44 @@ fn rt_v1_valor_get_map_or_normalizes_mixed_raw_and_nil_entries() {
         });
     }
 }
+
+#[test]
+fn float_store_message_rt_v1_formats_f32_and_f64() {
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    let suffix = b" does not fit in `trapping<f32, 0.0 \xe2\x80\xa6 1.0>`";
+    let suffix_len = i64::try_from(suffix.len()).expect("len");
+    for (value, narrow, expected) in [
+        (
+            3.0_f64,
+            1_i8,
+            "3 does not fit in `trapping<f32, 0.0 … 1.0>`",
+        ),
+        (
+            f64::from(1.1_f32),
+            1_i8,
+            "1.1 does not fit in `trapping<f32, 0.0 … 1.0>`",
+        ),
+        (
+            f64::from(1.003_906_25_f32),
+            1_i8,
+            "1.0039062 does not fit in `trapping<f32, 0.0 … 1.0>`",
+        ),
+        (
+            f64::from(-0.0001_f32),
+            1_i8,
+            "-0.0001 does not fit in `trapping<f32, 0.0 … 1.0>`",
+        ),
+        (
+            3.5_f64,
+            0_i8,
+            "3.5 does not fit in `trapping<f32, 0.0 … 1.0>`",
+        ),
+    ] {
+        let handle = unsafe {
+            __faber_rt_v1_float_store_message(arena_ptr, value, suffix.as_ptr(), suffix_len, narrow)
+        };
+        let rendered = unsafe { text_bytes(handle) };
+        assert_eq!(std::str::from_utf8(rendered).expect("utf8"), expected);
+    }
+}
