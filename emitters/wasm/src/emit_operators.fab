@@ -729,8 +729,24 @@ fn emit_format_arg_text_tail(mut es.FnState st, mb.WasmModule mod, string akind,
                 st.call(mod.imp_array_text)
             }
         }
-        case "b8", "u64" {
-            st.i32_const(when akind ≡ "b8" then 8 else 64)
+        case "b8" {
+            st.i32_const(8)
+            st.call(mod.imp_word_text)
+        }
+        case "b16" {
+            st.i32_const(-16)
+            st.call(mod.imp_word_text)
+        }
+        case "b32" {
+            st.i32_const(-32)
+            st.call(mod.imp_word_text)
+        }
+        case "b64" {
+            st.i32_const(-64)
+            st.call(mod.imp_word_text)
+        }
+        case "u64" {
+            st.i32_const(64)
             st.call(mod.imp_word_text)
         }
         default {}

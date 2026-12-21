@@ -215,7 +215,7 @@ fn map_type_param_id(
     let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "map" or hir.kid_count(htree, nid) ≼ kid_idx then return -1
+    if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≼ kid_idx then return -1
 
     return hir.parse_int_atom(htree, hir.kid_at(htree, nid, kid_idx))
 }
@@ -297,6 +297,10 @@ fn build_route_type_desc(
     }
 
     if tk ≡ "array" {
+        if et.is_bounded_bytes(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id) {
+            return "{\"k\":\"list\",\"hc\":1,\"ek\":{\"k\":\"word\",\"w\":8}}"
+        }
+
         let int ety ← et.array_elem_type(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
         let string ek ← type_kind_in_unit(trees, units, uid, ety)
         let string edesc ← build_route_type_desc(mod, trees, mut units, uid, ety, depth + 1)

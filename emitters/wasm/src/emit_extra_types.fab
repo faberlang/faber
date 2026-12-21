@@ -363,6 +363,282 @@ fn emit_qstack_conversion(mut es.FnState st, mb.WasmModule mod, string sk, strin
     return false
 }
 
+fn conv_endian_be(sexp.Tree htree, int conv_node) → int {
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 4 then return -1
+
+    let int params ← hir.kid_at(htree, conv_node, 3)
+
+    if hir.kid_count(htree, params) ≺ 2 then return -1
+
+    let string hint ← hir.atom_text(htree, hir.kid_at(htree, params, 1))
+
+    if hint ≡ "be" or hint ≡ "big" then return 1
+
+    if hint ≡ "le" or hint ≡ "little" then return 0
+
+    return -1
+}
+
+fn is_bytes_array(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) then return true
+
+    let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
+    return aet ≽ 0 and et.bits_width(htree, type_nodes, mut resolved_types, aet) ≡ 8
+}
+
+fn emit_scalar_bytes_conv(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int src_ty,
+    int target_ty,
+    string sk,
+    string tk,
+    int conv_node
+) → bool {
+    let int be ← conv_endian_be(htree, conv_node)
+
+    if be ≺ 0 then return false
+
+    let bool src_bytes ← sk ≡ "array" and is_bytes_array(htree, type_nodes, mut resolved_types, src_ty)
+    let bool dst_bytes ← tk ≡ "array" and is_bytes_array(htree, type_nodes, mut resolved_types, target_ty)
+
+    if (sk ≡ "int" or sk ≡ "float") and dst_bytes {
+        let string fk ← et.sized_float_kind(htree, type_nodes, mut resolved_types, src_ty)
+        mut int width ← 64
+        mut int is_float ← 0
+        mut int is_bf16 ← 0
+
+        if sk ≡ "float" {
+            is_float ← 1
+
+            if fk ≡ "f16" or fk ≡ "bf16" {
+                width ← 16
+                is_bf16 ← when fk ≡ "bf16" then 1 else 0
+            }
+            elif fk ≡ "f32" {
+                width ← 32
+            }
+
+            st.op(binary.OP_I64_REINTERPRET_F64)
+        }
+        else {
+            let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_ty)
+            width ← ws[0]
+        }
+
+        mut int cap ← -1
+
+        if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty) {
+            cap ← index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, target_ty))
+        }
+
+        st.i32_const(width)
+        st.i32_const(is_float)
+        st.i32_const(is_bf16)
+        st.i32_const(be)
+        st.i32_const(cap)
+        st.call(mod.imp_scalar_to_bytes)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return true
+    }
+
+    if src_bytes and (tk ≡ "int" or tk ≡ "float") {
+        let string fk ← et.sized_float_kind(htree, type_nodes, mut resolved_types, target_ty)
+        mut int width ← 64
+        mut int is_float ← 0
+        mut int is_bf16 ← 0
+        mut int is_signed ← 0
+
+        if tk ≡ "float" {
+            is_float ← 1
+
+            if fk ≡ "f16" or fk ≡ "bf16" {
+                width ← 16
+                is_bf16 ← when fk ≡ "bf16" then 1 else 0
+            }
+            elif fk ≡ "f32" {
+                width ← 32
+            }
+        }
+        else {
+            let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
+            width ← ws[0]
+            is_signed ← when ws[1] ≡ 0 then 1 else 0
+        }
+
+        st.i32_const(width)
+        st.i32_const(is_float)
+        st.i32_const(is_bf16)
+        st.i32_const(is_signed)
+        st.i32_const(be)
+        st.call(mod.imp_bytes_to_scalar)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+
+        if is_float ≢ 0 {
+            st.op(binary.OP_F64_REINTERPRET_I64)
+        }
+
+        return true
+    }
+
+    return false
+}
+
+fn emit_bits_float_conv(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int src_ty,
+    int target_ty,
+    string sk,
+    string tk
+) → bool {
+    let int src_bw ← et.bits_width(htree, type_nodes, mut resolved_types, src_ty)
+    let int dst_bw ← et.bits_width(htree, type_nodes, mut resolved_types, target_ty)
+
+    if sk ≡ "float" and dst_bw ≻ 0 {
+        if dst_bw ≡ 64 {
+            st.op(binary.OP_I64_REINTERPRET_F64)
+            return true
+        }
+
+        if dst_bw ≡ 32 {
+            st.op(binary.OP_F32_DEMOTE_F64)
+            st.op(binary.OP_I32_REINTERPRET_F32)
+            st.op(binary.OP_I64_EXTEND_I32_U)
+            return true
+        }
+
+        if dst_bw ≡ 16 {
+            let string fk ← et.sized_float_kind(htree, type_nodes, mut resolved_types, src_ty)
+            st.i32_const(when fk ≡ "bf16" then 1 else 0)
+            st.call(mod.imp_bits_from_f16)
+            return true
+        }
+    }
+
+    if src_bw ≻ 0 and tk ≡ "float" {
+        if src_bw ≡ 64 {
+            st.op(binary.OP_F64_REINTERPRET_I64)
+            return true
+        }
+
+        if src_bw ≡ 32 {
+            st.op(binary.OP_I32_WRAP_I64)
+            st.op(binary.OP_F32_REINTERPRET_I32)
+            st.op(binary.OP_F64_PROMOTE_F32)
+            return true
+        }
+
+        if src_bw ≡ 16 {
+            let string fk ← et.sized_float_kind(htree, type_nodes, mut resolved_types, target_ty)
+            st.i32_const(when fk ≡ "bf16" then 1 else 0)
+            st.call(mod.imp_f16_from_bits)
+            return true
+        }
+    }
+
+    if src_bw ≻ 0 and src_bw ≺ 64 and tk ≡ "int" and dst_bw ≡ 0 {
+        let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
+
+        if ws[0] ≡ src_bw and ws[1] ≡ 0 {
+            let int sh ← 64 - src_bw
+            st.i64_const(sh)
+            st.op(binary.OP_I64_SHL)
+            st.i64_const(sh)
+            st.op(binary.OP_I64_SHR_S)
+            return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn emit_extra_conversion(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int src_ty,
+    int target_ty,
+    string sk,
+    string tk,
+    int conv_node
+) → bool {
+    let list<int> dst_sat ← et.saturating_word_spec(htree, type_nodes, mut resolved_types, target_ty)
+
+    if dst_sat[0] ≻ 0 {
+        if sk ≡ "wide" {
+            st.i32_const(dst_sat[0])
+            st.i32_const(dst_sat[1])
+            st.call(mod.imp_saturate_wide)
+            return true
+        }
+
+        if sk ≡ "inf" {
+            st.i32_const(dst_sat[0])
+            st.i32_const(dst_sat[1])
+            st.call(mod.imp_saturate_inf)
+            return true
+        }
+
+        if sk ≡ "int" {
+            let list<int> sws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_ty)
+            let int src_uns ← when sws[0] ≡ 64 and sws[1] ≢ 0 then 1 else 0
+            st.i32_const(src_uns)
+            st.i32_const(dst_sat[0])
+            st.i32_const(dst_sat[1])
+            st.call(mod.imp_saturate_i64)
+            return true
+        }
+    }
+
+    if sk ≡ "int" and tk ≡ "wide" {
+        let list<int> sws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_ty)
+
+        if sws[0] ≡ 64 and sws[1] ≢ 0 {
+            st.call(mod.imp_wide_u64)
+            return true
+        }
+    }
+
+    if emit_bits_float_conv(htree, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk) then return true
+
+    if emit_scalar_bytes_conv(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, conv_node) then return true
+
+    let bool src_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty)
+    let bool dst_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty)
+
+    if sk ≡ "array" and tk ≡ "array" and dst_bb {
+        let int cap ← index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, target_ty))
+        st.i32_const(cap)
+        st.call(mod.imp_bytes_to_bounded)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return true
+    }
+
+    if sk ≡ "array" and tk ≡ "array" and src_bb {
+        st.call(mod.imp_collection_copy)
+        return true
+    }
+
+    return false
+}
+
 @ public
 fn emit_qstack_push_tail(mut es.FnState st, mb.WasmModule mod, string elem_kind) → void {
     ej.emit_pack_raw_i64(mut st, elem_kind)
