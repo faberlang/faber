@@ -20,7 +20,7 @@ use std::ffi::{CStr, c_char};
 use std::io::Write;
 
 use radix_runtime_contract::trap::{
-    ABORT_LINE_PREFIX, TrapKind, abort_exit_status, arithmetic_fault_for_text, exit_status,
+    ABORT_LINE_PREFIX, Trap, TrapKind, abort_exit_status, arithmetic_fault_for_text, exit_status,
     trap_line,
 };
 
@@ -50,10 +50,15 @@ use crate::{
     Incipit, emit, flush,
 };
 
-// Mirrors `radix_abi::TRAP_KIND_*` (runtime crates cannot depend on `radix-abi`).
+// Mirrors `radix_abi::TRAP_KIND_*` (runtime crates cannot depend on `radix-abi`),
+// extended with LIR `Term::Trap` kinds emitted by direct native backends.
 pub(crate) const TRAP_KIND_PROGRAM_LOGIC: i32 = 0;
 pub(crate) const TRAP_KIND_CONVERSION: i32 = 1;
 pub(crate) const TRAP_KIND_ABORT: i32 = 2;
+pub(crate) const TRAP_KIND_LIR_STORE_OVERFLOW: i32 = 3;
+pub(crate) const TRAP_KIND_LIR_DIV_BY_ZERO: i32 = 4;
+pub(crate) const TRAP_KIND_LIR_INDEX_OOB: i32 = 5;
+pub(crate) const TRAP_KIND_LIR_UNHANDLED_ERROR: i32 = 6;
 
 // Mirrors `radix_abi::VALOR_CLASS_*`.
 pub(crate) const VALOR_CLASS_NIHIL: i32 = 1;
@@ -133,8 +138,27 @@ pub(crate) fn format_trap_outcome(message: &str, kind: i32) -> (String, i32) {
 
 /// Format a `Term::Trap { kind, site }` diagnostic line and exit code without exiting.
 pub(crate) fn format_trap_kind_site(kind: i32, site: i32) -> (String, i32) {
-    let msg = format!("trap kind={kind} site={site}");
-    format_trap_outcome(&msg, kind)
+    match kind {
+        TRAP_KIND_LIR_STORE_OVERFLOW => (
+            Trap::NumerusOverflow.line(),
+            exit_status(TrapKind::ProgramLogic),
+        ),
+        TRAP_KIND_LIR_DIV_BY_ZERO => (
+            Trap::NumerusDivisionByZero.line(),
+            exit_status(TrapKind::ProgramLogic),
+        ),
+        TRAP_KIND_LIR_INDEX_OOB => (
+            Trap::ListIndexOutOfBounds.line(),
+            exit_status(TrapKind::ProgramLogic),
+        ),
+        TRAP_KIND_LIR_UNHANDLED_ERROR => {
+            format_trap_outcome("unhandled error", TRAP_KIND_PROGRAM_LOGIC)
+        }
+        _ => {
+            let msg = format!("trap kind={kind} site={site}");
+            format_trap_outcome(&msg, kind)
+        }
+    }
 }
 
 fn exit_with_formatted_trap(line: &str, code: i32) -> ! {

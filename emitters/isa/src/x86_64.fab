@@ -41,6 +41,7 @@ const int VEC_SCRATCH0 = 8
 const int VEC_SCRATCH1 = 9
 
 const int COND_O = 0x0
+const int COND_NO = 0x1
 const int COND_B = 0x2
 const int COND_AE = 0x3
 const int COND_E = 0x4
@@ -314,10 +315,38 @@ class FuncEmitter {
         self.emit_b(imm8)
     }
 
+    fn or_imm8(bool is64, int dst, int imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0x83)
+        self.emit_modrm_reg(1, dst)
+        self.emit_b(imm8)
+    }
+
     fn shl_cl(bool is64, int dst) → void {
         self.emit_rex(is64, 0, dst, false)
         self.emit_b(0xD3)
         self.emit_modrm_reg(4, dst)
+    }
+
+    fn shl_imm(bool is64, int dst, int imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xC1)
+        self.emit_modrm_reg(4, dst)
+        self.emit_b(imm8 ∧ 0xFF)
+    }
+
+    fn shld_cl(int dst, int src) → void {
+        self.emit_rex(true, src, dst, false)
+        self.emit_b(0x0F)
+        self.emit_b(0xA5)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn shrd_cl(int dst, int src) → void {
+        self.emit_rex(true, src, dst, false)
+        self.emit_b(0x0F)
+        self.emit_b(0xAD)
+        self.emit_modrm_reg(src, dst)
     }
 
     fn shr_cl(bool is64, int dst) → void {
@@ -362,6 +391,13 @@ class FuncEmitter {
         self.emit_rex(is64, 0, dst, false)
         self.emit_b(0xD3)
         self.emit_modrm_reg(7, dst)
+    }
+
+    fn sar_imm(bool is64, int dst, int imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xC1)
+        self.emit_modrm_reg(7, dst)
+        self.emit_b(imm8 ∧ 0xFF)
     }
 
     fn mov_imm64(int dst, int val) → void {
@@ -479,10 +515,36 @@ class FuncEmitter {
         self.emit_modrm_reg(src, dst)
     }
 
+    fn adc_reg(bool is64, int dst, int src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x11)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn adc_imm8(bool is64, int dst, int imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0x83)
+        self.emit_modrm_reg(2, dst)
+        self.emit_b(imm8)
+    }
+
     fn sub_reg(bool is64, int dst, int src) → void {
         self.emit_rex(is64, src, dst, false)
         self.emit_b(0x29)
         self.emit_modrm_reg(src, dst)
+    }
+
+    fn sbb_reg(bool is64, int dst, int src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x19)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn sbb_imm8(bool is64, int dst, int imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0x83)
+        self.emit_modrm_reg(3, dst)
+        self.emit_b(imm8)
     }
 
     fn add_imm(bool is64, int dst, int imm) → void {
@@ -877,7 +939,11 @@ fn sysv_ret_reg(int idx) → int ⇥ string {
 
     if idx ≡ 1 ∴ RDX
 
-    throw "exceeds 2 GPR returns on SysV AMD64"
+    if idx ≡ 2 ∴ RCX
+
+    if idx ≡ 3 ∴ R8
+
+    throw "exceeds 4 GPR returns on SysV AMD64"
 }
 
 fn cmp_cond_code(string op) → int ⇥ string {
@@ -1063,6 +1129,7 @@ fn compute_foldable_imm_consts(lir.LirFunc f) → map<string, int> {
 }
 
 fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
+    let map<string, string> val_types ← lir.collect_val_types(f)
     mut map<string, int> uc ← {}
 
     for from f.blocks let b {
@@ -1091,7 +1158,7 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
 
             if cuc ≡ 1 {
                 let bool is_ovf ← last.op ≡ "int.ovf" and last.res_names.length() ≡ 2 and last.res_names[1] ≡ cond and (last.res_tys[0] ≡ "i32" or last.res_tys[0] ≡ "i64") and last.subop ≢ "umul.ovf"
-                let bool is_cmp ← last.op ≡ "cmp" and ¬ lir.is_float_cmp_op(last.subop) and last.res_names.length() ≡ 1 and last.res_names[0] ≡ cond
+                let bool is_cmp ← last.op ≡ "cmp" and ¬ lir.is_float_cmp_op(last.subop) and last.res_names.length() ≡ 1 and last.res_names[0] ≡ cond and (¬ (last.a ∈ val_types) or ¬ lir.is_i128_ty(val_types[last.a]))
 
                 if is_ovf or is_cmp {
                     elided[cond] ← true
@@ -1137,7 +1204,7 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
                     }
                 }
 
-                if i0.op ≡ "cmp" and ¬ lir.is_float_cmp_op(i0.subop) and i0.res_names.length() ≡ 1 and i1.op ≡ "select" and i1.a ≡ i0.res_names[0] and ¬ lir.is_v128_ty(i1.res_tys[0]) {
+                if i0.op ≡ "cmp" and ¬ lir.is_float_cmp_op(i0.subop) and i0.res_names.length() ≡ 1 and i1.op ≡ "select" and i1.a ≡ i0.res_names[0] and ¬ lir.is_wide128_ty(i1.res_tys[0]) and (¬ (i0.a ∈ val_types) or ¬ lir.is_i128_ty(val_types[i0.a])) {
                     let string cv ← i0.res_names[0]
 
                     if (when cv ∈ uc then uc[cv] else 0) ≡ 1 {
@@ -1161,9 +1228,28 @@ fn allocate_x86_64(lir.LirFunc f, list<int> block_order, map<string, bool> elide
     mut bool has_shifts ← false
     mut bool has_div_or_umul ← false
     mut bool uses_r9_scratch ← false
+    mut bool has_i128 ← false
+
+    for from f.param_tys let pty {
+        if lir.is_i128_ty(pty) then has_i128 ← true
+    }
+
+    for from f.ret_tys let rty {
+        if lir.is_i128_ty(rty) then has_i128 ← true
+    }
 
     for from f.blocks let b {
+        for from b.param_tys let pty {
+            if lir.is_i128_ty(pty) then has_i128 ← true
+        }
+
         for from b.insts let inst {
+            if lir.is_i128_ty(inst.ty) then has_i128 ← true
+
+            for from inst.res_tys let rty {
+                if lir.is_i128_ty(rty) then has_i128 ← true
+            }
+
             if lir.is_call_op(inst.op) then has_call ← true
             elif inst.op ≡ "memcpy" or inst.op ≡ "memzero" then has_memops ← true
             elif inst.op ≡ "bit" and (inst.subop ≡ "shl" or inst.subop ≡ "lshr" or inst.subop ≡ "ashr") then has_shifts ← true
@@ -1191,7 +1277,7 @@ fn allocate_x86_64(lir.LirFunc f, list<int> block_order, map<string, bool> elide
 
     mut list<int> reg_pool ← []
 
-    if ¬ has_call {
+    if ¬ has_call and ¬ has_i128 {
         if ¬ uses_r9_scratch and num_params ≺ 6 then reg_pool.append(R9)
 
         if ¬ has_memops and ¬ has_shifts and num_params ≺ 4 then reg_pool.append(RCX)
@@ -1400,7 +1486,7 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
         let string sn ← src_names[i]
         let string dn ← dst_names[i]
 
-        if lir.is_v128_ty(plan.val_types[dn]) {
+        if lir.is_wide128_ty(plan.val_types[dn]) {
             let int so ← plan.val_stack[sn]
             let int doff ← plan.val_stack[dn]
 
@@ -1577,6 +1663,19 @@ fn compute_sysv_args(list<string> param_tys) → SysvArgPlan {
                 nsaa ← nsaa + 8
             }
         }
+        elif lir.is_i128_ty(ty) {
+            if next_gpr + 2 ≼ 6 {
+                kinds.append(3)
+                locs.append(next_gpr)
+                next_gpr ← next_gpr + 2
+            }
+            else {
+                let int off ← lir.align_up(nsaa, 16)
+                kinds.append(2)
+                locs.append(off)
+                nsaa ← off + 16
+            }
+        }
         elif next_gpr ≺ 6 {
             kinds.append(0)
             locs.append(next_gpr)
@@ -1629,6 +1728,11 @@ fn load_call_args_sysv(mut FuncEmitter fe, opt.AllocPlan plan, list<string> call
                 fe.movdqu_load(VEC_SCRATCH0, RSP, plan.val_stack[an])
                 fe.movdqu_store(RSP, ap.locs[aidx], VEC_SCRATCH0)
             }
+            elif lir.is_i128_ty(aty) {
+                load_i128(mut fe, plan, an, SCRATCH0, SCRATCH1)
+                fe.store_mem(8, RSP, ap.locs[aidx], SCRATCH0)
+                fe.store_mem(8, RSP, ap.locs[aidx] + 8, SCRATCH1)
+            }
             else {
                 load_val(mut fe, plan, an, SCRATCH0)
 
@@ -1654,6 +1758,11 @@ fn load_call_args_sysv(mut FuncEmitter fe, opt.AllocPlan plan, list<string> call
                 fe.mov_gpr_to_xmm(aty ≡ "f64", ap.locs[aidx], r)
             }
         }
+        elif k ≡ 3 {
+            let int rlo ← sysv_arg_reg(ap.locs[aidx])
+            let int rhi ← sysv_arg_reg(ap.locs[aidx] + 1)
+            load_i128(mut fe, plan, call_args[aidx], rlo, rhi)
+        }
         elif k ≡ 0 {
             let int areg ← sysv_arg_reg(ap.locs[aidx])
             load_val(mut fe, plan, call_args[aidx], areg)
@@ -1674,6 +1783,12 @@ fn store_call_results_sysv(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst i
         if lir.is_v128_ty(rty) {
             fe.movdqu_store(RSP, plan.val_stack[rv], next_fp)
             next_fp ↑
+        }
+        elif lir.is_i128_ty(rty) {
+            let int rlo ← sysv_ret_reg(next_gpr)
+            let int rhi ← sysv_ret_reg(next_gpr + 1)
+            store_i128(mut fe, plan, rv, rlo, rhi)
+            next_gpr ← next_gpr + 2
         }
         elif lir.is_float_ty(rty) {
             let int dst ← dest_reg_or(plan, rv, SCRATCH1)
@@ -1863,10 +1978,792 @@ fn lower_float_to_int(mut FuncEmitter fe, int base_byte_off, string src_ty, stri
     if dst_ty ≡ "i32" then fe.mov_reg(false, SCRATCH0, SCRATCH0)
 }
 
+fn load_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, int r_lo, int r_hi) → void {
+    let int off ← plan.val_stack[v]
+    fe.load_mem(8, r_lo, RSP, off)
+    fe.load_mem(8, r_hi, RSP, off + 8)
+}
+
+fn store_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, int r_lo, int r_hi) → void {
+    let int off ← plan.val_stack[v]
+    fe.store_mem(8, RSP, off, r_lo)
+    fe.store_mem(8, RSP, off + 8, r_hi)
+}
+
+fn emit_i128_neg(mut FuncEmitter fe, int r_lo, int r_hi) → void {
+    fe.not_reg(true, r_lo)
+    fe.not_reg(true, r_hi)
+    fe.add_imm(true, r_lo, 1)
+    fe.adc_imm8(true, r_hi, 0)
+}
+
+fn emit_u64_to_f64_xmm(mut FuncEmitter fe, int src_gpr, int dst_xmm, int tmp_gpr) → void {
+    let int seq ← fe.bytes.length()
+    let string l_high ← ".Lu64f_hi_§"(seq)
+    let string l_done ← ".Lu64f_done_§"(seq)
+    fe.test_reg(true, src_gpr, src_gpr)
+    fe.jcc_label(COND_S, l_high)
+    fe.cvtsi2fp_i64(true, dst_xmm, src_gpr)
+    fe.jmp_label(l_done)
+    fe.bind(l_high)
+    fe.mov_reg(true, tmp_gpr, src_gpr)
+    fe.shr_imm(true, src_gpr, 1)
+    fe.and_imm8(true, tmp_gpr, 1)
+    fe.or_reg(true, src_gpr, tmp_gpr)
+    fe.cvtsi2fp_i64(true, dst_xmm, src_gpr)
+    fe.fadd(true, dst_xmm, dst_xmm)
+    fe.bind(l_done)
+}
+
+fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, int base_byte_off) → void {
+    let string rv ← inst.res_names[0]
+    let bool is_signed ← inst.subop ≡ "sdiv.floor" or inst.subop ≡ "srem.floor"
+    let bool is_rem ← inst.subop ≡ "urem" or inst.subop ≡ "srem.floor"
+    let int seq ← fe.bytes.length()
+    let string l_nz ← ".Li128div_nz_§"(seq)
+    let string l_not_min ← ".Li128div_notmin_§"(seq)
+    let string l_pos_a ← ".Li128div_posa_§"(seq)
+    let string l_pos_b ← ".Li128div_posb_§"(seq)
+    let string l_loop ← ".Li128div_loop_§"(seq)
+    let string l_skip ← ".Li128div_skip_§"(seq)
+    let string l_srem_a_ok ← ".Li128div_srema_§"(seq)
+    let string l_store ← ".Li128div_store_§"(seq)
+
+    # All 9 caller-saved GPRs are free scratch when has_i128 is true.
+    let int q_lo ← RAX
+    let int q_hi ← RDX
+    let int d_lo ← RSI
+    let int d_hi ← RDI
+    let int r_lo ← R8
+    let int r_hi ← R9
+    let int cnt ← RCX
+    let int t0 ← R10
+    let int t1 ← R11
+
+    load_i128(mut fe, plan, inst.a, q_lo, q_hi)
+    load_i128(mut fe, plan, inst.b, d_lo, d_hi)
+    fe.mov_reg(true, t0, d_lo)
+    fe.or_reg(true, t0, d_hi)
+    fe.test_reg(true, t0, t0)
+    fe.jcc_label(COND_NE, l_nz)
+    emit_trap_call(mut fe, base_byte_off, "div-by-zero", 0)
+    fe.bind(l_nz)
+
+    if is_signed {
+        fe.mov_reg(true, t0, d_lo)
+        fe.and_reg(true, t0, d_hi)
+        fe.add_imm(true, t0, 1)
+        fe.test_reg(true, t0, t0)
+        fe.jcc_label(COND_NE, l_not_min)
+        fe.test_reg(true, q_lo, q_lo)
+        fe.jcc_label(COND_NE, l_not_min)
+        fe.mov_imm64(t0, lir.SIGN_BIT_I64)
+        fe.cmp_reg(true, q_hi, t0)
+        fe.jcc_label(COND_NE, l_not_min)
+
+        if is_rem {
+            fe.xor_reg32(q_lo, q_lo)
+            fe.xor_reg32(q_hi, q_hi)
+            fe.jmp_label(l_store)
+        }
+        else then emit_trap_call(mut fe, base_byte_off, "store-overflow", 0)
+
+        fe.bind(l_not_min)
+        fe.test_reg(true, q_hi, q_hi)
+        fe.jcc_label(COND_GE, l_pos_a)
+        emit_i128_neg(mut fe, q_lo, q_hi)
+        fe.bind(l_pos_a)
+        fe.test_reg(true, d_hi, d_hi)
+        fe.jcc_label(COND_GE, l_pos_b)
+        emit_i128_neg(mut fe, d_lo, d_hi)
+        fe.bind(l_pos_b)
+    }
+
+    fe.xor_reg32(r_lo, r_lo)
+    fe.xor_reg32(r_hi, r_hi)
+    fe.mov_imm64(cnt, 128)
+    fe.bind(l_loop)
+    fe.add_reg(true, q_lo, q_lo)
+    fe.adc_reg(true, q_hi, q_hi)
+    fe.adc_reg(true, r_lo, r_lo)
+    fe.adc_reg(true, r_hi, r_hi)
+    fe.mov_reg(true, t0, r_lo)
+    fe.mov_reg(true, t1, r_hi)
+    fe.sub_reg(true, t0, d_lo)
+    fe.sbb_reg(true, t1, d_hi)
+    fe.jcc_label(COND_B, l_skip)
+    fe.mov_reg(true, r_lo, t0)
+    fe.mov_reg(true, r_hi, t1)
+    fe.or_imm8(true, q_lo, 1)
+    fe.bind(l_skip)
+    fe.sub_imm(true, cnt, 1)
+    fe.jcc_label(COND_NE, l_loop)
+
+    if ¬ is_signed {
+        if is_rem {
+            fe.mov_reg(true, q_lo, r_lo)
+            fe.mov_reg(true, q_hi, r_hi)
+        }
+
+        fe.bind(l_store)
+        store_i128(mut fe, plan, rv, q_lo, q_hi)
+        return
+    }
+
+    if ¬ is_rem {
+        fe.mov_reg(true, t0, r_lo)
+        fe.or_reg(true, t0, r_hi)
+        fe.load_mem(8, d_lo, RSP, plan.val_stack[inst.a] + 8)
+        fe.load_mem(8, d_hi, RSP, plan.val_stack[inst.b] + 8)
+        fe.xor_reg(true, d_lo, d_hi)
+        fe.test_reg(true, d_lo, d_lo)
+        fe.jcc_label(COND_GE, l_store)
+        emit_i128_neg(mut fe, q_lo, q_hi)
+        fe.test_reg(true, t0, t0)
+        fe.jcc_label(COND_E, l_store)
+        fe.sub_imm(true, q_lo, 1)
+        fe.sbb_imm8(true, q_hi, 0)
+        fe.bind(l_store)
+        store_i128(mut fe, plan, rv, q_lo, q_hi)
+        return
+    }
+
+    fe.mov_reg(true, q_lo, r_lo)
+    fe.mov_reg(true, q_hi, r_hi)
+    fe.mov_reg(true, t0, q_lo)
+    fe.or_reg(true, t0, q_hi)
+    fe.test_reg(true, t0, t0)
+    fe.jcc_label(COND_E, l_store)
+    fe.load_mem(8, t1, RSP, plan.val_stack[inst.a] + 8)
+    load_i128(mut fe, plan, inst.b, d_lo, d_hi)
+    fe.test_reg(true, t1, t1)
+    fe.jcc_label(COND_GE, l_srem_a_ok)
+    emit_i128_neg(mut fe, q_lo, q_hi)
+    fe.bind(l_srem_a_ok)
+    fe.mov_reg(true, t0, t1)
+    fe.xor_reg(true, t0, d_hi)
+    fe.test_reg(true, t0, t0)
+    fe.jcc_label(COND_GE, l_store)
+    fe.add_reg(true, q_lo, d_lo)
+    fe.adc_reg(true, q_hi, d_hi)
+    fe.bind(l_store)
+    store_i128(mut fe, plan, rv, q_lo, q_hi)
+}
+
+fn lower_i128_int_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, int base_byte_off) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+
+    switch inst.subop {
+        case "add" {
+            load_i128(mut fe, plan, inst.a, RAX, RDX)
+            load_i128(mut fe, plan, inst.b, R8, R9)
+            fe.add_reg(true, RAX, R8)
+            fe.adc_reg(true, RDX, R9)
+            store_i128(mut fe, plan, rv, RAX, RDX)
+        }
+        case "sub" {
+            load_i128(mut fe, plan, inst.a, RAX, RDX)
+            load_i128(mut fe, plan, inst.b, R8, R9)
+            fe.sub_reg(true, RAX, R8)
+            fe.sbb_reg(true, RDX, R9)
+            store_i128(mut fe, plan, rv, RAX, RDX)
+        }
+        case "mul" {
+            load_i128(mut fe, plan, inst.a, RSI, RDI)
+            load_i128(mut fe, plan, inst.b, R8, R9)
+            fe.mov_reg(true, RAX, RSI)
+            fe.mul_reg(true, R8)
+            fe.imul_reg(true, RSI, R9)
+            fe.add_reg(true, RDX, RSI)
+            fe.imul_reg(true, RDI, R8)
+            fe.add_reg(true, RDX, RDI)
+            store_i128(mut fe, plan, rv, RAX, RDX)
+        }
+        case "udiv" then lower_i128_div_rem(mut fe, plan, inst, base_byte_off)
+        case "urem" then lower_i128_div_rem(mut fe, plan, inst, base_byte_off)
+        case "sdiv.floor" then lower_i128_div_rem(mut fe, plan, inst, base_byte_off)
+        case "srem.floor" then lower_i128_div_rem(mut fe, plan, inst, base_byte_off)
+        default then throw "unsupported i128 int op in x86-64: " + inst.subop
+    }
+}
+
+fn lower_i128_ovf(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+    let string r0 ← inst.res_names[0]
+    let string r1 ← inst.res_names[1]
+
+    switch inst.subop {
+        case "sadd.ovf" {
+            load_i128(mut fe, plan, inst.a, RAX, RDX)
+            load_i128(mut fe, plan, inst.b, R8, R9)
+            fe.add_reg(true, RAX, R8)
+            fe.adc_reg(true, RDX, R9)
+            fe.setcc(COND_O, R10)
+            fe.movzx_b(R10, R10)
+            store_i128(mut fe, plan, r0, RAX, RDX)
+            store_val(mut fe, plan, r1, R10)
+        }
+        case "uadd.ovf" {
+            load_i128(mut fe, plan, inst.a, RAX, RDX)
+            load_i128(mut fe, plan, inst.b, R8, R9)
+            fe.add_reg(true, RAX, R8)
+            fe.adc_reg(true, RDX, R9)
+            fe.setcc(COND_B, R10)
+            fe.movzx_b(R10, R10)
+            store_i128(mut fe, plan, r0, RAX, RDX)
+            store_val(mut fe, plan, r1, R10)
+        }
+        case "ssub.ovf" {
+            load_i128(mut fe, plan, inst.a, RAX, RDX)
+            load_i128(mut fe, plan, inst.b, R8, R9)
+            fe.sub_reg(true, RAX, R8)
+            fe.sbb_reg(true, RDX, R9)
+            fe.setcc(COND_O, R10)
+            fe.movzx_b(R10, R10)
+            store_i128(mut fe, plan, r0, RAX, RDX)
+            store_val(mut fe, plan, r1, R10)
+        }
+        case "usub.ovf" {
+            load_i128(mut fe, plan, inst.a, RAX, RDX)
+            load_i128(mut fe, plan, inst.b, R8, R9)
+            fe.sub_reg(true, RAX, R8)
+            fe.sbb_reg(true, RDX, R9)
+            fe.setcc(COND_B, R10)
+            fe.movzx_b(R10, R10)
+            store_i128(mut fe, plan, r0, RAX, RDX)
+            store_val(mut fe, plan, r1, R10)
+        }
+        case "umul.ovf" {
+            # (p0=R8, p1=R9, p2=R10, p3=R11) = exact 256-bit unsigned product.
+            let int a_off ← plan.val_stack[inst.a]
+            let int b_off ← plan.val_stack[inst.b]
+            fe.load_mem(8, RAX, RSP, a_off)
+            fe.load_mem(8, RCX, RSP, b_off)
+            fe.mul_reg(true, RCX)
+            fe.mov_reg(true, R8, RAX)
+            fe.mov_reg(true, R9, RDX)
+            fe.load_mem(8, RAX, RSP, a_off + 8)
+            fe.load_mem(8, RCX, RSP, b_off + 8)
+            fe.mul_reg(true, RCX)
+            fe.mov_reg(true, R10, RAX)
+            fe.mov_reg(true, R11, RDX)
+            fe.load_mem(8, RAX, RSP, a_off)
+            fe.load_mem(8, RCX, RSP, b_off + 8)
+            fe.mul_reg(true, RCX)
+            fe.add_reg(true, R9, RAX)
+            fe.adc_reg(true, R10, RDX)
+            fe.adc_imm8(true, R11, 0)
+            fe.load_mem(8, RAX, RSP, a_off + 8)
+            fe.load_mem(8, RCX, RSP, b_off)
+            fe.mul_reg(true, RCX)
+            fe.add_reg(true, R9, RAX)
+            fe.adc_reg(true, R10, RDX)
+            fe.adc_imm8(true, R11, 0)
+            fe.or_reg(true, R10, R11)
+            fe.test_reg(true, R10, R10)
+            fe.setcc(COND_NE, RAX)
+            fe.movzx_b(RAX, RAX)
+            store_i128(mut fe, plan, r0, R8, R9)
+            store_val(mut fe, plan, r1, RAX)
+        }
+        case "smul.ovf" {
+            let int seq ← fe.bytes.length()
+            let string l_sa_ok ← ".Lsmul128_sa_§"(seq)
+            let string l_sb_ok ← ".Lsmul128_sb_§"(seq)
+            let int a_off ← plan.val_stack[inst.a]
+            let int b_off ← plan.val_stack[inst.b]
+
+            # (p0=R8, p1=R9, p2=R10, p3=R11) = exact 256-bit unsigned product.
+            fe.load_mem(8, RAX, RSP, a_off)
+            fe.load_mem(8, RCX, RSP, b_off)
+            fe.mul_reg(true, RCX)
+            fe.mov_reg(true, R8, RAX)
+            fe.mov_reg(true, R9, RDX)
+            fe.load_mem(8, RAX, RSP, a_off + 8)
+            fe.load_mem(8, RCX, RSP, b_off + 8)
+            fe.mul_reg(true, RCX)
+            fe.mov_reg(true, R10, RAX)
+            fe.mov_reg(true, R11, RDX)
+            fe.load_mem(8, RAX, RSP, a_off)
+            fe.load_mem(8, RCX, RSP, b_off + 8)
+            fe.mul_reg(true, RCX)
+            fe.add_reg(true, R9, RAX)
+            fe.adc_reg(true, R10, RDX)
+            fe.adc_imm8(true, R11, 0)
+            fe.load_mem(8, RAX, RSP, a_off + 8)
+            fe.load_mem(8, RCX, RSP, b_off)
+            fe.mul_reg(true, RCX)
+            fe.add_reg(true, R9, RAX)
+            fe.adc_reg(true, R10, RDX)
+            fe.adc_imm8(true, R11, 0)
+
+            # Two's-complement correction on upper 128 bits (p2, p3).
+            fe.load_mem(8, RSI, RSP, a_off + 8)
+            fe.test_reg(true, RSI, RSI)
+            fe.jcc_label(COND_GE, l_sa_ok)
+            fe.load_mem(8, RAX, RSP, b_off)
+            fe.load_mem(8, RDX, RSP, b_off + 8)
+            fe.sub_reg(true, R10, RAX)
+            fe.sbb_reg(true, R11, RDX)
+            fe.bind(l_sa_ok)
+            fe.load_mem(8, RDI, RSP, b_off + 8)
+            fe.test_reg(true, RDI, RDI)
+            fe.jcc_label(COND_GE, l_sb_ok)
+            fe.load_mem(8, RAX, RSP, a_off)
+            fe.load_mem(8, RDX, RSP, a_off + 8)
+            fe.sub_reg(true, R10, RAX)
+            fe.sbb_reg(true, R11, RDX)
+            fe.bind(l_sb_ok)
+
+            # Overflow iff upper 128 bits != sign_extend(p1).
+            fe.mov_reg(true, RAX, R9)
+            fe.sar_imm(true, RAX, 63)
+            fe.xor_reg(true, R10, RAX)
+            fe.xor_reg(true, R11, RAX)
+            fe.or_reg(true, R10, R11)
+            fe.test_reg(true, R10, R10)
+            fe.setcc(COND_NE, RAX)
+            fe.movzx_b(RAX, RAX)
+            store_i128(mut fe, plan, r0, R8, R9)
+            store_val(mut fe, plan, r1, RAX)
+        }
+        default then throw "unsupported i128 int.ovf op in x86-64: " + inst.subop
+    }
+}
+
+fn lower_i128_sat(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    let int seq ← fe.bytes.length()
+    let string l_done ← ".Li128sat_done_§"(seq)
+    let string l_min ← ".Li128sat_min_§"(seq)
+    load_i128(mut fe, plan, inst.a, RAX, RDX)
+    load_i128(mut fe, plan, inst.b, R8, R9)
+
+    switch inst.subop {
+        case "sadd.sat" {
+            fe.add_reg(true, RAX, R8)
+            fe.adc_reg(true, RDX, R9)
+            fe.jcc_label(COND_NO, l_done)
+            fe.test_reg(true, RDX, RDX)
+            fe.jcc_label(COND_GE, l_min)
+            fe.mov_imm64(RAX, -1)
+            fe.mov_imm64(RDX, 9223372036854775807)
+            fe.jmp_label(l_done)
+            fe.bind(l_min)
+            fe.xor_reg32(RAX, RAX)
+            fe.mov_imm64(RDX, lir.SIGN_BIT_I64)
+            fe.bind(l_done)
+        }
+        case "ssub.sat" {
+            fe.sub_reg(true, RAX, R8)
+            fe.sbb_reg(true, RDX, R9)
+            fe.jcc_label(COND_NO, l_done)
+            fe.test_reg(true, RDX, RDX)
+            fe.jcc_label(COND_GE, l_min)
+            fe.mov_imm64(RAX, -1)
+            fe.mov_imm64(RDX, 9223372036854775807)
+            fe.jmp_label(l_done)
+            fe.bind(l_min)
+            fe.xor_reg32(RAX, RAX)
+            fe.mov_imm64(RDX, lir.SIGN_BIT_I64)
+            fe.bind(l_done)
+        }
+        case "uadd.sat" {
+            fe.add_reg(true, RAX, R8)
+            fe.adc_reg(true, RDX, R9)
+            fe.jcc_label(COND_AE, l_done)
+            fe.mov_imm64(RAX, -1)
+            fe.mov_imm64(RDX, -1)
+            fe.bind(l_done)
+        }
+        case "usub.sat" {
+            fe.sub_reg(true, RAX, R8)
+            fe.sbb_reg(true, RDX, R9)
+            fe.jcc_label(COND_AE, l_done)
+            fe.xor_reg32(RAX, RAX)
+            fe.xor_reg32(RDX, RDX)
+            fe.bind(l_done)
+        }
+        default then throw "unsupported i128 int.sat op in x86-64: " + inst.subop
+    }
+
+    store_i128(mut fe, plan, rv, RAX, RDX)
+}
+
+fn lower_i128_bit(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    load_i128(mut fe, plan, inst.a, RAX, RDX)
+
+    if inst.subop ≡ "and" or inst.subop ≡ "or" or inst.subop ≡ "xor" {
+        load_i128(mut fe, plan, inst.b, R8, R9)
+
+        switch inst.subop {
+            case "and" {
+                fe.and_reg(true, RAX, R8)
+                fe.and_reg(true, RDX, R9)
+            }
+            case "or" {
+                fe.or_reg(true, RAX, R8)
+                fe.or_reg(true, RDX, R9)
+            }
+            case "xor" {
+                fe.xor_reg(true, RAX, R8)
+                fe.xor_reg(true, RDX, R9)
+            }
+        }
+
+        store_i128(mut fe, plan, rv, RAX, RDX)
+        return
+    }
+
+    let int seq ← fe.bytes.length()
+    let string l_ge64 ← ".Li128sh_ge64_§"(seq)
+    let string l_done ← ".Li128sh_done_§"(seq)
+    fe.load_mem(8, RCX, RSP, plan.val_stack[inst.b])
+    fe.and_imm8(true, RCX, 127)
+    fe.test_reg(true, RCX, RCX)
+    fe.jcc_label(COND_E, l_done)
+    fe.cmp_imm(true, RCX, 64)
+    fe.jcc_label(COND_AE, l_ge64)
+
+    switch inst.subop {
+        case "shl" {
+            fe.shld_cl(RDX, RAX)
+            fe.shl_cl(true, RAX)
+            fe.jmp_label(l_done)
+            fe.bind(l_ge64)
+            fe.sub_imm(true, RCX, 64)
+            fe.mov_reg(true, RDX, RAX)
+            fe.shl_cl(true, RDX)
+            fe.xor_reg32(RAX, RAX)
+        }
+        case "lshr" {
+            fe.shrd_cl(RAX, RDX)
+            fe.shr_cl(true, RDX)
+            fe.jmp_label(l_done)
+            fe.bind(l_ge64)
+            fe.sub_imm(true, RCX, 64)
+            fe.mov_reg(true, RAX, RDX)
+            fe.shr_cl(true, RAX)
+            fe.xor_reg32(RDX, RDX)
+        }
+        case "ashr" {
+            fe.shrd_cl(RAX, RDX)
+            fe.sar_cl(true, RDX)
+            fe.jmp_label(l_done)
+            fe.bind(l_ge64)
+            fe.sub_imm(true, RCX, 64)
+            fe.mov_reg(true, RAX, RDX)
+            fe.sar_cl(true, RAX)
+            fe.sar_imm(true, RDX, 63)
+        }
+        default then throw "unsupported i128 bit op in x86-64: " + inst.subop
+    }
+
+    fe.bind(l_done)
+    store_i128(mut fe, plan, rv, RAX, RDX)
+}
+
+fn lower_i128_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    let int dst ← dest_reg_or(plan, rv, R10)
+    load_i128(mut fe, plan, inst.a, RAX, RDX)
+    load_i128(mut fe, plan, inst.b, R8, R9)
+
+    if inst.subop ≡ "eq" or inst.subop ≡ "ne" {
+        fe.xor_reg(true, RAX, R8)
+        fe.xor_reg(true, RDX, R9)
+        fe.or_reg(true, RAX, RDX)
+        fe.test_reg(true, RAX, RAX)
+        fe.setcc(when inst.subop ≡ "eq" then COND_E else COND_NE, dst)
+        fe.movzx_b(dst, dst)
+        store_if_spilled(mut fe, plan, rv, dst)
+        return
+    }
+
+    mut int hi_cond ← COND_L
+    mut int lo_cond ← COND_B
+
+    switch inst.subop {
+        case "slt" {
+            hi_cond ← COND_L
+            lo_cond ← COND_B
+        }
+        case "sle" {
+            hi_cond ← COND_L
+            lo_cond ← COND_BE
+        }
+        case "sgt" {
+            hi_cond ← COND_G
+            lo_cond ← COND_A
+        }
+        case "sge" {
+            hi_cond ← COND_G
+            lo_cond ← COND_AE
+        }
+        case "ult" {
+            hi_cond ← COND_B
+            lo_cond ← COND_B
+        }
+        case "ule" {
+            hi_cond ← COND_B
+            lo_cond ← COND_BE
+        }
+        case "ugt" {
+            hi_cond ← COND_A
+            lo_cond ← COND_A
+        }
+        case "uge" {
+            hi_cond ← COND_A
+            lo_cond ← COND_AE
+        }
+        default then throw "unsupported i128 cmp op in x86-64: " + inst.subop
+    }
+
+    let int seq ← fe.bytes.length()
+    let string l_lo ← ".Li128cmp_lo_§"(seq)
+    let string l_done ← ".Li128cmp_done_§"(seq)
+    fe.cmp_reg(true, RDX, R9)
+    fe.jcc_label(COND_E, l_lo)
+    fe.setcc(hi_cond, dst)
+    fe.jmp_label(l_done)
+    fe.bind(l_lo)
+    fe.cmp_reg(true, RAX, R8)
+    fe.setcc(lo_cond, dst)
+    fe.bind(l_done)
+    fe.movzx_b(dst, dst)
+    store_if_spilled(mut fe, plan, rv, dst)
+}
+
+fn lower_float_to_i128(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, int base_byte_off, string mode, bool signed) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    let string src_ty ← plan.val_types[inst.a]
+    load_val(mut fe, plan, inst.a, RAX)
+
+    if src_ty ≡ "f32" {
+        fe.mov_gpr_to_xmm(false, FP_SCRATCH0, RAX)
+        fe.cvtss2sd(FP_SCRATCH0, FP_SCRATCH0)
+    }
+    elif src_ty ≡ "f64" then fe.mov_gpr_to_xmm(true, FP_SCRATCH0, RAX)
+    else then throw "non-float source in float-to-i128: " + src_ty
+
+    fe.roundsd(FP_SCRATCH0, FP_SCRATCH0, x86_round_imm(mode))
+
+    let lir.FloatIntBounds bounds ← lir.float_to_int_bounds("i128", signed)
+    let int seq ← fe.bytes.length()
+    let string l_ok_lo ← ".Lf2i128_ok_lo_§"(seq)
+    let string l_ok_hi ← ".Lf2i128_ok_hi_§"(seq)
+    let string l_trap ← ".Lf2i128_trap_§"(seq)
+    let string l_zero ← ".Lf2i128_zero_§"(seq)
+    let string l_gt52 ← ".Lf2i128_gt52_§"(seq)
+    let string l_gt115 ← ".Lf2i128_gt115_§"(seq)
+    let string l_sign ← ".Lf2i128_sign_§"(seq)
+    let string l_done ← ".Lf2i128_done_§"(seq)
+
+    fe.mov_imm64(R10, bounds.min_bits)
+    fe.mov_gpr_to_xmm(true, FP_SCRATCH1, R10)
+    fe.ucomi(true, FP_SCRATCH0, FP_SCRATCH1)
+    fe.jcc_label(COND_AE, l_ok_lo)
+    fe.jmp_label(l_trap)
+
+    fe.bind(l_ok_lo)
+    fe.mov_imm64(R10, bounds.max_bits)
+    fe.mov_gpr_to_xmm(true, FP_SCRATCH1, R10)
+    fe.ucomi(true, FP_SCRATCH1, FP_SCRATCH0)
+    fe.jcc_label(COND_A, l_ok_hi)
+
+    fe.bind(l_trap)
+    emit_trap_call(mut fe, base_byte_off, "conversion-failed", 0)
+
+    fe.bind(l_ok_hi)
+    fe.mov_xmm_to_gpr(true, RAX, FP_SCRATCH0)
+    fe.mov_reg(true, R9, RAX)
+    fe.shr_imm(true, R9, 63)
+    fe.mov_imm64(R10, 9223372036854775807)
+    fe.and_reg(true, RAX, R10)
+    fe.test_reg(true, RAX, RAX)
+    fe.jcc_label(COND_E, l_zero)
+
+    # exp in R8 (0..127), mant in RSI (53-bit significand).
+    fe.mov_reg(true, R8, RAX)
+    fe.shr_imm(true, R8, 52)
+    fe.sub_imm(true, R8, 1023)
+    fe.mov_imm64(R10, 0x000FFFFFFFFFFFFF)
+    fe.mov_reg(true, RSI, RAX)
+    fe.and_reg(true, RSI, R10)
+    fe.mov_imm64(R10, 0x0010000000000000)
+    fe.or_reg(true, RSI, R10)
+
+    fe.cmp_imm(true, R8, 52)
+    fe.jcc_label(COND_G, l_gt52)
+    fe.mov_imm64(RCX, 52)
+    fe.sub_reg(true, RCX, R8)
+    fe.mov_reg(true, RAX, RSI)
+    fe.shr_cl(true, RAX)
+    fe.xor_reg32(RDX, RDX)
+    fe.jmp_label(l_sign)
+
+    fe.bind(l_gt52)
+    fe.cmp_imm(true, R8, 115)
+    fe.jcc_label(COND_G, l_gt115)
+    fe.mov_reg(true, RCX, R8)
+    fe.sub_imm(true, RCX, 52)
+    fe.mov_reg(true, RAX, RSI)
+    fe.shl_cl(true, RAX)
+    fe.mov_imm64(R10, 64)
+    fe.sub_reg(true, R10, RCX)
+    fe.mov_reg(true, RCX, R10)
+    fe.mov_reg(true, RDX, RSI)
+    fe.shr_cl(true, RDX)
+    fe.jmp_label(l_sign)
+
+    fe.bind(l_gt115)
+    fe.mov_reg(true, RCX, R8)
+    fe.sub_imm(true, RCX, 116)
+    fe.mov_reg(true, RDX, RSI)
+    fe.shl_cl(true, RDX)
+    fe.xor_reg32(RAX, RAX)
+
+    fe.bind(l_sign)
+
+    if signed {
+        fe.test_reg(true, R9, R9)
+        fe.jcc_label(COND_E, l_done)
+        emit_i128_neg(mut fe, RAX, RDX)
+    }
+
+    fe.jmp_label(l_done)
+    fe.bind(l_zero)
+    fe.xor_reg32(RAX, RAX)
+    fe.xor_reg32(RDX, RDX)
+    fe.bind(l_done)
+    store_i128(mut fe, plan, rv, RAX, RDX)
+}
+
+fn lower_i128_to_float(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, bool signed) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    let string dst_ty ← inst.ty
+
+    if ¬ lir.is_float_ty(dst_ty) then throw "non-float destination in i128-to-float: " + dst_ty
+
+    let int seq ← fe.bytes.length()
+    let string l_pos_in ← ".Li128f_posin_§"(seq)
+    let string l_no_sticky ← ".Li128f_nosticky_§"(seq)
+    let string l_pos_out ← ".Li128f_posout_§"(seq)
+
+    load_i128(mut fe, plan, inst.a, RAX, RDX)
+
+    if signed {
+        fe.mov_reg(true, R9, RDX)
+        fe.shr_imm(true, R9, 63)
+        fe.test_reg(true, R9, R9)
+        fe.jcc_label(COND_E, l_pos_in)
+        emit_i128_neg(mut fe, RAX, RDX)
+        fe.bind(l_pos_in)
+    }
+
+    # Collapse lo into bit 0 sticky when hi >= 2^54 so f64(hi) * 2^64 rounds once.
+    fe.mov_reg(true, R8, RDX)
+    fe.shr_imm(true, R8, 54)
+    fe.test_reg(true, R8, R8)
+    fe.jcc_label(COND_E, l_no_sticky)
+    fe.test_reg(true, RAX, RAX)
+    fe.setcc(COND_NE, R10)
+    fe.movzx_b(R10, R10)
+    fe.or_reg(true, RDX, R10)
+    fe.xor_reg32(RAX, RAX)
+    fe.bind(l_no_sticky)
+
+    emit_u64_to_f64_xmm(mut fe, RDX, FP_SCRATCH0, R10)
+    fe.mov_imm64(R10, 0x43f0000000000000)
+    fe.mov_gpr_to_xmm(true, FP_SCRATCH1, R10)
+    fe.fmul(true, FP_SCRATCH0, FP_SCRATCH1)
+    emit_u64_to_f64_xmm(mut fe, RAX, FP_SCRATCH1, R10)
+    fe.fadd(true, FP_SCRATCH0, FP_SCRATCH1)
+
+    if signed {
+        fe.test_reg(true, R9, R9)
+        fe.jcc_label(COND_E, l_pos_out)
+        fe.mov_xmm_to_gpr(true, RAX, FP_SCRATCH0)
+        fe.mov_imm64(R10, lir.SIGN_BIT_I64)
+        fe.xor_reg(true, RAX, R10)
+        fe.mov_gpr_to_xmm(true, FP_SCRATCH0, RAX)
+        fe.bind(l_pos_out)
+    }
+
+    if dst_ty ≡ "f32" {
+        fe.cvtsd2ss(FP_SCRATCH0, FP_SCRATCH0)
+        fe.mov_xmm_to_gpr(false, RAX, FP_SCRATCH0)
+    }
+    else then fe.mov_xmm_to_gpr(true, RAX, FP_SCRATCH0)
+
+    store_val(mut fe, plan, rv, RAX)
+}
+
 fn lower_convert_inst(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, int base_byte_off) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string src_ty ← plan.val_types[inst.a]
     let string dst_ty ← inst.ty
+
+    if lir.is_i128_ty(dst_ty) {
+        if inst.subop.starts_with("fptosi.") {
+            let string mode ← inst.subop.slice(7, inst.subop.length()) ⊥ ""
+            lower_float_to_i128(mut fe, plan, inst, base_byte_off, mode, true)
+            return
+        }
+
+        if inst.subop.starts_with("fptoui.") {
+            let string mode ← inst.subop.slice(7, inst.subop.length()) ⊥ ""
+            lower_float_to_i128(mut fe, plan, inst, base_byte_off, mode, false)
+            return
+        }
+
+        if inst.subop ≡ "sext" {
+            load_val(mut fe, plan, inst.a, RAX)
+            sign_ext_to_64(mut fe, src_ty, RAX)
+            fe.mov_reg(true, RDX, RAX)
+            fe.sar_imm(true, RDX, 63)
+            store_i128(mut fe, plan, rv, RAX, RDX)
+            return
+        }
+
+        if inst.subop ≡ "zext" {
+            load_val(mut fe, plan, inst.a, RAX)
+            zero_ext_to_64(mut fe, src_ty, RAX)
+            fe.xor_reg32(RDX, RDX)
+            store_i128(mut fe, plan, rv, RAX, RDX)
+            return
+        }
+
+        throw "unsupported convert to i128 in x86-64: " + inst.subop
+    }
+
+    if lir.is_i128_ty(src_ty) {
+        if inst.subop ≡ "trunc" {
+            fe.load_mem(8, RAX, RSP, plan.val_stack[inst.a])
+
+            switch dst_ty {
+                case "i8" then fe.movzx_b(RAX, RAX)
+                case "i16" then fe.movzx_w(RAX, RAX)
+                case "i32" then fe.mov_reg(false, RAX, RAX)
+            }
+
+            store_val(mut fe, plan, rv, RAX)
+            return
+        }
+
+        if inst.subop ≡ "sitofp" {
+            lower_i128_to_float(mut fe, plan, inst, true)
+            return
+        }
+
+        if inst.subop ≡ "uitofp" {
+            lower_i128_to_float(mut fe, plan, inst, false)
+            return
+        }
+
+        throw "unsupported convert from i128 in x86-64: " + inst.subop
+    }
+
     load_val(mut fe, plan, inst.a, SCRATCH0)
 
     if inst.subop.starts_with("fptosi.") {
@@ -2073,6 +2970,13 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
 
             if rv ∈ imm_consts then return
 
+            if inst.subop ≡ "i128" {
+                fe.mov_imm64(RAX, inst.imm)
+                fe.mov_imm64(RDX, inst.imm_hi)
+                store_i128(mut fe, plan, rv, RAX, RDX)
+                return
+            }
+
             let int dst ← dest_reg_or(plan, rv, SCRATCH0)
             mut int bits ← inst.imm
 
@@ -2139,6 +3043,14 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
                 return
             }
 
+            if lir.is_i128_ty(inst.ty) {
+                let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
+                fe.load_mem(8, RAX, r_addr, inst.disp)
+                fe.load_mem(8, RDX, r_addr, inst.disp + 8)
+                store_i128(mut fe, plan, rv, RAX, RDX)
+                return
+            }
+
             let int sz ← lir.ty_byte_size(inst.ty)
             let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
             let int dst ← dest_reg_or(plan, rv, SCRATCH0)
@@ -2152,6 +3064,14 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
                 fe.movdqu_load(VEC_SCRATCH0, RSP, plan.val_stack[inst.b])
                 let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
                 fe.movdqu_store(r_addr, inst.disp, VEC_SCRATCH0)
+                return
+            }
+
+            if lir.is_i128_ty(vty) {
+                load_i128(mut fe, plan, inst.b, RAX, RDX)
+                let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
+                fe.store_mem(8, r_addr, inst.disp, RAX)
+                fe.store_mem(8, r_addr, inst.disp + 8, RDX)
                 return
             }
 
@@ -2196,6 +3116,12 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
         case "int" {
             let string rv ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
+
+            if lir.is_i128_ty(ty) {
+                lower_i128_int_bin(mut fe, plan, inst, base_byte_off)
+                return
+            }
+
             let bool is64 ← lir.ty_is64(ty)
 
             if (inst.subop ≡ "add" or inst.subop ≡ "sub") and (ty ≡ "i32" or ty ≡ "i64") and inst.b ∈ imm_consts {
@@ -2339,6 +3265,12 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
             let string r0 ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
             let string r1 ← inst.res_names[1]
+
+            if lir.is_i128_ty(ty) {
+                lower_i128_ovf(mut fe, plan, inst)
+                return
+            }
+
             let bool is64 ← lir.ty_is64(ty)
             load_val(mut fe, plan, inst.a, SCRATCH0)
             let bool use_imm ← (ty ≡ "i32" or ty ≡ "i64") and (inst.subop ≡ "sadd.ovf" or inst.subop ≡ "ssub.ovf" or inst.subop ≡ "uadd.ovf" or inst.subop ≡ "usub.ovf") and inst.b ∈ imm_consts
@@ -2429,6 +3361,12 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
         case "int.sat" {
             let string rv ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
+
+            if lir.is_i128_ty(ty) {
+                lower_i128_sat(mut fe, plan, inst)
+                return
+            }
+
             load_val(mut fe, plan, inst.a, SCRATCH0)
             load_val(mut fe, plan, inst.b, SCRATCH1)
             lower_int_sat(mut fe, inst.subop, ty)
@@ -2437,6 +3375,12 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
         case "bit" {
             let string rv ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
+
+            if lir.is_i128_ty(ty) {
+                lower_i128_bit(mut fe, plan, inst)
+                return
+            }
+
             let bool is64 ← lir.ty_is64(ty)
             load_val(mut fe, plan, inst.a, SCRATCH0)
 
@@ -2479,6 +3423,15 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
         case "bitnot" {
             let string rv ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
+
+            if lir.is_i128_ty(ty) {
+                load_i128(mut fe, plan, inst.a, RAX, RDX)
+                fe.not_reg(true, RAX)
+                fe.not_reg(true, RDX)
+                store_i128(mut fe, plan, rv, RAX, RDX)
+                return
+            }
+
             let int dst ← dest_reg_or(plan, rv, SCRATCH0)
             load_val(mut fe, plan, inst.a, dst)
             fe.not_reg(lir.ty_is64(ty), dst)
@@ -2489,6 +3442,9 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
         case "cmp" {
             if lir.is_float_cmp_op(inst.subop) {
                 lower_float_cmp(mut fe, plan, inst)
+            }
+            elif lir.is_i128_ty(plan.val_types[inst.a]) {
+                lower_i128_cmp(mut fe, plan, inst)
             }
             else {
                 let string rv ← inst.res_names[0]
@@ -2609,7 +3565,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
             let string rv ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
 
-            if lir.is_v128_ty(ty) {
+            if lir.is_wide128_ty(ty) {
                 let int seq ← fe.bytes.length()
                 let string l_false ← ".Lvsel_false_§"(seq)
                 let string l_done ← ".Lvsel_done_§"(seq)
@@ -2758,6 +3714,11 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     store_if_spilled(mut fe, plan, pn, dst)
                 }
             }
+            elif k ≡ 3 {
+                let int rlo ← sysv_arg_reg(entry_ap.locs[pidx])
+                let int rhi ← sysv_arg_reg(entry_ap.locs[pidx] + 1)
+                store_i128(mut fe, plan, pn, rlo, rhi)
+            }
             elif k ≡ 0 {
                 let int arg_reg ← sysv_arg_reg(entry_ap.locs[pidx])
 
@@ -2786,6 +3747,12 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     let int disp ← 16 + entry_ap.locs[pidx]
                     fe.movdqu_load(VEC_SCRATCH0, RBP, disp)
                     fe.movdqu_store(RSP, plan.val_stack[pn], VEC_SCRATCH0)
+                }
+                elif lir.is_i128_ty(pty) {
+                    let int disp ← 16 + entry_ap.locs[pidx]
+                    fe.load_mem(8, SCRATCH0, RBP, disp)
+                    fe.load_mem(8, SCRATCH1, RBP, disp + 8)
+                    store_i128(mut fe, plan, pn, SCRATCH0, SCRATCH1)
                 }
                 else {
                     let int sz ← lir.ty_byte_size(pty)
@@ -2849,7 +3816,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     fused_cond ← when last.subop ≡ "uadd.ovf" or last.subop ≡ "usub.ovf" then COND_B else COND_O
                     inst_count ↓
                 }
-                elif last.op ≡ "cmp" and ¬ lir.is_float_cmp_op(last.subop) and last.res_names.length() ≡ 1 and last.res_names[0] ≡ cond {
+                elif last.op ≡ "cmp" and ¬ lir.is_float_cmp_op(last.subop) and last.res_names.length() ≡ 1 and last.res_names[0] ≡ cond and ¬ lir.is_i128_ty(plan.val_types[last.a]) {
                     fused_kind ← 2
                     inst_count ↓
                 }
@@ -2915,7 +3882,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     }
 
                     # 3. Cmp + Select -> cmp; cmovcc
-                    if i0.op ≡ "cmp" and ¬ lir.is_float_cmp_op(i0.subop) and i0.res_names.length() ≡ 1 and i1.op ≡ "select" and i1.a ≡ i0.res_names[0] and ¬ lir.is_v128_ty(i1.res_tys[0]) {
+                    if i0.op ≡ "cmp" and ¬ lir.is_float_cmp_op(i0.subop) and i0.res_names.length() ≡ 1 and i1.op ≡ "select" and i1.a ≡ i0.res_names[0] and ¬ lir.is_wide128_ty(i1.res_tys[0]) and ¬ lir.is_i128_ty(plan.val_types[i0.a]) {
                         let string cv ← i0.res_names[0]
 
                         if (when cv ∈ plan.val_use_counts then plan.val_use_counts[cv] else 0) ≡ 1 {
@@ -3074,6 +4041,12 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 if lir.is_v128_ty(rty) {
                     fe.movdqu_load(next_fp, RSP, plan.val_stack[rv])
                     next_fp ↑
+                }
+                elif lir.is_i128_ty(rty) {
+                    let int rlo ← sysv_ret_reg(next_gpr)
+                    let int rhi ← sysv_ret_reg(next_gpr + 1)
+                    load_i128(mut fe, plan, rv, rlo, rhi)
+                    next_gpr ← next_gpr + 2
                 }
                 elif lir.is_float_ty(rty) {
                     let int r ← val_in_reg(mut fe, plan, rv, SCRATCH1)
