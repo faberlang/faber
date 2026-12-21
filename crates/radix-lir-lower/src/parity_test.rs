@@ -3306,3 +3306,103 @@ fn parity_widened_call_destinations() {
         }
     }
 }
+
+#[test]
+fn full_width_ranged_i128_wrapping_handles_out_of_range_and_non_finite_floats() {
+    use radix_lir::sexp;
+    use radix_mir::{MirConversion, MirConversionFlavor, MirIntrinsic, MirRuntimeCall};
+    use radix_types::IntPolicy;
+
+    let mut types = TypeTable::new();
+    let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+    let full_wrap_i128 = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Wrapping,
+        width: NumericWidth::SignedBits(128),
+        lo: i128::MIN,
+        hi: i128::MAX,
+    }));
+
+    let cases = [
+        (2.0_f64.powi(127), i128::MIN),
+        (-2.0_f64.powi(127), i128::MIN),
+        (1.5 * 2.0_f64.powi(127), -(1_i128 << 126)),
+        (-1.5 * 2.0_f64.powi(127), 1_i128 << 126),
+        (2.0_f64.powi(128), 0_i128),
+        (f64::MAX, 0_i128),
+        (f64::INFINITY, i128::MAX),
+        (f64::NEG_INFINITY, i128::MIN),
+        (f64::NAN, 0_i128),
+    ];
+
+    for (input, expected) in cases {
+        let program = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![],
+                locals: vec![local(0, f64_ty), local(1, full_wrap_i128)],
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        assign(
+                            0,
+                            MirValue {
+                                id: MirValueId(0),
+                                ty: f64_ty,
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Float(input),
+                                )),
+                                span: span(),
+                            },
+                        ),
+                        MirStatement {
+                            kind: MirStatementKind::RuntimeCall {
+                                destination: Some(MirPlace::local(MirLocalId(1))),
+                                call: MirRuntimeCall {
+                                    intrinsic: MirIntrinsic::Convert(MirConversion {
+                                        store: None,
+                                        flavor: MirConversionFlavor::Runtime,
+                                        source_ty: f64_ty,
+                                        target_ty: full_wrap_i128,
+                                        params: vec![],
+                                        recovery: None,
+                                        recovery_block: None,
+                                        struct_defaults: vec![],
+                                    }),
+                                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                    return_ty: full_wrap_i128,
+                                },
+                            },
+                            span: span(),
+                        },
+                    ],
+                    terminator: ret(1),
+                    span: span(),
+                }],
+                return_ty: full_wrap_i128,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: span(),
+            }],
+        };
+
+        let interner = Interner::new();
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        let mir = ValidatedMir::new(program, ctx).expect("validated mir");
+        let lir = lower_program(&mir).expect("lower");
+        let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode lir");
+        let checked = validate(&decoded).expect("validate decoded lir");
+        let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle run");
+        assert_eq!(
+            out,
+            Outcome::Returned(vec![Scalar::I128(expected)]),
+            "full-width wrapping i128 failed for {input}"
+        );
+    }
+}

@@ -1283,3 +1283,161 @@ fn fused_list_sum_store_trap_uses_array_sum_wide() {
         assert_eq!(h.store_wide[0].2, expected_unsigned);
     }
 }
+
+#[test]
+fn ranged_int_and_wrapping_mul_or_neg_do_not_fuse() {
+    use radix_types::IntPolicy;
+
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let u64t =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)));
+    let i64t =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64)));
+    let s128 = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(128),
+    )));
+    let u128 = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::UnsignedBits(128),
+    )));
+    let wrap_u64 = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::U64)));
+    let wrap_i64 = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::I64)));
+    let ranged_trap_i64 = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Trapping,
+        width: NumericWidth::I64,
+        lo: -10,
+        hi: 10,
+    }));
+
+    let analyze = |types: &TypeTable,
+                   interner: &Interner,
+                   lhs_ty: MirType,
+                   wide_ty: MirType,
+                   dst_ty: MirType,
+                   kind: MirValueKind| {
+        let func = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![
+                radix_mir::MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: lhs_ty,
+                    mode: radix_mir::MirParamMode::Owned,
+                    span: span(),
+                },
+                radix_mir::MirParam {
+                    local: MirLocalId(1),
+                    name: None,
+                    ty: lhs_ty,
+                    mode: radix_mir::MirParamMode::Owned,
+                    span: span(),
+                },
+            ],
+            locals: vec![local(0, lhs_ty), local(1, lhs_ty), local(2, dst_ty)],
+            temps: vec![temp(0, wide_ty)],
+            blocks: vec![block(
+                0,
+                vec![
+                    assign(
+                        MirPlace::temp(MirTempId(0)),
+                        MirValue {
+                            id: MirValueId(0),
+                            ty: wide_ty,
+                            kind,
+                            span: span(),
+                        },
+                    ),
+                    convert_stmt(
+                        MirPlace::local(MirLocalId(2)),
+                        MirOperand::Temp(MirTempId(0)),
+                        wide_ty,
+                        dst_ty,
+                    ),
+                ],
+                MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(2),
+                    )))),
+                    span: span(),
+                },
+            )],
+            return_ty: dst_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        };
+        let mut ctx = MirValidationContext::new(types);
+        ctx.interner = MirInterner::Borrowed(interner);
+        let refs = std::collections::HashMap::new();
+        crate::fusion::analyze_fusions(&func, &ctx, &refs)
+    };
+
+    // 1. Wrapping Mul must NOT fuse.
+    let plan = analyze(
+        &types,
+        &interner,
+        u64t,
+        u128,
+        wrap_u64,
+        MirValueKind::Binary {
+            op: MirBinOp::Mul,
+            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+        },
+    );
+    assert!(plan.pairs.is_empty(), "wrapping Mul must not fuse");
+    assert!(plan.fused_temps.is_empty());
+
+    // 2. Wrapping Neg must NOT fuse.
+    let plan = analyze(
+        &types,
+        &interner,
+        i64t,
+        s128,
+        wrap_i64,
+        MirValueKind::Unary {
+            op: MirUnOp::Neg,
+            operand: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+        },
+    );
+    assert!(plan.pairs.is_empty(), "wrapping Neg must not fuse");
+    assert!(plan.fused_temps.is_empty());
+
+    // 3. RangedInt target must NOT fuse (so bounds/clamp/wrap logic runs).
+    let plan = analyze(
+        &types,
+        &interner,
+        i64t,
+        s128,
+        ranged_trap_i64,
+        MirValueKind::Binary {
+            op: MirBinOp::Add,
+            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+        },
+    );
+    assert!(plan.pairs.is_empty(), "RangedInt Add must not fuse");
+    assert!(plan.fused_temps.is_empty());
+
+    // 4. Wrapping Add STILL fuses as before.
+    let plan = analyze(
+        &types,
+        &interner,
+        i64t,
+        s128,
+        wrap_i64,
+        MirValueKind::Binary {
+            op: MirBinOp::Add,
+            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+        },
+    );
+    assert_eq!(plan.pairs.len(), 1, "wrapping Add should still fuse");
+}
