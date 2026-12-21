@@ -1,0 +1,561 @@
++++ toml
+locale = "en"
+
++++ faber
+# Method, operator, and matrix helpers for `faber-emit-python`.
+
+import from "./hir"
+import from "./state"
+import from "./expr_values"
+
+@ public
+fn bounded_list_method(string operation, string base, list<string> args, int cap) → string ⇥ string {
+    if cap ≺ 0 then throw "unsupported bounded list mutation"
+
+    if args.length() ≡ 1 {
+        if operation ≡ "appende" or operation ≡ "immerge" {
+            return "(lambda _xs, _v: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) >= § else _xs.append(_v))(§, §)"(cap, base, args[0])
+        }
+
+        if operation ≡ "extende" {
+            return "(lambda _xs, _vs: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) + len(_vs) > § else _xs.extend(_vs))(§, §)"(cap, base, args[0])
+        }
+
+        if operation ≡ "addita" {
+            return "(lambda _xs, _v: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) >= § else _xs + [_v])(§, §)"(cap, base, args[0])
+        }
+    }
+
+    throw "unsupported bounded list mutation"
+}
+
+@ public
+fn float_unary_expr(string operation, string var_name) → string {
+    if operation ≡ "abs" then return "math.fabs(§)"(var_name)
+
+    if operation ≡ "sqrt" then return "(math.nan if § < 0.0 else math.sqrt(§))"(var_name, var_name)
+
+    if operation ≡ "cbrt" then return "math.cbrt(§)"(var_name)
+
+    if operation ≡ "rsqrt" then return "(math.nan if § < 0.0 else (math.copysign(math.inf, §) if § == 0.0 else 1.0 / math.sqrt(§)))"(var_name, var_name, var_name, var_name)
+
+    if operation ≡ "exp" then return "(math.inf if § > 709.782712893384 else (0.0 if § < -745.1332191019412 else math.exp(§)))"(var_name, var_name, var_name)
+
+    if operation ≡ "exp2" then return "(math.inf if § >= 1024.0 else (0.0 if § < -1075.0 else math.exp2(§)))"(var_name, var_name, var_name)
+
+    if operation ≡ "expm1" then return "(math.inf if § > 709.782712893384 else math.expm1(§))"(var_name, var_name)
+
+    if operation ≡ "ln" then return "(math.nan if § < 0.0 else (-math.inf if § == 0.0 else math.log(§)))"(var_name, var_name, var_name)
+
+    if operation ≡ "log2" then return "(math.nan if § < 0.0 else (-math.inf if § == 0.0 else math.log2(§)))"(var_name, var_name, var_name)
+
+    if operation ≡ "log10" then return "(math.nan if § < 0.0 else (-math.inf if § == 0.0 else math.log10(§)))"(var_name, var_name, var_name)
+
+    if operation ≡ "log1p" then return "(math.nan if § < -1.0 else (-math.inf if § == -1.0 else math.log1p(§)))"(var_name, var_name, var_name)
+
+    if operation ≡ "sin" then return "(math.nan if math.isinf(§) else math.sin(§))"(var_name, var_name)
+
+    if operation ≡ "cos" then return "(math.nan if math.isinf(§) else math.cos(§))"(var_name, var_name)
+
+    if operation ≡ "tan" then return "(math.nan if math.isinf(§) else math.tan(§))"(var_name, var_name)
+
+    if operation ≡ "asin" then return "(math.nan if not (-1.0 <= § <= 1.0) else math.asin(§))"(var_name, var_name)
+
+    if operation ≡ "acos" then return "(math.nan if not (-1.0 <= § <= 1.0) else math.acos(§))"(var_name, var_name)
+
+    if operation ≡ "atan" then return "math.atan(§)"(var_name)
+
+    if operation ≡ "sinh" then return "(math.copysign(math.inf, §) if abs(§) > 710.4758600739439 else math.sinh(§))"(var_name, var_name, var_name)
+
+    if operation ≡ "cosh" then return "(math.inf if abs(§) > 710.4758600739439 else math.cosh(§))"(var_name, var_name)
+
+    if operation ≡ "tanh" then return "math.tanh(§)"(var_name)
+
+    if operation ≡ "asinh" then return "math.asinh(§)"(var_name)
+
+    if operation ≡ "acosh" then return "(math.nan if not (§ >= 1.0) else math.acosh(§))"(var_name, var_name)
+
+    if operation ≡ "atanh" then return "(math.copysign(math.inf, §) if abs(§) == 1.0 else (math.nan if not (-1.0 < § < 1.0) else math.atanh(§)))"(var_name, var_name, var_name, var_name)
+
+    if operation ≡ "sign" then return "(math.nan if math.isnan(§) else math.copysign(1.0, §))"(var_name, var_name)
+
+    if operation ≡ "sigmoid" then return "(1.0 / (1.0 + math.exp(-§)) if § >= 0.0 else (math.exp(§) / (1.0 + math.exp(§)) if § < 0.0 else §))"(var_name, var_name, var_name, var_name, var_name, var_name)
+
+    if operation ≡ "silu" then return "(§ / (1.0 + math.exp(-§)) if § >= 0.0 else (§ * (math.exp(§) / (1.0 + math.exp(§))) if § < 0.0 else §))"(var_name, var_name, var_name, var_name, var_name, var_name, var_name, var_name)
+
+    if operation ≡ "gelu" then return "(0.5 * § * (1.0 + math.tanh(math.sqrt(2.0 / math.pi) * (§ + 0.044715 * § * § * §))))"(var_name, var_name, var_name, var_name, var_name)
+
+    if operation ≡ "relu" then return "(§ if math.isnan(§) else (§ if § > 0.0 else 0.0))"(var_name, var_name, var_name, var_name)
+
+    if operation ≡ "neg" then return "(-§)"(var_name)
+
+    if operation ≡ "square" then return "(§ * §)"(var_name, var_name)
+
+    if operation ≡ "recip" then return "_fdiv(1.0, §)"(var_name)
+
+    if operation ≡ "floor" or operation ≡ "__faber_glyph_round:floor" then return "math.floor(§)"(var_name)
+
+    if operation ≡ "ceil" or operation ≡ "ceiling" or operation ≡ "__faber_glyph_round:ceil" or operation ≡ "__faber_glyph_round:ceiling" then return "math.ceil(§)"(var_name)
+
+    if operation ≡ "round" or operation ≡ "__faber_glyph_round:round" then return "round(§)"(var_name)
+
+    if operation ≡ "trunc" or operation ≡ "truncate" then return "math.trunc(§)"(var_name)
+
+    return ""
+}
+
+@ public
+fn float_method(string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if operation ≡ "finite" then return "math.isfinite(§)"(base)
+
+        if operation ≡ "infinite" then return "math.isinf(§)"(base)
+
+        if operation ≡ "nan" then return "math.isnan(§)"(base)
+
+        let _ body ← float_unary_expr(operation, "_x")
+
+        if body ≢ "" then return "(lambda _x: §)(§)"(body, base)
+
+        throw "unsupported float method " + operation
+    }
+
+    if args.length() ≡ 1 {
+        mut string raw ← ""
+
+        if operation ≡ "power" then raw ← "_float_power(§, §)"(base, args[0])
+        elif operation ≡ "atan2" then raw ← "math.atan2(§, §)"(base, args[0])
+        elif operation ≡ "hypot" then raw ← "math.hypot(§, §)"(base, args[0])
+        elif operation ≡ "minimus" then raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a < _b or (_a == _b and math.copysign(1.0, _a) < 0) else _b))(§, §)"(base, args[0])
+        elif operation ≡ "maximus" then raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a > _b or (_a == _b and math.copysign(1.0, _a) > 0) else _b))(§, §)"(base, args[0])
+        elif operation ≡ "ldexp" then raw ← "(lambda _x, _k: _x if not math.isfinite(_x) or _x == 0.0 else (math.copysign(math.inf, _x) if math.frexp(_x)[1] + _k > 1024 else (math.copysign(0.0, _x) if math.frexp(_x)[1] + _k < -1075 else math.ldexp(_x, _k))))(§, §)"(base, args[0])
+        else {
+            throw "unsupported float method " + operation
+        }
+
+        return raw
+    }
+
+    if args.length() ≡ 2 and operation ≡ "lerp" {
+        return "(lambda _a, _b, _t: _a + (_b - _a) * _t)(§, §, §)"(base, args[0], args[1])
+    }
+
+    if args.length() ≡ 2 and operation ≡ "clamp" {
+        return "(lambda _x, _lo, _hi: math.nan if math.isnan(_x) or math.isnan(_lo) or math.isnan(_hi) else min(max(_x, _lo), _hi))(§, §, §)"(base, args[0], args[1])
+    }
+
+    throw "unsupported float method " + operation
+}
+
+@ public
+fn reduction_op_expr(string op, string res_ty, string items_expr, int bits coalesce 64, bool is_signed coalesce true) → string {
+    if op ≡ "argmax" or op ≡ "argmaxima" {
+        return "(lambda _xs: max(enumerate(_xs), key=lambda _p: ((0, 0, -_p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (1, _p[1], -_p[0])))[0] if _xs else None)(§)"(items_expr)
+    }
+
+    if op ≡ "argmin" or op ≡ "argminima" {
+        return "(lambda _xs: min(enumerate(_xs), key=lambda _p: ((1, 0, _p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (0, _p[1], _p[0])))[0] if _xs else None)(§)"(items_expr)
+    }
+
+    if op ≡ "sum" {
+        if res_ty ≡ "f16" then return "__import__('functools').reduce(lambda _a, _b: _f16(_a + _b), §, _f16(0.0))"(items_expr)
+
+        if res_ty ≡ "bf16" then return "__import__('functools').reduce(lambda _a, _b: _bf16(_a + _b), §, _bf16(0.0))"(items_expr)
+
+        if res_ty ≡ "f32" then return "__import__('functools').reduce(lambda _a, _b: _f32(_a + _b), §, _f32(0.0))"(items_expr)
+
+        if res_ty ≡ "int" then return "_sum(§)"(items_expr)
+
+        return "sum(§)"(items_expr)
+    }
+
+    if op ≡ "product" {
+        if res_ty ≡ "f16" then return "__import__('functools').reduce(lambda _a, _b: _f16(_a * _b), §, _f16(1.0))"(items_expr)
+
+        if res_ty ≡ "bf16" then return "__import__('functools').reduce(lambda _a, _b: _bf16(_a * _b), §, _bf16(1.0))"(items_expr)
+
+        if res_ty ≡ "f32" then return "__import__('functools').reduce(lambda _a, _b: _f32(_a * _b), §, _f32(1.0))"(items_expr)
+
+        if res_ty ≡ "int" {
+            if bits ≻ 64 {
+                if is_signed then return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << §) <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a * _b), §, 1)"(bits - 1, bits - 1, items_expr)
+
+                return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if 0 <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a * _b), §, 1)"(bits, items_expr)
+            }
+
+            return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << 63) <= _p < (1 << 64) else _trap('integer overflow', 70, 'ERR033'))(_a * _b), §, 1)"(items_expr)
+        }
+
+        return "math.prod(§)"(items_expr)
+    }
+
+    if op ≡ "max" {
+        return "(lambda _xs: max([_v for _v in _xs if not (isinstance(_v, float) and math.isnan(_v))], key=_order, default=(_xs[0] if _xs else None)))(§)"(items_expr)
+    }
+
+    return "(lambda _xs: min([_v for _v in _xs if not (isinstance(_v, float) and math.isnan(_v))], key=_order, default=(_xs[0] if _xs else None)))(§)"(items_expr)
+}
+
+@ public
+fn list_method(string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if operation ≡ "longitudo" then return "len(§)"(base)
+
+        if operation ≡ "vacua" then return "(not §)"(base)
+
+        if operation ≡ "primus" then return "(lambda _xs: _xs[0] if _xs else None)(§)"(base)
+
+        if operation ≡ "ultimus" then return "(lambda _xs: _xs[-1] if _xs else None)(§)"(base)
+
+        if operation ≡ "inversa" then return "list(reversed(§))"(base)
+
+        if operation ≡ "inverte" then return "§.reverse()"(base)
+
+        if operation ≡ "ordinata" then return "sorted(§, key=_order)"(base)
+
+        if operation ≡ "ordina" then return "§.sort(key=_order)"(base)
+
+        if operation ≡ "detrahe" then return "(lambda _xs: _xs.pop() if _xs else None)(§)"(base)
+
+        if operation ≡ "decapita" then return "(lambda _xs: _xs.pop(0) if _xs else None)(§)"(base)
+
+        if operation ≡ "argmaxima" then return "(lambda _xs: max(enumerate(_xs), key=lambda _p: ((0, 0, -_p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (1, _p[1], -_p[0])))[0] if _xs else None)(§)"(base)
+
+        if operation ≡ "argminima" then return "(lambda _xs: min(enumerate(_xs), key=lambda _p: ((1, 0, _p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (0, _p[1], _p[0])))[0] if _xs else None)(§)"(base)
+    }
+
+    if args.length() ≡ 1 {
+        if operation ≡ "ordina" then return "(lambda _xs, _f: _xs.sort(key=lambda _p: (lambda _k: tuple(_order(_x) for _x in _k) if isinstance(_k, (list, tuple)) else _order(_k))(_f(_p))))(§, §)"(base, args[0])
+
+        if operation ≡ "ordina_desc" then return "(lambda _xs, _f: _xs.sort(key=lambda _p: (lambda _k: tuple(_order(_x) for _x in _k) if isinstance(_k, (list, tuple)) else _order(_k))(_f(_p)), reverse=True))(§, §)"(base, args[0])
+
+        if operation ≡ "biseca" then return "(lambda _xs, _v: __import__('bisect').bisect_left(_xs, _v))(§, §)"(base, args[0])
+
+        if operation ≡ "biseca_upper" then return "(lambda _xs, _v: __import__('bisect').bisect_right(_xs, _v))(§, §)"(base, args[0])
+
+        if operation ≡ "accipe" then return "_lookup(§, §)"(base, args[0])
+
+        if operation ≡ "apud" then return "_at(§, §)"(base, args[0])
+
+        if operation ≡ "appende" or operation ≡ "immerge" then return "§.append(§)"(base, args[0])
+
+        if operation ≡ "addita" then return "(§ + [§])"(base, args[0])
+
+        if operation ≡ "extende" then return "§.extend(§)"(base, args[0])
+
+        if operation ≡ "continet" then return "(lambda _xs, _v: any(_equal(_item, _v) for _item in _xs))(§, §)"(base, args[0])
+
+        if operation ≡ "conglutina" then return "(lambda _xs, _sep: _sep.join(_xs))(§, §)"(base, args[0])
+
+        if operation ≡ "prima" then return "(lambda _xs, _n: _xs[:_n] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('take count out of range')))(§, §)"(base, args[0])
+
+        if operation ≡ "ultima" then return "(lambda _xs, _n: _xs[len(_xs) - _n:] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('take_last count out of range')))(§, §)"(base, args[0])
+
+        if operation ≡ "omissa" then return "(lambda _xs, _n: _xs[_n:] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('drop count out of range')))(§, §)"(base, args[0])
+
+        if operation ≡ "positio" then return "(lambda _xs, _f: next((_i for _i, _v in enumerate(_xs) if _f(_v)), None))(§, §)"(base, args[0])
+
+        if operation ≡ "omnia" or operation ≡ "all" then return "(lambda _xs, _f: all(_f(_v) for _v in _xs))(§, §)"(base, args[0])
+
+        if operation ≡ "quilibet" or operation ≡ "any" then return "(lambda _xs, _f: any(_f(_v) for _v in _xs))(§, §)"(base, args[0])
+
+        if operation ≡ "reperta" or operation ≡ "find" then return "(lambda _xs, _f: next((_v for _v in _xs if _f(_v)), None))(§, §)"(base, args[0])
+
+        if operation ≡ "filtrata" or operation ≡ "filter" then return "(lambda _xs, _f: [_v for _v in _xs if _f(_v)])(§, §)"(base, args[0])
+
+        if operation ≡ "mappata" or operation ≡ "map" then return "(lambda _xs, _f: [_f(_v) for _v in _xs])(§, §)"(base, args[0])
+
+        if operation ≡ "numerata" or operation ≡ "count" then return "(lambda _xs, _f: sum(1 for _v in _xs if _f(_v)))(§, §)"(base, args[0])
+
+        if operation ≡ "maximus" then return "(lambda _xs, _v: ([max(_x, _y) for _x, _y in zip(_xs, _v)] if len(_xs) == len(_v) else _trap('list maximus length mismatch')) if isinstance(_v, list) else [max(_x, _v) for _x in _xs])(§, §)"(base, args[0])
+
+        if operation ≡ "minimus" then return "(lambda _xs, _v: ([min(_x, _y) for _x, _y in zip(_xs, _v)] if len(_xs) == len(_v) else _trap('list minimus length mismatch')) if isinstance(_v, list) else [min(_x, _v) for _x in _xs])(§, §)"(base, args[0])
+    }
+
+    if args.length() ≡ 2 and operation ≡ "sectio" then return "_slice(§, §, §)"(base, args[0], args[1])
+
+    if args.length() ≡ 2 and (operation ≡ "reducta" or operation ≡ "reduce") then return "(lambda _xs, _f, _init: __import__('functools').reduce(_f, _xs, _init))(§, §, §)"(base, args[0], args[1])
+
+    if args.length() ≡ 2 and operation ≡ "insere" then return "(lambda _xs, _i, _v: (_ for _ in ()).throw(_Failure('list insert index out of bounds')) if not 0 <= _i <= len(_xs) else _xs.insert(_i, _v))(§, §, §)"(base, args[0], args[1])
+
+    if args.length() ≡ 2 and operation ≡ "commuta" then return "(lambda _xs, _i, _j: (_ for _ in ()).throw(_Failure('list swap index out of bounds')) if not (0 <= _i < len(_xs) and 0 <= _j < len(_xs)) else (lambda _a, _b: (_xs.__setitem__(_i, _b), _xs.__setitem__(_j, _a), None)[2])(_xs[_i], _xs[_j]))(§, §, §)"(base, args[0], args[1])
+
+    if args.length() ≡ 2 and operation ≡ "clamp" then return "(lambda _xs, _lo, _hi: [min(max(_x, _lo), _hi) for _x in _xs])(§, §, §)"(base, args[0], args[1])
+
+    throw "unsupported list method"
+}
+
+@ public
+fn text_method(string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if operation ≡ "longitudo" then return "len(§)"(base)
+
+        if operation ≡ "vacua" then return "(not §)"(base)
+
+        if operation ≡ "maiuscula" then return "§.upper()"(base)
+
+        if operation ≡ "minuscula" then return "§.lower()"(base)
+
+        if operation ≡ "recide" then return "§.strip()"(base)
+
+        if operation ≡ "ascii" then return "(lambda _s: len(_s) == 1 and _s.isascii())(§)"(base)
+
+        if operation ≡ "digit" then return "(lambda _s: len(_s) == 1 and _s.isdigit() and __import__('unicodedata').category(_s) == 'Nd')(§)"(base)
+
+        if operation ≡ "control" then return "(lambda _s: len(_s) == 1 and __import__('unicodedata').category(_s) == 'Cc')(§)"(base)
+
+        if operation ≡ "space" then return "(lambda _s: len(_s) == 1 and _s.isspace() and _s not in '\\x1c\\x1d\\x1e\\x1f')(§)"(base)
+
+        if operation ≡ "upper" then return "(lambda _s: len(_s) == 1 and _s.isupper())(§)"(base)
+
+        if operation ≡ "lower" then return "(lambda _s: len(_s) == 1 and _s.islower())(§)"(base)
+
+        if operation ≡ "letter" then return "(lambda _s: len(_s) == 1 and _s.isalpha())(§)"(base)
+
+        if ["cursor", "litterae", "chars", "scalars", "iterator"].contains(operation) then return "iter(§)"(base)
+
+        if operation ≡ "munita" or operation ≡ "textus" then return base
+    }
+
+    if args.length() ≡ 1 {
+        if operation ≡ "accipe" then return "_lookup(§, §)"(base, args[0])
+
+        if operation ≡ "apud" then return "_at(§, §)"(base, args[0])
+
+        if operation ≡ "continet" then return "(lambda _s, _p: _p in _s)(§, §)"(base, args[0])
+
+        if operation ≡ "initium" then return "§.startswith(§)"(base, args[0])
+
+        if operation ≡ "finis" then return "§.endswith(§)"(base, args[0])
+
+        if operation ≡ "divide" then return "§.split(§)"(base, args[0])
+
+        if operation ≡ "reperi" then return "(lambda _s, _p: None if (_i := _s.find(_p)) < 0 else _i)(§, §)"(base, args[0])
+    }
+
+    if args.length() ≡ 2 {
+        if operation ≡ "sectio" then return "_slice(§, §, §)"(base, args[0], args[1])
+
+        if operation ≡ "muta" then return "§.replace(§, §)"(base, args[0], args[1])
+
+        if operation ≡ "reperi" then return "(lambda _s, _p, _k: None if _k < 0 or (_i := _s.find(_p, _k)) < 0 else _i)(§, §, §)"(base, args[0], args[1])
+    }
+
+    throw "unsupported string method"
+}
+
+@ public
+fn map_method(string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if ["longitudo", "length", "len"].contains(operation) then return "len(§)"(base)
+
+        if ["vacua", "is_empty", "empty"].contains(operation) then return "(not §)"(base)
+
+        if ["purga", "clear"].contains(operation) then return "(§).clear()"(base)
+
+        if ["claves", "keys"].contains(operation) then return "list((§).keys())"(base)
+
+        if ["valores", "values"].contains(operation) then return "list((§).values())"(base)
+
+        if ["paria", "entries", "items"].contains(operation) then return "list((§).items())"(base)
+    }
+
+    if args.length() ≡ 1 {
+        if ["accipe", "get"].contains(operation) then return "(lambda _m, _k: _m.get(_k))(§, §)"(base, args[0])
+
+        if ["apud", "at"].contains(operation) then return "(lambda _m, _k: _m[_k] if _k in _m else (_ for _ in ()).throw(_Failure('map missing key', 70, 'ERR025')))(§, §)"(base, args[0])
+
+        if ["habet", "has", "continet"].contains(operation) then return "(lambda _m, _k: _k in _m)(§, §)"(base, args[0])
+
+        if ["dele", "delete", "remove"].contains(operation) then return "(lambda _m, _k: (_k in _m and (_m.pop(_k), True)[1]))(§, §)"(base, args[0])
+    }
+
+    if args.length() ≡ 2 and ["pone", "ponde", "put", "set"].contains(operation) {
+        return "(lambda _m, _k, _v: _m.__setitem__(_k, _v))(§, §, §)"(base, args[0], args[1])
+    }
+
+    throw "unsupported map method " + operation
+}
+
+@ public
+fn set_method(string operation, string base, list<string> args) → string ⇥ string {
+    if args.length() ≡ 0 {
+        if ["longitudo", "length", "len"].contains(operation) then return "len(§)"(base)
+
+        if ["vacua", "is_empty", "empty"].contains(operation) then return "(not §)"(base)
+
+        if ["purga", "clear"].contains(operation) then return "(§).clear()"(base)
+
+        if ["lista", "to_list"].contains(operation) then return "list(§)"(base)
+    }
+
+    if args.length() ≡ 1 {
+        if ["adde", "add"].contains(operation) then return "(lambda _s, _v: _s.add(_v))(§, §)"(base, args[0])
+
+        if ["habet", "has", "continet"].contains(operation) then return "(lambda _s, _v: _v in _s)(§, §)"(base, args[0])
+
+        if ["dele", "delete", "remove"].contains(operation) then return "(lambda _s, _v: (_v in _s and (_s.discard(_v), True)[1]))(§, §)"(base, args[0])
+
+        if ["unio", "union"].contains(operation) then return "(lambda _a, _b: _a.union(_b))(§, §)"(base, args[0])
+
+        if ["intersectio", "intersection"].contains(operation) then return "(lambda _a, _b: _a.intersection(_b))(§, §)"(base, args[0])
+
+        if ["differentia", "difference"].contains(operation) then return "(lambda _a, _b: _a.difference(_b))(§, §)"(base, args[0])
+
+        if ["symmetrica", "difference_symmetric"].contains(operation) then return "(lambda _a, _b: _a.symmetric_difference(_b))(§, §)"(base, args[0])
+
+        if operation ≡ "subset" then return "(lambda _a, _b: _a < _b)(§, §)"(base, args[0])
+
+        if operation ≡ "subseteq" then return "(lambda _a, _b: _a <= _b)(§, §)"(base, args[0])
+
+        if operation ≡ "supset" then return "(lambda _a, _b: _a > _b)(§, §)"(base, args[0])
+
+        if operation ≡ "supseteq" then return "(lambda _a, _b: _a >= _b)(§, §)"(base, args[0])
+
+        if ["filtrata", "filter"].contains(operation) then return "(lambda _s, _f: {_v for _v in _s if _f(_v)})(§, §)"(base, args[0])
+
+        if ["mappata", "map"].contains(operation) then return "(lambda _s, _f: {_f(_v) for _v in _s})(§, §)"(base, args[0])
+
+        if ["omnia", "all"].contains(operation) then return "(lambda _s, _f: all(_f(_v) for _v in _s))(§, §)"(base, args[0])
+
+        if ["quilibet", "any"].contains(operation) then return "(lambda _s, _f: any(_f(_v) for _v in _s))(§, §)"(base, args[0])
+
+        if ["numerata", "count"].contains(operation) then return "(lambda _s, _f: sum(1 for _v in _s if _f(_v)))(§, §)"(base, args[0])
+    }
+
+    throw "unsupported set method " + operation
+}
+
+@ public
+fn swizzle_index(string ch) → int {
+    if ch ≡ "x" or ch ≡ "r" or ch ≡ "s" then return 0
+
+    if ch ≡ "y" or ch ≡ "g" or ch ≡ "t" then return 1
+
+    if ch ≡ "z" or ch ≡ "b" or ch ≡ "p" then return 2
+
+    if ch ≡ "w" or ch ≡ "a" or ch ≡ "q" then return 3
+
+    return -1
+}
+
+@ public
+fn swizzle_expr(string base, string name) → string ⇥ string {
+    if name.length() ≡ 0 or name.length() ≻ 4 then throw "unsupported vector field " + name
+
+    mut list<string> picks ← []
+
+    for from name let c {
+        let _ idx ← swizzle_index(c ↦ string)
+
+        if idx ≺ 0 then throw "unsupported vector field " + name
+
+        picks.append("_v[§]"(idx))
+    }
+
+    if picks.length() ≡ 1 then return "(lambda _v: §)(§)"(picks[0], base)
+
+    return "(lambda _v: [§])(§)"(picks.join(", "), base)
+}
+
+@ public
+fn fma_scalar_expr(string el, string a, string b, string c) → string {
+    let _ exact ← "_frac_to_f32(Fraction(§) * Fraction(§) + Fraction(§))"(a, b, c)
+    let _ exact64 ← "_frac_to_f64(Fraction(§) * Fraction(§) + Fraction(§))"(a, b, c)
+    let _ finite_val ← when el ≡ "f32" then exact else exact64
+    let _ wrap ← when el ≡ "f32" then "_f32(§ * § + §)"(a, b, c) else "(§ * § + §)"(a, b, c)
+    return "(§ if math.isfinite(§) and math.isfinite(§) and math.isfinite(§) else §)"(finite_val, a, b, c, wrap)
+}
+
+@ public
+fn matrix_inverse_expr(string el, int dim, string base) → string ⇥ string {
+    mut string wrap ← "float"
+
+    if el ≡ "f16" then wrap ← "_f16"
+    elif el ≡ "bf16" then wrap ← "_bf16"
+    elif el ≡ "f32" then wrap ← "_f32"
+
+    if dim ≡ 2 {
+        return "(lambda _m: (lambda _d: None if _d == 0 else [[§(_m[1][1] / _d), §(-_m[0][1] / _d)], [§(-_m[1][0] / _d), §(_m[0][0] / _d)]])(_m[0][0] * _m[1][1] - _m[0][1] * _m[1][0]))(§)"(wrap, wrap, wrap, wrap, base)
+    }
+
+    if dim ≡ 3 or dim ≡ 4 {
+        return "(lambda _m: (lambda _n: (lambda _aug: (lambda _ok: [[§(_aug[_i][_n + _j]) for _j in range(_n)] for _i in range(_n)] if _ok else None)((lambda _a: all((lambda _piv: False if _piv < 0 else (lambda _tmp: (_a.__setitem__(_k, [float(_x) / float(_a[_piv][_k]) for _x in _a[_piv]]), _a.__setitem__(_piv, _tmp) if _piv != _k else None, [(_a.__setitem__(_r, [_a[_r][_c] - _a[_r][_k] * _a[_k][_c] for _c in range(2 * _n)])) for _r in range(_n) if _r != _k], True)[-1])(_a[_k]))(next((_r for _r in range(_k, _n) if _a[_r][_k] != 0), -1)) for _k in range(_n)))(_aug)))([list(_m[_i]) + [1.0 if _i == _j else 0.0 for _j in range(_n)] for _i in range(_n)]))(len(_m)))(§)"(wrap, base)
+    }
+
+    throw "unsupported matrix inverse dimension"
+}
+
+@ public
+fn matrix_det_expr(int dim, string base) → string ⇥ string {
+    if dim ≡ 2 {
+        return "(lambda _m: _m[0][0] * _m[1][1] - _m[0][1] * _m[1][0])(§)"(base)
+    }
+
+    if dim ≡ 3 {
+        return "(lambda _m: _m[0][0] * (_m[1][1] * _m[2][2] - _m[1][2] * _m[2][1]) - _m[0][1] * (_m[1][0] * _m[2][2] - _m[1][2] * _m[2][0]) + _m[0][2] * (_m[1][0] * _m[2][1] - _m[1][1] * _m[2][0]))(§)"(base)
+    }
+
+    if dim ≡ 4 {
+        return "(lambda _m: sum(((-1) ** _c) * _m[0][_c] * (lambda _s: _s[0][0] * (_s[1][1] * _s[2][2] - _s[1][2] * _s[2][1]) - _s[0][1] * (_s[1][0] * _s[2][2] - _s[1][2] * _s[2][0]) + _s[0][2] * (_s[1][0] * _s[2][1] - _s[1][1] * _s[2][0]))([[_m[_r][_j] for _j in range(4) if _j != _c] for _r in range(1, 4)]) for _c in range(4)))(§)"(base)
+    }
+
+    throw "unsupported matrix determinant dimension"
+}
+
+@ public
+fn register_bin_body(string op, string el, string lhs, string rhs, bool ops_float) → string ⇥ string {
+    if op ≡ "add" then return expr_values.wrap_reg_elem(el, "(§ + §)"(lhs, rhs))
+
+    if op ≡ "sub" then return expr_values.wrap_reg_elem(el, "(§ - §)"(lhs, rhs))
+
+    if op ≡ "mul" or op ≡ "hadamard" then return expr_values.wrap_reg_elem(el, "(§ * §)"(lhs, rhs))
+
+    if op ≡ "true-div" {
+        if ops_float then return expr_values.wrap_reg_elem(el, "_fdiv(§, §)"(lhs, rhs))
+
+        return "(lambda _l, _r: _trap('integer division failed', 70, 'ERR032') if _r == 0 else _fdiv(_l, _r))(§, §)"(lhs, rhs)
+    }
+
+    if op ≡ "div" {
+        if ops_float then return expr_values.wrap_reg_elem(el, "_fdiv(§, §)"(lhs, rhs))
+
+        return "_divide(§, §, operator.floordiv)"(lhs, rhs)
+    }
+
+    if op ≡ "hadamard-div" {
+        if ops_float then return expr_values.wrap_reg_elem(el, "_fdiv(§, §)"(lhs, rhs))
+
+        return "_divide(§, §, operator.floordiv)"(lhs, rhs)
+    }
+
+    if op ≡ "mod" {
+        if ops_float then return expr_values.wrap_reg_elem(el, "_fmod(§, §)"(lhs, rhs))
+
+        return "_divide(§, §, operator.mod)"(lhs, rhs)
+    }
+
+    if op ≡ "lt" then return "(§ < §)"(lhs, rhs)
+
+    if op ≡ "le" then return "(§ <= §)"(lhs, rhs)
+
+    if op ≡ "gt" then return "(§ > §)"(lhs, rhs)
+
+    if op ≡ "ge" then return "(§ >= §)"(lhs, rhs)
+
+    if op ≡ "eq" then return "(§ == §)"(lhs, rhs)
+
+    if op ≡ "ne" then return "(§ != §)"(lhs, rhs)
+
+    if op ≡ "and" then return "(§ and §)"(lhs, rhs)
+
+    if op ≡ "or" then return "(§ or §)"(lhs, rhs)
+
+    if op ≡ "bit-and" then return "(§ & §)"(lhs, rhs)
+
+    if op ≡ "bit-or" then return "(§ | §)"(lhs, rhs)
+
+    if op ≡ "bit-xor" then return "(§ ^ §)"(lhs, rhs)
+
+    throw "unsupported register operator " + op
+}
