@@ -1577,3 +1577,177 @@ fn json_nested_missing_field_in_list_and_map_triggers_recovery() {
     assert_eq!(run_case(true, false), 99);
     assert_eq!(run_case(false, true), 99);
 }
+
+#[test]
+fn box_nested_list_recursively_boxes_inner_lists_to_valor() {
+    let mut types = TypeTable::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let list_int_ty = MirType::semantic(types.intern(Type::Array(int_ty.semantic_id())));
+    let list_list_ty = MirType::semantic(types.intern(Type::Array(list_int_ty.semantic_id())));
+    let value_ty = MirType::semantic(types.primitive(Primitive::Value));
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: list_int_ty,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: list_int_ty,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: list_list_ty,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
+                ty: value_ty,
+                mutable: false,
+                span: span(),
+            },
+        ],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(0)),
+                        aggregate: radix_mir::MirAggregate {
+                            ty: list_int_ty,
+                            kind: radix_mir::MirAggregateKind::Array,
+                            fields: radix_mir::MirAggregateFields::Ordered(vec![
+                                radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                    MirConstant::Int(1),
+                                )),
+                            ]),
+                        },
+                    },
+                    span: span(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(1)),
+                        aggregate: radix_mir::MirAggregate {
+                            ty: list_int_ty,
+                            kind: radix_mir::MirAggregateKind::Array,
+                            fields: radix_mir::MirAggregateFields::Ordered(vec![
+                                radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                    MirConstant::Int(2),
+                                )),
+                                radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                    MirConstant::Int(3),
+                                )),
+                            ]),
+                        },
+                    },
+                    span: span(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(2)),
+                        aggregate: radix_mir::MirAggregate {
+                            ty: list_list_ty,
+                            kind: radix_mir::MirAggregateKind::Array,
+                            fields: radix_mir::MirAggregateFields::Ordered(vec![
+                                radix_mir::MirAggregateItem::Operand(MirOperand::Place(
+                                    MirPlace::local(MirLocalId(0)),
+                                )),
+                                radix_mir::MirAggregateItem::Operand(MirOperand::Place(
+                                    MirPlace::local(MirLocalId(1)),
+                                )),
+                            ]),
+                        },
+                    },
+                    span: span(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(3))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: list_list_ty,
+                                target_ty: value_ty,
+                                params: vec![],
+                                recovery: None,
+                                recovery_block: None,
+                                struct_defaults: vec![],
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                            return_ty: value_ty,
+                        },
+                    },
+                    span: span(),
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(3),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: value_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let mut host = InterfaceHost::default();
+    let (_, out) = lower_decode_run(
+        MirProgram {
+            functions: vec![func],
+        },
+        MirValidationContext::new(&types),
+        &[],
+        &mut host,
+    );
+    let Outcome::Returned(vals) = out else {
+        panic!("expected Returned, got {out:?}");
+    };
+    let boxed_ptr = match vals[0] {
+        Scalar::Ptr(p) => p,
+        other => panic!("expected Ptr, got {other:?}"),
+    };
+    let outer_val = host
+        .values
+        .get(&boxed_ptr)
+        .cloned()
+        .expect("outer boxed value");
+    let MockVal::Array(inner_ptrs) = outer_val else {
+        panic!("expected outer MockVal::Array, got {outer_val:?}");
+    };
+    assert_eq!(inner_ptrs.len(), 2);
+    let decode_inner = |p: i64| -> Vec<i64> {
+        let v = host
+            .values
+            .get(&(p as u64))
+            .cloned()
+            .expect("inner boxed value");
+        let MockVal::Array(elems) = v else {
+            panic!("expected inner MockVal::Array, got {v:?}");
+        };
+        elems
+    };
+    assert_eq!(decode_inner(inner_ptrs[0]), vec![1]);
+    assert_eq!(decode_inner(inner_ptrs[1]), vec![2, 3]);
+}

@@ -77,24 +77,16 @@ class Fixup {
 
 class FuncEmitter {
     mut list<int> bytes
-    mut list<string> label_names
-    mut list<int> label_pos
+    mut map<string, int> labels
     mut list<Fixup> fixups
     mut list<elf.TextReloc> relocs
 
     fn bind(string label) → void {
-        self.label_names.append(label)
-        self.label_pos.append(self.bytes.length())
+        self.labels[label] ← self.bytes.length()
     }
 
     fn find_label(string label) → int {
-        mut int i ← 0
-
-        for from self.label_names let name {
-            if name ≡ label ∴ self.label_pos[i]
-
-            i ↑
-        }
+        if label ∈ self.labels ∴ self.labels[label]
 
         return -1
     }
@@ -3657,7 +3649,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
     let int outgoing_arg_bytes ← max_outgoing_arg_bytes(func, fn_param_tys_map)
     shift_alloc_plan_stack(mut plan, func, outgoing_arg_bytes)
 
-    mut FuncEmitter fe ← FuncEmitter { bytes ← [], label_names ← [], label_pos ← [], fixups ← [], relocs ← [] }
+    mut FuncEmitter fe ← FuncEmitter { bytes ← [], labels ← {}, fixups ← [], relocs ← [] }
 
     # SysV AMD64 prologue (maintain 16-byte stack alignment).
     fe.push(RBP)
@@ -3702,7 +3694,13 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
     }
 
     # Move incoming SysV AMD64 GPR/XMM params (regs + stack [rbp+16..]) from bb0.
-    let int entry_bi ← lir.find_block_idx(func, "bb0")
+    mut map<string, int> block_idx ← {}
+
+    for range 0 ‥ func.blocks.length() let bi {
+        block_idx[func.blocks[bi].id] ← bi
+    }
+
+    let int entry_bi ← when "bb0" ∈ block_idx then block_idx["bb0"] else -1
 
     if entry_bi ≽ 0 {
         let lir.LirBlock eb ← func.blocks[entry_bi]
@@ -3972,7 +3970,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 fe.jcc_label(COND_NE, edge_lbl)
 
                 if blk.term_a2.length() ≻ 0 {
-                    let int ebi ← lir.find_block_idx(func, blk.term_t2)
+                    let int ebi ← block_idx[blk.term_t2]
                     emit_block_arg_copies(mut fe, plan, func.blocks[ebi].param_names, blk.term_a2)
                 }
 
@@ -3980,7 +3978,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 fe.bind(edge_lbl)
 
                 if blk.term_a1.length() ≻ 0 {
-                    let int tbi ← lir.find_block_idx(func, blk.term_t1)
+                    let int tbi ← block_idx[blk.term_t1]
                     emit_block_arg_copies(mut fe, plan, func.blocks[tbi].param_names, blk.term_a1)
                 }
 
@@ -3989,7 +3987,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
         elif blk.term_op ≡ "jmp" {
             if blk.term_a1.length() ≻ 0 {
-                let int tbi ← lir.find_block_idx(func, blk.term_t1)
+                let int tbi ← block_idx[blk.term_t1]
                 emit_block_arg_copies(mut fe, plan, func.blocks[tbi].param_names, blk.term_a1)
             }
 
@@ -4022,7 +4020,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             }
 
             if blk.term_a1.length() ≻ 0 {
-                let int dbi ← lir.find_block_idx(func, blk.term_t1)
+                let int dbi ← block_idx[blk.term_t1]
                 emit_block_arg_copies(mut fe, plan, func.blocks[dbi].param_names, blk.term_a1)
             }
 
@@ -4031,7 +4029,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             for range 0 ‥ tramp_idxs.length() let ti {
                 let lir.LirSwitchCase sc ← blk.term_cases[tramp_idxs[ti]]
                 fe.bind(tramp_lbls[ti])
-                let int cbi ← lir.find_block_idx(func, sc.target)
+                let int cbi ← block_idx[sc.target]
                 emit_block_arg_copies(mut fe, plan, func.blocks[cbi].param_names, sc.args)
 
                 if ti + 1 ≺ tramp_idxs.length() or sc.target ≢ next_bb then fe.jmp_label(".L_" + sc.target)
@@ -4166,7 +4164,7 @@ fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayToke
 
     let int frame_size ← lir.align_up(cursor, 16)
 
-    mut FuncEmitter fe ← FuncEmitter { bytes ← [], label_names ← [], label_pos ← [], fixups ← [], relocs ← [] }
+    mut FuncEmitter fe ← FuncEmitter { bytes ← [], labels ← {}, fixups ← [], relocs ← [] }
 
     # Prologue: push rbp, rbx, r12 (3 pushes + return addr = 32 bytes -> 16-byte aligned).
     fe.push(RBP)

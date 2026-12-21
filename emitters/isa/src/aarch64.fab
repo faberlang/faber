@@ -78,24 +78,16 @@ fn invert_cond(int cond) → int ∴ cond ⊻ 1
 
 class FuncEmitter {
     mut list<int> words
-    mut list<string> label_names
-    mut list<int> label_pos
+    mut map<string, int> labels
     mut list<Fixup> fixups
     mut list<macho.TextReloc> relocs
 
     fn bind(string label) → void {
-        self.label_names.append(label)
-        self.label_pos.append(self.words.length())
+        self.labels[label] ← self.words.length()
     }
 
     fn find_label(string label) → int {
-        mut int i ← 0
-
-        for from self.label_names let name {
-            if name ≡ label ∴ self.label_pos[i]
-
-            i ↑
-        }
+        if label ∈ self.labels ∴ self.labels[label]
 
         return -1
     }
@@ -1046,17 +1038,16 @@ fn allocate_aarch64(lir.LirFunc f, list<int> block_order, map<string, bool> elid
     return opt.allocate_optimized(f, block_order, reg_pool, callee_saved, 4, elided_vals, true)
 }
 
-fn resolve_jump_target(lir.LirFunc f, bool opt_basic, string target) → string {
+fn resolve_jump_target(lir.LirFunc f, map<string, int> block_idx, bool opt_basic, string target) → string {
     if ¬ opt_basic ∴ target
 
     mut string cur ← target
     mut int hops ← 0
 
     for ∞ while hops ≺ 8 {
-        let int bi ← lir.find_block_idx(f, cur)
+        if ¬ (cur ∈ block_idx) then break
 
-        if bi ≺ 0 then break
-
+        let int bi ← block_idx[cur]
         let lir.LirBlock blk ← f.blocks[bi]
 
         if blk.insts.length() ≡ 0 and blk.param_names.length() ≡ 0 and blk.term_op ≡ "jmp" and blk.term_a1.length() ≡ 0 and blk.term_t1 ≢ cur {
@@ -3296,7 +3287,13 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
     }
 
-    mut FuncEmitter fe ← FuncEmitter { words ← [], label_names ← [], label_pos ← [], fixups ← [], relocs ← [] }
+    mut map<string, int> block_idx ← {}
+
+    for range 0 ‥ func.blocks.length() let bi {
+        block_idx[func.blocks[bi].id] ← bi
+    }
+
+    mut FuncEmitter fe ← FuncEmitter { words ← [], labels ← {}, fixups ← [], relocs ← [] }
 
     fe.stp_fp_lr_pre()
     fe.mov_fp_sp()
@@ -3335,7 +3332,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         if sl.id ∈ plan.slot_reg then fe.movz(plan.slot_reg[sl.id], 0, 0)
     }
 
-    let int entry_bi ← lir.find_block_idx(func, "bb0")
+    let int entry_bi ← when "bb0" ∈ block_idx then block_idx["bb0"] else -1
 
     if entry_bi ≽ 0 {
         let lir.LirBlock eb ← func.blocks[entry_bi]
@@ -3538,15 +3535,15 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             if last.subop ≡ "uadd.ovf" then br_cond ← COND_CS
             elif last.subop ≡ "usub.ovf" then br_cond ← COND_CC
 
-            let string then_bb ← resolve_jump_target(func, opt_basic, blk.term_t1)
-            let string else_bb ← resolve_jump_target(func, opt_basic, blk.term_t2)
+            let string then_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t1)
+            let string else_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t2)
             emit_cond_branch_with_fallthrough(mut fe, br_cond, then_bb, else_bb, next_bb)
         }
         elif fused_kind ≡ 2 {
             let lir.LirInst last ← blk.insts[inst_count]
             let int cond ← emit_int_cmp(mut fe, plan, imm_consts, last.subop, last.a, last.b)
-            let string then_bb ← resolve_jump_target(func, opt_basic, blk.term_t1)
-            let string else_bb ← resolve_jump_target(func, opt_basic, blk.term_t2)
+            let string then_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t1)
+            let string else_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t2)
             emit_cond_branch_with_fallthrough(mut fe, cond, then_bb, else_bb, next_bb)
         }
         elif blk.term_op ≡ "br" {
@@ -3554,8 +3551,8 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             fe.uxtb(SCRATCH0, SCRATCH0)
 
             if blk.term_a1.length() ≡ 0 and blk.term_a2.length() ≡ 0 {
-                let string then_bb ← resolve_jump_target(func, opt_basic, blk.term_t1)
-                let string else_bb ← resolve_jump_target(func, opt_basic, blk.term_t2)
+                let string then_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t1)
+                let string else_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t2)
 
                 if opt_basic and then_bb ≡ next_bb and else_bb ≢ next_bb then fe.cbz_w32(SCRATCH0, "L_" + else_bb)
                 else {
@@ -3570,33 +3567,33 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 fe.cbnz_w32(SCRATCH0, edge_lbl)
 
                 if blk.term_a2.length() ≻ 0 {
-                    let int ebi ← lir.find_block_idx(func, blk.term_t2)
+                    let int ebi ← block_idx[blk.term_t2]
                     emit_block_arg_copies(mut fe, plan, func.blocks[ebi].param_names, blk.term_a2)
                 }
 
-                let string else_res ← when blk.term_a2.length() ≡ 0 then resolve_jump_target(func, opt_basic, blk.term_t2) else blk.term_t2
+                let string else_res ← when blk.term_a2.length() ≡ 0 then resolve_jump_target(func, block_idx, opt_basic, blk.term_t2) else blk.term_t2
                 fe.b_label("L_" + else_res)
                 fe.bind(edge_lbl)
 
                 if blk.term_a1.length() ≻ 0 {
-                    let int tbi ← lir.find_block_idx(func, blk.term_t1)
+                    let int tbi ← block_idx[blk.term_t1]
                     emit_block_arg_copies(mut fe, plan, func.blocks[tbi].param_names, blk.term_a1)
                 }
 
-                let string then_res ← when blk.term_a1.length() ≡ 0 then resolve_jump_target(func, opt_basic, blk.term_t1) else blk.term_t1
+                let string then_res ← when blk.term_a1.length() ≡ 0 then resolve_jump_target(func, block_idx, opt_basic, blk.term_t1) else blk.term_t1
 
                 if ¬ opt_basic or then_res ≢ next_bb then fe.b_label("L_" + then_res)
             }
         }
         elif blk.term_op ≡ "jmp" {
             if blk.term_a1.length() ≻ 0 {
-                let int tbi ← lir.find_block_idx(func, blk.term_t1)
+                let int tbi ← block_idx[blk.term_t1]
                 emit_block_arg_copies(mut fe, plan, func.blocks[tbi].param_names, blk.term_a1)
 
                 if ¬ opt_basic or blk.term_t1 ≢ next_bb then fe.b_label("L_" + blk.term_t1)
             }
             else {
-                let string tgt ← resolve_jump_target(func, opt_basic, blk.term_t1)
+                let string tgt ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t1)
 
                 if ¬ opt_basic or tgt ≢ next_bb then fe.b_label("L_" + tgt)
             }
@@ -3628,7 +3625,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 }
 
                 if sc.args.length() ≡ 0 {
-                    let string ctgt ← resolve_jump_target(func, opt_basic, sc.target)
+                    let string ctgt ← resolve_jump_target(func, block_idx, opt_basic, sc.target)
                     fe.b_cond_label(COND_EQ, "L_" + ctgt)
                 }
                 else {
@@ -3641,18 +3638,18 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             }
 
             if blk.term_a1.length() ≻ 0 {
-                let int dbi ← lir.find_block_idx(func, blk.term_t1)
+                let int dbi ← block_idx[blk.term_t1]
                 emit_block_arg_copies(mut fe, plan, func.blocks[dbi].param_names, blk.term_a1)
             }
 
-            let string def_tgt ← when blk.term_a1.length() ≡ 0 then resolve_jump_target(func, opt_basic, blk.term_t1) else blk.term_t1
+            let string def_tgt ← when blk.term_a1.length() ≡ 0 then resolve_jump_target(func, block_idx, opt_basic, blk.term_t1) else blk.term_t1
 
             if tramp_idxs.length() ≻ 0 or ¬ opt_basic or def_tgt ≢ next_bb then fe.b_label("L_" + def_tgt)
 
             for range 0 ‥ tramp_idxs.length() let ti {
                 let lir.LirSwitchCase sc ← blk.term_cases[tramp_idxs[ti]]
                 fe.bind(tramp_lbls[ti])
-                let int cbi ← lir.find_block_idx(func, sc.target)
+                let int cbi ← block_idx[sc.target]
                 emit_block_arg_copies(mut fe, plan, func.blocks[cbi].param_names, sc.args)
 
                 if ti + 1 ≺ tramp_idxs.length() or ¬ opt_basic or sc.target ≢ next_bb then fe.b_label("L_" + sc.target)
@@ -3796,7 +3793,7 @@ fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayToke
 
     if frame_size ≽ 16384 then throw "display tokens exceed entry adapter stack frame limit"
 
-    mut FuncEmitter fe ← FuncEmitter { words ← [], label_names ← [], label_pos ← [], fixups ← [], relocs ← [] }
+    mut FuncEmitter fe ← FuncEmitter { words ← [], labels ← {}, fixups ← [], relocs ← [] }
 
     fe.stp_fp_lr_pre()
     fe.mov_fp_sp()

@@ -7,8 +7,10 @@ use crate::*;
 use radix_abi::{
     SYMBOL_ARENA_ALLOC, SYMBOL_ARENA_DETACH, SYMBOL_ARENA_ENTER, SYMBOL_ARENA_PROMOTE,
     SYMBOL_ARENA_RELEASE, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW,
-    SYMBOL_ARRAY_PUSH, SYMBOL_MAP_CONTAINS, SYMBOL_MAP_GET, SYMBOL_MAP_KEYS, SYMBOL_MAP_NEW,
-    SYMBOL_MAP_PUT, SYMBOL_TRAP, TRAP_KIND_ABORT, TRAP_KIND_PROGRAM_LOGIC,
+    SYMBOL_ARRAY_PUSH, SYMBOL_INTERVAL_END, SYMBOL_INTERVAL_INCLUSIVE, SYMBOL_INTERVAL_NEW,
+    SYMBOL_INTERVAL_START, SYMBOL_INTERVAL_STEP, SYMBOL_MAP_CONTAINS, SYMBOL_MAP_GET,
+    SYMBOL_MAP_KEYS, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT, SYMBOL_TRAP, TRAP_KIND_ABORT,
+    TRAP_KIND_PROGRAM_LOGIC,
 };
 use radix_lexer::{Interner, Span};
 use radix_lir::Import;
@@ -309,6 +311,26 @@ impl RuntimeHost for GraphHost {
                 self.arrays.insert(id, keys);
                 Ok(Some(Scalar::Ptr(id)))
             }
+            SYMBOL_INTERVAL_NEW => {
+                let ptr = mem.alloc_bytes(24, 8);
+                mem.write(ptr, &s_i64(args[1]).to_le_bytes()).unwrap();
+                mem.write(ptr + 8, &s_i64(args[2]).to_le_bytes()).unwrap();
+                mem.write(ptr + 16, &s_i32(args[3]).to_le_bytes()).unwrap();
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            SYMBOL_INTERVAL_START => Ok(Some(Scalar::I64(i64::from_le_bytes(
+                mem.read(s_ptr(args[1]), 8).unwrap().try_into().unwrap(),
+            )))),
+            SYMBOL_INTERVAL_END => Ok(Some(Scalar::I64(i64::from_le_bytes(
+                mem.read(s_ptr(args[1]) + 8, 8).unwrap().try_into().unwrap(),
+            )))),
+            SYMBOL_INTERVAL_STEP => Ok(Some(Scalar::I64(1))),
+            SYMBOL_INTERVAL_INCLUSIVE => Ok(Some(Scalar::I32(i32::from_le_bytes(
+                mem.read(s_ptr(args[1]) + 16, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )))),
             SYMBOL_TRAP => {
                 let msg_ptr = s_ptr(args[1]);
                 let kind = s_i32(args[2]);
@@ -1801,4 +1823,131 @@ fn mut_union_writeback_mismatch_emits_contract_trap_text() {
         radix_runtime_contract::trap::text::MUT_UNION_MEMBER_CHANGED
     );
     assert_eq!(host.traps[0].1, TRAP_KIND_PROGRAM_LOGIC);
+}
+
+#[test]
+fn bytes_deep_copy_allocates_independent_buffer_and_copies_bytes() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let cap4 = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let bb_t = MirType::semantic(types.intern(Type::BoundedBytes { capacity: cap4 }));
+    let bytes_t = MirType::semantic(types.primitive(Primitive::Bytes));
+    let u8_t = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U8));
+    let i64_t = i64_ty(&mut types);
+    let step1 = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let range_t = MirType::semantic(types.intern(Type::Range(i64_t.semantic_id(), step1)));
+    let idx_of = |b: u32, i: i64| {
+        proj(
+            b,
+            vec![MirProjection::Index(MirOperand::Constant(
+                MirConstant::Int(i),
+            ))],
+        )
+    };
+    let mut stmts = vec![
+        assign(
+            place(0),
+            0,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Bytes(vec![
+                0x11, 0x22, 0x33,
+            ]))),
+            bb_t,
+        ),
+        construct(
+            place(1),
+            MirAggregate {
+                kind: MirAggregateKind::Interval { inclusive: false },
+                ty: range_t,
+                fields: MirAggregateFields::Ordered(vec![
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(3))),
+                ]),
+            },
+        ),
+        MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(place(2)),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(radix_mir::MirCollectionOp::Index),
+                    args: vec![MirOperand::Place(place(0)), MirOperand::Place(place(1))],
+                    return_ty: bytes_t,
+                },
+            },
+            span: span(),
+        },
+        dup_stmt(place(3), MirOperand::Place(place(2)), bytes_t),
+        // Mutate copy[0] = 0x99 and source[1] = 0x88; they must remain independent.
+        assign(
+            idx_of(3, 0),
+            1,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(0x99))),
+            u8_t,
+        ),
+        assign(
+            idx_of(2, 1),
+            2,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(0x88))),
+            u8_t,
+        ),
+    ];
+    let mut locals = vec![
+        local(0, bb_t),
+        local(1, range_t),
+        local(2, bytes_t),
+        local(3, bytes_t),
+    ];
+    // Pack `(src[0], src[1], copy[0], copy[1])` into local 4..=7 (`u8`), read via parameter 0 (`0..=3`).
+    for (k, (buf, off)) in [(2, 0), (2, 1), (3, 0), (3, 1)].into_iter().enumerate() {
+        locals.push(local(4 + k as u32, u8_t));
+        stmts.push(assign(
+            place(4 + k as u32),
+            3 + k as u32,
+            MirValueKind::Operand(MirOperand::Place(idx_of(buf, off))),
+            u8_t,
+        ));
+    }
+    let make_prog = |which: u32| {
+        let mut s = stmts.clone();
+        s.push(assign(
+            place(4),
+            10,
+            MirValueKind::Operand(MirOperand::Place(place(which))),
+            u8_t,
+        ));
+        MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![],
+                locals: locals.clone(),
+                temps: vec![],
+                blocks: vec![blk(0, s, ret(4))],
+                return_ty: u8_t,
+                error_ty: None,
+                is_async: false,
+                is_arena: false,
+                is_generator: false,
+                shader_stage: None,
+                span: span(),
+            }],
+        }
+    };
+    let expected: &[(u32, i8)] = &[(4, 0x11), (5, 0x88_u8 as i8), (6, 0x99_u8 as i8), (7, 0x22)];
+    for &(slot, want) in expected {
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        let mut host = GraphHost::default();
+        let (lir, out) = roundtrip_and_run(make_prog(slot), ctx, &[Scalar::Ptr(1)], &mut host);
+        assert!(
+            lir.functions[0]
+                .blocks
+                .iter()
+                .flat_map(|b| &b.insts)
+                .any(|i| matches!(i.op, Op::MemCopy { .. })),
+            "bytes deep copy must emit Op::MemCopy"
+        );
+        assert_eq!(out, Outcome::Returned(vec![Scalar::I8(want)]));
+        assert!(host.arena_allocs >= 2);
+    }
 }

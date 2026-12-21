@@ -217,13 +217,15 @@ fn command_target(state.Emitter em, list<int> cmd, map<string, string> functions
 fn cli_plan(mut state.Emitter em, int node, map<string, string> functions) → string ⇥ string {
     let _ plan ← em.kids(node)
 
-    if plan.length() ≢ 12 or ¬ hir.is_nil(em.tree, plan[11]) then throw "unsupported CLI exit"
+    if plan.length() ≢ 12 then throw "unsupported CLI exit"
 
     let _ commands ← em.kids(plan[10])
 
     if em.tag(plan[10]) ≢ "commands" then throw "unsupported CLI layout"
 
     let _ subcommands ← em.atom(plan[3]) ≡ "subcommand"
+
+    if subcommands and ¬ hir.is_nil(em.tree, plan[11]) then throw "unsupported CLI exit"
 
     if subcommands ≢ (commands.length() ≻ 1) then throw "invalid CLI mode"
 
