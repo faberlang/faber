@@ -11,6 +11,8 @@ import from "./binary"
 
 import from "./emit_closures" let ec
 
+import from "./emit_extra_types" let eet
+
 import from "./emit_host_abi" let eha
 
 import from "./emit_operators" let eo
@@ -1459,6 +1461,263 @@ fn emit_non_null_member(
     return slot
 }
 
+fn emit_round_f64_to_target(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int target_ty
+) → void {
+    let string tfk ← et.sized_float_kind(htree, type_nodes, mut resolved_types, target_ty)
+
+    if tfk ≡ "f32" {
+        st.op(binary.OP_F32_DEMOTE_F64)
+        st.op(binary.OP_F64_PROMOTE_F32)
+    }
+    elif tfk ≡ "f16" or tfk ≡ "bf16" {
+        mod.register_word_imports()
+        let int is_bf16 ← when tfk ≡ "bf16" then 1 else 0
+        st.i32_const(is_bf16)
+        st.call(mod.imp_bits_from_f16)
+        st.i32_const(is_bf16)
+        st.call(mod.imp_f16_from_bits)
+    }
+}
+
+fn try_emit_option_cast_conv(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int src_ty,
+    int target_ty,
+    int conv_or_params,
+    bool is_assign
+) → bool {
+    let int src_elem_ty ← et.option_elem_ty(htree, type_nodes, mut resolved_types, src_ty)
+    let int dst_elem_ty ← et.option_elem_ty(htree, type_nodes, mut resolved_types, target_ty)
+
+    if src_elem_ty ≺ 0 or dst_elem_ty ≺ 0 then return false
+
+    let string sek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_elem_ty)
+    let string dek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, dst_elem_ty)
+    let string dst_fk ← when dek ≡ "float" then et.sized_float_kind(htree, type_nodes, mut resolved_types, dst_elem_ty) else ""
+    let bool need_conv ← (sek ≡ "wide" and dek ≡ "int") or (sek ≡ "int" and dek ≡ "wide") or (sek ≡ "float" and dek ≡ "float" and (dst_fk ≡ "f32" or dst_fk ≡ "f16" or dst_fk ≡ "bf16"))
+
+    if ¬need_conv then return false
+
+    let int opt_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.local_set(opt_loc)
+    st.local_get(opt_loc)
+    st.call(mod.imp_option_is_present)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I32)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(opt_loc)
+    st.call(when sek ≡ "float" then mod.imp_option_get_f64 else mod.imp_option_get)
+
+    if et.is_handle_kind(sek) {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+
+    if is_assign {
+        emit_conv_assign_cast(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_elem_ty, dst_elem_ty, conv_or_params, "")
+    }
+    else {
+        emit_conversion_cast_full(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_elem_ty, dst_elem_ty, conv_or_params, "")
+    }
+
+    if dek ≡ "float" {
+        st.i32_const(handle_kind_code(dek))
+        st.call(mod.imp_option_some_f64)
+    }
+    else {
+        if et.is_handle_kind(dek) {
+            st.op(binary.OP_I64_EXTEND_I32_S)
+        }
+
+        st.i32_const(handle_kind_code(dek))
+        st.call(mod.imp_option_some)
+    }
+
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.i32_const(handle_kind_code(dek))
+    st.call(mod.imp_option_none)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    return true
+}
+
+fn emit_text_codepoint_to_i64(mut es.FnState st, mut mb.WasmModule mod) → void {
+    mod.register_word_imports()
+    let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int b0_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int b1_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int b2_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int b3_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.call(mod.imp_text_bytes)
+    st.local_set(arr_loc)
+    st.local_get(arr_loc)
+    st.call(mod.imp_array_length)
+    st.local_set(len_loc)
+    # len == 1 -> ASCII byte
+    st.local_get(len_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_EQ)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I64)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(arr_loc)
+    st.i64_const(0)
+    st.call(mod.imp_array_get)
+    st.local_set(b0_loc)
+    st.local_get(b0_loc)
+    st.i64_const(0x80)
+    st.op(binary.OP_I64_GE_U)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    es.emit_text_const(mut st, mut mod, "text to codepoint conversion failed")
+    st.call(mod.imp_err_throw_text)
+    es.emit_err_unwind(mut st)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(b0_loc)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    # len == 2 -> 2-byte UTF-8
+    st.local_get(len_loc)
+    st.i64_const(2)
+    st.op(binary.OP_I64_EQ)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I64)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(arr_loc)
+    st.i64_const(0)
+    st.call(mod.imp_array_get)
+    st.local_set(b0_loc)
+    st.local_get(arr_loc)
+    st.i64_const(1)
+    st.call(mod.imp_array_get)
+    st.local_set(b1_loc)
+    st.local_get(b0_loc)
+    st.i64_const(0x1F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(6)
+    st.op(binary.OP_I64_SHL)
+    st.local_get(b1_loc)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.op(binary.OP_I64_OR)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    # len == 3 -> 3-byte UTF-8
+    st.local_get(len_loc)
+    st.i64_const(3)
+    st.op(binary.OP_I64_EQ)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I64)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(arr_loc)
+    st.i64_const(0)
+    st.call(mod.imp_array_get)
+    st.local_set(b0_loc)
+    st.local_get(arr_loc)
+    st.i64_const(1)
+    st.call(mod.imp_array_get)
+    st.local_set(b1_loc)
+    st.local_get(arr_loc)
+    st.i64_const(2)
+    st.call(mod.imp_array_get)
+    st.local_set(b2_loc)
+    st.local_get(b0_loc)
+    st.i64_const(0x0F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(12)
+    st.op(binary.OP_I64_SHL)
+    st.local_get(b1_loc)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(6)
+    st.op(binary.OP_I64_SHL)
+    st.op(binary.OP_I64_OR)
+    st.local_get(b2_loc)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.op(binary.OP_I64_OR)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    # len == 4 -> 4-byte UTF-8
+    st.local_get(len_loc)
+    st.i64_const(4)
+    st.op(binary.OP_I64_EQ)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I64)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(arr_loc)
+    st.i64_const(0)
+    st.call(mod.imp_array_get)
+    st.local_set(b0_loc)
+    st.local_get(arr_loc)
+    st.i64_const(1)
+    st.call(mod.imp_array_get)
+    st.local_set(b1_loc)
+    st.local_get(arr_loc)
+    st.i64_const(2)
+    st.call(mod.imp_array_get)
+    st.local_set(b2_loc)
+    st.local_get(arr_loc)
+    st.i64_const(3)
+    st.call(mod.imp_array_get)
+    st.local_set(b3_loc)
+    st.local_get(b0_loc)
+    st.i64_const(0x07)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(18)
+    st.op(binary.OP_I64_SHL)
+    st.local_get(b1_loc)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(12)
+    st.op(binary.OP_I64_SHL)
+    st.op(binary.OP_I64_OR)
+    st.local_get(b2_loc)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(6)
+    st.op(binary.OP_I64_SHL)
+    st.op(binary.OP_I64_OR)
+    st.local_get(b3_loc)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.op(binary.OP_I64_OR)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    es.emit_text_const(mut st, mut mod, "text to codepoint conversion failed")
+    st.call(mod.imp_err_throw_text)
+    es.emit_err_unwind(mut st)
+    st.i64_const(0)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
 @ public
 fn emit_conv_assign_cast(
     sexp.Tree htree,
@@ -1477,11 +1736,7 @@ fn emit_conv_assign_cast(
     let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
 
     if sk ≡ "float" and tk ≡ "float" {
-        if et.sized_float_kind(htree, type_nodes, mut resolved_types, target_ty) ≡ "f32" {
-            st.op(binary.OP_F32_DEMOTE_F64)
-            st.op(binary.OP_F64_PROMOTE_F32)
-        }
-
+        emit_round_f64_to_target(htree, type_nodes, mut resolved_types, mut st, mut mod, target_ty)
         return
     }
 
@@ -1495,6 +1750,7 @@ fn emit_conv_assign_cast(
         }
         else {
             st.op(when src_u64 then binary.OP_F64_CONVERT_I64_U else binary.OP_F64_CONVERT_I64_S)
+            emit_round_f64_to_target(htree, type_nodes, mut resolved_types, mut st, mut mod, target_ty)
         }
 
         return
@@ -1511,12 +1767,23 @@ fn emit_conv_assign_cast(
         }
         else {
             st.op(when src_u64 then binary.OP_F64_CONVERT_I64_U else binary.OP_F64_CONVERT_I64_S)
+
+            if inner_ty ≽ 0 {
+                emit_round_f64_to_target(htree, type_nodes, mut resolved_types, mut st, mut mod, inner_ty)
+            }
         }
 
         st.i32_const(handle_kind_code(dst_opt_ek))
         st.call(mod.imp_option_some_f64)
         return
     }
+
+    if sk ≡ "string" and tk ≡ "int" and eet.conv_is_code_hint(htree, params_node) {
+        emit_text_codepoint_to_i64(mut st, mut mod)
+        return
+    }
+
+    if sk ≡ "option" and tk ≡ "option" and try_emit_option_cast_conv(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, params_node, true) then return
 
     let int dst_ww ← when sk ≡ "int" and tk ≡ "int" then et.word_width(htree, type_nodes, mut resolved_types, target_ty) else 0
     let int src_ww ← when sk ≡ "int" and (tk ≡ "int" or tk ≡ "inf") then et.word_width(htree, type_nodes, mut resolved_types, src_ty) else 0
@@ -2699,11 +2966,7 @@ fn emit_conversion_cast_full(
     let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
 
     if sk ≡ "float" and tk ≡ "float" {
-        if et.sized_float_kind(htree, type_nodes, mut resolved_types, target_ty) ≡ "f32" {
-            st.op(binary.OP_F32_DEMOTE_F64)
-            st.op(binary.OP_F64_PROMOTE_F32)
-        }
-
+        emit_round_f64_to_target(htree, type_nodes, mut resolved_types, mut st, mut mod, target_ty)
         return
     }
 
@@ -2717,6 +2980,7 @@ fn emit_conversion_cast_full(
         }
         else {
             st.op(when src_u64 then binary.OP_F64_CONVERT_I64_U else binary.OP_F64_CONVERT_I64_S)
+            emit_round_f64_to_target(htree, type_nodes, mut resolved_types, mut st, mut mod, target_ty)
         }
 
         return
@@ -2733,12 +2997,23 @@ fn emit_conversion_cast_full(
         }
         else {
             st.op(when src_u64 then binary.OP_F64_CONVERT_I64_U else binary.OP_F64_CONVERT_I64_S)
+
+            if inner_ty ≽ 0 {
+                emit_round_f64_to_target(htree, type_nodes, mut resolved_types, mut st, mut mod, inner_ty)
+            }
         }
 
         st.i32_const(handle_kind_code(dst_opt_ek))
         st.call(mod.imp_option_some_f64)
         return
     }
+
+    if sk ≡ "string" and tk ≡ "int" and eet.conv_is_code_hint(htree, conv_node) {
+        emit_text_codepoint_to_i64(mut st, mut mod)
+        return
+    }
+
+    if sk ≡ "option" and tk ≡ "option" and try_emit_option_cast_conv(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, conv_node, false) then return
 
     let int dst_ww ← when sk ≡ "int" and tk ≡ "int" then et.word_width(htree, type_nodes, mut resolved_types, target_ty) else 0
     let int src_ww ← when sk ≡ "int" and (tk ≡ "int" or tk ≡ "inf") then et.word_width(htree, type_nodes, mut resolved_types, src_ty) else 0
