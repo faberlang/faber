@@ -2848,3 +2848,101 @@ fn dynamic_non_native_map_sorts_keys_while_ledger_preserves_order() {
         vec![r#"{"z": [3], "a": [1], "b": [2]}"#.to_owned()]
     );
 }
+
+#[test]
+fn recursive_boxed_struct_display_uses_cached_helper() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let i64_ty = MirType::semantic(types.intern(Type::Primitive(Primitive::Int)));
+    let str_ty = MirType::semantic(types.intern(Type::Primitive(Primitive::String)));
+    let node_def = DefId(91);
+    let node_id = types.intern(Type::Struct(node_def));
+    let opt_node_ty = MirType::semantic(types.intern(Type::Option(node_id)));
+    let node_ty = MirType::semantic(node_id);
+    let sym_val = interner.intern("valor");
+    let sym_next = interner.intern("sequens");
+    let tmpl = interner.intern("§");
+
+    let prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: node_ty,
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            }],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: node_ty,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: str_ty,
+                    mutable: true,
+                    span: Span::default(),
+                },
+            ],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::FormatString { template: tmpl },
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: str_ty,
+                        },
+                    },
+                    span: Span::default(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: str_ty,
+            error_ty: None,
+            is_async: false,
+            is_arena: false,
+            shader_stage: None,
+            is_generator: false,
+            span: Span::default(),
+        }],
+        ..MirProgram::default()
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.display_names.insert(node_def, "Nodus".to_owned());
+    ctx.struct_field_order
+        .insert(node_def, vec![sym_val, sym_next]);
+    ctx.struct_fields.insert(
+        node_def,
+        [(sym_val, i64_ty), (sym_next, opt_node_ty)]
+            .into_iter()
+            .collect(),
+    );
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let lir = lower_program_with_config(&validated, LowerConfig::canonical())
+        .expect("recursive boxed struct display must not stack overflow");
+    validate(&lir).expect("valid LIR");
+    assert!(
+        lir.functions
+            .iter()
+            .any(|f| f.name.starts_with("__faber_boxed_display_")),
+        "expected cached __faber_boxed_display_* helper function"
+    );
+}

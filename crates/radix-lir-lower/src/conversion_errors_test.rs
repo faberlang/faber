@@ -1058,7 +1058,8 @@ fn d64_wrapping_saturating_and_explicit_overflow_status_4() {
     let wrap_u8_ty = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::U8)));
     let sat_u8_ty = MirType::semantic(types.intern(Type::SaturatingWord(NumericWidth::U8)));
 
-    // 1. Explicit d64 -> d64 overflow traps ConversionFailed with status 4 (not StoreOverflow).
+    // 1. Explicit d64 -> d64 overflow mirrors CLIF `convert.rs::convert_dec_store`
+    // (ConversionFailed with status 2: `text to integer conversion out of range`, not StoreOverflow).
     let d64_prog = MirProgram {
         functions: vec![mk_simple_fn(
             vec![MirParam {
@@ -1128,7 +1129,7 @@ fn d64_wrapping_saturating_and_explicit_overflow_status_4() {
             site: 0
         }
     );
-    assert_eq!(host.status_traps, vec![4]);
+    assert_eq!(host.status_traps, vec![2]);
 
     // 2. d64 -> wrapping<u8> passes (i64::MIN, i64::MAX) and wraps 257 -> 1.
     let wrap_prog = MirProgram {

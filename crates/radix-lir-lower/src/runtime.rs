@@ -825,14 +825,39 @@ impl FnLowerer<'_> {
                 ptr,
                 kind: kind @ (HandleKind::BoxedStruct(_) | HandleKind::BoxedEnum(_)),
             } => {
-                let layout = crate::deep_copy::unbox_nominal_for_ty(
-                    self.mir_ctx,
+                // Delegate to a cached recursive helper `(arena?, ptr) -> ptr` so
+                // self-referential and mutually recursive nominal graphs terminate lowering.
+                let key = crate::structural_eq_helper::BoxedDisplayHelperKey {
                     kind,
                     opt_ty,
-                    &self.name,
-                    self.channel_handles,
-                )?;
-                self.render_physical_to_text(ptr, &layout, opt_ty, ctx, cursor, completed)
+                    in_collection: ctx.in_collection,
+                    dynamic: ctx.dynamic,
+                };
+                let helper_id = if let Some(&id) = self.aux.display_helper_map.get(&key) {
+                    id
+                } else {
+                    let id = radix_lir::FuncId(self.aux.next_func_id);
+                    self.aux.next_func_id += 1;
+                    self.aux.display_helper_map.insert(key, id);
+                    self.aux
+                        .pending_display_helpers
+                        .push(crate::structural_eq_helper::PendingBoxedDisplayHelper { id, key });
+                    id
+                };
+                let mut args = Vec::with_capacity(2);
+                if let Some(arena) = self.arena_val {
+                    args.push(arena);
+                }
+                args.push(ptr);
+                let out = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(out, Ty::Ptr)],
+                    op: Op::Call {
+                        func: helper_id,
+                        args,
+                    },
+                });
+                Ok(out)
             }
             LoweredValue::Handle { ptr, kind } => self
                 .format_container_handle(ptr, kind, &mut cursor.insts)
@@ -1235,7 +1260,7 @@ impl FnLowerer<'_> {
         self.emit_data_addr(&mut cursor.insts, empty_id)
     }
 
-    fn render_physical_to_text(
+    pub(crate) fn render_physical_to_text(
         &mut self,
         addr: ValId,
         layout: &PhysicalLayout,

@@ -2873,3 +2873,58 @@ fn decimal_convert_prefers_recovery_block_and_handles_inline_recovery_and_status
         );
     }
 }
+
+#[test]
+fn interval_new_narrows_i128_bounds_to_i64() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let i128_id = types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128));
+    let step_id = types.intern_index(IndexExpr::Literal(1));
+    let range_ty = MirType::semantic(types.intern(Type::Range(i128_id, step_id)));
+    let i128_ty = MirType::semantic(i128_id);
+    let func = ret_fn(
+        vec![
+            local(0, i128_ty, true),
+            local(1, i128_ty, true),
+            local(2, range_ty, true),
+        ],
+        range_ty,
+        vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: val(
+                    0,
+                    i128_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(i64::MIN))),
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: val(
+                    1,
+                    i128_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(i64::MAX - 1))),
+                ),
+            }),
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(2)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Interval { inclusive: true },
+                    ty: range_ty,
+                    fields: MirAggregateFields::Ordered(vec![
+                        MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(MirLocalId(
+                            0,
+                        )))),
+                        MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(MirLocalId(
+                            1,
+                        )))),
+                    ]),
+                },
+            }),
+        ],
+        Some(2),
+    );
+    let lir = make_lir(types, interner, func);
+    validate(&lir).expect("interval_new with i128 bounds must validate");
+    assert!(has_import(&lir, "__faber_rt_v1_interval_new"));
+}
