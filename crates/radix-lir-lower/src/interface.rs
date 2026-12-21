@@ -9,10 +9,10 @@ use crate::layout::{
 };
 use crate::runtime::DisplayCtx;
 use crate::{BlockCursor, FnLowerer, LowerError, refuse};
-use radix_abi::{VALOR_CLASS_NUMERUS, VALUE_KIND_TEXT, VALUE_KIND_VALOR};
+use radix_abi::{VALOR_CLASS_GENUS, VALOR_CLASS_NUMERUS, VALUE_KIND_TEXT, VALUE_KIND_VALOR};
 use radix_hir::DefId;
 use radix_lir::{
-    Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Term, Ty, ValId,
+    BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Term, Ty, ValId,
 };
 use radix_mir::{MirOperand, MirType, MirValidationContext};
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
@@ -216,6 +216,30 @@ impl FnLowerer<'_> {
             let r0 = self.call_rt_import_val(insts, imp, &[val_ptr, fb0], Ty::I64);
             let r1 = self.call_rt_import_val(insts, imp, &[val_ptr, fb1], Ty::I64);
             return Ok(self.emit_cmp(insts, CmpOp::Eq, r0, r1));
+        }
+        let struct_def = match self.types.get(peeled) {
+            Type::Struct(def) => Some(*def),
+            Type::Applied(..) => match self.types.get(peel_applied_nominal(self.mir_ctx, peeled)) {
+                Type::Struct(def) => Some(*def),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(def) = struct_def
+            && let Some(struct_name) = self.mir_ctx.display_names.get(&def).cloned()
+        {
+            let cls = self.emit_const(
+                insts,
+                Constant::I32(i32::try_from(VALOR_CLASS_GENUS).unwrap_or(0)),
+            );
+            let zero = self.emit_const(insts, Constant::I32(0));
+            let is_imp = self.imports.value_is();
+            let is_genus = self.call_rt_import_val(insts, is_imp, &[val_ptr, cls, zero], Ty::I8);
+            let name_id = self.data.intern_text(&struct_name);
+            let name_ptr = self.emit_data_addr(insts, name_id);
+            let named_imp = self.imports.valor_is_genus_or_map();
+            let is_named = self.call_rt_import_val(insts, named_imp, &[val_ptr, name_ptr], Ty::I8);
+            return Ok(self.emit_bit(insts, BitOp::And, Ty::I8, is_genus, is_named));
         }
         let class_code = if matches!(
             self.types.get(peeled),
@@ -988,8 +1012,15 @@ impl FnLowerer<'_> {
                 Ty::Ptr,
             );
         }
-        let wrap_imp = self.imports.value_map();
-        Ok(self.call_rt_import_val(&mut cursor.insts, wrap_imp, &[handle], Ty::Ptr))
+        if let Some(struct_name) = self.mir_ctx.display_names.get(&def).cloned() {
+            let name_id = self.data.intern_text(&struct_name);
+            let name_ptr = self.emit_data_addr(&mut cursor.insts, name_id);
+            let wrap_imp = self.imports.valor_struct_from_ledger();
+            Ok(self.call_rt_import_val(&mut cursor.insts, wrap_imp, &[name_ptr, handle], Ty::Ptr))
+        } else {
+            let wrap_imp = self.imports.value_map();
+            Ok(self.call_rt_import_val(&mut cursor.insts, wrap_imp, &[handle], Ty::Ptr))
+        }
     }
 }
 

@@ -15,23 +15,53 @@ use crate::collections::{bool_info, i64_info};
 use crate::conversion_errors::{LABEL_FLOAT, LABEL_INT};
 use crate::deep_copy::unbox_nominal_for_ty;
 use crate::layout::{
-    AggregateLayoutKind, FieldLayout, HandleKind, PhysicalLayout, ValueRepr,
+    AggregateLayoutKind, FieldLayout, HandleKind, ImportTable, PhysicalLayout, ValueRepr,
     classify_repr_with_channels, peel_aliases, repr_abi_value_kind,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy};
 use radix_abi::{
     INSTANS_PRECISION_MICROS, INSTANS_PRECISION_MILLIS, INSTANS_PRECISION_NANOS,
-    INSTANS_PRECISION_SECONDS, VALOR_CLASS_BIVALENS, VALOR_CLASS_FRACTUS, VALOR_CLASS_LISTA,
+    INSTANS_PRECISION_SECONDS, SYMBOL_VALOR_GET_STRUCT_MAP_OR, SYMBOL_VALOR_IS_GENUS_OR_MAP,
+    SYMBOL_VALOR_STRUCT_FROM_LEDGER, VALOR_CLASS_BIVALENS, VALOR_CLASS_FRACTUS, VALOR_CLASS_LISTA,
     VALOR_CLASS_NIHIL, VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA, VALUE_KIND_TEXT, VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
-use radix_lir::{Block, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Ty, ValId};
+use radix_lir::{Block, CmpOp, Constant, ConvertOp, ImportId, Inst, MemFlags, Op, Ty, ValId};
 use radix_mir::{MirConversion, MirOperand, MirPlace, MirStructFieldDefaults, MirType};
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{InstansPrecision, Primitive, Type, TypeId};
 
 const MAX_VALOR_DECODE_DEPTH: u8 = 8;
 const LABEL_STRUCT: &str = "struct";
+
+impl ImportTable {
+    /// `__faber_rt_v1_valor_struct_from_ledger(arena, type_name, ledger) -> *mut Present`.
+    pub(crate) fn valor_struct_from_ledger(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_STRUCT_FROM_LEDGER,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    /// `__faber_rt_v1_valor_is_genus_or_map(arena, val, expected_name) -> i8`.
+    pub(crate) fn valor_is_genus_or_map(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_IS_GENUS_OR_MAP,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    /// `__faber_rt_v1_valor_get_struct_map_or(arena, val, expected_name, fallback) -> *mut RtMap`.
+    pub(crate) fn valor_get_struct_map_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_GET_STRUCT_MAP_OR,
+            vec![Ty::Ptr, Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+}
 
 fn valor_instans_precision_code(
     mir_ctx: &radix_mir::MirValidationContext<'_>,
@@ -755,13 +785,35 @@ impl FnLowerer<'_> {
             self.slot_addr(&mut cur.insts, size, align)
         };
         self.emit_mem_zero(&mut cur.insts, out_ptr, size);
-        let not_map = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_TABULA);
+        let struct_name_id = self
+            .mir_ctx
+            .display_names
+            .get(&def)
+            .cloned()
+            .map(|name| self.data.intern_text(&name));
+        let not_genus_or_map = if let Some(name_id) = struct_name_id {
+            let name_ptr = self.emit_data_addr(&mut cur.insts, name_id);
+            let is_imp = self.imports.valor_is_genus_or_map();
+            let ok = self.call_rt_import_val(&mut cur.insts, is_imp, &[vp, name_ptr], Ty::I8);
+            let z8 = self.emit_const(&mut cur.insts, Constant::I8(0));
+            self.emit_cmp(&mut cur.insts, CmpOp::Eq, ok, z8)
+        } else {
+            self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_TABULA)
+        };
         let fail_slot = self.slot_addr(&mut cur.insts, 1, 1);
-        self.st_u8(&mut cur.insts, fail_slot, 0, not_map);
+        self.st_u8(&mut cur.insts, fail_slot, 0, not_genus_or_map);
 
         let [ok_bb, done_bb] = self.ab();
         let saved = cur.block_vals.clone();
-        seal_br(cur, comp, not_map, done_bb, ok_bb, ok_bb, saved.clone());
+        seal_br(
+            cur,
+            comp,
+            not_genus_or_map,
+            done_bb,
+            ok_bb,
+            ok_bb,
+            saved.clone(),
+        );
 
         let tkk = self.emit_const(
             &mut cur.insts,
@@ -773,8 +825,14 @@ impl FnLowerer<'_> {
         );
         let new_imp = self.imports.map_new();
         let fb = self.call_rt_import_val(&mut cur.insts, new_imp, &[tkk, vkv], Ty::Ptr);
-        let get_imp = self.imports.value_get_map_or();
-        let src_mp = self.call_rt_import_val(&mut cur.insts, get_imp, &[vp, fb], Ty::Ptr);
+        let src_mp = if let Some(name_id) = struct_name_id {
+            let name_ptr = self.emit_data_addr(&mut cur.insts, name_id);
+            let get_imp = self.imports.valor_get_struct_map_or();
+            self.call_rt_import_val(&mut cur.insts, get_imp, &[vp, name_ptr, fb], Ty::Ptr)
+        } else {
+            let get_imp = self.imports.value_get_map_or();
+            self.call_rt_import_val(&mut cur.insts, get_imp, &[vp, fb], Ty::Ptr)
+        };
         let json_keys = self.mir_ctx.json_struct_field_keys.get(&def).cloned();
         let fields_owned: Vec<FieldLayout> = fields.clone();
 

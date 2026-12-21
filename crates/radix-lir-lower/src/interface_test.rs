@@ -14,9 +14,10 @@ use radix_abi::{
     SYMBOL_MAP_CONTAINS, SYMBOL_MAP_GET, SYMBOL_MAP_KEYS, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT,
     SYMBOL_MAP_VALUES, SYMBOL_TEXT_BITS, SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_DEBUG, SYMBOL_TEXT_I64,
     SYMBOL_TRAP, SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_GET_ARRAY_OR, SYMBOL_VALOR_GET_I64_OR,
-    SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP,
-    SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_TEXT, VALOR_CLASS_LISTA, VALOR_CLASS_NUMERUS,
-    VALOR_CLASS_TABULA,
+    SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_GET_STRUCT_MAP_OR, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS,
+    SYMBOL_VALOR_IS_GENUS_OR_MAP, SYMBOL_VALOR_MAP, SYMBOL_VALOR_NIHIL,
+    SYMBOL_VALOR_STRUCT_FROM_LEDGER, SYMBOL_VALOR_TEXT, VALOR_CLASS_GENUS, VALOR_CLASS_LISTA,
+    VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA,
 };
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
@@ -161,6 +162,10 @@ enum MockVal {
     Text(String),
     Array(Vec<i64>),
     Ledger(Vec<(String, i64)>),
+    Struct {
+        name: String,
+        fields: Vec<(String, i64)>,
+    },
     Nil,
 }
 
@@ -260,6 +265,7 @@ impl RuntimeHost for InterfaceHost {
                     (Some(MockVal::Int(_) | MockVal::BigInt), VALOR_CLASS_NUMERUS) => 1,
                     (Some(MockVal::Array(_)), VALOR_CLASS_LISTA) => 1,
                     (Some(MockVal::Ledger(_)), VALOR_CLASS_TABULA) => 1,
+                    (Some(MockVal::Struct { .. }), VALOR_CLASS_GENUS) => 1,
                     _ => 0,
                 };
                 Ok(Some(Scalar::I8(hit)))
@@ -409,6 +415,43 @@ impl RuntimeHost for InterfaceHost {
                 Ok(Some(Scalar::Ptr(
                     self.alloc_val_ptr(MockVal::Ledger(entries)),
                 )))
+            }
+            SYMBOL_VALOR_STRUCT_FROM_LEDGER => {
+                let name = Self::read_rt_text(mem, s_ptr(args[1]));
+                let id = Self::handle_id(mem, s_ptr(args[2]));
+                let fields = self.ledgers.get(&id).cloned().unwrap_or_default();
+                Ok(Some(Scalar::Ptr(
+                    self.alloc_val_ptr(MockVal::Struct { name, fields }),
+                )))
+            }
+            SYMBOL_VALOR_IS_GENUS_OR_MAP => {
+                let vp = s_ptr(args[1]);
+                let expected = Self::read_rt_text(mem, s_ptr(args[2]));
+                let ok = match self.values.get(&vp) {
+                    Some(MockVal::Struct { name, .. }) => name == &expected,
+                    Some(MockVal::Ledger(_)) => true,
+                    _ => false,
+                };
+                Ok(Some(Scalar::I8(i8::from(ok))))
+            }
+            SYMBOL_VALOR_GET_STRUCT_MAP_OR => {
+                let vp = s_ptr(args[1]);
+                let expected = Self::read_rt_text(mem, s_ptr(args[2]));
+                let fb = s_ptr(args[3]);
+                let out = match self.values.get(&vp).cloned() {
+                    Some(MockVal::Struct { name, fields }) if name == expected => {
+                        let (id, ptr) = self.alloc_handle(mem);
+                        self.ledgers.insert(id, fields);
+                        ptr
+                    }
+                    Some(MockVal::Ledger(fields)) => {
+                        let (id, ptr) = self.alloc_handle(mem);
+                        self.ledgers.insert(id, fields);
+                        ptr
+                    }
+                    _ => fb,
+                };
+                Ok(Some(Scalar::Ptr(out)))
             }
             SYMBOL_ARRAY_NEW => {
                 let (id, ptr) = self.alloc_handle(mem);
@@ -1750,4 +1793,345 @@ fn box_nested_list_recursively_boxes_inner_lists_to_valor() {
     };
     assert_eq!(decode_inner(inner_ptrs[0]), vec![1]);
     assert_eq!(decode_inner(inner_ptrs[1]), vec![2, 3]);
+}
+
+#[test]
+fn nominal_valor_genus_boxes_checks_round_trips_and_recovers() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_x = interner.intern("x");
+    let sym_y = interner.intern("y");
+    let sym_id = interner.intern("id");
+    let punctum_def = DefId(950);
+    let other_def = DefId(951);
+    let int_id = types.primitive(Primitive::Int);
+    let str_id = types.primitive(Primitive::String);
+    let val_id = types.primitive(Primitive::Value);
+    let int_ty = MirType::semantic(int_id);
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let val_ty = MirType::semantic(val_id);
+    let map_sv_ty = MirType::semantic(types.intern(Type::Map(str_id, val_id)));
+    let punctum_ty = MirType::semantic(types.intern(Type::Struct(punctum_def)));
+    let other_ty = MirType::semantic(types.intern(Type::Struct(other_def)));
+
+    let make_ctx = || {
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.display_names.insert(punctum_def, "Punctum".to_owned());
+        ctx.display_names.insert(other_def, "Other".to_owned());
+        ctx.struct_field_order
+            .insert(punctum_def, vec![sym_x, sym_y]);
+        ctx.struct_fields.insert(
+            punctum_def,
+            [(sym_x, int_ty), (sym_y, int_ty)].into_iter().collect(),
+        );
+        ctx.struct_field_order.insert(other_def, vec![sym_id]);
+        ctx.struct_fields
+            .insert(other_def, [(sym_id, int_ty)].into_iter().collect());
+        ctx
+    };
+
+    // 1. Box Punctum { x = 3, y = 4 } -> value via valor_struct_from_ledger.
+    let box_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![local(0, punctum_ty), local(1, val_ty)],
+        temps: vec![],
+        blocks: vec![blk(
+            0,
+            vec![
+                construct(
+                    0,
+                    MirAggregate {
+                        kind: MirAggregateKind::Struct(punctum_def),
+                        ty: punctum_ty,
+                        fields: MirAggregateFields::Named(vec![
+                            MirNamedOperand {
+                                name: sym_x,
+                                value: MirOperand::Constant(MirConstant::Int(3)),
+                            },
+                            MirNamedOperand {
+                                name: sym_y,
+                                value: MirOperand::Constant(MirConstant::Int(4)),
+                            },
+                        ]),
+                    },
+                ),
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: punctum_ty,
+                                target_ty: val_ty,
+                                params: vec![],
+                                recovery: None,
+                                recovery_block: None,
+                                struct_defaults: vec![],
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: val_ty,
+                        },
+                    },
+                    span: span(),
+                },
+            ],
+            ret(Some(MirOperand::Place(MirPlace::local(MirLocalId(1))))),
+        )],
+        return_ty: val_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let mut host = InterfaceHost::default();
+    let (dec_box, out_box) = lower_decode_run(
+        MirProgram {
+            functions: vec![box_fn],
+        },
+        make_ctx(),
+        &[],
+        &mut host,
+    );
+    assert!(
+        dec_box
+            .imports
+            .iter()
+            .any(|i| i.name == SYMBOL_VALOR_STRUCT_FROM_LEDGER),
+        "expected valor_struct_from_ledger import"
+    );
+    let Outcome::Returned(vals) = out_box else {
+        panic!("expected Returned, got {out_box:?}");
+    };
+    let g_ptr = s_ptr(vals[0]);
+    let Some(MockVal::Struct { name, fields }) = host.values.get(&g_ptr).cloned() else {
+        panic!(
+            "expected MockVal::Struct, got {:?}",
+            host.values.get(&g_ptr)
+        );
+    };
+    assert_eq!(name, "Punctum");
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].0, "x");
+    assert_eq!(
+        host.values.get(&(fields[0].1 as u64)),
+        Some(&MockVal::Int(3))
+    );
+    assert_eq!(fields[1].0, "y");
+    assert_eq!(
+        host.values.get(&(fields[1].1 as u64)),
+        Some(&MockVal::Int(4))
+    );
+
+    // 2. Round-trip g -> Punctum returns x == 3 (field 0).
+    let unbox_punctum_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, val_ty, MirParamMode::Owned)],
+        locals: vec![local(0, val_ty), local(1, punctum_ty)],
+        temps: vec![],
+        blocks: vec![blk(
+            0,
+            vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(MirConversion {
+                            store: None,
+                            flavor: MirConversionFlavor::Runtime,
+                            source_ty: val_ty,
+                            target_ty: punctum_ty,
+                            params: vec![],
+                            recovery: None,
+                            recovery_block: None,
+                            struct_defaults: vec![],
+                        }),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: punctum_ty,
+                    },
+                },
+                span: span(),
+            }],
+            ret(Some(MirOperand::Place(MirPlace {
+                base: radix_mir::MirPlaceBase::Local(MirLocalId(1)),
+                projections: vec![radix_mir::MirProjection::Field(sym_x)],
+            }))),
+        )],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let (dec_rt, out_rt) = lower_decode_run(
+        MirProgram {
+            functions: vec![unbox_punctum_fn.clone()],
+        },
+        make_ctx(),
+        &[Scalar::Ptr(g_ptr)],
+        &mut host,
+    );
+    assert!(
+        dec_rt
+            .imports
+            .iter()
+            .any(|i| i.name == SYMBOL_VALOR_IS_GENUS_OR_MAP)
+    );
+    assert!(
+        dec_rt
+            .imports
+            .iter()
+            .any(|i| i.name == SYMBOL_VALOR_GET_STRUCT_MAP_OR)
+    );
+    let Outcome::Returned(rt_vals) = out_rt else {
+        panic!("expected Returned, got {out_rt:?}");
+    };
+    assert_eq!(s_i64(rt_vals[0]), 3);
+
+    // 3. Converting TAG_MAP {"x": 10} -> Punctum still succeeds with default y = 0.
+    let x_val_ptr = host.alloc_val_ptr(MockVal::Int(10));
+    let map_val_ptr = host.alloc_val_ptr(MockVal::Ledger(vec![("x".to_owned(), x_val_ptr as i64)]));
+    let (_, out_map) = lower_decode_run(
+        MirProgram {
+            functions: vec![unbox_punctum_fn],
+        },
+        make_ctx(),
+        &[Scalar::Ptr(map_val_ptr)],
+        &mut host,
+    );
+    let Outcome::Returned(map_vals) = out_map else {
+        panic!("expected Returned, got {out_map:?}");
+    };
+    assert_eq!(s_i64(map_vals[0]), 10);
+
+    // 4. Converting g (Punctum) -> Other ⊥ Other { id = 99 } fails valor_is_genus_or_map and returns 99.
+    let recover_other_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, val_ty, MirParamMode::Owned)],
+        locals: vec![local(0, val_ty), local(1, other_ty), local(2, other_ty)],
+        temps: vec![],
+        blocks: vec![blk(
+            0,
+            vec![
+                construct(
+                    1,
+                    MirAggregate {
+                        kind: MirAggregateKind::Struct(other_def),
+                        ty: other_ty,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: sym_id,
+                            value: MirOperand::Constant(MirConstant::Int(99)),
+                        }]),
+                    },
+                ),
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(2))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: val_ty,
+                                target_ty: other_ty,
+                                params: vec![],
+                                recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                                recovery_block: None,
+                                struct_defaults: vec![],
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: other_ty,
+                        },
+                    },
+                    span: span(),
+                },
+            ],
+            ret(Some(MirOperand::Place(MirPlace {
+                base: radix_mir::MirPlaceBase::Local(MirLocalId(2)),
+                projections: vec![radix_mir::MirProjection::Field(sym_id)],
+            }))),
+        )],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let (_, out_rec) = lower_decode_run(
+        MirProgram {
+            functions: vec![recover_other_fn],
+        },
+        make_ctx(),
+        &[Scalar::Ptr(g_ptr)],
+        &mut host,
+    );
+    let Outcome::Returned(rec_vals) = out_rec else {
+        panic!("expected Returned, got {out_rec:?}");
+    };
+    assert_eq!(s_i64(rec_vals[0]), 99);
+
+    // 5. Type checks: g ⊨ Punctum == true, g ⊨ Other == false, g ⊨ map<string, value> == false, g ⊨ int == false.
+    let mut run_check = |target_ty: MirType| -> i8 {
+        let chk_fn = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![param(0, val_ty, MirParamMode::Owned)],
+            locals: vec![local(0, val_ty), local(1, bool_ty)],
+            temps: vec![],
+            blocks: vec![blk(
+                0,
+                vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::TypeCheck(MirTypeCheckOp {
+                                ty: target_ty,
+                                positive: true,
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: bool_ty,
+                        },
+                    },
+                    span: span(),
+                }],
+                ret(Some(MirOperand::Place(MirPlace::local(MirLocalId(1))))),
+            )],
+            return_ty: bool_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        };
+        let (_, out) = lower_decode_run(
+            MirProgram {
+                functions: vec![chk_fn],
+            },
+            make_ctx(),
+            &[Scalar::Ptr(g_ptr)],
+            &mut host,
+        );
+        let Outcome::Returned(vs) = out else {
+            panic!("expected Returned, got {out:?}");
+        };
+        s_i8(vs[0])
+    };
+    assert_eq!(run_check(punctum_ty), 1);
+    assert_eq!(run_check(other_ty), 0);
+    assert_eq!(run_check(map_sv_ty), 0);
+    assert_eq!(run_check(int_ty), 0);
 }
