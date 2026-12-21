@@ -908,6 +908,18 @@ abi_string_family! {
         SYMBOL_INSTANS_EPOCH = "__faber_rt_v1_instans_epoch",
         SYMBOL_INSTANS_COMPARE = "__faber_rt_v1_instans_compare",
         SYMBOL_INSTANS_BOX = "__faber_rt_v1_instans_box",
+        // Conversation (`sermo`) list/bytes materialization and directional channel ops.
+        SYMBOL_SERMO_MATERIALIZE_STRS = "__faber_rt_v1_sermo_materialize_strs",
+        SYMBOL_SERMO_MATERIALIZE_BYTES = "__faber_rt_v1_sermo_materialize_bytes",
+        SYMBOL_SERMO_SEND = "__faber_rt_v1_sermo_send",
+        SYMBOL_SERMO_FLUSH = "__faber_rt_v1_sermo_flush",
+        SYMBOL_SERMO_FINISH = "__faber_rt_v1_sermo_finish",
+        SYMBOL_SERMO_CLOSE = "__faber_rt_v1_sermo_close",
+        SYMBOL_SERMO_CLOSE_FAILED = "__faber_rt_v1_sermo_close_failed",
+        SYMBOL_SERMO_CLOSE_ERROR = "__faber_rt_v1_sermo_close_error",
+        SYMBOL_SERMO_RECEIVE = "__faber_rt_v1_sermo_receive",
+        SYMBOL_SERMO_ROUTE = "__faber_rt_v1_sermo_route",
+        SYMBOL_SERMO_ID = "__faber_rt_v1_sermo_id",
     }
 }
 

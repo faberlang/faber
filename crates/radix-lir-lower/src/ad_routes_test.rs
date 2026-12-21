@@ -2120,3 +2120,454 @@ fn ad_route_materialize_refuses_pending_and_ambiguous_allows_param() {
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn wave10a_sermo_materialize_channel_ops_receive_option_and_inf_key() {
+    use radix_abi::{
+        SYMBOL_ARENA_ALLOC, SYMBOL_ARRAY_NEW, SYMBOL_INF_INT, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT,
+        SYMBOL_MAP_SET_KEY_DESC, SYMBOL_SERMO_CLOSE, SYMBOL_SERMO_CLOSE_ERROR,
+        SYMBOL_SERMO_CLOSE_FAILED, SYMBOL_SERMO_FAILED, SYMBOL_SERMO_FINISH, SYMBOL_SERMO_FLUSH,
+        SYMBOL_SERMO_ID, SYMBOL_SERMO_MATERIALIZE_BYTES, SYMBOL_SERMO_MATERIALIZE_STRS,
+        SYMBOL_SERMO_OPEN, SYMBOL_SERMO_RECEIVE, SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_ROUTE,
+        SYMBOL_SERMO_SEND, SYMBOL_VALOR_GET_ARRAY_OR, SYMBOL_VALOR_GET_I64_OR,
+        SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, VALOR_CLASS_NIHIL,
+        VALUE_KIND_TEXT, VALUE_KIND_VALOR,
+    };
+    use radix_mir::{MirCollectionOp, MirSermoOp};
+
+    struct Wave10aHost {
+        calls: Vec<String>,
+        map_key: i64,
+        receive_is_nil: bool,
+        seen_value_is_args: Vec<(Scalar, Scalar)>,
+        seen_map_fb: Option<u64>,
+        seen_array_fb: Option<u64>,
+        seen_recv_view_neg: bool,
+        seen_finish_called: bool,
+    }
+
+    impl RuntimeHost for Wave10aHost {
+        fn call_import(
+            &mut self,
+            imp: &Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            self.calls.push(imp.name.clone());
+            match imp.name.as_str() {
+                SYMBOL_ARENA_ALLOC => {
+                    let Scalar::I64(sz) = args[1] else {
+                        panic!("arena_alloc size");
+                    };
+                    let Scalar::I64(al) = args[2] else {
+                        panic!("arena_alloc align");
+                    };
+                    let ptr =
+                        mem.alloc_bytes(usize::try_from(sz).unwrap(), usize::try_from(al).unwrap());
+                    Ok(Some(Scalar::Ptr(ptr)))
+                }
+                SYMBOL_SERMO_OPEN => Ok(Some(Scalar::Ptr(0x100))),
+                SYMBOL_SERMO_MATERIALIZE_STRS => Ok(Some(Scalar::Ptr(0x200))),
+                SYMBOL_SERMO_MATERIALIZE_BYTES => Ok(Some(Scalar::Ptr(0x300))),
+                SYMBOL_SERMO_FAILED | SYMBOL_SERMO_CLOSE_FAILED => Ok(Some(Scalar::I8(0))),
+                SYMBOL_SERMO_SEND => {
+                    if let Scalar::Ptr(p) = args[1]
+                        && (p as i64) < 0
+                    {
+                        self.seen_recv_view_neg = true;
+                    }
+                    Ok(Some(Scalar::I8(1)))
+                }
+                SYMBOL_SERMO_FLUSH | SYMBOL_SERMO_CLOSE => Ok(Some(Scalar::I8(1))),
+                SYMBOL_SERMO_FINISH => {
+                    self.seen_finish_called = true;
+                    Ok(Some(Scalar::I32(0)))
+                }
+                SYMBOL_SERMO_CLOSE_ERROR | SYMBOL_SERMO_ROUTE | SYMBOL_SERMO_ID => {
+                    Ok(Some(Scalar::Ptr(0x400)))
+                }
+                SYMBOL_SERMO_RECEIVE => {
+                    if let Scalar::Ptr(p) = args[1]
+                        && (p as i64) < 0
+                    {
+                        self.seen_recv_view_neg = true;
+                    }
+                    Ok(Some(Scalar::Ptr(0x500)))
+                }
+                SYMBOL_VALOR_IS => {
+                    assert_eq!(args.len(), 4, "value_is expects (arena, ptr, i32, i32)");
+                    assert!(matches!(args[2], Scalar::I32(_)), "class must be i32");
+                    assert!(matches!(args[3], Scalar::I32(_)), "origin must be i32");
+                    self.seen_value_is_args.push((args[2], args[3]));
+                    Ok(Some(Scalar::I8(i8::from(self.receive_is_nil))))
+                }
+                SYMBOL_VALOR_I64 => Ok(Some(Scalar::Ptr(0x600))),
+                SYMBOL_VALOR_GET_I64_OR => Ok(Some(Scalar::I64(42))),
+                SYMBOL_MAP_NEW => {
+                    if args[1] == Scalar::I32(VALUE_KIND_TEXT as i32)
+                        && args[2] == Scalar::I32(VALUE_KIND_VALOR as i32)
+                    {
+                        Ok(Some(Scalar::Ptr(0x701)))
+                    } else {
+                        Ok(Some(Scalar::Ptr(0x700)))
+                    }
+                }
+                SYMBOL_ARRAY_NEW => Ok(Some(Scalar::Ptr(0x801))),
+                SYMBOL_VALOR_GET_MAP_OR => {
+                    if let Scalar::Ptr(p) = args[2] {
+                        self.seen_map_fb = Some(p);
+                    }
+                    Ok(Some(args[2]))
+                }
+                SYMBOL_VALOR_GET_ARRAY_OR => {
+                    assert_eq!(
+                        args.len(),
+                        3,
+                        "value_get_array_or expects (arena, ptr, fallback)"
+                    );
+                    if let Scalar::Ptr(p) = args[2] {
+                        self.seen_array_fb = Some(p);
+                    }
+                    Ok(Some(args[2]))
+                }
+                SYMBOL_MAP_SET_KEY_DESC => Ok(Some(args[1])),
+                SYMBOL_INF_INT => Ok(Some(Scalar::Ptr(0x999))),
+                SYMBOL_MAP_PUT => {
+                    self.map_key = match args[2] {
+                        Scalar::I64(v) => v,
+                        Scalar::Ptr(p) => p as i64,
+                        _ => 0,
+                    };
+                    Ok(Some(args[1]))
+                }
+                SYMBOL_SERMO_RELEASE_STORAGE => Ok(None),
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let inf_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::Inf,
+    )));
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let bytes_ty = MirType::semantic(types.primitive(Primitive::Bytes));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let opt_int_ty = MirType::semantic(types.intern(Type::Option(int_ty.semantic_id())));
+    let list_str_ty = MirType::semantic(types.intern(Type::Array(text_ty.semantic_id())));
+    let list_int_ty = MirType::semantic(types.intern(Type::Array(int_ty.semantic_id())));
+    let map_str_int_ty =
+        MirType::semantic(types.intern(Type::Map(text_ty.semantic_id(), int_ty.semantic_id())));
+    let map_inf_int_ty =
+        MirType::semantic(types.intern(Type::Map(inf_ty.semantic_id(), int_ty.semantic_id())));
+    let ch_def = DefId(910);
+    let meus_def = DefId(911);
+    let tuus_def = DefId(912);
+    let ch_ty = MirType::semantic(types.intern(Type::Struct(ch_def)));
+    let meus_base = types.intern(Type::Struct(meus_def));
+    let tuus_base = types.intern(Type::Struct(tuus_def));
+    let meus_ty = MirType::semantic(types.intern(Type::Applied(
+        meus_base,
+        vec![radix_types::AppliedArg::Type(int_ty.semantic_id())],
+    )));
+    let tuus_ty = MirType::semantic(types.intern(Type::Applied(
+        tuus_base,
+        vec![radix_types::AppliedArg::Type(int_ty.semantic_id())],
+    )));
+
+    // Builtin status enum with 7 fieldless variants (4=done, 5=error, 6=cancel; 1=item).
+    let status_def = DefId(920);
+    let status_ty = MirType::semantic(types.intern(Type::Enum(status_def)));
+    let status_vars: Vec<DefId> = (0..7).map(|i| DefId(930 + i)).collect();
+
+    // Frame structs for Option<i64>, Map, and RuntimeArray `data` fields.
+    let f_data = interner.intern("data");
+    let f_call = interner.intern("call");
+    let f_parent = interner.intern("parent_id");
+    let f_status = interner.intern("status");
+
+    let frame_opt_def = DefId(940);
+    let frame_map_def = DefId(941);
+    let frame_arr_def = DefId(942);
+    let frame_opt_ty = MirType::semantic(types.intern(Type::Struct(frame_opt_def)));
+    let frame_map_ty = MirType::semantic(types.intern(Type::Struct(frame_map_def)));
+    let frame_arr_ty = MirType::semantic(types.intern(Type::Struct(frame_arr_def)));
+    let opt_frame_opt = MirType::semantic(types.intern(Type::Option(frame_opt_ty.semantic_id())));
+    let opt_frame_map = MirType::semantic(types.intern(Type::Option(frame_map_ty.semantic_id())));
+    let opt_frame_arr = MirType::semantic(types.intern(Type::Option(frame_arr_ty.semantic_id())));
+
+    let route = interner.intern("runtime:echo");
+    let mk_conv = |src: MirType, dst: MirType| {
+        MirIntrinsic::Convert(radix_mir::MirConversion {
+            source_ty: src,
+            target_ty: dst,
+            flavor: radix_mir::MirConversionFlavor::Runtime,
+            recovery: None,
+            recovery_block: None,
+            params: vec![],
+            struct_defaults: vec![],
+            store: None,
+        })
+    };
+    let rc = |intrinsic, args, return_ty, destination| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        },
+        span: span(),
+    };
+
+    let main_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(DefId(1)),
+        name: Some(interner.intern("main")),
+        params: vec![],
+        locals: vec![
+            local(0, ch_ty),
+            local(1, list_str_ty),
+            local(2, bytes_ty),
+            local(3, meus_ty),
+            local(12, tuus_ty),
+            local(4, status_ty),
+            local(5, bool_ty),
+            local(6, bool_ty),
+            local(7, text_ty),
+            local(8, opt_frame_opt),
+            local(9, opt_frame_map),
+            local(10, opt_frame_arr),
+            local(11, map_inf_int_ty),
+        ],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                rc(
+                    MirIntrinsic::ChannelOpen,
+                    vec![MirOperand::Constant(MirConstant::String(route))],
+                    ch_ty,
+                    Some(place(0)),
+                ),
+                rc(
+                    mk_conv(ch_ty, list_str_ty),
+                    vec![MirOperand::Place(place(0))],
+                    list_str_ty,
+                    Some(place(1)),
+                ),
+                rc(
+                    mk_conv(ch_ty, bytes_ty),
+                    vec![MirOperand::Place(place(0))],
+                    bytes_ty,
+                    Some(place(2)),
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::SendView),
+                    vec![MirOperand::Place(place(0))],
+                    meus_ty,
+                    Some(place(3)),
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::ReceiveView),
+                    vec![MirOperand::Place(place(0))],
+                    tuus_ty,
+                    Some(place(12)),
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::Send),
+                    vec![
+                        MirOperand::Place(place(3)),
+                        MirOperand::Constant(MirConstant::Int(1)),
+                    ],
+                    void_ty,
+                    None,
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::Flush),
+                    vec![MirOperand::Place(place(3))],
+                    void_ty,
+                    None,
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::Finish),
+                    vec![MirOperand::Place(place(3))],
+                    status_ty,
+                    Some(place(4)),
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::Close),
+                    vec![MirOperand::Place(place(0))],
+                    bool_ty,
+                    Some(place(5)),
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::CloseFailed),
+                    vec![MirOperand::Place(place(0))],
+                    bool_ty,
+                    Some(place(6)),
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::CloseError),
+                    vec![MirOperand::Place(place(0))],
+                    text_ty,
+                    Some(place(7)),
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::Receive {
+                        frame: frame_opt_def,
+                    }),
+                    vec![MirOperand::Place(place(12))],
+                    opt_frame_opt,
+                    Some(place(8)),
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::Receive {
+                        frame: frame_map_def,
+                    }),
+                    vec![MirOperand::Place(place(12))],
+                    opt_frame_map,
+                    Some(place(9)),
+                ),
+                rc(
+                    MirIntrinsic::Channel(MirSermoOp::Receive {
+                        frame: frame_arr_def,
+                    }),
+                    vec![MirOperand::Place(place(12))],
+                    opt_frame_arr,
+                    Some(place(10)),
+                ),
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: place(11),
+                        aggregate: radix_mir::MirAggregate {
+                            kind: radix_mir::MirAggregateKind::Map,
+                            ty: map_inf_int_ty,
+                            fields: radix_mir::MirAggregateFields::Keyed(vec![]),
+                        },
+                    },
+                    span: span(),
+                },
+                rc(
+                    MirIntrinsic::Collection(MirCollectionOp::Put),
+                    vec![
+                        MirOperand::Place(place(11)),
+                        MirOperand::Constant(MirConstant::Int(5)),
+                        MirOperand::Constant(MirConstant::Int(9)),
+                    ],
+                    void_ty,
+                    None,
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.sermo_def = Some(ch_def);
+    ctx.meus_def = Some(meus_def);
+    ctx.tuus_def = Some(tuus_def);
+    ctx.enum_variants.insert(status_def, status_vars.clone());
+    for var in &status_vars {
+        ctx.variant_fields.insert(*var, HashMap::default());
+        ctx.variant_field_order.insert(*var, vec![]);
+    }
+    for (def, data_ty) in [
+        (frame_opt_def, opt_int_ty),
+        (frame_map_def, map_str_int_ty),
+        (frame_arr_def, list_int_ty),
+    ] {
+        let mut fields = HashMap::default();
+        fields.insert(f_data, data_ty);
+        fields.insert(f_call, text_ty);
+        fields.insert(f_parent, text_ty);
+        fields.insert(f_status, status_ty);
+        ctx.struct_fields.insert(def, fields);
+        ctx.struct_field_order
+            .insert(def, vec![f_data, f_call, f_parent, f_status]);
+    }
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![main_fn],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+    let lir = lower_program_with_config(&validated, LowerConfig::canonical()).expect("lower");
+    let checked = radix_lir::validate(&lir).expect("validate LIR");
+
+    let mut host = Wave10aHost {
+        calls: vec![],
+        map_key: 0,
+        receive_is_nil: false,
+        seen_value_is_args: vec![],
+        seen_map_fb: None,
+        seen_array_fb: None,
+        seen_recv_view_neg: false,
+        seen_finish_called: false,
+    };
+    assert_eq!(
+        run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle run"),
+        Outcome::Returned(vec![])
+    );
+    for sym in [
+        SYMBOL_SERMO_MATERIALIZE_STRS,
+        SYMBOL_SERMO_MATERIALIZE_BYTES,
+        SYMBOL_SERMO_SEND,
+        SYMBOL_SERMO_FLUSH,
+        SYMBOL_SERMO_FINISH,
+        SYMBOL_SERMO_CLOSE,
+        SYMBOL_SERMO_CLOSE_FAILED,
+        SYMBOL_SERMO_CLOSE_ERROR,
+        SYMBOL_SERMO_RECEIVE,
+        SYMBOL_VALOR_IS,
+        SYMBOL_VALOR_GET_I64_OR,
+        SYMBOL_VALOR_GET_MAP_OR,
+        SYMBOL_VALOR_GET_ARRAY_OR,
+        SYMBOL_INF_INT,
+        SYMBOL_MAP_PUT,
+    ] {
+        assert!(
+            host.calls.iter().any(|c| c == sym),
+            "missing call to {sym}: {:?}",
+            host.calls
+        );
+    }
+    assert_eq!(
+        host.seen_value_is_args,
+        vec![(Scalar::I32(VALOR_CLASS_NIHIL as i32), Scalar::I32(0))]
+    );
+    assert_eq!(
+        host.seen_map_fb,
+        Some(0x701),
+        "map fallback must be empty map, not null"
+    );
+    assert_eq!(
+        host.seen_array_fb,
+        Some(0x801),
+        "array fallback must be empty array, not null"
+    );
+    assert!(host.seen_recv_view_neg, "ReceiveView must negate handle");
+    assert!(host.seen_finish_called);
+    assert_eq!(
+        host.map_key, 0x999,
+        "int key must widen via inf_int before map_put"
+    );
+}

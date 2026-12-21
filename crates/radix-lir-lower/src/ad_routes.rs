@@ -320,7 +320,24 @@ pub(crate) fn analyze_channel_handlers(
                             }
                         }
                     }
-                    MirIntrinsic::Channel(_) => {}
+                    MirIntrinsic::Channel(op) => {
+                        if let Some(dst_place) = destination
+                            && let Some(dst) = ChannelSlot::from_place(dst_place)
+                        {
+                            match op {
+                                radix_mir::MirSermoOp::SendView
+                                | radix_mir::MirSermoOp::ReceiveView => {
+                                    let origin = call
+                                        .args
+                                        .first()
+                                        .and_then(ChannelSlot::from_operand)
+                                        .and_then(|s| state.get(&s).copied());
+                                    state.insert(dst, origin.unwrap_or(ChannelOrigin::Ambiguous));
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
                     MirIntrinsic::Convert(conv) => {
                         if let Some(rec_bb) = conv.recovery_block {
                             push_edge(rec_bb, &state);
@@ -461,17 +478,23 @@ impl ChannelSlot {
     }
 }
 
-/// Collect all peeled `TypeId`s produced by `MirIntrinsic::ChannelOpen` in `program`.
+/// Collect all peeled `TypeId`s produced by `ChannelOpen`, `SendView`, and `ReceiveView`
+/// in `program` (plus directional-view receiver types).
 pub(crate) fn collect_channel_handle_types(
     program: &MirProgram,
     ctx: &MirValidationContext<'_>,
 ) -> HashSet<TypeId> {
+    use radix_mir::MirSermoOp;
     let mut handles = HashSet::new();
     for func in &program.functions {
         for block in &func.blocks {
             for stmt in &block.statements {
                 if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
-                    && matches!(call.intrinsic, MirIntrinsic::ChannelOpen)
+                    && matches!(
+                        call.intrinsic,
+                        MirIntrinsic::ChannelOpen
+                            | MirIntrinsic::Channel(MirSermoOp::SendView | MirSermoOp::ReceiveView)
+                    )
                     && let Some(peeled) = peel_aliases(ctx, call.return_ty.semantic_id())
                 {
                     handles.insert(peeled);
@@ -951,6 +974,14 @@ impl FnLowerer<'_> {
                     LoweredValue::Scalar(v, *info)
                 }
             },
+            ValueRepr::Handle(HandleKind::Bytes) => {
+                self.lower_channel_materialize_bytes(channel_ptr, cursor, completed)?
+            }
+            ValueRepr::RuntimeArray(info)
+                if matches!(info.elem.as_ref(), ValueRepr::Handle(HandleKind::Text)) =>
+            {
+                self.lower_channel_materialize_strs(channel_ptr, cursor, completed)?
+            }
             _ => return Err(refuse("runtime-call-convert", &self.name)),
         };
         if let Some(dst_place) = destination {
@@ -1230,7 +1261,7 @@ impl FnLowerer<'_> {
 
     /// Return `{kind, path}` open-data or message-text faults from a conversation;
     /// plain functions trap with `TRAP_KIND_PROGRAM_LOGIC`.
-    fn emit_sermo_fault_crossing(
+    pub(crate) fn emit_sermo_fault_crossing(
         &mut self,
         channel_ptr: ValId,
         cursor: &mut BlockCursor,
@@ -1336,7 +1367,55 @@ impl FnLowerer<'_> {
         cursor.block_vals = old_vals;
         Ok(())
     }
-    /// Lower `MirIntrinsic::Channel(op)` including destination-producing `DrainCursor`.
+    /// Materialize a `sermo` channel reply as `Handle(Bytes)` (`[len: i64][bytes...]`).
+    pub(crate) fn lower_channel_materialize_bytes(
+        &mut self,
+        channel_ptr: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        let imp = self.imports.channel_materialize_bytes();
+        let ptr = self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::Ptr);
+        self.emit_sermo_fault_crossing(channel_ptr, cursor, completed)?;
+        Ok(LoweredValue::Handle {
+            ptr,
+            kind: HandleKind::Bytes,
+        })
+    }
+
+    /// Materialize a `sermo` channel reply as `RuntimeArray(Text)` (`list<string>`).
+    pub(crate) fn lower_channel_materialize_strs(
+        &mut self,
+        channel_ptr: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        let imp = self.imports.channel_materialize_strs();
+        let handle = self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::Ptr);
+        self.emit_sermo_fault_crossing(channel_ptr, cursor, completed)?;
+        Ok(LoweredValue::RuntimeArray { handle })
+    }
+
+    pub(crate) fn lower_channel_handle_arg(
+        &mut self,
+        args: &[MirOperand],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let [recv_op] = args else {
+            return Err(refuse("runtime-call-channel", &self.name));
+        };
+        match self.lower_typed_operand(recv_op, cursor, completed, None)? {
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Channel,
+            } => Ok(ptr),
+            _ => Err(refuse("runtime-call-channel", &self.name)),
+        }
+    }
+
+    /// Lower `MirIntrinsic::Channel(op)` including directional views, send/flush/finish,
+    /// close mailbox queries, cursor/drain, and receive frame construction.
     pub(crate) fn lower_channel_op_dest(
         &mut self,
         destination: &Option<MirPlace>,
@@ -1345,36 +1424,7 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
-        if matches!(op, radix_mir::MirSermoOp::DrainCursor) {
-            let [cursor_op] = args else {
-                return Err(refuse("runtime-call-channel", &self.name));
-            };
-            let LoweredValue::RuntimeArray { handle } =
-                self.lower_typed_operand(cursor_op, cursor, completed, None)?
-            else {
-                return Err(refuse("runtime-call-channel", &self.name));
-            };
-            let start = self.emit_const(&mut cursor.insts, Constant::I64(0));
-            let end = self.emit_const(&mut cursor.insts, Constant::I64(i64::MAX));
-            let mode = self.emit_const(
-                &mut cursor.insts,
-                Constant::I32(crate::layout::RT_ARRAY_RANGE_SLICE as i32),
-            );
-            let imp = self.imports.array_range();
-            let copied = self.call_rt_import_val(
-                &mut cursor.insts,
-                imp,
-                &[handle, mode, start, end],
-                Ty::Ptr,
-            );
-            return self.write_opt_dest(
-                destination,
-                LoweredValue::RuntimeArray { handle: copied },
-                cursor,
-                completed,
-            );
-        }
-        self.lower_channel_op(op, args, cursor, completed)
+        self.lower_channel_op_impl(destination, op, args, cursor, completed)
     }
 
     /// Lower a `switch` over 128-bit integer scrutinees (`i128`/`u128` and wide signed/unsigned).
@@ -1723,7 +1773,12 @@ impl FnLowerer<'_> {
         let key = self.lower_typed_operand(key_op, cursor, completed, Some(key_repr))?;
         let encoded = match key_repr {
             ValueRepr::Handle(HandleKind::Inf) => {
-                self.encode_array_elem_value(key, key_repr, cursor, completed)?
+                let ptr = self.coerce_to_inf(key, &mut cursor.insts)?;
+                let inf_val = LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Inf,
+                };
+                self.encode_array_elem_value(inf_val, key_repr, cursor, completed)?
             }
             ValueRepr::Physical(l)
                 if matches!(
@@ -1746,6 +1801,74 @@ impl crate::layout::ImportTable {
             vec![Ty::Ptr, Ty::Ptr],
             vec![Ty::Ptr],
         )
+    }
+
+    pub(crate) fn channel_materialize_strs(&mut self) -> radix_lir::ImportId {
+        self.intern(
+            radix_abi::SYMBOL_SERMO_MATERIALIZE_STRS,
+            vec![Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn channel_materialize_bytes(&mut self) -> radix_lir::ImportId {
+        self.intern(
+            radix_abi::SYMBOL_SERMO_MATERIALIZE_BYTES,
+            vec![Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn channel_send(&mut self) -> radix_lir::ImportId {
+        self.intern(
+            radix_abi::SYMBOL_SERMO_SEND,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn channel_flush(&mut self) -> radix_lir::ImportId {
+        self.intern(radix_abi::SYMBOL_SERMO_FLUSH, vec![Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn channel_finish(&mut self) -> radix_lir::ImportId {
+        self.intern(radix_abi::SYMBOL_SERMO_FINISH, vec![Ty::Ptr], vec![Ty::I32])
+    }
+
+    pub(crate) fn channel_close(&mut self) -> radix_lir::ImportId {
+        self.intern(radix_abi::SYMBOL_SERMO_CLOSE, vec![Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn channel_close_failed(&mut self) -> radix_lir::ImportId {
+        self.intern(
+            radix_abi::SYMBOL_SERMO_CLOSE_FAILED,
+            vec![Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn channel_close_error(&mut self) -> radix_lir::ImportId {
+        self.intern(
+            radix_abi::SYMBOL_SERMO_CLOSE_ERROR,
+            vec![Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn channel_receive(&mut self) -> radix_lir::ImportId {
+        self.intern(
+            radix_abi::SYMBOL_SERMO_RECEIVE,
+            vec![Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn channel_route(&mut self) -> radix_lir::ImportId {
+        self.intern(radix_abi::SYMBOL_SERMO_ROUTE, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn channel_id(&mut self) -> radix_lir::ImportId {
+        self.intern(radix_abi::SYMBOL_SERMO_ID, vec![Ty::Ptr], vec![Ty::Ptr])
     }
 }
 
