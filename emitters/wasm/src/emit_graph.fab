@@ -434,6 +434,55 @@ class GraphBuilder {
         }
     }
 
+    fn is_unsupported_generic_ty(int ty_id) → bool {
+        let string k ← self.type_kind(ty_id)
+
+        if k ≡ "unsupported" then return true
+
+        if k ≡ "option" {
+            let int inner ← et.option_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+
+            if inner ≽ 0 then return self.is_unsupported_generic_ty(inner)
+        }
+
+        return false
+    }
+
+    fn fn_has_unsupported_generic_sig(int uid, int payload) → bool {
+        let int prev_unit ← self.cur_unit
+        self.select_unit(uid)
+
+        if ¬epol.has_non_policy_type_params(self.htree, payload) {
+            self.select_unit(prev_unit)
+            return false
+        }
+
+        let list<int> ks ← hir.kids_or_empty(self.htree, payload)
+
+        if ks.length() ≺ 6 {
+            self.select_unit(prev_unit)
+            return true
+        }
+
+        let list<int> pks ← hir.kids_or_empty(self.htree, ks[3])
+
+        for range 1 ‥ pks.length() let i {
+            let list<int> pk ← hir.kids_or_empty(self.htree, pks[i])
+
+            if pk.length() ≺ 4 then continue
+
+            if self.is_unsupported_generic_ty(hir.parse_int_atom(self.htree, pk[3])) {
+                self.select_unit(prev_unit)
+                return true
+            }
+        }
+
+        let int ret_ty_id ← hir.parse_int_atom(self.htree, ks[5])
+        let bool bad ← self.is_unsupported_generic_ty(ret_ty_id)
+        self.select_unit(prev_unit)
+        return bad
+    }
+
     fn is_skipped_builtin_item(int def_node, string kind) → bool {
         if ¬hir.is_builtin_def(self.htree, def_node) then return false
 
@@ -481,7 +530,7 @@ class GraphBuilder {
                 }
             }
             elif kind ≡ "function" {
-                if epol.policy_param_names(self.htree, payload).length() ≡ 0 and ¬epol.has_non_policy_type_params(self.htree, payload) {
+                if epol.policy_param_names(self.htree, payload).length() ≡ 0 and ¬self.fn_has_unsupported_generic_sig(self.cur_unit, payload) {
                     self.collect_function_item(def_id, annots, payload, true)
                 }
             }
@@ -538,7 +587,7 @@ class GraphBuilder {
 
         let sexp.Tree ctree ← self.trees[self.units[target_uid].tree_idx]
 
-        if epol.has_non_policy_type_params(ctree, payload) {
+        if self.fn_has_unsupported_generic_sig(target_uid, payload) {
             self.err.set_err("wasm_unsupported_generic_not_yet", "generic", "generic function instantiation is not supported yet")
             return false
         }
@@ -736,7 +785,7 @@ class GraphBuilder {
             return
         }
 
-        if epol.has_non_policy_type_params(self.htree, sm.payload_node) {
+        if self.fn_has_unsupported_generic_sig(sm.unit_id, sm.payload_node) {
             self.select_unit(prev_unit)
             self.err.set_err("wasm_unsupported_generic_not_yet", sm.name, «generic method '§' is not supported yet»(sm.name))
             return
@@ -940,10 +989,21 @@ class GraphBuilder {
                     self.ensure_type_structs(dst_ty)
 
                     if self.mod.imp_text_bytes ≺ 0 and self.type_kind(dst_ty) ≡ "array" {
-                        let int aet ← self.array_elem_type(dst_ty)
-                        let string afk ← et.sized_float_kind(self.htree, self.type_nodes, mut self.resolved_types, aet)
+                        self.mod.register_word_imports()
+                    }
+                }
 
-                        if self.word_width(aet) ≻ 0 or afk ≡ "f16" or afk ≡ "bf16" {
+                self.scan_children_of(nid)
+            }
+            case "conversion-assign" {
+                if kn ≽ 2 {
+                    let int lhs ← hir.kid_at(self.htree, nid, 1)
+
+                    if hir.kid_count(self.htree, lhs) ≽ 4 {
+                        let int dst_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, lhs, 3))
+                        self.ensure_type_structs(dst_ty)
+
+                        if self.mod.imp_text_bytes ≺ 0 and self.type_kind(dst_ty) ≡ "array" {
                             self.mod.register_word_imports()
                         }
                     }
