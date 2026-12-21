@@ -28,7 +28,12 @@ pub(crate) enum ChannelOrigin {
     /// No channel has been opened into this slot along any incoming path.
     Uninit,
     /// Opened on a unique local `@answer` / `@ad` 1-arg handler, awaiting its opener.
-    Pending(MirFunctionId),
+    /// `open_site` identifies the originating `ChannelOpen` statement when unique across
+    /// incoming paths so dispatching via any alias invalidates every other alias of that open.
+    Pending {
+        handler: MirFunctionId,
+        open_site: Option<(MirBlockId, usize)>,
+    },
     /// Local `@answer` / `@ad` handler already invoked (0-arg open or post-`ChannelSetOpener`).
     Dispatched,
     /// Opened on a non-`@answer` constant route.
@@ -41,8 +46,50 @@ impl ChannelOrigin {
     fn join(self, other: Self) -> Self {
         match (self, other) {
             (Self::Uninit, x) | (x, Self::Uninit) => x,
+            (
+                Self::Pending {
+                    handler: h1,
+                    open_site: s1,
+                },
+                Self::Pending {
+                    handler: h2,
+                    open_site: s2,
+                },
+            ) if h1 == h2 => Self::Pending {
+                handler: h1,
+                open_site: if s1 == s2 { s1 } else { None },
+            },
             (a, b) if a == b => a,
             _ => Self::Ambiguous,
+        }
+    }
+}
+
+fn mark_pending_dispatched(
+    state: &mut HashMap<ChannelSlot, ChannelOrigin>,
+    dispatched_slot: ChannelSlot,
+    handler: MirFunctionId,
+    open_site: Option<(MirBlockId, usize)>,
+) {
+    state.insert(dispatched_slot, ChannelOrigin::Dispatched);
+    for (slot, origin) in state.iter_mut() {
+        if *slot == dispatched_slot {
+            continue;
+        }
+        if let ChannelOrigin::Pending {
+            handler: other_handler,
+            open_site: other_site,
+        } = *origin
+        {
+            match (open_site, other_site) {
+                (Some(site), Some(other)) if site == other => {
+                    *origin = ChannelOrigin::Dispatched;
+                }
+                (None, _) | (_, None) if other_handler == handler => {
+                    *origin = ChannelOrigin::Ambiguous;
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -89,7 +136,7 @@ fn ensure_no_pending_escape(
     fn_name: &str,
 ) -> Result<(), LowerError> {
     for slot in slots {
-        if matches!(state.get(&slot), Some(ChannelOrigin::Pending(_))) {
+        if matches!(state.get(&slot), Some(ChannelOrigin::Pending { .. })) {
             return Err(refuse("ad-handler-ambiguous", fn_name));
         }
     }
@@ -156,7 +203,7 @@ pub(crate) fn analyze_channel_handlers(
             }
         };
 
-        for stmt in &block.statements {
+        for (stmt_idx, stmt) in block.statements.iter().enumerate() {
             match &stmt.kind {
                 MirStatementKind::Assign { place, value } => {
                     if let MirValueKind::Operand(op) = &value.kind {
@@ -228,7 +275,10 @@ pub(crate) fn analyze_channel_handlers(
                                     if param_count == 0 {
                                         ChannelOrigin::Dispatched
                                     } else {
-                                        ChannelOrigin::Pending(handler_id)
+                                        ChannelOrigin::Pending {
+                                            handler: handler_id,
+                                            open_site: Some((bb_id, stmt_idx)),
+                                        }
                                     }
                                 } else if handler_routes.contains(&text) {
                                     ChannelOrigin::Ambiguous
@@ -252,9 +302,10 @@ pub(crate) fn analyze_channel_handlers(
                                 fn_name,
                             )?;
                             if let Some(slot) = ChannelSlot::from_operand(channel_op)
-                                && matches!(state.get(&slot), Some(ChannelOrigin::Pending(_)))
+                                && let Some(ChannelOrigin::Pending { handler, open_site }) =
+                                    state.get(&slot).copied()
                             {
-                                state.insert(slot, ChannelOrigin::Dispatched);
+                                mark_pending_dispatched(&mut state, slot, handler, open_site);
                             }
                         }
                     }
@@ -707,7 +758,10 @@ impl FnLowerer<'_> {
             {
                 let origin = match (handler, param_count) {
                     (Some(_), Some(0)) => ChannelOrigin::Dispatched,
-                    (Some(handler_id), Some(_)) => ChannelOrigin::Pending(handler_id),
+                    (Some(handler_id), Some(_)) => ChannelOrigin::Pending {
+                        handler: handler_id,
+                        open_site: self.cur_channel_site,
+                    },
                     _ => ChannelOrigin::External,
                 };
                 self.channel_handlers.insert(dst_slot, origin);
@@ -735,8 +789,8 @@ impl FnLowerer<'_> {
             ChannelSlot::from_operand(channel_op)
                 .and_then(|slot| self.channel_handlers.get(&slot).copied())
         };
-        let handler = match origin {
-            Some(ChannelOrigin::Pending(handler_id)) => Some(handler_id),
+        let pending = match origin {
+            Some(ChannelOrigin::Pending { handler, open_site }) => Some((handler, open_site)),
             Some(ChannelOrigin::External) => None,
             Some(ChannelOrigin::Dispatched | ChannelOrigin::Ambiguous | ChannelOrigin::Uninit)
             | None => return Err(refuse("ad-handler-ambiguous", &self.name)),
@@ -748,10 +802,9 @@ impl FnLowerer<'_> {
         else {
             return Err(refuse("runtime-call-channel", &self.name));
         };
-        if let Some(handler_id) = handler {
+        if let Some((handler_id, open_site)) = pending {
             if let Some(slot) = ChannelSlot::from_operand(channel_op) {
-                self.channel_handlers
-                    .insert(slot, ChannelOrigin::Dispatched);
+                mark_pending_dispatched(&mut self.channel_handlers, slot, handler_id, open_site);
             }
             return self.invoke_ad_handler(
                 handler_id,
@@ -1230,3 +1283,7 @@ impl FnLowerer<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "ad_routes_test.rs"]
+mod tests;

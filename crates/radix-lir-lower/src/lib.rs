@@ -939,6 +939,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) handler_targets: &'a HashMap<String, MirFunctionId>,
     pub(crate) handler_routes: &'a HashSet<String>,
     pub(crate) channel_handlers: HashMap<ChannelSlot, ChannelOrigin>,
+    pub(crate) cur_channel_site: Option<(MirBlockId, usize)>,
     pub(crate) interner: Option<&'a radix_lexer::Interner>,
     pub(crate) data: &'a mut DataTable,
     pub(crate) imports: &'a mut ImportTable,
@@ -3036,6 +3037,7 @@ fn lower_function(
         handler_targets,
         handler_routes,
         channel_handlers: HashMap::new(),
+        cur_channel_site: None,
         interner,
         data,
         imports,
@@ -3249,6 +3251,7 @@ fn lower_function(
                 continue;
             }
             let stmt = &mir_block.statements[stmt_idx];
+            lowerer.cur_channel_site = Some((mir_block.id, stmt_idx));
             stmt_idx += 1;
             match &stmt.kind {
                 MirStatementKind::Assign { place, value } => {
