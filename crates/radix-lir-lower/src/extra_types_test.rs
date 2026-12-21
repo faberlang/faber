@@ -2299,3 +2299,493 @@ fn bounded_array_slice_and_bytes_eq_execute_via_oracle() {
         assert_eq!(res, Outcome::Returned(vec![Scalar::I8(want)]));
     }
 }
+
+#[derive(Default)]
+struct Wave11DHost {
+    key_desc_words: Vec<Vec<u32>>,
+    tuple_keys: Vec<(String, i64)>,
+    map_puts: Vec<(i64, i64)>,
+    map_vals: BTreeMap<(String, i64), i64>,
+    set_items: Vec<(String, i64)>,
+    set_new_kind: Vec<i32>,
+    producer_step: u32,
+    producer_error: u64,
+    next_id: u64,
+}
+
+impl Wave11DHost {
+    fn alloc_id(&mut self, mem: &mut OracleMemory) -> u64 {
+        self.next_id += 1;
+        let ptr = mem.alloc_bytes(8, 8);
+        mem.write(ptr, &self.next_id.to_le_bytes()).unwrap();
+        ptr
+    }
+
+    fn read_tuple_key(mem: &OracleMemory, key_i64: i64) -> (String, i64) {
+        let addr = key_i64 as u64;
+        let str_ptr = u64::from_le_bytes(mem.read(addr, 8).unwrap().try_into().unwrap());
+        let num = i64::from_le_bytes(mem.read(addr + 8, 8).unwrap().try_into().unwrap());
+        (Wave10CHost::read_rt_text(mem, str_ptr), num)
+    }
+
+    fn read_desc_words(mem: &OracleMemory, desc_ptr: u64, len_words: usize) -> Vec<u32> {
+        let bytes = mem.read(desc_ptr, len_words * 4).unwrap();
+        bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect()
+    }
+}
+
+impl RuntimeHost for Wave11DHost {
+    fn call_import(
+        &mut self,
+        import: &Import,
+        args: &[Scalar],
+        mem: &mut OracleMemory,
+    ) -> Result<Option<Scalar>, TrapKind> {
+        match import.name.as_str() {
+            radix_abi::SYMBOL_ARENA_ALLOC => {
+                let size = s_i64(args[1]) as usize;
+                let align = s_i64(args[2]) as usize;
+                Ok(Some(Scalar::Ptr(mem.alloc_bytes(size, align))))
+            }
+            radix_abi::SYMBOL_MAP_NEW => Ok(Some(Scalar::Ptr(self.alloc_id(mem)))),
+            radix_abi::SYMBOL_SET_NEW => {
+                self.set_new_kind.push(s_i32(args[1]));
+                Ok(Some(Scalar::Ptr(self.alloc_id(mem))))
+            }
+            radix_abi::SYMBOL_MAP_SET_KEY_DESC => {
+                // `tuple<string, i64>` encodes as 8 u32 words:
+                // `[KEY_DESC_STRUCT=2, count=2, off0=0, LEAF=1, TEXT=14, off1=8, LEAF=1, I64=4]`.
+                self.key_desc_words
+                    .push(Self::read_desc_words(mem, s_ptr(args[2]), 8));
+                Ok(Some(Scalar::Ptr(s_ptr(args[1]))))
+            }
+            radix_abi::SYMBOL_MAP_PUT => {
+                let key = Self::read_tuple_key(mem, s_i64(args[2]));
+                let val = s_i64(args[3]);
+                self.tuple_keys.push(key.clone());
+                self.map_puts.push((s_i64(args[2]), val));
+                self.map_vals.insert(key, val);
+                Ok(Some(Scalar::Ptr(s_ptr(args[1]))))
+            }
+            radix_abi::SYMBOL_MAP_GET => {
+                let key = Self::read_tuple_key(mem, s_i64(args[2]));
+                self.tuple_keys.push(key.clone());
+                Ok(Some(Scalar::I64(*self.map_vals.get(&key).unwrap_or(&0))))
+            }
+            radix_abi::SYMBOL_SET_ADD => {
+                let key = Self::read_tuple_key(mem, s_i64(args[2]));
+                if !self.set_items.contains(&key) {
+                    self.set_items.push(key);
+                }
+                Ok(Some(Scalar::Ptr(s_ptr(args[1]))))
+            }
+            radix_abi::SYMBOL_SET_CONTAINS => {
+                let key = Self::read_tuple_key(mem, s_i64(args[2]));
+                Ok(Some(Scalar::I8(i8::from(self.set_items.contains(&key)))))
+            }
+            radix_abi::SYMBOL_SET_DELETE => {
+                let key = Self::read_tuple_key(mem, s_i64(args[2]));
+                let before = self.set_items.len();
+                self.set_items.retain(|k| k != &key);
+                Ok(Some(Scalar::I8(i8::from(self.set_items.len() < before))))
+            }
+            radix_abi::SYMBOL_CALL_ENTER | radix_abi::SYMBOL_CALL_LEAVE => Ok(None),
+            radix_abi::SYMBOL_PRODUCER_START => Ok(Some(Scalar::I64(1))),
+            radix_abi::SYMBOL_PRODUCER_FINISH => Ok(None),
+            radix_abi::SYMBOL_PRODUCER_NEXT => {
+                self.producer_step += 1;
+                if self.producer_error != 0 {
+                    Ok(Some(Scalar::I8(-1))) // NEXT_ERROR
+                } else if self.producer_step == 1 {
+                    mem.write(s_ptr(args[2]), &42_i64.to_le_bytes()).unwrap();
+                    Ok(Some(Scalar::I8(1))) // NEXT_VALUE
+                } else {
+                    Ok(Some(Scalar::I8(0))) // NEXT_DONE
+                }
+            }
+            SYMBOL_TRAP => Err(TrapKind::ProgramLogic),
+            other => panic!("unexpected Wave11DHost import: {other}"),
+        }
+    }
+}
+
+#[test]
+fn tuple_key_map_index_and_set_ops_attach_struct_key_desc_and_box_tuple() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let east_sym = interner.intern("east");
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let tup_id = types.intern(Type::Tuple(vec![text_t.semantic_id(), i64_t.semantic_id()]));
+    let tup_t = MirType::semantic(tup_id);
+    let map_t = MirType::semantic(types.intern(Type::Map(tup_id, i64_t.semantic_id())));
+    let set_t = MirType::semantic(types.intern(Type::Set(tup_id)));
+    let expected_desc = vec![2u32, 2, 0, 1, 14, 8, 1, 4];
+
+    // 1. map<tuple<string, i64>, i64>: m[["east", 2024]] = 5; return m[["east", 2024]]
+    let map_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, map_t), local(1, tup_t), local(2, i64_t)],
+            i64_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Map,
+                                ty: map_t,
+                                fields: MirAggregateFields::Keyed(vec![]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(1)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Tuple,
+                                ty: tup_t,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::String(east_sym),
+                                    )),
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(2024),
+                                    )),
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![radix_mir::MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(1)),
+                            ))],
+                        },
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(5))),
+                        i64_t,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(2)),
+                        1,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![radix_mir::MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(1)),
+                            ))],
+                        })),
+                        i64_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(map_prog, ctx).expect("valid MIR");
+    let lir = crate::lower_program_with_config(&validated, crate::LowerConfig::canonical())
+        .expect("lower tuple-key map");
+    let enc = sexp::encode(&lir).to_string_pretty();
+    let dec = sexp::decode(&enc).expect("decode LIR");
+    let checked = validate(&dec).expect("validate LIR");
+    let mut host = Wave11DHost::default();
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(5)]));
+    assert!(
+        !host.key_desc_words.is_empty() && host.key_desc_words.iter().all(|w| w == &expected_desc),
+        "expected KEY_DESC_STRUCT words {expected_desc:?}, got {:?}",
+        host.key_desc_words
+    );
+    assert_eq!(
+        host.tuple_keys,
+        vec![("east".to_owned(), 2024), ("east".to_owned(), 2024)]
+    );
+
+    // 2. set<tuple<string, i64>>: construct empty, add, has -> true, delete -> true
+    let set_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![
+                local(0, set_t),
+                local(1, tup_t),
+                local(2, bool_t),
+                local(3, bool_t),
+            ],
+            bool_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Set,
+                                ty: set_t,
+                                fields: MirAggregateFields::Ordered(vec![]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(1)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Tuple,
+                                ty: tup_t,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::String(east_sym),
+                                    )),
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(2024),
+                                    )),
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Append),
+                                args: vec![
+                                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                ],
+                                return_ty: MirType::semantic(types.primitive(Primitive::Void)),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Contains),
+                                args: vec![
+                                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                ],
+                                return_ty: bool_t,
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(3))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Delete),
+                                args: vec![
+                                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                ],
+                                return_ty: bool_t,
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut ctx2 = MirValidationContext::new(&types);
+    ctx2.interner = MirInterner::Borrowed(&interner);
+    let validated2 = ValidatedMir::new(set_prog, ctx2).expect("valid MIR");
+    let lir2 = crate::lower_program_with_config(&validated2, crate::LowerConfig::canonical())
+        .expect("lower tuple-key set");
+    let dec2 = sexp::decode(&sexp::encode(&lir2).to_string_pretty()).expect("decode LIR");
+    let checked2 = validate(&dec2).expect("validate LIR");
+    let mut host2 = Wave11DHost::default();
+    let out2 = run(&checked2, FuncId(0), &[Scalar::Ptr(0)], &mut host2).expect("oracle run");
+    assert_eq!(out2, Outcome::Returned(vec![Scalar::I8(1)]));
+    assert!(host2.set_items.is_empty()); // deleted
+    assert!(
+        !host2.key_desc_words.is_empty()
+            && host2.key_desc_words.iter().all(|w| w == &expected_desc),
+        "expected set KEY_DESC_STRUCT words {expected_desc:?}, got {:?}",
+        host2.key_desc_words
+    );
+}
+
+#[test]
+fn stepped_failable_async_cursor_decodes_elem_not_runtime_array() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let i64_id = types.primitive(Primitive::Int);
+    let text_id = types.primitive(Primitive::String);
+    let i64_t = MirType::semantic(i64_id);
+    let text_t = MirType::semantic(text_id);
+    let void_t = MirType::semantic(types.primitive(Primitive::Void));
+    let arr_t = MirType::semantic(types.array(i64_id));
+    let async_cursor_t = MirType::semantic(types.intern(Type::AsyncCursor(i64_id, text_id)));
+    let gen_def = DefId(9101);
+
+    // Mirrors `fn agen() stream -> int ! string` whose MIR `return_ty` is `AsyncCursor(int, string)`.
+    let gen_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(gen_def),
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![radix_mir::MirTemp {
+            id: radix_mir::MirTempId(0),
+            ty: i64_t,
+            span: span(),
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(radix_mir::MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Suspend,
+                        args: vec![MirOperand::Constant(MirConstant::Int(42))],
+                        return_ty: i64_t,
+                    },
+                },
+                span: span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: async_cursor_t,
+        error_ty: Some(text_t),
+        is_async: true,
+        is_generator: true,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    // Consumer walks `agen()` via stepped cursor temp typed `Array<i64>`, reads `temp[0]` into `i64`.
+    let consumer_fn = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![local(0, i64_t), local(1, i64_t), local(2, text_t)],
+        temps: vec![radix_mir::MirTemp {
+            id: radix_mir::MirTempId(0),
+            ty: arr_t,
+            span: span(),
+        }],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::temp(radix_mir::MirTempId(0))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::CursorStream(radix_mir::MirCursorStream {
+                                    callee: gen_def,
+                                    stepped: true,
+                                }),
+                                args: vec![],
+                                return_ty: arr_t,
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                                args: vec![MirOperand::Place(MirPlace::temp(
+                                    radix_mir::MirTempId(0),
+                                ))],
+                                return_ty: i64_t,
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Temp(radix_mir::MirTempId(0)),
+                            projections: vec![radix_mir::MirProjection::Index(
+                                MirOperand::Constant(MirConstant::Int(0)),
+                            )],
+                        })),
+                        i64_t,
+                    ),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::TryCall {
+                        destination: None,
+                        callee: radix_mir::MirCallee::Value(MirOperand::Temp(
+                            radix_mir::MirTempId(0),
+                        )),
+                        args: vec![],
+                        ok_block: MirBlockId(1),
+                        error_place: MirPlace::local(MirLocalId(2)),
+                        error_block: MirBlockId(2),
+                    },
+                    span: span(),
+                },
+                span: span(),
+            },
+            blk(
+                1,
+                vec![],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+            ),
+            blk(2, vec![], ret(MirOperand::Constant(MirConstant::Int(-1)))),
+        ],
+        return_ty: i64_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let _ = void_t;
+
+    let prog = MirProgram {
+        functions: vec![gen_fn, consumer_fn],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let lir = crate::lower_program_with_config(&validated, crate::LowerConfig::canonical())
+        .expect("stepped failable AsyncCursor lowers without place-write-repr-mismatch");
+    let dec = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode LIR");
+    let checked = validate(&dec).expect("validate LIR");
+    let mut host = Wave11DHost::default();
+    let out = run(&checked, FuncId(1), &[Scalar::Ptr(0)], &mut host).expect("oracle run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(42)]));
+
+    // Also exercise the error settlement path (`NEXT_ERROR` routes to `error_block`).
+    let mut err_host = Wave11DHost {
+        producer_error: 1,
+        ..Wave11DHost::default()
+    };
+    let err_out =
+        run(&checked, FuncId(1), &[Scalar::Ptr(0)], &mut err_host).expect("oracle run (err)");
+    assert_eq!(err_out, Outcome::Returned(vec![Scalar::I64(-1)]));
+}

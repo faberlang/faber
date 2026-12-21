@@ -10,7 +10,9 @@
 //! - `MirIntrinsic::Atomic` lowered directly onto LIR `Op::Atomic`
 
 use crate::aggregate::LoweredValue;
-use crate::layout::{HandleKind, ValueRepr, peel_aliases, repr_abi_value_kind};
+use crate::layout::{
+    HandleKind, ValueRepr, classify_repr_with_channels, peel_aliases, repr_abi_value_kind,
+};
 use crate::{
     Block, BlockCursor, FnLowerer, FnSigInfo, LocalStorage, LowerError, ScalarInfo,
     classify_scalar_type, refuse, zero_constant,
@@ -30,7 +32,7 @@ use radix_mir::visit::{MirVisitor, walk_operand, walk_place};
 use radix_mir::{
     MirAtomicOp, MirBlockId, MirCallee, MirCollectionOp, MirCursorStream, MirEligibilityScopeOp,
     MirFunction, MirFunctionId, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirProgram,
-    MirProjection, MirStatementKind, MirTempId, MirTerminatorKind, MirValidationContext,
+    MirProjection, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirValidationContext,
 };
 use radix_types::{Type, TypeId, TypeTable};
 use std::collections::{HashMap, HashSet};
@@ -473,6 +475,7 @@ impl FnLowerer<'_> {
             self.store_slot(&mut cursor.insts, failed, zero8);
             self.store_slot(&mut cursor.insts, error_bits, zero64);
 
+            let elem_repr = self.stepped_elem_repr(func, temp, gen_sig.ret_repr)?;
             self.lifecycle.stepped.insert(
                 temp,
                 SteppedCursorState {
@@ -485,13 +488,40 @@ impl FnLowerer<'_> {
                     env_slot,
                     out_cell,
                     error_offset,
-                    elem_repr: gen_sig.ret_repr,
+                    elem_repr,
                     error_repr: gen_sig.err_repr,
                 },
             );
         }
 
         Ok(())
+    }
+
+    /// Resolve a stepped cursor temp's element representation from its MIR temp type
+    /// (`Array<T>` / `Cursor<T>` / `AsyncCursor<T, _>`), falling back to `gen_sig.ret_repr`
+    /// (which for `stream` functions is wrapped in `AsyncCursor<T, E>`).
+    fn stepped_elem_repr(
+        &self,
+        func: &MirFunction,
+        temp: MirTempId,
+        fallback: ValueRepr,
+    ) -> Result<ValueRepr, LowerError> {
+        let Some(temp_decl) = func.temps.iter().find(|t| t.id == temp) else {
+            return Ok(fallback);
+        };
+        let Some(peeled) = peel_aliases(self.mir_ctx, temp_decl.ty.semantic_id()) else {
+            return Ok(fallback);
+        };
+        let elem_ty = match self.types.get(peeled) {
+            Type::Array(e) | Type::Cursor(e) | Type::AsyncCursor(e, _) => *e,
+            _ => return Ok(fallback),
+        };
+        classify_repr_with_channels(
+            self.mir_ctx,
+            MirType::semantic(elem_ty),
+            &self.name,
+            self.channel_handles,
+        )
     }
 
     /// Detach child arena if active; returns the detached child pointer `ValId`.
