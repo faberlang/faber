@@ -1,0 +1,5 @@
+Align H6 evaluator RSS re-entry gate and REVISE reason
+
+Expose the O4 concurrent-RSS re-entry gate (<= 1.00x compact) in the H6
+harness decision output and stop claiming an RSS regression when the
+gate passes. Keep the documented stricter RSS SHIP branch.

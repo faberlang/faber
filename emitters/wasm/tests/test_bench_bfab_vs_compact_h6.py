@@ -141,17 +141,39 @@ class BenchBfabVsCompactH6Test(unittest.TestCase):
 
         ship = h6.evaluate_decision(mk_report(0.85, 1.02, 0.33))
         self.assertEqual(ship["verdict"], "SHIP")
+        self.assertTrue(ship["wall_win"])
+        self.assertFalse(ship["rss_reentry_ok"])
         self.assertIn("prerequisite", ship["h7_implication"])
 
         ship_rss = h6.evaluate_decision(mk_report(1.01, 0.88, 0.33))
         self.assertEqual(ship_rss["verdict"], "SHIP")
+        self.assertFalse(ship_rss["wall_win"])
+        self.assertTrue(ship_rss["rss_reentry_ok"])
+        self.assertTrue(ship_rss["rss_win"])
 
         revise = h6.evaluate_decision(mk_report(1.35, 0.99, 0.33))
         self.assertEqual(revise["verdict"], "REVISE")
+        self.assertFalse(revise["wall_win"])
+        self.assertTrue(revise["rss_reentry_ok"])
         self.assertIn("NOT needed", revise["h7_implication"])
+        self.assertIn("meets the O4 concurrent peak RSS bar", revise["reasons"][0])
+        self.assertIn("does not beat compact text on end-to-end wall time", revise["reasons"][0])
+        self.assertNotIn(
+            "does not beat compact text on end-to-end wall time or concurrent peak RSS",
+            revise["reasons"][0],
+        )
+
+        revise_rss = h6.evaluate_decision(mk_report(1.35, 1.05, 0.33))
+        self.assertEqual(revise_rss["verdict"], "REVISE")
+        self.assertFalse(revise_rss["rss_reentry_ok"])
+        self.assertIn(
+            "does not beat compact text on end-to-end wall time or concurrent peak RSS",
+            revise_rss["reasons"][0],
+        )
 
         stop_size = h6.evaluate_decision(mk_report(1.10, 1.05, 0.80))
         self.assertEqual(stop_size["verdict"], "STOP")
+        self.assertFalse(stop_size["rss_reentry_ok"])
 
         stop_parity = h6.evaluate_decision(mk_report(0.70, 0.70, 0.30, parity=False))
         self.assertEqual(stop_parity["verdict"], "STOP")
