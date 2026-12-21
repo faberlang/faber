@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""Static gate: 4-tier Rust file-size hygiene (green/yellow/orange/red).
+
+Classifies every tracked Rust (`.rs`) source file in the repository (excluding
+`fixtures/`) into four tiers by line count:
+
+  Production `.rs` (1x):
+    green   <  500 LOC
+    yellow  < 1000 LOC
+    orange  < 2000 LOC   (dispatchers/registries may legitimately live here)
+    red     >= 2000 LOC  (strong recommendation to split; ratcheted)
+
+  Test `.rs` (`*_test.rs`, `*_tests.rs`, or under a `tests/` directory — 2x):
+    green   < 1000 LOC
+    yellow  < 2000 LOC
+    orange  < 4000 LOC
+    red     >= 4000 LOC  (ratcheted)
+
+The allowlist (`scripta/check-file-hygiene.allow`) freezes existing red files
+with their line-count ceilings (`<max_lines> <path>`). The gate fails on:
+
+  a  a tracked `.rs` file in the red tier with no allowlist entry (new red file);
+  b  an allowlisted red file whose line count exceeds its recorded ceiling
+     (grew past its ceiling) — it may shrink freely, never grow;
+  c  an allowlist entry whose path is no longer tracked, or whose file is now
+     under the red threshold (stale entry) — remove the entry so the ratchet
+     stays honest.
+
+Usage:
+  scripta/check-file-hygiene [--root <dir>] [--report] [--by-crate] [--lower]
+
+Exit codes: 0 clean, 1 offenders found, 2 usage, malformed allowlist, or
+unreadable tree.
+"""
+
+import subprocess
+import sys
+
+if sys.version_info < (3, 11):
+    print(
+        "check-file-hygiene: Python 3.11 or newer is required "
+        f"(found {sys.version_info.major}.{sys.version_info.minor}).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+from collections import defaultdict
+from pathlib import Path, PurePosixPath
+
+ALLOWLIST = "scripta/check-file-hygiene.allow"
+SKIP_PREFIXES = ("fixtures/",)
+
+# Production thresholds (1x); test files use TEST_MULTIPLIER (2x).
+PROD_GREEN_MAX = 500
+PROD_YELLOW_MAX = 1000
+PROD_RED_MIN = 2000
+TEST_MULTIPLIER = 2
+
+TIERS = ("green", "yellow", "orange", "red")
+
+FIX = (
+    "fix: split the file into focused submodules (aim for <500-1000 LOC; "
+    "orange <2000 is fine for cohesive dispatchers). If a red file is genuinely "
+    f"required, record `<max_lines> <path>` in {ALLOWLIST} in the same commit "
+    "with a reason comment, or run `scripta/check-file-hygiene --lower` "
+    "to tighten ceilings after splitting."
+)
+
+ALLOW_HEADER = """\
+# Rust file-size hygiene red-tier ratchet allowlist for scripta/check-file-hygiene.
+#
+# Tiers:
+#   Production .rs (1x): green < 500, yellow < 1000, orange < 2000, red >= 2000
+#   Test .rs       (2x): green < 1000, yellow < 2000, orange < 4000, red >= 4000
+#
+# Format: one entry per line, `<max_lines> <path>`; paths relative to repo root;
+# `#` comments and blank lines are allowed.
+#
+# Policy: no new red file may land without an explicit entry and reason comment,
+# and no allowlisted red file may grow past its recorded ceiling. An entry whose
+# path is no longer tracked or whose file has dropped below the red threshold
+# fails as stale — remove it in the same commit.
+"""
+
+
+def is_test_path(rel: str) -> bool:
+    """Return True for Rust test modules (`*_test.rs`, `*_tests.rs`, or under `tests/`)."""
+    parts = PurePosixPath(rel).parts
+    if not parts:
+        return False
+    name = parts[-1]
+    if name.endswith("_test.rs") or name.endswith("_tests.rs"):
+        return True
+    return "tests" in parts[:-1]
+
+
+def thresholds_for(is_test: bool) -> tuple[int, int, int]:
+    """Return `(green_max, yellow_max, red_min)` exclusive upper / inclusive red bounds."""
+    mult = TEST_MULTIPLIER if is_test else 1
+    return (PROD_GREEN_MAX * mult, PROD_YELLOW_MAX * mult, PROD_RED_MIN * mult)
+
+
+def classify(lines: int, is_test: bool) -> str:
+    """Classify a file line count into green, yellow, orange, or red."""
+    green_max, yellow_max, red_min = thresholds_for(is_test)
+    if lines < green_max:
+        return "green"
+    if lines < yellow_max:
+        return "yellow"
+    if lines < red_min:
+        return "orange"
+    return "red"
+
+
+def crate_bucket(rel: str) -> str:
+    """Group a repo-relative path into its crate or top-level component."""
+    parts = PurePosixPath(rel).parts
+    if len(parts) >= 2 and parts[0] in ("crates", "runtime", "device", "tools"):
+        return f"{parts[0]}/{parts[1]}"
+    return parts[0] if parts else rel
+
+
+def count_lines(path: Path) -> int:
+    """Count lines consistently with `str.splitlines()` / `wc -l` style."""
+    data = path.read_bytes()
+    if not data:
+        return 0
+    return data.count(b"\n") + (0 if data.endswith(b"\n") else 1)
+
+
+def tracked_rust_files(root: Path) -> list[str] | None:
+    """Return tracked `.rs` paths (excluding fixtures), or None on git error."""
+    result = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit {result.returncode}"
+        print(f"error: git ls-files failed in {root}: {detail}", file=sys.stderr)
+        return None
+    out: list[str] = []
+    for rel in result.stdout.split("\0"):
+        if not rel or not rel.endswith(".rs"):
+            continue
+        if any(rel.startswith(prefix) for prefix in SKIP_PREFIXES):
+            continue
+        out.append(rel)
+    return out
+
+
+def load_allowlist(root: Path) -> dict[str, int] | None:
+    """Return `{path: max_lines}`, or None when the allowlist is malformed."""
+    path = root / ALLOWLIST
+    if not path.is_file():
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        print(f"error: cannot read {ALLOWLIST}: {err}", file=sys.stderr)
+        return None
+    entries: dict[str, int] = {}
+    for number, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2 or not parts[0].isascii() or not parts[0].isdigit():
+            print(
+                f"error: {ALLOWLIST}:{number}: expected `<max_lines> <path>`, got {line!r}",
+                file=sys.stderr,
+            )
+            return None
+        if parts[1] in entries:
+            print(
+                f"error: {ALLOWLIST}:{number}: duplicate entry {parts[1]!r}",
+                file=sys.stderr,
+            )
+            return None
+        entries[parts[1]] = int(parts[0])
+    return entries
+
+
+def lower_allowlist(
+    root: Path,
+    counts: dict[str, tuple[int, bool]],
+    allow: dict[str, int],
+) -> list[tuple[str, str]]:
+    """Tighten ceilings monotonically downward; refuse new or grown red files."""
+    offenders: list[tuple[str, str]] = []
+    red_prod: list[tuple[str, int]] = []
+    red_test: list[tuple[str, int]] = []
+    for rel, (lines, is_test) in sorted(counts.items()):
+        if classify(lines, is_test) != "red":
+            continue
+        _, _, red_min = thresholds_for(is_test)
+        kind = "test" if is_test else "prod"
+        ceiling = allow.get(rel)
+        if ceiling is None:
+            offenders.append(
+                (rel, f"{lines} lines ({kind}): new red file (threshold {red_min})")
+            )
+            continue
+        if lines > ceiling:
+            offenders.append(
+                (rel, f"{lines} lines ({kind}): grew past its red ceiling of {ceiling}")
+            )
+            continue
+        new_ceiling = min(ceiling, lines)
+        if is_test:
+            red_test.append((rel, new_ceiling))
+        else:
+            red_prod.append((rel, new_ceiling))
+
+    if offenders:
+        return offenders
+
+    buf = [ALLOW_HEADER]
+    if red_prod:
+        buf.append("\n# Production .rs files (>= 2000 LOC)\n")
+        for rel, lines in red_prod:
+            buf.append(f"{lines} {rel}\n")
+    if red_test:
+        buf.append("\n# Test .rs files (>= 4000 LOC)\n")
+        for rel, lines in red_test:
+            buf.append(f"{lines} {rel}\n")
+    out_path = root / ALLOWLIST
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("".join(buf), encoding="utf-8")
+    return []
+
+
+def print_report(counts: dict[str, tuple[int, bool]], by_crate: bool) -> None:
+    """Print Green/Yellow/Orange/Red tables for production and test Rust files."""
+    for label, want_test in (("Production .rs (1x)", False), ("Test .rs (2x)", True)):
+        g_max, y_max, r_min = thresholds_for(want_test)
+        ranges = {
+            "green": f"<{g_max}",
+            "yellow": f"{g_max}-{y_max - 1}",
+            "orange": f"{y_max}-{r_min - 1}",
+            "red": f">={r_min}",
+        }
+        files_by_tier = {t: 0 for t in TIERS}
+        loc_by_tier = {t: 0 for t in TIERS}
+        for lines, is_test in counts.values():
+            if is_test != want_test:
+                continue
+            tier = classify(lines, is_test)
+            files_by_tier[tier] += 1
+            loc_by_tier[tier] += lines
+        total_files = sum(files_by_tier.values())
+        total_loc = sum(loc_by_tier.values())
+        print(f"\n{label}: {total_files} files, {total_loc:,} LOC")
+        for tier in TIERS:
+            fpct = (100.0 * files_by_tier[tier] / total_files) if total_files else 0.0
+            lpct = (100.0 * loc_by_tier[tier] / total_loc) if total_loc else 0.0
+            print(
+                f"  {tier:6s} ({ranges[tier]:>9s}): "
+                f"{files_by_tier[tier]:4d} files ({fpct:5.1f}%) | "
+                f"{loc_by_tier[tier]:7,d} LOC ({lpct:5.1f}%)"
+            )
+
+    if by_crate:
+        crates: dict[str, dict[str, int]] = defaultdict(lambda: {t: 0 for t in TIERS})
+        for rel, (lines, is_test) in counts.items():
+            tier = classify(lines, is_test)
+            crates[crate_bucket(rel)][tier] += 1
+        print("\nPer-crate breakdown (prod + test combined):")
+        print(f"  {'crate':34s} {'red':>4s} {'orng':>4s} {'yel':>4s} {'grn':>4s}")
+        for name, c in sorted(
+            crates.items(),
+            key=lambda kv: (-kv[1]["red"], -kv[1]["orange"], -kv[1]["yellow"], kv[0]),
+        ):
+            if c["red"] == 0 and c["orange"] == 0:
+                continue
+            print(
+                f"  {name:34s} {c['red']:4d} {c['orange']:4d} "
+                f"{c['yellow']:4d} {c['green']:4d}"
+            )
+
+
+def main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parent.parent
+    report = False
+    by_crate = False
+    lower = False
+    args = argv[1:]
+    while args:
+        arg = args.pop(0)
+        if arg == "--root" and args:
+            root = Path(args.pop(0))
+        elif arg == "--report":
+            report = True
+        elif arg == "--by-crate":
+            report = True
+            by_crate = True
+        elif arg == "--lower":
+            lower = True
+        else:
+            print(
+                "usage: check-file-hygiene [--root <dir>] [--report] "
+                "[--by-crate] [--lower]",
+                file=sys.stderr,
+            )
+            return 2
+
+    files = tracked_rust_files(root)
+    if files is None:
+        return 2
+
+    tracked = set(files)
+    counts: dict[str, tuple[int, bool]] = {}
+    for rel in files:
+        path = root / rel
+        if path.is_file():
+            counts[rel] = (count_lines(path), is_test_path(rel))
+
+    allow = load_allowlist(root)
+    if allow is None:
+        return 2
+
+    if lower:
+        offenders = lower_allowlist(root, counts, allow)
+        if offenders:
+            for rel, reason in offenders:
+                print(f"offender: {rel}: {reason}")
+            print(FIX)
+            print(
+                f"error: {len(offenders)} file-hygiene offender(s); refusing to raise ceilings",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"lowered {ALLOWLIST}")
+        if report:
+            print_report(counts, by_crate)
+        return 0
+
+    prod_tiers = {t: 0 for t in TIERS}
+    test_tiers = {t: 0 for t in TIERS}
+    offenders: list[tuple[str, str]] = []
+
+    for rel, (lines, is_test) in sorted(counts.items()):
+        tier = classify(lines, is_test)
+        if is_test:
+            test_tiers[tier] += 1
+        else:
+            prod_tiers[tier] += 1
+        if tier != "red":
+            continue
+        _, _, red_min = thresholds_for(is_test)
+        kind = "test" if is_test else "prod"
+        ceiling = allow.get(rel)
+        if ceiling is None:
+            offenders.append(
+                (rel, f"{lines} lines ({kind}): new red file (threshold {red_min})")
+            )
+        elif lines > ceiling:
+            offenders.append(
+                (rel, f"{lines} lines ({kind}): grew past its red ceiling of {ceiling}")
+            )
+
+    for rel in sorted(allow):
+        if rel not in tracked:
+            offenders.append((rel, "stale entry: path is not tracked; remove the entry"))
+        elif rel in counts:
+            lines, is_test = counts[rel]
+            if classify(lines, is_test) != "red":
+                _, _, red_min = thresholds_for(is_test)
+                offenders.append(
+                    (
+                        rel,
+                        f"stale entry: file is now {lines} lines, under the red "
+                        f"threshold ({red_min}); remove the entry",
+                    )
+                )
+
+    print(
+        f"=== check-file-hygiene · {len(counts)} tracked .rs files "
+        f"(prod G/Y/O/R={prod_tiers['green']}/{prod_tiers['yellow']}/"
+        f"{prod_tiers['orange']}/{prod_tiers['red']} · "
+        f"test G/Y/O/R={test_tiers['green']}/{test_tiers['yellow']}/"
+        f"{test_tiers['orange']}/{test_tiers['red']}) ==="
+    )
+    if report:
+        print_report(counts, by_crate)
+    if not offenders:
+        print("ok: no new or grown red Rust files")
+        return 0
+    for rel, reason in offenders:
+        print(f"offender: {rel}: {reason}")
+    print(FIX)
+    print(
+        f"error: {len(offenders)} file-hygiene offender(s)",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
