@@ -667,17 +667,20 @@ fn refuses_value_kind_ptr_contains_and_struct_panic() {
         ctx.struct_field_order.insert(*d, ord.clone());
     }
     let validated = ValidatedMir::new(prog, ctx).expect("valid contains MIR");
-    let err = lower_program_with_config(&validated, LowerConfig::canonical())
-        .expect_err("list<Struct>.contains must refuse pointer-word comparison");
+    let lir = lower_program_with_config(&validated, LowerConfig::canonical())
+        .expect("list<Struct>.contains lowers structurally via emit_values_equal");
+    validate(&lir).expect("valid LIR");
     assert!(
-        matches!(
-            err,
-            crate::LowerError::Unsupported {
-                feature: "runtime-call-collection",
-                ..
-            }
-        ),
-        "expected runtime-call-collection refusal, got {err:?}"
+        !lir.imports
+            .iter()
+            .any(|i| i.name == radix_abi::SYMBOL_ARRAY_CONTAINS),
+        "must not compare struct pointers via SYMBOL_ARRAY_CONTAINS"
+    );
+    assert!(
+        lir.functions
+            .iter()
+            .any(|f| f.name.starts_with("__faber_struct_eq_")),
+        "expected structural eq helper for list<Struct>.contains"
     );
 
     // 2. panic(list<Struct>) refuses cleanly instead of substituting placeholder text.
@@ -2799,4 +2802,345 @@ fn wave_8d_ranged_float_recovery_returns_fallback() {
     )
     .expect("run");
     assert_eq!(out, Outcome::Returned(vec![Scalar::F32(0.5)]));
+}
+
+#[test]
+fn wave_9d_list_value_get_narrowed_option_and_ranged_remove() {
+    use radix_abi::{
+        ARRAY_OPTION_INDEX, ARRAY_OPTION_REMOVE_LAST, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW,
+        SYMBOL_ARRAY_OPT_OUT, SYMBOL_ARRAY_PUSH, SYMBOL_TEXT_LENGTH, SYMBOL_VALOR_NIHIL,
+    };
+    use radix_lir::TrapKind;
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+
+    #[derive(Default)]
+    struct W9Host {
+        next_id: u64,
+        arrays: HashMap<u64, Vec<i64>>,
+        nil_ptr: u64,
+    }
+    impl W9Host {
+        fn new_arr(&mut self, items: Vec<i64>) -> u64 {
+            self.next_id += 0x100;
+            let id = 0x2000 + self.next_id;
+            self.arrays.insert(id, items);
+            id
+        }
+    }
+    impl RuntimeHost for W9Host {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            match import.name.as_str() {
+                SYMBOL_ARRAY_NEW => Ok(Some(Scalar::Ptr(self.new_arr(vec![])))),
+                SYMBOL_ARRAY_PUSH => {
+                    let (Scalar::Ptr(id), Scalar::I64(v)) = (args[1], args[2]) else {
+                        panic!()
+                    };
+                    self.arrays.get_mut(&id).unwrap().push(v);
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_ARRAY_LENGTH => {
+                    let Scalar::Ptr(id) = args[1] else { panic!() };
+                    Ok(Some(Scalar::I64(self.arrays[&id].len() as i64)))
+                }
+                SYMBOL_TEXT_LENGTH => {
+                    let Scalar::Ptr(ptr) = args[1] else { panic!() };
+                    let bytes = mem.read(ptr, 8).expect("text len");
+                    let len = i64::from_le_bytes(bytes.try_into().unwrap());
+                    Ok(Some(Scalar::I64(len)))
+                }
+                SYMBOL_VALOR_NIHIL => Ok(Some(Scalar::Ptr(self.nil_ptr))),
+                SYMBOL_ARRAY_OPT_OUT => {
+                    let (Scalar::Ptr(id), Scalar::I32(mode), Scalar::I64(idx), Scalar::Ptr(out)) =
+                        (args[1], args[2], args[3], args[4])
+                    else {
+                        panic!()
+                    };
+                    let found = match mode {
+                        m if m == ARRAY_OPTION_INDEX as i32 => usize::try_from(idx)
+                            .ok()
+                            .and_then(|i| self.arrays[&id].get(i).copied()),
+                        m if m == ARRAY_OPTION_REMOVE_LAST as i32 => {
+                            self.arrays.get_mut(&id).unwrap().pop()
+                        }
+                        _ => None,
+                    };
+                    if let Some(word) = found {
+                        mem.write(out, &word.to_le_bytes()).expect("write out");
+                        Ok(Some(Scalar::I8(1)))
+                    } else {
+                        Ok(Some(Scalar::I8(0)))
+                    }
+                }
+                other => panic!("unexpected import: {other}"),
+            }
+        }
+    }
+
+    // 1. list<value>.get(i) returns null for empty, negative, and OOB, and exact ptr in-bounds.
+    let mut types = TypeTable::new();
+    let val_id = types.primitive(Primitive::Value);
+    let int_id = types.primitive(Primitive::Int);
+    let str_id = types.primitive(Primitive::String);
+    let list_val_ty = MirType::semantic(types.array(val_id));
+    let val_ty = MirType::semantic(val_id);
+    let int_ty = MirType::semantic(int_id);
+    let opt_str_ty = MirType::semantic(types.intern(Type::Option(str_id)));
+    let ranged_int_ty = MirType::semantic(types.ranged_array(int_id, 2, Some(4)));
+
+    let get_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            radix_mir::MirParam {
+                local: MirLocalId(0),
+                name: None,
+                mode: radix_mir::MirParamMode::Owned,
+                ty: list_val_ty,
+                span: Span::default(),
+            },
+            radix_mir::MirParam {
+                local: MirLocalId(1),
+                name: None,
+                mode: radix_mir::MirParamMode::Owned,
+                ty: int_ty,
+                span: Span::default(),
+            },
+        ],
+        locals: vec![
+            local(0, list_val_ty, false),
+            local(1, int_ty, false),
+            local(2, val_ty, false),
+        ],
+        temps: vec![],
+        return_ty: val_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(2))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Index),
+                    args: vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    return_ty: val_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let (lir_get, _) = make_program(
+        types.clone(),
+        Interner::new(),
+        HashMap::new(),
+        HashMap::new(),
+        get_fn,
+    );
+    let dec_get = radix_lir::sexp::decode(&radix_lir::sexp::encode(&lir_get).to_string_pretty())
+        .expect("decode");
+    let chk_get = validate(&dec_get).expect("validate");
+    let mut host = W9Host {
+        nil_ptr: 0x9999,
+        ..Default::default()
+    };
+    let empty = host.new_arr(vec![]);
+    let items = host.new_arr(vec![0x4200, 0x8888]);
+    assert_eq!(
+        run(
+            &chk_get,
+            dec_get.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(empty), Scalar::I64(0)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::Ptr(0x9999)])
+    );
+    assert_eq!(
+        run(
+            &chk_get,
+            dec_get.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(items), Scalar::I64(-1)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::Ptr(0x9999)])
+    );
+    assert_eq!(
+        run(
+            &chk_get,
+            dec_get.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(items), Scalar::I64(2)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::Ptr(0x9999)])
+    );
+    assert_eq!(
+        run(
+            &chk_get,
+            dec_get.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(items), Scalar::I64(0)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::Ptr(0x4200)])
+    );
+    assert_eq!(
+        run(
+            &chk_get,
+            dec_get.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(items), Scalar::I64(1)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::Ptr(0x8888)])
+    );
+
+    // 2. Narrowed Option<string>.length() unwraps payload and returns text length.
+    let opt_len_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![radix_mir::MirParam {
+            local: MirLocalId(0),
+            name: None,
+            mode: radix_mir::MirParamMode::Owned,
+            ty: opt_str_ty,
+            span: Span::default(),
+        }],
+        locals: vec![local(0, opt_str_ty, false), local(1, int_ty, false)],
+        temps: vec![],
+        return_ty: int_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: int_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let (lir_opt, _) = make_program(
+        types.clone(),
+        Interner::new(),
+        HashMap::new(),
+        HashMap::new(),
+        opt_len_fn,
+    );
+    let dec_opt = radix_lir::sexp::decode(&radix_lir::sexp::encode(&lir_opt).to_string_pretty())
+        .expect("decode");
+    let chk_opt = validate(&dec_opt).expect("validate");
+    assert!(dec_opt.imports.iter().any(|i| i.name == SYMBOL_TEXT_LENGTH));
+
+    // 3. Guarded RangedArray remove_last returning `int` directly (non-Option).
+    let rem_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![radix_mir::MirParam {
+            local: MirLocalId(0),
+            name: None,
+            mode: radix_mir::MirParamMode::Owned,
+            ty: ranged_int_ty,
+            span: Span::default(),
+        }],
+        locals: vec![local(0, ranged_int_ty, true), local(1, int_ty, false)],
+        temps: vec![],
+        return_ty: int_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::RemoveLast),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: int_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let (lir_rem, _) = make_program(
+        types,
+        Interner::new(),
+        HashMap::new(),
+        HashMap::new(),
+        rem_fn,
+    );
+    let dec_rem = radix_lir::sexp::decode(&radix_lir::sexp::encode(&lir_rem).to_string_pretty())
+        .expect("decode");
+    let chk_rem = validate(&dec_rem).expect("validate");
+    let ys = host.new_arr(vec![10, 20, 30]);
+    assert_eq!(
+        run(
+            &chk_rem,
+            dec_rem.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(ys)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I64(30)])
+    );
+    assert_eq!(host.arrays[&ys], vec![10, 20]);
+    assert!(matches!(
+        run(
+            &chk_rem,
+            dec_rem.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(empty)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Trapped {
+            kind: TrapKind::IndexOutOfBounds,
+            ..
+        }
+    ));
+    let _ = chk_opt;
 }

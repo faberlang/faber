@@ -5,9 +5,9 @@
 use crate::aggregate::{LoweredValue, ResolvedPlace};
 use crate::layout::{
     AggregateLayoutKind, HandleKind, PhysicalLayout, RT_ARRAY_OPT_ARG_MAX, RT_ARRAY_OPT_ARG_MIN,
-    RT_ARRAY_OPT_FIRST, RT_ARRAY_OPT_LAST, RT_ARRAY_OPT_REMOVE_FIRST, RT_ARRAY_OPT_REMOVE_LAST,
-    RT_ARRAY_RANGE_DROP_FIRST, RT_ARRAY_RANGE_SLICE, RT_ARRAY_RANGE_TAKE, RT_ARRAY_RANGE_TAKE_LAST,
-    RuntimeArrayInfo, ValueRepr, classify_repr_with_channels,
+    RT_ARRAY_OPT_FIRST, RT_ARRAY_OPT_INDEX, RT_ARRAY_OPT_LAST, RT_ARRAY_OPT_REMOVE_FIRST,
+    RT_ARRAY_OPT_REMOVE_LAST, RT_ARRAY_RANGE_DROP_FIRST, RT_ARRAY_RANGE_SLICE, RT_ARRAY_RANGE_TAKE,
+    RT_ARRAY_RANGE_TAKE_LAST, RuntimeArrayInfo, ValueRepr, classify_repr_with_channels,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
 use radix_lir::{
@@ -802,8 +802,29 @@ impl FnLowerer<'_> {
         let Some(recv_op) = args.first() else {
             return Err(refuse("runtime-call-collection", &self.name));
         };
-        let recv_repr = self.peek_operand_repr(recv_op, &cursor.block_vals);
-        let recv = self.lower_typed_operand(recv_op, cursor, completed, recv_repr.as_ref())?;
+        let mut recv_repr = self.peek_operand_repr(recv_op, &cursor.block_vals);
+        let mut recv = self.lower_typed_operand(recv_op, cursor, completed, recv_repr.as_ref())?;
+        // Guard-narrowed option receivers carry `Option { payload }` in MIR; semantic narrowing proved non-nil.
+        while let LoweredValue::Physical {
+            addr,
+            layout:
+                PhysicalLayout {
+                    kind:
+                        AggregateLayoutKind::Option {
+                            payload,
+                            payload_offset,
+                            ..
+                        },
+                    ..
+                },
+            ..
+        } = recv
+        {
+            let payload_addr = self.emit_ptr_offset(&mut cursor.insts, addr, payload_offset);
+            let inner = self.load_from_addr(&mut cursor.insts, payload_addr, &payload);
+            recv_repr = Some((*payload).clone());
+            recv = inner;
+        }
         match recv {
             LoweredValue::RuntimeArray { handle } => self.lower_array_collection_op(
                 destination,
@@ -1085,10 +1106,19 @@ impl FnLowerer<'_> {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
                 let er = self.infer_elem_repr_for_array(elem_repr, item_op, cursor)?;
-                if Self::is_opaque_ptr_elem(&er) {
-                    return Err(refuse("runtime-call-collection", &self.name));
-                }
                 let item = self.lower_typed_operand(item_op, cursor, completed, Some(&er))?;
+                if Self::is_opaque_ptr_elem(&er) {
+                    return self.lower_array_contains_structural(
+                        destination,
+                        recv_op,
+                        item_op,
+                        handle,
+                        er,
+                        item,
+                        cursor,
+                        completed,
+                    );
+                }
                 let enc = self.encode_array_elem_value(item, &er, cursor, completed)?;
                 let imp = self.imports.array_contains();
                 let found = self.call_rt_import_val(&mut cursor.insts, imp, &[handle, enc], Ty::I8);
@@ -1207,6 +1237,21 @@ impl FnLowerer<'_> {
                 let [_, idx_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
+                let dst_repr = classify_repr_with_channels(
+                    self.mir_ctx,
+                    return_ty,
+                    &self.name,
+                    self.channel_handles,
+                )?;
+                if matches!(dst_repr, ValueRepr::Handle(HandleKind::Value)) {
+                    return self.lower_array_value_index(
+                        destination,
+                        handle,
+                        idx_op,
+                        cursor,
+                        completed,
+                    );
+                }
                 self.lower_runtime_array_collection_index(
                     destination,
                     handle,
@@ -1273,6 +1318,34 @@ impl FnLowerer<'_> {
                     let decoded = self.decode_array_elem_value(&mut cursor.insts, raw, &dst_repr);
                     return self.write_opt_dest(destination, decoded, cursor, completed);
                 }
+                // Guarded `list<T, [min .. max]>` removals return `T` directly instead of `Option<T>`.
+                if matches!(
+                    op,
+                    MirCollectionOp::RemoveFirst | MirCollectionOp::RemoveLast
+                ) && !matches!(
+                    &dst_repr,
+                    ValueRepr::Physical(PhysicalLayout {
+                        kind: AggregateLayoutKind::Option { .. },
+                        ..
+                    })
+                ) {
+                    let out_addr = self.slot_addr(&mut cursor.insts, 8, 8);
+                    let mode_v = self.emit_const(&mut cursor.insts, Constant::I32(mode as i32));
+                    let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                    let imp = self.imports.array_opt_out();
+                    let present = self.call_rt_import_val(
+                        &mut cursor.insts,
+                        imp,
+                        &[handle, mode_v, zero, out_addr],
+                        Ty::I8,
+                    );
+                    let z8 = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                    let missing = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, present, z8);
+                    self.emit_trap_branch(cursor, completed, missing, TrapKind::IndexOutOfBounds);
+                    let raw = self.load_i64(&mut cursor.insts, out_addr);
+                    let decoded = self.decode_array_elem_value(&mut cursor.insts, raw, &dst_repr);
+                    return self.write_opt_dest(destination, decoded, cursor, completed);
+                }
                 let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
                 self.emit_array_opt_result(
                     destination,
@@ -1286,6 +1359,180 @@ impl FnLowerer<'_> {
             }
             _ => Err(refuse("runtime-call-collection", &self.name)),
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_array_contains_structural(
+        &mut self,
+        destination: &Option<MirPlace>,
+        recv_op: &MirOperand,
+        item_op: &MirOperand,
+        handle: ValId,
+        er: ValueRepr,
+        item: LoweredValue,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let elem_ty = self.operand_type_id(recv_op).and_then(|ty| {
+            let peeled = crate::layout::peel_aliases(self.mir_ctx, ty)?;
+            match self.types.get(peeled) {
+                radix_types::Type::Array(e)
+                | radix_types::Type::RangedArray { element: e, .. }
+                | radix_types::Type::BoundedArray { element: e, .. } => Some(*e),
+                _ => None,
+            }
+        });
+        let item_ty = self.operand_type_id(item_op);
+        let arr_info = match &er {
+            ValueRepr::RuntimeArray(info) => Some(info.clone()),
+            _ => None,
+        };
+        let len_imp = self.imports.array_length();
+        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        let idx_addr = self.i64_slot(&mut cursor.insts, 0);
+        let found_addr = self.slot_addr(&mut cursor.insts, 1, 1);
+        let false_v = self.emit_const(&mut cursor.insts, Constant::I8(0));
+        self.st_u8(&mut cursor.insts, found_addr, 0, false_v);
+        self.emit_spread_loop(cursor, completed, idx_addr, len, |this, cur_i, bc, bcp| {
+            let raw = this.emit_array_get(&mut bc.insts, handle, cur_i);
+            let elem_val = this.decode_array_elem_value(&mut bc.insts, raw, &er);
+            let mut visiting = std::collections::HashSet::new();
+            let eq = this.emit_values_equal(
+                elem_val,
+                item.clone(),
+                elem_ty,
+                item_ty,
+                arr_info.as_ref(),
+                arr_info.as_ref(),
+                &mut visiting,
+                0,
+                bc,
+                bcp,
+            )?;
+            let prev = this.ld_u8(&mut bc.insts, found_addr, 0);
+            let next = this.emit_bit(&mut bc.insts, BitOp::Or, Ty::I8, prev, eq);
+            this.st_u8(&mut bc.insts, found_addr, 0, next);
+            Ok(())
+        })?;
+        let found = self.ld_u8(&mut cursor.insts, found_addr, 0);
+        self.write_opt_dest(
+            destination,
+            LoweredValue::Scalar(found, bool_info()),
+            cursor,
+            completed,
+        )
+    }
+
+    fn lower_array_value_index(
+        &mut self,
+        destination: &Option<MirPlace>,
+        handle: ValId,
+        idx_op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let LoweredValue::Scalar(scalar_val, idx_info) =
+            self.lower_typed_operand(idx_op, cursor, completed, None)?
+        else {
+            return Err(refuse("runtime-call-collection", &self.name));
+        };
+        if !idx_info.ty.is_int() {
+            return Err(refuse("runtime-call-collection", &self.name));
+        }
+        let idx = if idx_info.ty == Ty::I128 {
+            let max_i64 = self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
+            let fits = if idx_info.is_signed_int() {
+                let z128 = self.emit_const(&mut cursor.insts, Constant::I128(0));
+                let ge0 = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, scalar_val, z128);
+                let le_m = self.emit_cmp(&mut cursor.insts, CmpOp::SLe, scalar_val, max_i64);
+                self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, ge0, le_m)
+            } else {
+                self.emit_cmp(&mut cursor.insts, CmpOp::ULe, scalar_val, max_i64)
+            };
+            let trunc = self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, scalar_val, Ty::I64);
+            let neg_one = self.emit_const(&mut cursor.insts, Constant::I64(-1));
+            let sel = self.alloc_val();
+            cursor.insts.push(Inst {
+                results: vec![(sel, Ty::I64)],
+                op: Op::Select {
+                    cond: fits,
+                    when_true: trunc,
+                    when_false: neg_one,
+                },
+            });
+            sel
+        } else {
+            self.fit_extend(&mut cursor.insts, scalar_val, idx_info, Ty::I64)
+        };
+        let out_addr = self.slot_addr(&mut cursor.insts, 8, 8);
+        let mode_v = self.emit_const(&mut cursor.insts, Constant::I32(RT_ARRAY_OPT_INDEX as i32));
+        let imp = self.imports.array_opt_out();
+        let present = self.call_rt_import_val(
+            &mut cursor.insts,
+            imp,
+            &[handle, mode_v, idx, out_addr],
+            Ty::I8,
+        );
+        let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
+        let is_ok = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, present, zero);
+        let saved = cursor.block_vals.clone();
+        let [ok_bb, nil_bb, done_bb] = self.ab();
+        let res = self.alloc_val();
+        let cur_insts = std::mem::take(&mut cursor.insts);
+        let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: cur_params,
+            insts: cur_insts,
+            term: Term::Branch {
+                cond: is_ok,
+                then_bb: ok_bb,
+                then_args: vec![],
+                else_bb: nil_bb,
+                else_args: vec![],
+            },
+        });
+        let mut ok_insts = Vec::new();
+        let got = self.emit_load_ptr(&mut ok_insts, out_addr, 0);
+        completed.push(Block {
+            id: ok_bb,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: ok_insts,
+            term: Term::Jump {
+                target: done_bb,
+                args: vec![got],
+            },
+        });
+        let mut nil_insts = Vec::new();
+        let nil_imp = self.imports.value_nil();
+        let nil_ptr = self.call_rt_import_val(&mut nil_insts, nil_imp, &[], Ty::Ptr);
+        completed.push(Block {
+            id: nil_bb,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: nil_insts,
+            term: Term::Jump {
+                target: done_bb,
+                args: vec![nil_ptr],
+            },
+        });
+        *cursor = BlockCursor {
+            cur_bb_id: done_bb,
+            cur_bb_params: vec![(res, Ty::Ptr)],
+            insts: Vec::new(),
+            block_vals: saved,
+        };
+        self.write_opt_dest(
+            destination,
+            LoweredValue::Handle {
+                ptr: res,
+                kind: HandleKind::Value,
+            },
+            cursor,
+            completed,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
