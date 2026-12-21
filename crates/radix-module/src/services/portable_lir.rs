@@ -224,6 +224,31 @@ pub fn emit_portable_lir_document(
     emit_portable_lir_document_with_format(name, raw_source, config, false)
 }
 
+/// Failure from portable LIR emission, preserving structured frontend diagnostics
+/// so callers can render them through their chosen diagnostic locale pack.
+#[derive(Debug, Clone)]
+pub enum PortableLirError {
+    /// Structured preparation, analysis, or contract-gate diagnostics.
+    Diagnostics(Vec<crate::diagnostics::Diagnostic>),
+    /// Preformatted source, lowering, validation, or encoding error lines.
+    Messages(Vec<String>),
+}
+
+impl PortableLirError {
+    fn into_messages(self, name: &str, raw_source: &str) -> Vec<String> {
+        match self {
+            Self::Diagnostics(diagnostics) => match source_file(name.to_owned(), raw_source.to_owned()) {
+                Ok(file) => format_mir_frontend_diagnostics(&file, diagnostics),
+                Err(_) => diagnostics
+                    .into_iter()
+                    .map(|diagnostic| crate::diagnostics::render_plain(&diagnostic))
+                    .collect(),
+            },
+            Self::Messages(messages) => messages,
+        }
+    }
+}
+
 /// Analyze `raw_source` and emit one standalone `+++ sexp lir` document in either
 /// legacy `(schema 1)` (`canonical == false`) or canonical `(format 1) (requires (...))`
 /// (`canonical == true`) form.
@@ -239,6 +264,25 @@ pub fn emit_portable_lir_document_with_format(
     config: Config,
     canonical: bool,
 ) -> Result<PortableLirOutput, Vec<String>> {
+    emit_portable_lir_document_with_diagnostics(name, raw_source, config, canonical)
+        .map_err(|error| error.into_messages(name, raw_source))
+}
+
+/// Analyze `raw_source` and emit one standalone `+++ sexp lir` document while
+/// preserving structured frontend diagnostics on error so callers can render
+/// them through a diagnostic locale pack.
+///
+/// # Errors
+///
+/// Returns [`PortableLirError::Diagnostics`] for preparation, analysis, or
+/// `@contract` target-gate failures, and [`PortableLirError::Messages`] for
+/// source, MIR/LIR lowering, validation, or encoding failures.
+pub fn emit_portable_lir_document_with_diagnostics(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+    canonical: bool,
+) -> Result<PortableLirOutput, PortableLirError> {
     let analyzed = analyze_for_portable_lir(name, raw_source, config)?;
     let profile = PortableLirProfile::clif_host_with_options(LowerConfig::canonical(), analyzed.infer_kernel_helpers);
     let expected_family = if canonical {
@@ -260,7 +304,7 @@ pub fn emit_portable_lir_document_with_format(
             diagnostics: analyzed.diagnostics,
         });
     }
-    let payload = lower_and_encode_lir(&analyzed, canonical)?;
+    let payload = lower_and_encode_lir(&analyzed, canonical).map_err(PortableLirError::Messages)?;
     Ok(PortableLirOutput { text: format_standalone_lir(&payload), diagnostics: analyzed.diagnostics })
 }
 
@@ -291,7 +335,8 @@ pub fn refresh_portable_lir_cache(
             "error: `{name}` has no authored Faber source to refresh a LIR cache from"
         )]);
     }
-    let analyzed = analyze_for_portable_lir(&name, source, config.clone())?;
+    let analyzed =
+        analyze_for_portable_lir(&name, source, config.clone()).map_err(|error| error.into_messages(&name, source))?;
     let Some(digests) = analyzed.imported_interface_digests.as_ref() else {
         return Err(vec![format!(
             "error: `{name}` cannot compute a portable LIR freshness stamp for imports outside the portable contract"
@@ -314,13 +359,37 @@ pub fn refresh_portable_lir_cache(
     Ok(PortableLirOutput { text, diagnostics: analyzed.diagnostics })
 }
 
-fn analyze_for_portable_lir(name: &str, raw_source: &str, config: Config) -> Result<AnalyzedForLir, Vec<String>> {
-    let source_file = source_file(name.to_owned(), raw_source.to_owned()).map_err(|error| vec![error])?;
-    let session = Session::new(config.with_target(crate::codegen::Target::MirStepper));
+fn attach_source_file(
+    source_file: &crate::driver::SourceFile,
+    diagnostics: Vec<crate::diagnostics::Diagnostic>,
+) -> Vec<crate::diagnostics::Diagnostic> {
+    diagnostics
+        .into_iter()
+        .map(|diagnostic| {
+            if diagnostic.file.is_empty() {
+                diagnostic.with_file(source_file.name.clone())
+            } else {
+                diagnostic
+            }
+        })
+        .collect()
+}
+
+fn analyze_for_portable_lir(name: &str, raw_source: &str, config: Config) -> Result<AnalyzedForLir, PortableLirError> {
+    let source_file =
+        source_file(name.to_owned(), raw_source.to_owned()).map_err(|error| PortableLirError::Messages(vec![error]))?;
+    let target = match config.target {
+        crate::codegen::Target::MirClif | crate::codegen::Target::MirStepper => config.target,
+        _ => crate::codegen::Target::MirClif,
+    };
+    let session = Session::new(config.with_target(target));
     let prepared = match crate::program::prepare_program_module_for_name(&source_file.name, raw_source, &session) {
         Ok(prepared) => prepared,
         Err(diagnostic) => {
-            return Err(format_mir_frontend_diagnostics(&source_file, vec![*diagnostic]));
+            return Err(PortableLirError::Diagnostics(attach_source_file(
+                &source_file,
+                vec![*diagnostic],
+            )));
         }
     };
     let contract = prepared.contract.clone();
@@ -331,8 +400,16 @@ fn analyze_for_portable_lir(name: &str, raw_source: &str, config: Config) -> Res
         crate::driver::AnalyzeRequest { cli_program: None, contract },
     ) {
         Ok(analysis) => analysis,
-        Err(diagnostics) => return Err(format_mir_frontend_diagnostics(&source_file, diagnostics)),
+        Err(diagnostics) => {
+            return Err(PortableLirError::Diagnostics(attach_source_file(&source_file, diagnostics)));
+        }
     };
+    if let Err(diagnostic) = crate::driver::require_contract_execution_target(&analysis, target) {
+        return Err(PortableLirError::Diagnostics(attach_source_file(
+            &source_file,
+            vec![*diagnostic],
+        )));
+    }
     let imported_interface_digests =
         portable_hir_imported_interface_digests(&analysis.hir, &analysis.interner, &prepared.contract);
     let infer_kernel_helpers = prepared

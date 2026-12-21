@@ -78,7 +78,8 @@ pub fn with_interpreted_lowered_package_mir<R>(
 }
 
 /// Inspect validated source-package MIR in native-process CLI mode with linked library bodies,
-/// also lending the entry's generated `--help` text when present.
+/// also lending the entry's generated `--help` text when present and the non-error diagnostics
+/// retained by package analysis.
 ///
 /// # Errors
 /// Returns preparation or target diagnostics before `run`.
@@ -86,7 +87,7 @@ pub fn with_interpreted_lowered_package_mir<R>(
 pub fn with_native_lowered_package_mir_and_help<R>(
     config: &Config,
     input: &Path,
-    run: impl for<'a> FnOnce(&radix::module::mir::LoweredMirUnit<'a>, Option<&str>) -> R,
+    run: impl for<'a> FnOnce(&radix::module::mir::LoweredMirUnit<'a>, Option<&str>, &[Diagnostic]) -> R,
 ) -> Result<R, Vec<Diagnostic>> {
     radix::program::mir::with_native_lowered_package_mir_and_help(
         config,
