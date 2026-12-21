@@ -166,10 +166,121 @@ fn prelude() → string {
             line = sys.stdin.readline()
             return line.removesuffix('\n') if line else None
 
+        class _Shifted:
+            __slots__ = ('base', 'shift')
+
+            def __init__(self, base, shift):
+                self.base = base
+                self.shift = shift
+
+            def __neg__(self):
+                return _Shifted(-self.base, self.shift)
+
+            def __pos__(self):
+                return self
+
+            def __bool__(self):
+                return bool(self.base)
+
+            def _materialize(self):
+                if self.shift > 65536:
+                    _trap('integer overflow')
+                return self.base << self.shift
+
+            def __add__(self, other):
+                return self._materialize() + (other._materialize() if isinstance(other, _Shifted) else other)
+
+            def __radd__(self, other):
+                return other + self._materialize()
+
+            def __sub__(self, other):
+                return self._materialize() - (other._materialize() if isinstance(other, _Shifted) else other)
+
+            def __rsub__(self, other):
+                return other - self._materialize()
+
+            def __mul__(self, other):
+                if isinstance(other, _Shifted):
+                    return _Shifted(self.base * other.base, self.shift + other.shift)
+                if isinstance(other, int) and not isinstance(other, bool):
+                    return 0 if other == 0 else _Shifted(self.base * other, self.shift)
+                return self._materialize() * other
+
+            def __rmul__(self, other):
+                return self.__mul__(other)
+
+            def __eq__(self, other):
+                if isinstance(other, _Shifted):
+                    if self.shift == other.shift:
+                        return self.base == other.base
+                    if self.shift > other.shift:
+                        d = self.shift - other.shift
+                        return d <= other.base.bit_length() and (self.base << d) == other.base
+                    d = other.shift - self.shift
+                    return d <= self.base.bit_length() and self.base == (other.base << d)
+                if isinstance(other, int) and not isinstance(other, bool):
+                    if other == 0 or (other < 0) != (self.base < 0) or other.bit_length() <= self.shift:
+                        return False
+                    tz = (other & -other).bit_length() - 1
+                    return tz >= self.shift and (other >> self.shift) == self.base
+                return NotImplemented
+
+            def __lt__(self, other):
+                if isinstance(other, _Shifted):
+                    if (self.base < 0) != (other.base < 0):
+                        return self.base < 0
+                    if self.shift == other.shift:
+                        return self.base < other.base
+                    if self.shift > other.shift:
+                        d = self.shift - other.shift
+                        if d > other.base.bit_length():
+                            return self.base < 0
+                        return (self.base << d) < other.base
+                    d = other.shift - self.shift
+                    if d > self.base.bit_length():
+                        return other.base > 0
+                    return self.base < (other.base << d)
+                if isinstance(other, int) and not isinstance(other, bool):
+                    if (self.base < 0) != (other < 0) or other == 0 or other.bit_length() <= self.shift:
+                        return self.base < 0
+                    q = other >> self.shift
+                    if self.base != q:
+                        return self.base < q
+                    tz = (other & -other).bit_length() - 1
+                    return tz < self.shift
+                return NotImplemented
+
+            def __le__(self, other):
+                return self == other or self < other
+
+            def __gt__(self, other):
+                return not (self <= other)
+
+            def __ge__(self, other):
+                return not (self < other)
+
         def _store(value, width, policy, context):
-            size = 1 << int(width[1:])
+            bits = int(width[1:])
+            size = 1 << bits
             lower = -(size // 2) if width[0] == 'i' else 0
             upper = lower + size - 1
+            if isinstance(value, _Shifted):
+                if value.shift >= bits:
+                    if policy == 'modular-word':
+                        return 0
+                    if policy == 'saturating-word':
+                        return upper if value.base > 0 else lower
+                    if not context:
+                        raise _Failure('integer conversion out of range', 65, 'ERR017')
+                    rendered = context.replace(' was inferred from ', f' was inferred as `{width}` from ', 1)
+                    display = str(value._materialize()) if value.shift <= 4096 else f'{value.base}<<{value.shift}'
+                    detail = f'{display} does not fit in `{width}`{rendered}'
+                    if not context.startswith(' (declaration of '):
+                        detail += ' (integer overflow)'
+                    if value.base < 0 and width[0] == 'u':
+                        detail += ' (a negative value cannot be stored in an unsigned slot)'
+                    _trap(detail)
+                value = value._materialize()
             if lower <= value <= upper:
                 return value
             if policy == 'modular-word':
@@ -212,23 +323,38 @@ fn prelude() → string {
             return zip(*sources)
 
         def _divide(left, right, operation):
+            if isinstance(right, _Shifted):
+                right = right._materialize()
             if not right:
                 if operation is operator.mod:
                     _trap('integer division failed', 70, 'ERR032')
                 if operation is operator.floordiv:
                     _trap('integer division failed', 70, 'ERR032')
                 _trap('integer division failed')
+            if isinstance(left, _Shifted):
+                if right > 0 and (right & (right - 1)) == 0:
+                    k = right.bit_length() - 1
+                    if operation is operator.mod:
+                        return 0 if left.shift >= k else left._materialize() % right
+                    if operation is operator.floordiv:
+                        return _shift(left, k, False)
+                left = left._materialize()
             return operation(left, right)
 
         def _shift(value, count, left):
             if count < 0:
                 _trap('negative shift count')
+            if isinstance(value, _Shifted):
+                if left:
+                    return _Shifted(value.base, value.shift + count)
+                if count < value.shift:
+                    rem = value.shift - count
+                    return _Shifted(value.base, rem) if rem > 1024 else (value.base << rem)
+                return _shift(value.base, count - value.shift, False)
             if not value:
                 return 0
             if left:
-                if count > 1024:
-                    return (1 if value > 0 else -1) << 1024
-                return value << count
+                return _Shifted(value, count) if count > 1024 else (value << count)
             if count > value.bit_length():
                 return -1 if value < 0 else 0
             return value >> count

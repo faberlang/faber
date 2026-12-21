@@ -137,6 +137,70 @@ main {
         b"error: 9223372036854775808 does not fit in `i64` (declaration of `limit`)\n",
     )
 
+    # Exercise _Shifted directly against the emitted runtime (large runtime
+    # shift counts infer `inf`, which the compiler gates out of --target python).
+    shift_check = r'''
+import io, operator, runpy, sys
+from contextlib import redirect_stderr
+m = runpy.run_path(sys.argv[1])
+_shift, _store, _divide = m["_shift"], m["_store"], m["_divide"]
+assert _shift(_shift(1, 1025, True), 1025, False) == 1
+assert _shift(_shift(-3, 1025, True), 1025, False) == -3
+huge = 1_000_000_000
+assert _shift(_shift(1, huge, True), huge, False) == 1
+assert _shift(_shift(1, huge, True), huge + 1, False) == 0
+assert _shift(_shift(-1, huge, True), huge + 5, False) == -1
+assert _shift(_shift(1, 1025, True), 1, False) == (1 << 1024)
+assert _store(_shift(1, huge, True), "u64", "modular-word", "") == 0
+assert _store(_shift(-3, huge, True), "i64", "modular-word", "") == 0
+assert _store(_shift(1, huge, True), "i64", "saturating-word", "") == (1 << 63) - 1
+assert _store(_shift(-1, huge, True), "i64", "saturating-word", "") == -(1 << 63)
+assert _store(_shift(-1, huge, True), "u64", "saturating-word", "") == 0
+assert _store(_shift(-1, 63, True), "i64", "checked", " (declaration of `min`)") == -(1 << 63)
+assert _shift(_shift(1, 1025, True) * 3, 1025, False) == 3
+assert _shift(_shift(1, 1025, True) * _shift(2, 1000, True), 2025, False) == 2
+assert _shift(1, 1025, True) * 0 == 0
+assert _shift(1, 1025, True) == (1 << 1025)
+assert _shift(1, 1025, True) != (1 << 1025) + 1
+assert _shift(1, 1025, True) < (1 << 1025) + 1
+assert not (_shift(1, 1025, True) < (1 << 1025))
+assert _shift(-1, 1025, True) == -(1 << 1025)
+assert _shift(-1, 1025, True) < -(1 << 1025) + 1
+assert not (_shift(-1, 1025, True) < -(1 << 1025) - 1)
+assert _shift(1, 1025, True) == _shift(2, 1024, True)
+assert _shift(1, 1025, True) < _shift(3, 1024, True)
+assert _shift(-1, 1026, True) < _shift(-2, 1024, True)
+assert _shift(_divide(_shift(1, 1025, True), 2, operator.floordiv), 1024, False) == 1
+assert _divide(_shift(1, 1025, True), 1 << 1025, operator.floordiv) == 1
+assert _divide(_shift(1, 1025, True), 2, operator.mod) == 0
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(_shift(1, huge, True), "i64", "checked", " (declaration of `overflowed`)")
+    raise AssertionError("expected checked overflow trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert "does not fit in `i64` (declaration of `overflowed`)" in buf.getvalue(), buf.getvalue()
+assert "OverflowError" not in buf.getvalue()
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(_shift(-1, huge, True), "u64", "checked", " (declaration of `neg`)")
+    raise AssertionError("expected negative unsigned trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert "negative value cannot be stored in an unsigned slot" in buf.getvalue(), buf.getvalue()
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _divide(_shift(1, huge, True), 0, operator.floordiv)
+    raise AssertionError("expected divide-by-zero trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert "ERR032" in buf.getvalue(), buf.getvalue()
+'''
+    run("python3", "-c", shift_check, scalar_script)
+
     # Probe dispatch without assuming the compiler has released this target.
     caps["target"] = "pyprobe"
     caps.pop("package_files_v1")  # Exercise the original single-artifact negotiation.
