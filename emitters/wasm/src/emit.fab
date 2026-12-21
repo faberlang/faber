@@ -2238,7 +2238,7 @@ class WasmEmitter {
             self.emit_expr(mut st, iks[1])
             self.emit_expr(mut st, iks[2])
 
-            if es.is_i32_handle_kind(kkind) {
+            if et.is_handle_kind(kkind) {
                 st.op(binary.OP_I64_EXTEND_I32_S)
             }
 
@@ -2258,6 +2258,7 @@ class WasmEmitter {
                 binary.write_u32(mut st.code, vtmp)
             }
 
+            ed.emit_array_push_d64_pack(mut st, vkind)
             ecol.emit_index_map_put_tail(mut st, self.mod, vkind)
 
             if vtmp ≽ 0 {
@@ -5809,7 +5810,7 @@ class WasmEmitter {
                 let int key_loc ← st.alloc_local(-1, binary.VAL_I64)
                 self.emit_expr(mut st, sks[1])
 
-                if es.is_i32_handle_kind(kkind) {
+                if et.is_handle_kind(kkind) {
                     st.op(binary.OP_I64_EXTEND_I32_S)
                 }
 
@@ -6017,6 +6018,7 @@ class WasmEmitter {
 
             st.local_get(a_loc)
             self.emit_expr(mut st, elk[1])
+            ed.emit_array_push_d64_pack(mut st, ekind)
             ecol.emit_array_push_elem(mut st, self.mod, ekind, false)
         }
 
@@ -6064,7 +6066,7 @@ class WasmEmitter {
             let string rk ← self.type_kind(res_ty)
             self.emit_expr(mut st, idx_expr)
 
-            if es.is_i32_handle_kind(kkind) {
+            if et.is_handle_kind(kkind) {
                 st.op(binary.OP_I64_EXTEND_I32_S)
             }
 

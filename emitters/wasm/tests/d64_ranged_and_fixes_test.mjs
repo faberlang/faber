@@ -320,6 +320,35 @@ function runCorpusCase(relPath, expectedStdout, expectedRc = 0, stderrSubstr = n
   }
 }
 
+function runInlineCase(sourceText, expectedStdout) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "faber-w7-inline-"));
+  const fakeHome = path.join(tmpDir, "home");
+  const outDir = path.join(tmpDir, "out");
+  const srcPath = path.join(tmpDir, "main.fab");
+  fs.mkdirSync(fakeHome, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(srcPath, sourceText, "utf8");
+  try {
+    const env = {
+      ...process.env,
+      HOME: fakeHome,
+      PATH: `${path.dirname(EMITTER_BIN)}:${process.env.PATH || ""}`,
+    };
+    const b = spawnSync(FABER_BIN, ["build", "-t", "wasm", "-o", outDir, srcPath], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(b.status, 0, `inline build failed: ${b.stderr}\n${b.stdout}`);
+    const wasmFile = fs.readdirSync(outDir).find((f) => f.endsWith(".wasm"));
+    assert.ok(wasmFile, "no .wasm emitted for inline case");
+    const r = spawnSync("node", [HOST_MJS, path.join(outDir, wasmFile)], { encoding: "utf8" });
+    assert.equal(r.status, 0, `inline run failed: ${r.stderr}`);
+    assert.equal(r.stdout, expectedStdout, "inline stdout mismatch");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 await runDirectUnitTests();
 
 if (fs.existsSync(EMITTER_BIN) && fs.existsSync(FABER_BIN)) {
@@ -513,6 +542,22 @@ if (fs.existsSync(EMITTER_BIN) && fs.existsSync(FABER_BIN)) {
     "",
     70,
     "integer overflow"
+  );
+  runInlineCase(
+    [
+      "+++ toml",
+      'locale = "en"',
+      "+++ faber",
+      'import from "norma:console"',
+      "main {",
+      "    mut map<string, d64> m ← {}",
+      '    m["a"] ← 1.25',
+      '    m["b"] ← 2.5',
+      '    console.out ⇇ "§\\n"(m["a"] + m["b"])',
+      "}",
+      "",
+    ].join("\n"),
+    "3.75\n"
   );
   console.log("[PASS] d64_ranged_and_fixes end-to-end corpus tests");
 } else {
