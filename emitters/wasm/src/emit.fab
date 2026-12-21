@@ -4160,9 +4160,12 @@ class WasmEmitter {
                     st.local_set(arr_len_loc)
                 }
 
+                let bool arg_has_copy ← hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy"
+
                 for range 0 ‥ rem let j {
                     let int pidx ← emitted_params + j
                     let int pwty ← callee.param_types[pidx]
+                    let bool clone_copy ← ecol.param_needs_copy_clone(self.trees, self.units, callee, pidx, arg_has_copy)
                     let int def_expr ← ea.find_fn_param_default_expr(self.trees, self.units, callee.unit_id, callee.def_id, pidx)
                     let int p_opt ← when pidx ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[pidx]) else 0
 
@@ -4173,7 +4176,7 @@ class WasmEmitter {
                         st.op(binary.OP_IF)
                         st.op(pwty)
                         st.ctrl_depth ← st.ctrl_depth + 1
-                        ecol.emit_spread_arg_elem(mut st, self.mod, arr_loc, j, pwty)
+                        ecol.emit_spread_arg_elem(mut st, self.mod, arr_loc, j, pwty, clone_copy)
                         st.op(binary.OP_ELSE)
 
                         if def_expr ≽ 0 {
@@ -4191,7 +4194,7 @@ class WasmEmitter {
                         st.op(binary.OP_END)
                     }
                     else {
-                        ecol.emit_spread_arg_elem(mut st, self.mod, arr_loc, j, pwty)
+                        ecol.emit_spread_arg_elem(mut st, self.mod, arr_loc, j, pwty, clone_copy)
                     }
                 }
 
@@ -4199,11 +4202,12 @@ class WasmEmitter {
             }
             else {
                 let int arg_expr ← hir.kid_at(self.htree, arg_node, 4)
+                let bool arg_has_copy ← hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy"
                 let int p_opt ← when emitted_params ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[emitted_params]) else 0
                 self.emit_expr_opt(mut st, arg_expr, p_opt)
 
-                if hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy" {
-                    eet.emit_marked_expr_tail(self.htree, mut st, self.mod, "copy", self.type_kind(self.expr_type(arg_expr)))
+                if ecol.param_needs_copy_clone(self.trees, self.units, callee, emitted_params, arg_has_copy) {
+                    st.call(self.mod.imp_collection_copy)
                 }
 
                 emitted_params ← emitted_params + 1
@@ -4435,11 +4439,12 @@ class WasmEmitter {
 
             if hir.kid_count(self.htree, arg_node) ≽ 5 {
                 let int arg_expr ← hir.kid_at(self.htree, arg_node, 4)
+                let bool arg_has_copy ← hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy"
                 let int p_opt ← when emitted ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[emitted]) else 0
                 self.emit_expr_opt(mut st, arg_expr, p_opt)
 
-                if hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy" {
-                    eet.emit_marked_expr_tail(self.htree, mut st, self.mod, "copy", self.type_kind(self.expr_type(arg_expr)))
+                if ecol.param_needs_copy_clone(self.trees, self.units, callee, emitted, arg_has_copy) {
+                    st.call(self.mod.imp_collection_copy)
                 }
 
                 emitted ← emitted + 1
@@ -5872,11 +5877,12 @@ class WasmEmitter {
 
             if hir.kid_count(self.htree, arg_node) ≽ 5 {
                 let int arg_expr ← hir.kid_at(self.htree, arg_node, 4)
+                let bool arg_has_copy ← hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy"
                 let int p_opt ← when emitted ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[emitted]) else 0
                 self.emit_expr_opt(mut st, arg_expr, p_opt)
 
-                if hir.atom_text(self.htree, hir.kid_at(self.htree, arg_node, 3)) ≡ "copy" {
-                    eet.emit_marked_expr_tail(self.htree, mut st, self.mod, "copy", self.type_kind(self.expr_type(arg_expr)))
+                if ecol.param_needs_copy_clone(self.trees, self.units, callee, emitted, arg_has_copy) {
+                    st.call(self.mod.imp_collection_copy)
                 }
 
                 emitted ← emitted + 1

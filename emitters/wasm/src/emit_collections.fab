@@ -223,7 +223,46 @@ fn count_explicit_args_after(sexp.Tree htree, int args_node, int start_idx) → 
 }
 
 @ public
-fn emit_spread_arg_elem(mut es.FnState st, mb.WasmModule mod, int arr_loc, int j, int pwty) → void {
+fn is_copy_ref_param(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
+    return nid ≽ 0 and hir.kid_count(htree, nid) ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "copy"
+}
+
+@ public
+fn param_needs_copy_clone(
+    list<sexp.Tree> trees,
+    list<ug.UnitInfo> units,
+    es.FnDecl callee,
+    int pidx,
+    bool arg_has_copy
+) → bool {
+    if pidx ≺ 0 or pidx ≽ callee.param_ty_ids.length() then return false
+
+    let ug.UnitInfo cu ← units[callee.unit_id]
+    let sexp.Tree ct ← trees[cu.tree_idx]
+    mut list<int> rtypes ← copy cu.resolved_types
+    mut list<string> tkinds ← copy cu.type_kinds
+    let int pty ← callee.param_ty_ids[pidx]
+
+    if ¬arg_has_copy and ¬is_copy_ref_param(ct, cu.type_nodes, mut rtypes, pty) then return false
+
+    return eet.is_copyable_kind(et.type_kind(ct, cu.type_nodes, mut rtypes, mut tkinds, pty))
+}
+
+@ public
+fn emit_spread_arg_elem(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int j,
+    int pwty,
+    bool clone_copy
+) → void {
     st.local_get(arr_loc)
     st.i64_const(j)
 
@@ -235,6 +274,10 @@ fn emit_spread_arg_elem(mut es.FnState st, mb.WasmModule mod, int arr_loc, int j
 
         if pwty ≡ binary.VAL_I32 {
             st.op(binary.OP_I32_WRAP_I64)
+
+            if clone_copy {
+                st.call(mod.imp_collection_copy)
+            }
         }
     }
 }
