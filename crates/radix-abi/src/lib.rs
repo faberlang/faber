@@ -897,6 +897,11 @@ abi_string_family! {
         SYMBOL_ARRAY_SUM_U64 = "__faber_rt_v1_array_sum_u64",
         // Single-scalar codepoint extraction (`via code` conversion).
         SYMBOL_CHAR_CODE = "__faber_rt_v1_char_code",
+        // Instant construction, epoch conversion, comparison, and boxing helpers.
+        SYMBOL_INSTANS_FROM_EPOCH = "__faber_rt_v1_instans_from_epoch",
+        SYMBOL_INSTANS_EPOCH = "__faber_rt_v1_instans_epoch",
+        SYMBOL_INSTANS_COMPARE = "__faber_rt_v1_instans_compare",
+        SYMBOL_INSTANS_BOX = "__faber_rt_v1_instans_box",
     }
 }
 
@@ -911,6 +916,7 @@ pub const PROMOTE_KIND_SET: i32 = 6;
 pub const PROMOTE_KIND_REGEX: i32 = 7;
 pub const PROMOTE_KIND_MATCH: i32 = 8;
 pub const PROMOTE_KIND_VALUE: i32 = 9;
+pub const PROMOTE_KIND_INSTANS: i32 = 10;
 
 // Genus extraction needs named fields because the dynamic table has no physical struct offsets.
 // SYMBOL_VALOR_GET_GENUS receives parallel arrays in declaration order: UTF-8 names, VALUE_KIND_*

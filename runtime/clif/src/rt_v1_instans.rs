@@ -1,0 +1,347 @@
+//! Instant (`instans`) and remaining dynamic-value (`valor_get_*_or`)
+//! `faber-rt-v1` facade exports over `runtime/clif`.
+//!
+//! Kept in a dedicated module beside `rt_v1.rs` and `rt_v1_lifecycle.rs` so
+//! `radix-lir-lower` can lower precision-aware instants and full `valor ↦ T`
+//! extraction without touching raw `__faber_clif_v1_*` entry points.
+
+use crate::arena::{Arena, ArenaPointer, arena_ref};
+use crate::ins::{
+    __faber_clif_v1_ins_box, __faber_clif_v1_ins_compare, __faber_clif_v1_ins_epoch,
+    __faber_clif_v1_ins_from_epoch, __faber_clif_v1_ins_parse, __faber_clif_v1_ins_retag,
+    __faber_clif_v1_ins_text, __faber_clif_v1_ins_unbox,
+};
+use crate::list::{List, list_new_from, list_ref};
+use crate::packed_byte_list::{PackedByteList, packed_bytes};
+use crate::rt_v1::RtArray;
+use crate::rt_v1_collections::__faber_rt_v1_ascii_from_text;
+use crate::text::{empty_text_handle, text_bytes};
+use crate::values::{Present, TAG_LIST, TAG_OPT, TAG_PACKED_BYTES, TAG_TEXT, is_bits_tag};
+
+// ---------------------------------------------------------------------------
+// Instants (`instans` / `SizedInstant`)
+// ---------------------------------------------------------------------------
+
+/// Parse RFC 3339 `text` into an arena-owned instant at `precision`, returning
+/// null when `text` is null or malformed.
+///
+/// # Safety
+///
+/// `arena` is live and `text` is null or addresses a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_instans_from_text(
+    arena: *const Arena,
+    text: *const u8,
+    precision: i32,
+) -> *const u8 {
+    if text.is_null() {
+        return std::ptr::null();
+    }
+    unsafe { __faber_clif_v1_ins_parse(arena, text, precision) }
+}
+
+/// Parse RFC 3339 `text` into an instant at `precision`, returning `fallback`
+/// when `text` is null or malformed.
+///
+/// # Safety
+///
+/// `arena` is live and `text` is null or addresses a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_instans_from_text_or(
+    arena: *const Arena,
+    text: *const u8,
+    precision: i32,
+    fallback: *const u8,
+) -> *const u8 {
+    let parsed = unsafe { __faber_rt_v1_instans_from_text(arena, text, precision) };
+    if parsed.is_null() { fallback } else { parsed }
+}
+
+/// Unbox a dynamic [`Present`] into an instant at `precision`, returning null
+/// when `val` is null, mismatched, or malformed RFC 3339 text.
+///
+/// # Safety
+///
+/// `arena` is live and `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_instans_from_valor(
+    arena: *const Arena,
+    val: *const Present,
+    precision: i32,
+) -> *const u8 {
+    unsafe { __faber_clif_v1_ins_unbox(arena, val, precision) }
+}
+
+/// Unbox a dynamic [`Present`] into an instant at `precision`, returning
+/// `fallback` when `val` is null, mismatched, or malformed RFC 3339 text.
+///
+/// # Safety
+///
+/// `arena` is live and `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_instans_from_valor_or(
+    arena: *const Arena,
+    val: *const Present,
+    precision: i32,
+    fallback: *const u8,
+) -> *const u8 {
+    let unboxed = unsafe { __faber_clif_v1_ins_unbox(arena, val, precision) };
+    if unboxed.is_null() { fallback } else { unboxed }
+}
+
+/// Retag an instant handle to `precision` (`INSTANS_PRECISION_*`), returning
+/// null when `ins` is null.
+///
+/// # Safety
+///
+/// `arena` is live and `ins` is null or addresses a live instant handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_instans_retag(
+    arena: *const Arena,
+    ins: *const u8,
+    precision: i32,
+) -> *const u8 {
+    if ins.is_null() {
+        return std::ptr::null();
+    }
+    unsafe { __faber_clif_v1_ins_retag(arena, ins, precision) }
+}
+
+/// Format an instant handle as an arena-owned RFC 3339 text handle.
+///
+/// # Safety
+///
+/// `arena` is live and `ins` is null or addresses a live instant handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_instans_get_text(
+    arena: *const Arena,
+    ins: *const u8,
+) -> *const u8 {
+    if ins.is_null() {
+        return empty_text_handle();
+    }
+    unsafe { __faber_clif_v1_ins_text(arena, ins) }
+}
+
+/// Diagnostic display rendering of an instant handle (RFC 3339 text).
+///
+/// # Safety
+///
+/// `arena` is live and `ins` is null or addresses a live instant handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_instans_display(
+    arena: *const Arena,
+    ins: *const u8,
+) -> *const u8 {
+    unsafe { __faber_rt_v1_instans_get_text(arena, ins) }
+}
+
+/// Construct an arena-owned instant from an epoch integer in `precision`'s native unit.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_instans_from_epoch(
+    arena: *const Arena,
+    epoch: i64,
+    precision: i32,
+) -> *const u8 {
+    __faber_clif_v1_ins_from_epoch(arena, epoch, precision)
+}
+
+/// Return the epoch count of an instant in its declared precision's native unit.
+///
+/// # Safety
+///
+/// `ins` is null or addresses a live instant handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_instans_epoch(arena: *const Arena, ins: *const u8) -> i64 {
+    if ins.is_null() {
+        return 0;
+    }
+    unsafe { __faber_clif_v1_ins_epoch(arena, ins) }
+}
+
+/// Three-way comparison of two instants at the coarser precision: `-1`, `0`, or `1`.
+///
+/// # Safety
+///
+/// `left` and `right` are null or address live instant handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_instans_compare(
+    arena: *const Arena,
+    left: *const u8,
+    right: *const u8,
+) -> i32 {
+    match (left.is_null(), right.is_null()) {
+        (true, true) => 0,
+        (true, false) => -1,
+        (false, true) => 1,
+        (false, false) => unsafe { __faber_clif_v1_ins_compare(arena, left, right) },
+    }
+}
+
+/// Box an instant handle into an arena-owned `Present`, returning null if `ins` is null.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_instans_box(arena: *const Arena, ins: *const u8) -> *const Present {
+    if ins.is_null() {
+        return std::ptr::null();
+    }
+    __faber_clif_v1_ins_box(arena, ins)
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic value extractors (`valor_get_*_or`)
+// ---------------------------------------------------------------------------
+
+fn alloc_bytes_handle(arena: *const Arena, raw: &[u8]) -> *const u8 {
+    let total = size_of::<i64>().saturating_add(raw.len());
+    let ptr = arena_ref(arena).alloc_raw(total, align_of::<i64>());
+    let len_i64 = i64::try_from(raw.len()).unwrap_or(i64::MAX);
+    unsafe {
+        std::ptr::write_unaligned(ptr.cast::<i64>(), len_i64);
+        if !raw.is_empty() {
+            std::ptr::copy_nonoverlapping(raw.as_ptr(), ptr.add(size_of::<i64>()), raw.len());
+        }
+    }
+    ptr.cast_const()
+}
+
+/// Extract a NUL-terminated ASCII pointer from a `TAG_TEXT` [`Present`], or
+/// return `fallback` when `val` is null, non-text, non-ASCII, or contains NUL.
+///
+/// # Safety
+///
+/// `arena` is live and `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_ascii_or(
+    arena: *const Arena,
+    val: *const Present,
+    fallback: *const u8,
+) -> *const u8 {
+    let Some(p) = (unsafe { val.as_ref() }) else {
+        return fallback;
+    };
+    if p.tag != TAG_TEXT {
+        return fallback;
+    }
+    let text_ptr = std::ptr::with_exposed_provenance::<u8>(usize::try_from(p.bits).unwrap_or(0));
+    if text_ptr.is_null() {
+        return fallback;
+    }
+    let raw = unsafe { text_bytes(text_ptr) };
+    if raw.iter().any(|&b| b == 0 || b >= 128) {
+        return fallback;
+    }
+    unsafe { __faber_rt_v1_ascii_from_text(arena, text_ptr) }.cast_const()
+}
+
+/// Extract a length-prefixed `[len: i64 LE, bytes...]` handle from a boxed byte
+/// sequence (`TAG_PACKED_BYTES` or a `TAG_LIST` whose elements are all
+/// `is_bits_tag` values in `0..=255`), or return `fallback` on null or mismatch.
+///
+/// # Safety
+///
+/// `arena` is live and `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_octeti_or(
+    arena: *const Arena,
+    val: *const Present,
+    fallback: *const u8,
+) -> *const u8 {
+    let Some(p) = (unsafe { val.as_ref() }) else {
+        return fallback;
+    };
+    let addr = usize::try_from(p.bits).unwrap_or(0);
+    if addr == 0 {
+        return fallback;
+    }
+    match p.tag {
+        TAG_PACKED_BYTES => {
+            let packed_ptr = std::ptr::with_exposed_provenance::<PackedByteList>(addr);
+            let raw = unsafe { packed_bytes(packed_ptr) };
+            alloc_bytes_handle(arena, raw)
+        }
+        TAG_LIST => {
+            let list_ptr = std::ptr::with_exposed_provenance::<List>(addr);
+            let list = unsafe { list_ref(list_ptr) };
+            let mut out = Vec::with_capacity(list.items.len());
+            for &(tag, bits) in list.items.as_slice() {
+                if !is_bits_tag(tag) {
+                    return fallback;
+                }
+                let Ok(byte) = u8::try_from(bits) else {
+                    return fallback;
+                };
+                out.push(byte);
+            }
+            alloc_bytes_handle(arena, &out)
+        }
+        _ => fallback,
+    }
+}
+
+/// Extract an [`RtArray`] handle from a `TAG_LIST` [`Present`], or return
+/// `fallback` on null or mismatched tag.
+///
+/// When `fallback.elem_tag == TAG_OPT` (`list<value>`), raw element cells are
+/// wrapped into `TAG_OPT`-boxed [`Present`] handles without double-boxing
+/// existing `TAG_OPT` cells, mirroring `__faber_rt_v1_valor_get_map_or`.
+///
+/// # Safety
+///
+/// `arena` is live and `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_array_or(
+    arena: *const Arena,
+    val: *const Present,
+    fallback: *mut RtArray,
+) -> *mut RtArray {
+    let Some(p) = (unsafe { val.as_ref() }) else {
+        return fallback;
+    };
+    if p.tag != TAG_LIST {
+        return fallback;
+    }
+    let list_ptr =
+        std::ptr::with_exposed_provenance_mut::<List>(usize::try_from(p.bits).unwrap_or(0));
+    if list_ptr.is_null() {
+        return fallback;
+    }
+    let orig = unsafe { list_ref(list_ptr) };
+    let fallback_ref = unsafe { fallback.as_ref() };
+    if fallback_ref.is_some_and(|fb| fb.elem_tag == TAG_OPT) {
+        let has_raw = orig.items.as_slice().iter().any(|&(t, _)| t != TAG_OPT);
+        let out_list = if has_raw {
+            let normalized: Vec<(i32, i64)> = orig
+                .items
+                .as_slice()
+                .iter()
+                .map(|&(t, b)| {
+                    if t == TAG_OPT {
+                        (t, b)
+                    } else {
+                        let boxed = arena.put(Present { tag: t, bits: b });
+                        (TAG_OPT, boxed as i64)
+                    }
+                })
+                .collect();
+            list_new_from(arena, &normalized)
+        } else {
+            list_ptr
+        };
+        return arena.put(RtArray {
+            elem_tag: TAG_OPT,
+            list: out_list,
+        });
+    }
+    let elem_tag = orig.items.as_slice().first().map_or_else(
+        || fallback_ref.map_or(TAG_OPT, |fb| fb.elem_tag),
+        |&(t, _)| t,
+    );
+    arena.put(RtArray {
+        elem_tag,
+        list: list_ptr,
+    })
+}
+
+#[cfg(test)]
+#[path = "rt_v1_instans_test.rs"]
+mod tests;
