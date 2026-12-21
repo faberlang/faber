@@ -1,19 +1,27 @@
 //! Extra non-tensor type classification, DAG memoization, bounded queue/stack
 //! capacity guards, and byte-buffer collection operations.
 
-use crate::aggregate::LoweredValue;
+use crate::aggregate::{LoweredValue, ResolvedPlace};
 use crate::collections::{bool_info, i64_info};
 use crate::layout::{
-    AggregateLayoutKind, HandleKind, MAX_PHYSICAL_LAYOUT_BYTES, PhysicalLayout, ValueRepr,
-    align_up, classify_repr_with_channels, classify_type_id, peel_aliases,
+    AggregateLayoutKind, HandleKind, ImportTable, MAX_PHYSICAL_LAYOUT_BYTES, PhysicalLayout,
+    ValueRepr, align_up, classify_repr_with_channels, classify_type_id, peel_aliases,
 };
+use crate::text_windowing::ProjectedStep;
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
+use radix_abi::{
+    SYMBOL_INTERVAL_END, SYMBOL_INTERVAL_INCLUSIVE, SYMBOL_INTERVAL_START, SYMBOL_INTERVAL_STEP,
+    TRAP_KIND_PROGRAM_LOGIC,
+};
 use radix_hir::DefId;
 use radix_lir::{
-    BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, Term,
-    TrapKind, Ty, ValId,
+    BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp, MemFlags, Op,
+    Term, TrapKind, Ty, ValId,
 };
 use radix_mir::{MirCollectionOp, MirOperand, MirPlace, MirType, MirValidationContext};
+use radix_runtime_contract::trap::text::{
+    INTEGER_INDEX_OUT_OF_RANGE, LIST_WINDOW_OUT_OF_BOUNDS, NEGATIVE_INDEX,
+};
 use radix_types::{
     AppliedArg, IndexExpr, IntPolicy, NumericWidth, SemanticMutability, Type, TypeId,
 };
@@ -250,7 +258,481 @@ fn byte_info() -> ScalarInfo {
     }
 }
 
+impl ImportTable {
+    pub(crate) fn interval_start(&mut self) -> ImportId {
+        self.intern(SYMBOL_INTERVAL_START, vec![Ty::Ptr], vec![Ty::I64])
+    }
+    pub(crate) fn interval_end(&mut self) -> ImportId {
+        self.intern(SYMBOL_INTERVAL_END, vec![Ty::Ptr], vec![Ty::I64])
+    }
+    pub(crate) fn interval_step(&mut self) -> ImportId {
+        self.intern(SYMBOL_INTERVAL_STEP, vec![Ty::Ptr], vec![Ty::I64])
+    }
+    pub(crate) fn interval_inclusive(&mut self) -> ImportId {
+        self.intern(SYMBOL_INTERVAL_INCLUSIVE, vec![Ty::Ptr], vec![Ty::I32])
+    }
+}
+
 impl FnLowerer<'_> {
+    /// Load a `BoundedArray` live length at offset `0` and trap `IndexOutOfBounds`
+    /// for negative indices or indices `>= live_len` (handling narrow, unsigned,
+    /// `I128`, and `WideLimbs` indices without silent truncation).
+    pub(crate) fn lower_bounded_index_checked_inner(
+        &mut self,
+        array_addr: ValId,
+        idx_op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let live_len = self.load_i64(&mut cursor.insts, array_addr);
+        match self.lower_typed_operand(idx_op, cursor, completed, None)? {
+            LoweredValue::Scalar(idx_val, idx_info) if idx_info.ty.is_int() => {
+                let (oob, idx_i64) = if idx_info.ty == Ty::I128 {
+                    let max_i64 =
+                        self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
+                    let out_of_i64 = if idx_info.is_signed_int() {
+                        let min_i64 = self
+                            .emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MIN)));
+                        let below = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_val, min_i64);
+                        let above = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, idx_val, max_i64);
+                        self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, below, above)
+                    } else {
+                        self.emit_cmp(&mut cursor.insts, CmpOp::UGt, idx_val, max_i64)
+                    };
+                    self.emit_message_trap_branch(
+                        cursor,
+                        completed,
+                        out_of_i64,
+                        INTEGER_INDEX_OUT_OF_RANGE,
+                        TRAP_KIND_PROGRAM_LOGIC,
+                        TrapKind::ProgramLogic,
+                    );
+                    let idx_i64 =
+                        self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, idx_val, Ty::I64);
+                    let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                    let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
+                    let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
+                    (
+                        self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi),
+                        idx_i64,
+                    )
+                } else {
+                    let idx_i64 = self.fit_extend(&mut cursor.insts, idx_val, idx_info, Ty::I64);
+                    let oob = if idx_info.is_signed_int() {
+                        let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                        let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
+                        let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
+                        self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi)
+                    } else {
+                        self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len)
+                    };
+                    (oob, idx_i64)
+                };
+                self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
+                Ok(idx_i64)
+            }
+            LoweredValue::Physical {
+                addr: waddr,
+                layout,
+                ..
+            } if crate::wide::wide_spec(&layout).is_some() => {
+                let idx_i64 = self.narrow_wide_index_to_i64(waddr, cursor, completed);
+                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
+                let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
+                let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
+                self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
+                Ok(idx_i64)
+            }
+            _ => Err(refuse("non-int-array-index", &self.name)),
+        }
+    }
+
+    /// Resolve a `MirProjection::Index` / `ProvenIndex` on a `HandleKind::Bytes` slot.
+    ///
+    /// Interval indices allocate a windowed `Bytes` buffer matching list windowing
+    /// semantics; integer indices (including `I128` and `WideLimbs`) bounds-check
+    /// against `[0, len)` and yield a writable `ResolvedPlace::Scalar` byte at `ptr + 8 + idx`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resolve_bytes_index(
+        &mut self,
+        addr: ValId,
+        static_offset: u32,
+        idx_op: &MirOperand,
+        is_last: bool,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ProjectedStep, LowerError> {
+        let (base, load_off) = match i32::try_from(static_offset) {
+            Ok(off) => (addr, off),
+            Err(_) => (
+                self.emit_ptr_offset(&mut cursor.insts, addr, static_offset),
+                0,
+            ),
+        };
+        let bytes_ptr = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(bytes_ptr, Ty::Ptr)],
+            op: Op::Load {
+                addr: base,
+                offset: load_off,
+                ty: Ty::Ptr,
+                flags: MemFlags::natural(),
+            },
+        });
+        let idx_val = self.lower_typed_operand(idx_op, cursor, completed, None)?;
+        if let LoweredValue::Handle {
+            ptr: iv_ptr,
+            kind: HandleKind::Interval,
+        } = idx_val
+        {
+            let windowed = self.emit_bytes_window(bytes_ptr, iv_ptr, cursor, completed);
+            if is_last {
+                return Ok(ProjectedStep::Done(ResolvedPlace::Computed(
+                    LoweredValue::Handle {
+                        ptr: windowed,
+                        kind: HandleKind::Bytes,
+                    },
+                )));
+            }
+            let slot = self.alloc_layout_slot(8, 8);
+            let slot_addr = self.emit_stack_addr(&mut cursor.insts, slot);
+            cursor.insts.push(Inst {
+                results: vec![],
+                op: Op::Store {
+                    addr: slot_addr,
+                    offset: 0,
+                    val: windowed,
+                    flags: MemFlags::natural(),
+                },
+            });
+            return Ok(ProjectedStep::Next {
+                addr: slot_addr,
+                repr: ValueRepr::Handle(HandleKind::Bytes),
+            });
+        }
+        let len = self.load_i64(&mut cursor.insts, bytes_ptr);
+        let idx64 = self.check_bytes_index_trapping(idx_val, len, cursor, completed)?;
+        let header = self.emit_const(&mut cursor.insts, Constant::I64(8));
+        let off = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: header,
+                rhs: idx64,
+            },
+        );
+        let elem_addr = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::Ptr,
+            Op::PtrAdd {
+                base: bytes_ptr,
+                offset: off,
+            },
+        );
+        if is_last {
+            Ok(ProjectedStep::Done(ResolvedPlace::Scalar {
+                addr: elem_addr,
+                offset: 0,
+                info: byte_info(),
+            }))
+        } else {
+            Ok(ProjectedStep::Next {
+                addr: elem_addr,
+                repr: ValueRepr::Scalar(byte_info()),
+            })
+        }
+    }
+
+    fn check_bytes_index_trapping(
+        &mut self,
+        idx_val: LoweredValue,
+        len: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match idx_val {
+            LoweredValue::Scalar(raw_idx, idx_info) if idx_info.ty.is_int() => {
+                let (in_bounds, idx64) =
+                    self.emit_bytes_checked_index(&mut cursor.insts, raw_idx, idx_info, len);
+                let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                let oob = self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, in_bounds, one);
+                self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
+                Ok(idx64)
+            }
+            LoweredValue::Physical {
+                addr: waddr,
+                layout,
+                ..
+            } if crate::wide::wide_spec(&layout).is_some() => {
+                let idx64 = self.narrow_wide_index_to_i64(waddr, cursor, completed);
+                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx64, zero);
+                let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx64, len);
+                let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
+                self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
+                Ok(idx64)
+            }
+            _ => Err(refuse("non-int-array-index", &self.name)),
+        }
+    }
+
+    /// Copy the interval-selected byte window of a length-prefixed `Bytes` handle
+    /// into a freshly arena-allocated `Bytes` buffer matching `__faber_clif_v1_list_range`.
+    pub(crate) fn emit_bytes_window(
+        &mut self,
+        bytes_ptr: ValId,
+        iv_ptr: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> ValId {
+        let s_imp = self.imports.interval_start();
+        let e_imp = self.imports.interval_end();
+        let st_imp = self.imports.interval_step();
+        let inc_imp = self.imports.interval_inclusive();
+        let start = self.call_rt_import_val(&mut cursor.insts, s_imp, &[iv_ptr], Ty::I64);
+        let end_raw = self.call_rt_import_val(&mut cursor.insts, e_imp, &[iv_ptr], Ty::I64);
+        let step = self.call_rt_import_val(&mut cursor.insts, st_imp, &[iv_ptr], Ty::I64);
+        let inc32 = self.call_rt_import_val(&mut cursor.insts, inc_imp, &[iv_ptr], Ty::I32);
+        let len = self.load_i64(&mut cursor.insts, bytes_ptr);
+
+        let zero64 = self.emit_const(&mut cursor.insts, Constant::I64(0));
+        let start_neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, start, zero64);
+        let end_neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, end_raw, zero64);
+        let any_neg = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, start_neg, end_neg);
+        self.emit_message_trap_branch(
+            cursor,
+            completed,
+            any_neg,
+            NEGATIVE_INDEX,
+            TRAP_KIND_PROGRAM_LOGIC,
+            TrapKind::ProgramLogic,
+        );
+
+        let start128 = self.emit_convert(&mut cursor.insts, ConvertOp::SExt, start, Ty::I128);
+        let end_raw128 = self.emit_convert(&mut cursor.insts, ConvertOp::SExt, end_raw, Ty::I128);
+        let inc128 = self.emit_convert(&mut cursor.insts, ConvertOp::ZExt, inc32, Ty::I128);
+        let end128 = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I128,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: end_raw128,
+                rhs: inc128,
+            },
+        );
+        let len128 = self.emit_convert(&mut cursor.insts, ConvertOp::ZExt, len, Ty::I128);
+        let bad_order = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, start128, end128);
+        let past_len = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, end128, len128);
+        let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, bad_order, past_len);
+        self.emit_message_trap_branch(
+            cursor,
+            completed,
+            oob,
+            LIST_WINDOW_OUT_OF_BOUNDS,
+            TRAP_KIND_PROGRAM_LOGIC,
+            TrapKind::ProgramLogic,
+        );
+
+        let bad_step = self.emit_cmp(&mut cursor.insts, CmpOp::SLe, step, zero64);
+        self.emit_trap_branch(cursor, completed, bad_step, TrapKind::ProgramLogic);
+
+        let end64 = self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, end128, Ty::I64);
+        let span = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Sub,
+                lhs: end64,
+                rhs: start,
+            },
+        );
+        let one64 = self.emit_const(&mut cursor.insts, Constant::I64(1));
+        let has_elems = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, span, zero64);
+        let span_m1 = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Sub,
+                lhs: span,
+                rhs: one64,
+            },
+        );
+        let q = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::UDiv,
+                lhs: span_m1,
+                rhs: step,
+            },
+        );
+        let q_p1 = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: q,
+                rhs: one64,
+            },
+        );
+        let out_len = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(out_len, Ty::I64)],
+            op: Op::Select {
+                cond: has_elems,
+                when_true: q_p1,
+                when_false: zero64,
+            },
+        });
+
+        let eight = self.emit_const(&mut cursor.insts, Constant::I64(8));
+        let total = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: eight,
+                rhs: out_len,
+            },
+        );
+        let alloc_imp = self.imports.arena_alloc();
+        let out_ptr =
+            self.call_rt_import_val(&mut cursor.insts, alloc_imp, &[total, eight], Ty::Ptr);
+        self.store_i64(&mut cursor.insts, out_ptr, out_len);
+
+        let idx_slot = self.alloc_layout_slot(8, 8);
+        let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);
+        self.store_i64(&mut cursor.insts, idx_addr, zero64);
+
+        let head_bb = self.alloc_block();
+        let body_bb = self.alloc_block();
+        let exit_bb = self.alloc_block();
+        let saved = cursor.block_vals.clone();
+        let pre = std::mem::replace(
+            cursor,
+            BlockCursor {
+                cur_bb_id: head_bb,
+                cur_bb_params: vec![],
+                insts: Vec::new(),
+                block_vals: saved.clone(),
+            },
+        );
+        completed.push(Block {
+            id: pre.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: pre.cur_bb_params,
+            insts: pre.insts,
+            term: Term::Jump {
+                target: head_bb,
+                args: vec![],
+            },
+        });
+
+        let i = self.load_i64(&mut cursor.insts, idx_addr);
+        let cont = self.emit_cmp(&mut cursor.insts, CmpOp::ULt, i, out_len);
+        let head_done = std::mem::replace(
+            cursor,
+            BlockCursor {
+                cur_bb_id: body_bb,
+                cur_bb_params: vec![],
+                insts: Vec::new(),
+                block_vals: saved.clone(),
+            },
+        );
+        completed.push(Block {
+            id: head_done.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: head_done.cur_bb_params,
+            insts: head_done.insts,
+            term: Term::Branch {
+                cond: cont,
+                then_bb: body_bb,
+                then_args: vec![],
+                else_bb: exit_bb,
+                else_args: vec![],
+            },
+        });
+
+        let scaled = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Mul,
+                lhs: i,
+                rhs: step,
+            },
+        );
+        let src_idx = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: start,
+                rhs: scaled,
+            },
+        );
+        let byte = self.emit_load_byte_at(&mut cursor.insts, bytes_ptr, src_idx);
+        let dst_off = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: eight,
+                rhs: i,
+            },
+        );
+        let dst_addr = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::Ptr,
+            Op::PtrAdd {
+                base: out_ptr,
+                offset: dst_off,
+            },
+        );
+        cursor.insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr: dst_addr,
+                offset: 0,
+                val: byte,
+                flags: MemFlags::natural(),
+            },
+        });
+        let next_i = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: i,
+                rhs: one64,
+            },
+        );
+        self.store_i64(&mut cursor.insts, idx_addr, next_i);
+        let body_done = std::mem::replace(
+            cursor,
+            BlockCursor {
+                cur_bb_id: exit_bb,
+                cur_bb_params: vec![],
+                insts: Vec::new(),
+                block_vals: saved,
+            },
+        );
+        completed.push(Block {
+            id: body_done.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: body_done.cur_bb_params,
+            insts: body_done.insts,
+            term: Term::Jump {
+                target: head_bb,
+                args: vec![],
+            },
+        });
+
+        out_ptr
+    }
+
     /// Trap with `BOUNDED_COLLECTION_PUSH_AT_CAPACITY` (`TrapKind::ProgramLogic`)
     /// before pushing onto a full `BoundedQueue` or `BoundedStack` (peeling
     /// `Type::Alias` and `Type::Ref` layers like CLIF `referent()`).
@@ -347,14 +829,24 @@ impl FnLowerer<'_> {
                 let [_, idx_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let (raw_idx, idx_info) =
-                    self.lower_scalar_operand(idx_op, cursor, completed, None)?;
-                if !idx_info.ty.is_int() {
-                    return Err(refuse("runtime-call-collection", &self.name));
+                let idx_val = self.lower_typed_operand(idx_op, cursor, completed, None)?;
+                if let LoweredValue::Handle {
+                    ptr: iv_ptr,
+                    kind: HandleKind::Interval,
+                } = idx_val
+                {
+                    let out = self.emit_bytes_window(bytes_ptr, iv_ptr, cursor, completed);
+                    return self.write_opt_dest(
+                        destination,
+                        LoweredValue::Handle {
+                            ptr: out,
+                            kind: HandleKind::Bytes,
+                        },
+                        cursor,
+                        completed,
+                    );
                 }
                 let len = self.load_i64(&mut cursor.insts, bytes_ptr);
-                let (in_bounds, idx) =
-                    self.emit_bytes_checked_index(&mut cursor.insts, raw_idx, idx_info, len);
                 let dst_repr = classify_repr_with_channels(
                     self.mir_ctx,
                     return_ty,
@@ -364,6 +856,30 @@ impl FnLowerer<'_> {
                 if let ValueRepr::Physical(opt_layout) = &dst_repr
                     && matches!(opt_layout.kind, AggregateLayoutKind::Option { .. })
                 {
+                    let (in_bounds, idx) = match idx_val {
+                        LoweredValue::Scalar(raw_idx, idx_info) if idx_info.ty.is_int() => {
+                            self.emit_bytes_checked_index(&mut cursor.insts, raw_idx, idx_info, len)
+                        }
+                        LoweredValue::Physical {
+                            addr: waddr,
+                            layout,
+                            ..
+                        } if crate::wide::wide_spec(&layout).is_some() => {
+                            let idx64 = self.narrow_wide_index_fits_i64_opt(waddr, cursor);
+                            let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                            let ge_zero = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx64, zero);
+                            let lt_len = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx64, len);
+                            let ib = self.emit_bit(
+                                &mut cursor.insts,
+                                BitOp::And,
+                                Ty::I8,
+                                ge_zero,
+                                lt_len,
+                            );
+                            (ib, idx64)
+                        }
+                        _ => return Err(refuse("runtime-call-collection", &self.name)),
+                    };
                     self.emit_bytes_opt_at(
                         destination,
                         bytes_ptr,
@@ -380,9 +896,50 @@ impl FnLowerer<'_> {
                     if !info.ty.is_int() {
                         return Err(refuse("runtime-call-collection", &self.name));
                     }
-                    let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
-                    let oob = self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, in_bounds, one);
-                    self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
+                    let idx = match idx_val {
+                        LoweredValue::Scalar(raw_idx, idx_info) if idx_info.ty.is_int() => {
+                            let (in_bounds, idx64) = self.emit_bytes_checked_index(
+                                &mut cursor.insts,
+                                raw_idx,
+                                idx_info,
+                                len,
+                            );
+                            let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                            let oob = self.emit_bit(
+                                &mut cursor.insts,
+                                BitOp::Xor,
+                                Ty::I8,
+                                in_bounds,
+                                one,
+                            );
+                            self.emit_trap_branch(
+                                cursor,
+                                completed,
+                                oob,
+                                TrapKind::IndexOutOfBounds,
+                            );
+                            idx64
+                        }
+                        LoweredValue::Physical {
+                            addr: waddr,
+                            layout,
+                            ..
+                        } if crate::wide::wide_spec(&layout).is_some() => {
+                            let idx64 = self.narrow_wide_index_to_i64(waddr, cursor, completed);
+                            let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                            let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx64, zero);
+                            let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx64, len);
+                            let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
+                            self.emit_trap_branch(
+                                cursor,
+                                completed,
+                                oob,
+                                TrapKind::IndexOutOfBounds,
+                            );
+                            idx64
+                        }
+                        _ => return Err(refuse("runtime-call-collection", &self.name)),
+                    };
                     let byte = self.emit_load_byte_at(&mut cursor.insts, bytes_ptr, idx);
                     let out = self.widen_scalar(&mut cursor.insts, byte, byte_info(), info.ty);
                     self.write_opt_dest(
