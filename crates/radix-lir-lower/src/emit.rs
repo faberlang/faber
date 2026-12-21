@@ -485,7 +485,7 @@ impl FnLowerer<'_> {
     ) -> Result<ValId, LowerError> {
         if lhs_info.ty.is_float() || rhs_info.ty.is_float() {
             if !lhs_info.ty.is_float() || !rhs_info.ty.is_float() {
-                return Err(refuse("mixed-int-float-cmp", &self.name));
+                return self.lower_int_float_cmp(op, lhs, rhs, lhs_info, rhs_info, insts);
             }
             if lhs_info.ty != rhs_info.ty {
                 if lhs_info.ty == Ty::F32 {
@@ -533,6 +533,77 @@ impl FnLowerer<'_> {
             _ => return Err(refuse("cmp-op", &self.name)),
         };
         Ok(self.emit_cmp(insts, cmp, lhs, rhs))
+    }
+
+    /// Exact mixed integer/float comparison via `__faber_rt_v1_{int,inf}_float_compare`.
+    /// NaN yields `2` (unordered), so `<, <=, >, >=, ==` are `false` and `!=` is `true`.
+    fn lower_int_float_cmp(
+        &mut self,
+        op: MirBinOp,
+        lhs: ValId,
+        rhs: ValId,
+        lhs_info: ScalarInfo,
+        rhs_info: ScalarInfo,
+        insts: &mut Vec<Inst>,
+    ) -> Result<ValId, LowerError> {
+        let (int_val, int_info, flt_val, flt_info, flipped) = if lhs_info.ty.is_float() {
+            (rhs, rhs_info, lhs, lhs_info, true)
+        } else {
+            (lhs, lhs_info, rhs, rhs_info, false)
+        };
+        let cmp_op = match (op, flipped) {
+            (MirBinOp::Lt, true) => MirBinOp::Gt,
+            (MirBinOp::Gt, true) => MirBinOp::Lt,
+            (MirBinOp::LtEq, true) => MirBinOp::GtEq,
+            (MirBinOp::GtEq, true) => MirBinOp::LtEq,
+            (
+                other @ (MirBinOp::Eq
+                | MirBinOp::NotEq
+                | MirBinOp::Lt
+                | MirBinOp::Gt
+                | MirBinOp::LtEq
+                | MirBinOp::GtEq),
+                _,
+            ) => other,
+            _ => return Err(refuse("cmp-op", &self.name)),
+        };
+        let f64_val = if flt_info.ty == Ty::F32 {
+            self.emit_convert(insts, ConvertOp::FloatPromote, flt_val, Ty::F64)
+        } else {
+            flt_val
+        };
+        let is_wide_unsigned =
+            int_info.ty == Ty::I128 && (int_info.is_unsigned() || int_info.is_raw_bits());
+        let needs_inf = int_info.ty == Ty::I128
+            || ((int_info.is_unsigned() || int_info.is_raw_bits()) && int_info.bit_width >= 64);
+        let ord = if needs_inf {
+            let inf_ptr = if is_wide_unsigned {
+                let (lo, hi) = self.split_wide_to_i64_pair(insts, int_val, int_info);
+                let zero = self.emit_const(insts, Constant::I64(0));
+                let wide_imp = self.imports.inf_wide();
+                let lo_inf = self.call_rt_import_val(insts, wide_imp, &[lo, zero], Ty::Ptr);
+                let hi_inf = self.call_rt_import_val(insts, wide_imp, &[hi, zero], Ty::Ptr);
+                let c64 = self.emit_const(insts, Constant::I64(64));
+                let int_imp = self.imports.inf_int();
+                let s64 = self.call_rt_import_val(insts, int_imp, &[c64], Ty::Ptr);
+                let dir_left = self.emit_const(insts, Constant::I32(0));
+                let shift_imp = self.imports.inf_shift();
+                let hi_shifted =
+                    self.call_rt_import_val(insts, shift_imp, &[hi_inf, s64, dir_left], Ty::Ptr);
+                let add_op = self.emit_const(insts, Constant::I32(0));
+                let bin_imp = self.imports.inf_binary();
+                self.call_rt_import_val(insts, bin_imp, &[hi_shifted, lo_inf, add_op], Ty::Ptr)
+            } else {
+                self.coerce_to_inf(LoweredValue::Scalar(int_val, int_info), insts)?
+            };
+            let imp = self.imports.inf_float_compare();
+            self.call_rt_import_val(insts, imp, &[inf_ptr, f64_val], Ty::I32)
+        } else {
+            let i64_val = self.fit_extend(insts, int_val, int_info, Ty::I64);
+            let imp = self.imports.int_float_compare();
+            self.call_rt_import_val(insts, imp, &[i64_val, f64_val], Ty::I32)
+        };
+        self.cmp_order_result_unordered_insts(cmp_op, ord, insts)
     }
 
     fn cmp_mixed_sign(

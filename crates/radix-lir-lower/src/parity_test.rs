@@ -2124,8 +2124,21 @@ fn remaining_classified_refusals() {
         unreachable!()
     };
     std::mem::swap(lhs, rhs);
-    check(mixed, "mixed-int-float-cmp", false);
-    check(reverse, "mixed-int-float-cmp", false);
+    for prog in [mixed, reverse] {
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+        let lir = lower_program(&validated).expect("mixed int/float cmp lowers");
+        let encoded = sexp::encode(&lir).to_string_pretty();
+        let decoded = sexp::decode(&encoded).expect("decode");
+        assert!(validate(&decoded).is_ok());
+        assert!(
+            decoded
+                .imports
+                .iter()
+                .any(|imp| imp.name == radix_abi::SYMBOL_INT_FLOAT_COMPARE)
+        );
+    }
 
     for (constant, feature) in [
         (MirConstant::String(symbol), "switch-string"),

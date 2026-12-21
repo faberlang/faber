@@ -1023,7 +1023,7 @@ fn option_classified_refusals() {
     let non_nullable_union =
         MirType::semantic(types.intern(Type::Union(vec![i64t.semantic_id(), f64t.semantic_id()])));
 
-    // 1. Optional chain refused by name.
+    // 1. Optional chain field access on a non-aggregate inner type is refused by name.
     let chain_prog = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1066,8 +1066,8 @@ fn option_classified_refusals() {
     let mut ctx = MirValidationContext::new(&types);
     ctx.interner = MirInterner::Borrowed(&interner);
     let validated = ValidatedMir::new(chain_prog, ctx).expect("valid MIR");
-    match lower_program(&validated).expect_err("chain refused") {
-        LowerError::Unsupported { feature, .. } => assert_eq!(feature, "option-chain"),
+    match lower_program(&validated).expect_err("chain field on scalar refused") {
+        LowerError::Unsupported { feature, .. } => assert_eq!(feature, "option-chain-field"),
         other => panic!("unexpected {other:?}"),
     }
 
