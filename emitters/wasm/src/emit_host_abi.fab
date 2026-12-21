@@ -725,6 +725,7 @@ fn is_bounded_bytes_index_expr(
     return et.is_bounded_bytes(htree, type_nodes, mut resolved_types, rty)
 }
 
+@ public
 fn is_unsigned_64_bits_type(
     sexp.Tree htree,
     list<int> type_nodes,
@@ -737,7 +738,15 @@ fn is_unsigned_64_bits_type(
     if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 then return false
 
     let int wnode ← hir.kid_at(htree, nid, 2)
-    return hir.atom_text(htree, wnode) ≡ "u64" or hir.head_sym(htree, wnode) ≡ "unsigned-bits"
+
+    if hir.atom_text(htree, wnode) ≡ "u64" then return true
+
+    if hir.head_sym(htree, wnode) ≡ "unsigned-bits" and hir.kid_count(htree, wnode) ≽ 2 {
+        let int w ← hir.parse_int_atom(htree, hir.kid_at(htree, wnode, 1))
+        return w ≻ 0 and w ≼ 64
+    }
+
+    return false
 }
 
 @ public
