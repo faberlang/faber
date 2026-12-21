@@ -1200,8 +1200,101 @@ impl FnLowerer<'_> {
         Ok(None)
     }
 
-    /// Lower and encode a `Map`/`Ledger` index key, attaching `key_desc` and promoting bounded
-    /// integer keys into `HandleKind::Inf` when the map's key type classifies to `inf`.
+    /// Attach a `KEY_DESC_*` descriptor for `Inf`, `Struct`, `Tuple`, `Option`, or `BoxedStruct`
+    /// keys (including tuples nested inside structs/options/boxed structs). `Tuple` shares the
+    /// runtime's `KEY_DESC_STRUCT = 2` wire format (`count, [offset, sub_desc]*`).
+    pub(crate) fn maybe_attach_key_desc_ext(
+        &mut self,
+        handle: ValId,
+        key_ty: Option<TypeId>,
+        key_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+    ) -> ValId {
+        let mut buf = Vec::<u8>::new();
+        let ok = match key_repr {
+            ValueRepr::Handle(HandleKind::Inf) => {
+                buf.extend_from_slice(&5u32.to_le_bytes()); // KEY_DESC_ROOT_MAGNUS
+                true
+            }
+            ValueRepr::Handle(HandleKind::BoxedStruct(def)) => {
+                let Ok(layout) = crate::deep_copy::unbox_nominal_for_ty(
+                    self.mir_ctx,
+                    HandleKind::BoxedStruct(*def),
+                    key_ty,
+                    &self.name,
+                    self.channel_handles,
+                ) else {
+                    return handle;
+                };
+                encode_key_desc_node_ext(self, &ValueRepr::Physical(layout), &mut buf, 0)
+            }
+            ValueRepr::Physical(l)
+                if matches!(
+                    l.kind,
+                    AggregateLayoutKind::Struct { .. }
+                        | AggregateLayoutKind::Tuple(_)
+                        | AggregateLayoutKind::Option { .. }
+                ) =>
+            {
+                encode_key_desc_node_ext(self, key_repr, &mut buf, 0)
+            }
+            _ => false,
+        };
+        if !ok {
+            return handle;
+        }
+        let data_id = self.data.intern_bytes(&buf);
+        let base_ptr = self.emit_data_addr(&mut cursor.insts, data_id);
+        let desc_ptr = self.emit_ptr_offset(&mut cursor.insts, base_ptr, 8);
+        let imp = self.imports.map_set_key_desc();
+        self.call_rt_import_val(&mut cursor.insts, imp, &[handle, desc_ptr], Ty::Ptr)
+    }
+
+    /// Prepare a `Map`/`Ledger`/`Set` key word, attaching `KEY_DESC_*` (including `Tuple` keys)
+    /// and arena-boxing `Inf`/`Tuple`/`Struct`/`Option` keys when required.
+    pub(crate) fn prepare_container_key_ext(
+        &mut self,
+        handle: ValId,
+        key_op: &MirOperand,
+        key_info: Option<&(TypeId, ValueRepr)>,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(ValId, ValId), LowerError> {
+        let Some((key_ty, key_repr)) = key_info else {
+            let key = self.lower_typed_operand(key_op, cursor, completed, None)?;
+            return Ok((
+                self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?,
+                handle,
+            ));
+        };
+        let ptr = self.maybe_attach_key_desc_ext(handle, Some(*key_ty), key_repr, cursor);
+        let key = self.lower_typed_operand(key_op, cursor, completed, Some(key_repr))?;
+        let encoded = match key_repr {
+            ValueRepr::Handle(HandleKind::Inf) => {
+                let ptr = self.coerce_to_inf(key, &mut cursor.insts)?;
+                let inf_val = LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Inf,
+                };
+                self.encode_array_elem_value(inf_val, key_repr, cursor, completed)?
+            }
+            ValueRepr::Physical(l)
+                if matches!(
+                    l.kind,
+                    AggregateLayoutKind::Option { .. }
+                        | AggregateLayoutKind::Struct { .. }
+                        | AggregateLayoutKind::Tuple(_)
+                ) =>
+            {
+                self.encode_array_elem_value(key, key_repr, cursor, completed)?
+            }
+            _ => self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?,
+        };
+        Ok((encoded, ptr))
+    }
+
+    /// Lower and encode a `Map`/`Ledger` index key, attaching `key_desc` (including `Tuple` keys)
+    /// and promoting bounded integer keys into `HandleKind::Inf` when the map's key type is `inf`.
     pub(crate) fn encode_map_index_key(
         &mut self,
         map_ptr: ValId,
@@ -1215,11 +1308,11 @@ impl FnLowerer<'_> {
         } else {
             None
         };
-        self.prepare_container_key(map_ptr, idx_op, key_info.as_ref(), cursor, completed)
+        self.prepare_container_key_ext(map_ptr, idx_op, key_info.as_ref(), cursor, completed)
     }
 
     /// Encode a map literal key word, widening bounded integers to `HandleKind::Inf` and
-    /// arena-boxing physical `Struct`/`Option` keys when required.
+    /// arena-boxing physical `Struct`/`Tuple`/`Option` keys when required.
     pub(crate) fn encode_map_construct_key(
         &mut self,
         k_val: LoweredValue,
@@ -1234,7 +1327,9 @@ impl FnLowerer<'_> {
             ValueRepr::Physical(l)
                 if matches!(
                     l.kind,
-                    AggregateLayoutKind::Option { .. } | AggregateLayoutKind::Struct { .. }
+                    AggregateLayoutKind::Option { .. }
+                        | AggregateLayoutKind::Struct { .. }
+                        | AggregateLayoutKind::Tuple(_)
                 ) =>
             {
                 self.encode_array_elem_value(k_val, key_repr, cursor, completed)
@@ -1719,6 +1814,83 @@ impl FnLowerer<'_> {
         } else {
             res
         }
+    }
+}
+
+fn encode_key_desc_node_ext(
+    lowerer: &FnLowerer<'_>,
+    repr: &ValueRepr,
+    out: &mut Vec<u8>,
+    depth: u32,
+) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    match repr {
+        ValueRepr::Physical(layout) => match &layout.kind {
+            AggregateLayoutKind::Struct { fields, .. } => {
+                out.extend_from_slice(&2u32.to_le_bytes()); // KEY_DESC_STRUCT
+                let Ok(count) = u32::try_from(fields.len()) else {
+                    return false;
+                };
+                out.extend_from_slice(&count.to_le_bytes());
+                for f in fields {
+                    out.extend_from_slice(&f.offset.to_le_bytes());
+                    if !encode_key_desc_node_ext(lowerer, &f.repr, out, depth + 1) {
+                        return false;
+                    }
+                }
+                true
+            }
+            AggregateLayoutKind::Tuple(members) => {
+                out.extend_from_slice(&2u32.to_le_bytes()); // KEY_DESC_STRUCT
+                let Ok(count) = u32::try_from(members.len()) else {
+                    return false;
+                };
+                out.extend_from_slice(&count.to_le_bytes());
+                for m in members {
+                    out.extend_from_slice(&m.offset.to_le_bytes());
+                    if !encode_key_desc_node_ext(lowerer, &m.repr, out, depth + 1) {
+                        return false;
+                    }
+                }
+                true
+            }
+            AggregateLayoutKind::Option {
+                payload_offset,
+                payload,
+                ..
+            } => {
+                out.extend_from_slice(&3u32.to_le_bytes()); // KEY_DESC_OPTION
+                out.extend_from_slice(&0u32.to_le_bytes()); // tag_offset
+                out.extend_from_slice(&payload_offset.to_le_bytes());
+                encode_key_desc_node_ext(lowerer, payload, out, depth + 1)
+            }
+            _ => false,
+        },
+        ValueRepr::Handle(HandleKind::BoxedStruct(def)) => {
+            let Ok(layout) = crate::deep_copy::unbox_nominal_for_ty(
+                lowerer.mir_ctx,
+                HandleKind::BoxedStruct(*def),
+                None,
+                &lowerer.name,
+                lowerer.channel_handles,
+            ) else {
+                return false;
+            };
+            out.extend_from_slice(&4u32.to_le_bytes()); // KEY_DESC_DEREF_PTR
+            encode_key_desc_node_ext(lowerer, &ValueRepr::Physical(layout), out, depth + 1)
+        }
+        ValueRepr::Scalar(_)
+        | ValueRepr::Handle(
+            HandleKind::Text | HandleKind::Ascii | HandleKind::Inf | HandleKind::Instant,
+        ) => {
+            let kind = crate::ad_routes::container_abi_value_kind(repr);
+            out.extend_from_slice(&1u32.to_le_bytes()); // KEY_DESC_LEAF
+            out.extend_from_slice(&kind.to_le_bytes());
+            true
+        }
+        _ => false,
     }
 }
 
