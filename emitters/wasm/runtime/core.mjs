@@ -669,12 +669,7 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
     return id;
   }
 
-  function tryRead(handle) {
-    if (Number.isInteger(handle) && handle > 0 && handle < strings.length) return strings[handle];
-    return null;
-  }
-
-  return { intern, internMem, read, tryRead, readMem };
+  return { intern, internMem, read, readMem };
 }
 
 function createHandleTable() {
@@ -2425,10 +2420,16 @@ export function buildFaberHost({
         errPayload = BigInt(payload);
         return;
       }
-      const n = Number(payload);
-      const text = texts.tryRead(n);
-      const rendered = text !== null && text.length > 0 ? text : String(payload);
-      throw faberError(`uncaught faber error: ${payload}`, `error: ${rendered}`, 70);
+      throw faberError(`uncaught faber error: ${payload}`, `error: ${payload}`, 70);
+    },
+    __faber_rt_v1_err_throw_text(textH) {
+      if (catchDepth > 0) {
+        errActive = 1;
+        errPayload = BigInt(textH);
+        return;
+      }
+      const msg = texts.read(textH);
+      throw faberError(`uncaught faber error: ${msg}`, `error: ${msg}`, 70);
     },
     __faber_rt_v1_err_is_set() {
       return errActive;

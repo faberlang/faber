@@ -164,7 +164,7 @@ if (isMain) {
       let line;
       if (msg.includes("divide by zero") || msg.includes("remainder by zero")) {
         line = "error[ERR032]: integer division failed";
-      } else if (msg.includes("integer overflow")) {
+      } else if (msg.includes("integer overflow") || msg.includes("divide result unrepresentable")) {
         line = "error[ERR033]: integer overflow";
       } else {
         line = `error: ${msg}`;
@@ -198,10 +198,10 @@ if (isMain) {
       .catch(handleRunError);
   } else {
     const bytes = fs.readFileSync(artifactPath);
-    const { exports } = instantiateFaber(bytes, {
-      io: createNodeConsoleIO({ captureStdout: false, captureStderr: false }),
-    });
     try {
+      const { exports } = instantiateFaber(bytes, {
+        io: createNodeConsoleIO({ captureStdout: false, captureStderr: false }),
+      });
       runEntry(exports);
     } catch (err) {
       handleRunError(err);
