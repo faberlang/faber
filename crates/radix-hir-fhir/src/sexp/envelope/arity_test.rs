@@ -1,3 +1,4 @@
+use super::kernel::{read_eligibility_reason, read_kernel_failure, read_kernel_range_expr};
 use super::*;
 
 #[test]
