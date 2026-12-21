@@ -295,6 +295,20 @@ fn emit_f64_binop(mut es.FnState st, mut es.EmitErr err, string raw_op) → void
         case "sub" { st.op(binary.OP_F64_SUB) }
         case "mul" { st.op(binary.OP_F64_MUL) }
         case "div", "true-div" { st.op(binary.OP_F64_DIV) }
+        case "mod", "rem" {
+            let int rhs_loc ← st.alloc_local(-1, binary.VAL_F64)
+            let int lhs_loc ← st.alloc_local(-1, binary.VAL_F64)
+            st.local_set(rhs_loc)
+            st.local_set(lhs_loc)
+            st.local_get(lhs_loc)
+            st.local_get(lhs_loc)
+            st.local_get(rhs_loc)
+            st.op(binary.OP_F64_DIV)
+            st.op(binary.OP_F64_FLOOR)
+            st.local_get(rhs_loc)
+            st.op(binary.OP_F64_MUL)
+            st.op(binary.OP_F64_SUB)
+        }
         case "eq" { st.op(binary.OP_F64_EQ) }
         case "not-eq" { st.op(binary.OP_F64_NE) }
         case "ne" { st.op(binary.OP_F64_NE) }
@@ -1887,6 +1901,12 @@ fn emit_conversion_cast_op_ex(
 
     if sk ≡ "int" and tk ≡ "float" {
         st.op(binary.OP_F64_CONVERT_I64_S)
+        return
+    }
+
+    if sk ≡ "int" and tk ≡ "bool" {
+        st.i64_const(0)
+        st.op(binary.OP_I64_NE)
         return
     }
 

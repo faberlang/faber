@@ -436,6 +436,121 @@ fn is_bytes_array(
     return aet ≽ 0 and et.bits_width(htree, type_nodes, mut resolved_types, aet) ≡ 8
 }
 
+fn is_u8_or_bytes_array(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    if is_bytes_array(htree, type_nodes, mut resolved_types, ty_id) then return true
+
+    let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
+
+    if aet ≺ 0 then return false
+
+    let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, aet)
+    return ws[0] ≡ 8 and ws[1] ≢ 0
+}
+
+fn emit_bytes_to_inf(mut es.FnState st, mb.WasmModule mod, int be) → void {
+    let int src_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int acc_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int cur_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int sign_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(src_loc)
+    st.local_get(src_loc)
+    st.call(mod.imp_array_length)
+    st.local_set(len_loc)
+    st.i64_const(0)
+    st.call(mod.imp_inf_int)
+    st.local_set(acc_loc)
+    st.local_get(len_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_GT_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.i64_const(0)
+    st.local_set(idx_loc)
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 2
+    st.local_get(idx_loc)
+    st.local_get(len_loc)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+    st.local_get(src_loc)
+
+    if be ≢ 0 {
+        st.local_get(idx_loc)
+    }
+    else {
+        st.local_get(len_loc)
+        st.i64_const(1)
+        st.op(binary.OP_I64_SUB)
+        st.local_get(idx_loc)
+        st.op(binary.OP_I64_SUB)
+    }
+
+    st.call(mod.imp_array_get)
+    st.i64_const(0xFF)
+    st.op(binary.OP_I64_AND)
+    st.local_set(cur_loc)
+    st.local_get(idx_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_EQ)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(cur_loc)
+    st.local_set(sign_loc)
+    st.op(binary.OP_END)
+    st.local_get(acc_loc)
+    st.i64_const(8)
+    st.call(mod.imp_inf_int)
+    st.i32_const(8)
+    st.call(mod.imp_inf_binop)
+    st.local_get(cur_loc)
+    st.call(mod.imp_inf_int)
+    st.i32_const(6)
+    st.call(mod.imp_inf_binop)
+    st.local_set(acc_loc)
+    st.local_get(idx_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(idx_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+    st.ctrl_depth ← st.ctrl_depth - 2
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+    st.local_get(sign_loc)
+    st.i64_const(0x80)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(acc_loc)
+    st.i64_const(1)
+    st.call(mod.imp_inf_int)
+    st.local_get(len_loc)
+    st.i64_const(8)
+    st.op(binary.OP_I64_MUL)
+    st.call(mod.imp_inf_int)
+    st.i32_const(8)
+    st.call(mod.imp_inf_binop)
+    st.i32_const(1)
+    st.call(mod.imp_inf_binop)
+    st.local_set(acc_loc)
+    st.op(binary.OP_END)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(acc_loc)
+}
+
 fn emit_scalar_bytes_conv(
     sexp.Tree htree,
     int root_node,
@@ -453,8 +568,8 @@ fn emit_scalar_bytes_conv(
 
     if be ≺ 0 then return false
 
-    let bool src_bytes ← sk ≡ "array" and is_bytes_array(htree, type_nodes, mut resolved_types, src_ty)
-    let bool dst_bytes ← tk ≡ "array" and is_bytes_array(htree, type_nodes, mut resolved_types, target_ty)
+    let bool src_bytes ← sk ≡ "array" and is_u8_or_bytes_array(htree, type_nodes, mut resolved_types, src_ty)
+    let bool dst_bytes ← tk ≡ "array" and is_u8_or_bytes_array(htree, type_nodes, mut resolved_types, target_ty)
 
     if (sk ≡ "int" or sk ≡ "float") and dst_bytes {
         let string fk ← et.sized_float_kind(htree, type_nodes, mut resolved_types, src_ty)
@@ -532,6 +647,11 @@ fn emit_scalar_bytes_conv(
             st.op(binary.OP_F64_REINTERPRET_I64)
         }
 
+        return true
+    }
+
+    if src_bytes and tk ≡ "inf" {
+        emit_bytes_to_inf(mut st, mod, be)
         return true
     }
 
@@ -1605,7 +1725,7 @@ fn emit_ascii_conv(
             }
 
             if cap ≽ 0 {
-                emit_check_text_exact_len(mut st, mut mod, text_loc, cap, "text to bounded text conversion failed")
+                emit_check_text_exact_len(mut st, mut mod, text_loc, cap, when need_ascii then "text to bounded text conversion failed" else "ascii to bounded ascii conversion failed")
             }
 
             st.local_get(text_loc)
