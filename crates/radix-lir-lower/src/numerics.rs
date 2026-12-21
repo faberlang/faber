@@ -6,29 +6,27 @@ use crate::aggregate::{LoweredValue, ResolvedPlace};
 use crate::layout::{HandleKind, ImportTable, ValueRepr, peel_aliases};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
 use radix_abi::{
-    SYMBOL_APPROX_INT, SYMBOL_COMPLEX_ABS, SYMBOL_COMPLEX_BINARY, SYMBOL_COMPLEX_CMP,
-    SYMBOL_COMPLEX_FROM_BYTES, SYMBOL_COMPLEX_IM, SYMBOL_COMPLEX_NEW, SYMBOL_COMPLEX_RE,
-    SYMBOL_COMPLEX_TO_BYTES, SYMBOL_COMPLEX_TO_TEXT, SYMBOL_COMPLEX_UNARY, SYMBOL_DEC_BINARY,
-    SYMBOL_DEC_COMPARE, SYMBOL_DEC_FLOAT_COMPARE, SYMBOL_DEC_FROM_BITS_WS, SYMBOL_DEC_FROM_FLOAT,
+    SYMBOL_COMPLEX_ABS, SYMBOL_COMPLEX_BINARY, SYMBOL_COMPLEX_CMP, SYMBOL_COMPLEX_FROM_BYTES,
+    SYMBOL_COMPLEX_IM, SYMBOL_COMPLEX_NEW, SYMBOL_COMPLEX_RE, SYMBOL_COMPLEX_TO_BYTES,
+    SYMBOL_COMPLEX_TO_TEXT, SYMBOL_COMPLEX_UNARY, SYMBOL_DEC_BINARY, SYMBOL_DEC_COMPARE,
+    SYMBOL_DEC_FLOAT_COMPARE, SYMBOL_DEC_FROM_BITS_WS, SYMBOL_DEC_FROM_FLOAT,
     SYMBOL_DEC_FROM_FLOAT_WS, SYMBOL_DEC_FROM_INT, SYMBOL_DEC_FROM_INT_WS, SYMBOL_DEC_FROM_TEXT,
     SYMBOL_DEC_FROM_TEXT_WS, SYMBOL_DEC_INT, SYMBOL_DEC_LIST_SUM, SYMBOL_DEC_NEG, SYMBOL_DEC_SQRT,
     SYMBOL_DEC_STORE, SYMBOL_DEC_STORE_WS, SYMBOL_DEC_STORED, SYMBOL_DEC_STORED_SCALED,
     SYMBOL_DEC_TEXT, SYMBOL_DEC_TO_BITS_WS, SYMBOL_DEC_TO_FLOAT, SYMBOL_DEC_TO_INT,
-    SYMBOL_DEC_TRAP_STORE, SYMBOL_F16_FROM_BITS, SYMBOL_F16_TO_BITS, SYMBOL_FLOAT_ATAN2,
-    SYMBOL_FLOAT_FMA, SYMBOL_FLOAT_HYPOT, SYMBOL_FLOAT_LDEXP, SYMBOL_FLOAT_SINCOS,
-    SYMBOL_INF_APPROX_EQ, SYMBOL_INF_BINARY, SYMBOL_INF_BOX, SYMBOL_INF_COMPARE,
-    SYMBOL_INF_DEC_COMPARE, SYMBOL_INF_DIGITS, SYMBOL_INF_FLOAT, SYMBOL_INF_FLOAT_COMPARE,
-    SYMBOL_INF_FROM_BYTES, SYMBOL_INF_FROM_DEC, SYMBOL_INF_FROM_FLOAT, SYMBOL_INF_INT,
-    SYMBOL_INF_LIST_SUM, SYMBOL_INF_NEG, SYMBOL_INF_NEGATIVE, SYMBOL_INF_PARSE, SYMBOL_INF_SHIFT,
-    SYMBOL_INF_TEXT, SYMBOL_INF_TO_BYTES, SYMBOL_INF_TO_FLOAT, SYMBOL_INF_TO_INT,
-    SYMBOL_INF_TO_U64, SYMBOL_INF_TRAP_STORE, SYMBOL_INF_UNBOX, SYMBOL_INF_WIDE,
-    SYMBOL_INTERVAL_COMBINE, SYMBOL_INTERVAL_MATERIALIZE_ARRAY, SYMBOL_INTERVAL_NEW,
-    SYMBOL_INTERVAL_NEW_STEPPED, SYMBOL_INTERVAL_QUERY, SYMBOL_INTERVAL_RELATION,
-    SYMBOL_INTERVAL_TEXT, SYMBOL_MATH_F64, SYMBOL_NUMERIC_PARSE_STATUS,
-    SYMBOL_PARAM_FLOAT_FROM_BITS, SYMBOL_PARAM_FLOAT_ROUND, SYMBOL_PARAM_FLOAT_SATURATING_ROUND,
-    SYMBOL_PARAM_FLOAT_TO_BITS, SYMBOL_RATIONAL_BINARY, SYMBOL_RATIONAL_COMPARE,
-    SYMBOL_RATIONAL_FROM_INF, SYMBOL_RATIONAL_FROM_TEXTS, SYMBOL_RATIONAL_PARSE,
-    SYMBOL_RATIONAL_TEXT, SYMBOL_RATIONAL_TO_FLOAT, SYMBOL_RATIONAL_UNARY,
+    SYMBOL_DEC_TRAP_STORE, SYMBOL_F16_FROM_BITS, SYMBOL_F16_TO_BITS, SYMBOL_INF_APPROX_EQ,
+    SYMBOL_INF_BINARY, SYMBOL_INF_BOX, SYMBOL_INF_COMPARE, SYMBOL_INF_DEC_COMPARE,
+    SYMBOL_INF_DIGITS, SYMBOL_INF_FLOAT, SYMBOL_INF_FLOAT_COMPARE, SYMBOL_INF_FROM_BYTES,
+    SYMBOL_INF_FROM_DEC, SYMBOL_INF_FROM_FLOAT, SYMBOL_INF_INT, SYMBOL_INF_LIST_SUM,
+    SYMBOL_INF_NEG, SYMBOL_INF_NEGATIVE, SYMBOL_INF_PARSE, SYMBOL_INF_SHIFT, SYMBOL_INF_TEXT,
+    SYMBOL_INF_TO_BYTES, SYMBOL_INF_TO_FLOAT, SYMBOL_INF_TO_INT, SYMBOL_INF_TO_U64,
+    SYMBOL_INF_TRAP_STORE, SYMBOL_INF_UNBOX, SYMBOL_INF_WIDE, SYMBOL_INTERVAL_COMBINE,
+    SYMBOL_INTERVAL_MATERIALIZE_ARRAY, SYMBOL_INTERVAL_NEW, SYMBOL_INTERVAL_NEW_STEPPED,
+    SYMBOL_INTERVAL_QUERY, SYMBOL_INTERVAL_RELATION, SYMBOL_INTERVAL_TEXT,
+    SYMBOL_NUMERIC_PARSE_STATUS, SYMBOL_PARAM_FLOAT_FROM_BITS, SYMBOL_PARAM_FLOAT_ROUND,
+    SYMBOL_PARAM_FLOAT_SATURATING_ROUND, SYMBOL_PARAM_FLOAT_TO_BITS, SYMBOL_RATIONAL_BINARY,
+    SYMBOL_RATIONAL_COMPARE, SYMBOL_RATIONAL_FROM_INF, SYMBOL_RATIONAL_FROM_TEXTS,
+    SYMBOL_RATIONAL_PARSE, SYMBOL_RATIONAL_TEXT, SYMBOL_RATIONAL_TO_FLOAT, SYMBOL_RATIONAL_UNARY,
 };
 use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, IntBinOp,
@@ -393,35 +391,6 @@ impl ImportTable {
             vec![Ty::F64],
         )
     }
-    pub(crate) fn math_f64(&mut self) -> ImportId {
-        self.intern(SYMBOL_MATH_F64, vec![Ty::I32, Ty::F64], vec![Ty::F64])
-    }
-    pub(crate) fn float_atan2(&mut self) -> ImportId {
-        self.intern(SYMBOL_FLOAT_ATAN2, vec![Ty::F64, Ty::F64], vec![Ty::F64])
-    }
-    pub(crate) fn float_hypot(&mut self) -> ImportId {
-        self.intern(SYMBOL_FLOAT_HYPOT, vec![Ty::F64, Ty::F64], vec![Ty::F64])
-    }
-    pub(crate) fn float_sincos(&mut self) -> ImportId {
-        self.intern(SYMBOL_FLOAT_SINCOS, vec![Ty::F64, Ty::Ptr], vec![Ty::F64])
-    }
-    pub(crate) fn float_ldexp(&mut self) -> ImportId {
-        self.intern(
-            SYMBOL_FLOAT_LDEXP,
-            vec![Ty::F64, Ty::I64, Ty::I8, Ty::I32],
-            vec![Ty::F64],
-        )
-    }
-    pub(crate) fn float_fma(&mut self) -> ImportId {
-        self.intern(
-            SYMBOL_FLOAT_FMA,
-            vec![Ty::F64, Ty::F64, Ty::F64, Ty::I32],
-            vec![Ty::F64],
-        )
-    }
-    pub(crate) fn approx_int(&mut self) -> ImportId {
-        self.intern(SYMBOL_APPROX_INT, vec![Ty::I64, Ty::I64], vec![Ty::I8])
-    }
 
     pub(crate) fn interval_new(&mut self) -> ImportId {
         self.intern(
@@ -636,7 +605,7 @@ impl FnLowerer<'_> {
         self.emit_data_addr(insts, data_id)
     }
 
-    fn emit_parse_status_trap(
+    pub(crate) fn emit_parse_status_trap(
         &mut self,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -653,16 +622,9 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn emit_parse_status_failed(&mut self, insts: &mut Vec<Inst>) -> ValId {
-        let imp = self.imports.numeric_parse_status();
-        let status = self.call_rt_import_val(insts, imp, &[], Ty::I32);
-        let zero = self.emit_const(insts, Constant::I32(0));
-        self.emit_cmp(insts, CmpOp::Ne, status, zero)
-    }
-
     /// Resolve a conversion's rounding-mode hint (`floor`/`ceil`/`half_even`/`trunc`).
     /// Mode codes match the runtime ABI: 0 floor, 1 ceil, 2 half-even, 3 toward zero.
-    fn conversion_rounding_mode(&self, conv: &MirConversion, default: i32) -> i32 {
+    pub(crate) fn conversion_rounding_mode(&self, conv: &MirConversion, default: i32) -> i32 {
         let Some(interner) = self.interner else {
             return default;
         };
@@ -2053,7 +2015,7 @@ impl FnLowerer<'_> {
         Ok(true)
     }
 
-    fn write_optional_dest(
+    pub(crate) fn write_optional_dest(
         &mut self,
         destination: &Option<MirPlace>,
         val: LoweredValue,
@@ -3146,511 +3108,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn emit_decimal_convert_with_recovery<F>(
-        &mut self,
-        failed: ValId,
-        destination: &Option<MirPlace>,
-        conv: &MirConversion,
-        dst_repr: &ValueRepr,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-        build_ok: F,
-    ) -> Result<(), LowerError>
-    where
-        F: FnOnce(&mut Self, &mut BlockCursor, &mut Vec<Block>) -> Result<LoweredValue, LowerError>,
-    {
-        let ok_bb = self.alloc_block();
-        let fail_bb = self.alloc_block();
-        let done_bb = self.alloc_block();
-        let saved_vals = cursor.block_vals.clone();
-        let cur = std::mem::replace(
-            cursor,
-            BlockCursor {
-                cur_bb_id: ok_bb,
-                cur_bb_params: vec![],
-                insts: Vec::new(),
-                block_vals: saved_vals.clone(),
-            },
-        );
-        completed.push(Block {
-            id: cur.cur_bb_id,
-            hint: BlockHint::Normal,
-            params: cur.cur_bb_params,
-            insts: cur.insts,
-            term: Term::Branch {
-                cond: failed,
-                then_bb: fail_bb,
-                then_args: vec![],
-                else_bb: ok_bb,
-                else_args: vec![],
-            },
-        });
-        let ok_val = build_ok(self, cursor, completed)?;
-        self.write_optional_dest(destination, ok_val, cursor, completed)?;
-        let ok_done = std::mem::replace(
-            cursor,
-            BlockCursor {
-                cur_bb_id: fail_bb,
-                cur_bb_params: vec![],
-                insts: Vec::new(),
-                block_vals: saved_vals.clone(),
-            },
-        );
-        completed.push(Block {
-            id: ok_done.cur_bb_id,
-            hint: BlockHint::Normal,
-            params: ok_done.cur_bb_params,
-            insts: ok_done.insts,
-            term: Term::Jump {
-                target: done_bb,
-                args: vec![],
-            },
-        });
-        let fail_term = if let Some(rec_bb) = conv.recovery_block {
-            Term::Jump {
-                target: self.resolve_block(rec_bb)?,
-                args: vec![],
-            }
-        } else if let Some(rec_op) = &conv.recovery {
-            let fb = self.lower_typed_operand(rec_op, cursor, completed, Some(dst_repr))?;
-            let fb = match dst_repr {
-                ValueRepr::Handle(HandleKind::Decimal) => {
-                    let ptr = self.coerce_to_dec(fb, false, &mut cursor.insts)?;
-                    LoweredValue::Handle {
-                        ptr,
-                        kind: HandleKind::Decimal,
-                    }
-                }
-                ValueRepr::Handle(HandleKind::Inf) => {
-                    let ptr = self.coerce_to_inf(fb, &mut cursor.insts)?;
-                    LoweredValue::Handle {
-                        ptr,
-                        kind: HandleKind::Inf,
-                    }
-                }
-                _ => fb,
-            };
-            self.write_optional_dest(destination, fb, cursor, completed)?;
-            Term::Jump {
-                target: done_bb,
-                args: vec![],
-            }
-        } else {
-            Term::Trap {
-                kind: TrapKind::ConversionFailed,
-                site: 0,
-            }
-        };
-        let fail_done = std::mem::replace(
-            cursor,
-            BlockCursor {
-                cur_bb_id: done_bb,
-                cur_bb_params: vec![],
-                insts: Vec::new(),
-                block_vals: saved_vals,
-            },
-        );
-        completed.push(Block {
-            id: fail_done.cur_bb_id,
-            hint: BlockHint::Normal,
-            params: fail_done.cur_bb_params,
-            insts: fail_done.insts,
-            term: fail_term,
-        });
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn try_lower_decimal_convert(
-        &mut self,
-        destination: &Option<MirPlace>,
-        conv: &MirConversion,
-        src_val: LoweredValue,
-        src_ty: TypeId,
-        dst_ty: TypeId,
-        dst_repr: &ValueRepr,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<bool, LowerError> {
-        let has_recovery = conv.recovery_block.is_some() || conv.recovery.is_some();
-        let out = match (src_val, dst_repr) {
-            // Decimal -> Decimal (including store check & parameterized decimal[W, S])
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                },
-                ValueRepr::Handle(HandleKind::Decimal),
-            ) => {
-                let fmt = decimal_format_of_type(self.types, dst_ty).unwrap_or(DecimalFormat::D64);
-                let checked = if fmt == DecimalFormat::D64 {
-                    let imp = self.imports.dec_store();
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr)
-                } else {
-                    let bits =
-                        self.emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.bits())));
-                    let scale =
-                        self.emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.scale())));
-                    let imp = self.imports.dec_store_ws();
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, bits, scale], Ty::Ptr)
-                };
-                let null = self.emit_const(&mut cursor.insts, Constant::NullPtr);
-                let failed = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, checked, null);
-                if has_recovery {
-                    self.emit_decimal_convert_with_recovery(
-                        failed,
-                        destination,
-                        conv,
-                        dst_repr,
-                        cursor,
-                        completed,
-                        |_, _, _| {
-                            Ok(LoweredValue::Handle {
-                                ptr: checked,
-                                kind: HandleKind::Decimal,
-                            })
-                        },
-                    )?;
-                    return Ok(true);
-                }
-                self.emit_dec_store_trap_branch(cursor, completed, failed, ptr, conv, fmt);
-                LoweredValue::Handle {
-                    ptr: checked,
-                    kind: HandleKind::Decimal,
-                }
-            }
-            // Int / Float / Text / Inf -> Decimal
-            (src, ValueRepr::Handle(HandleKind::Decimal)) => {
-                let fmt = decimal_format_of_type(self.types, dst_ty).unwrap_or(DecimalFormat::D64);
-                let is_default = fmt == DecimalFormat::D64;
-                let (ptr, fallible) = match src {
-                    LoweredValue::Scalar(v, info) if info.ty.is_float() => {
-                        let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
-                        let out = if is_default {
-                            let imp = self.imports.dec_from_float();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[v64], Ty::Ptr)
-                        } else {
-                            let bits = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.bits())),
-                            );
-                            let scale = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.scale())),
-                            );
-                            let imp = self.imports.dec_from_float_ws();
-                            self.call_rt_import_val(
-                                &mut cursor.insts,
-                                imp,
-                                &[v64, bits, scale],
-                                Ty::Ptr,
-                            )
-                        };
-                        (out, true)
-                    }
-                    LoweredValue::Scalar(v, info) if matches!(info.policy, ScalarPolicy::Bits) => {
-                        let raw = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
-                        let bits = self
-                            .emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.bits())));
-                        let scale = self
-                            .emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.scale())));
-                        let imp = self.imports.dec_from_bits_ws();
-                        let out = self.call_rt_import_val(
-                            &mut cursor.insts,
-                            imp,
-                            &[raw, bits, scale],
-                            Ty::Ptr,
-                        );
-                        (out, false)
-                    }
-                    LoweredValue::Scalar(v, info) => {
-                        let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
-                        let out = if is_default {
-                            let imp = self.imports.dec_from_int();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[v64], Ty::Ptr)
-                        } else {
-                            let bits = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.bits())),
-                            );
-                            let scale = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.scale())),
-                            );
-                            let imp = self.imports.dec_from_int_ws();
-                            self.call_rt_import_val(
-                                &mut cursor.insts,
-                                imp,
-                                &[v64, bits, scale],
-                                Ty::Ptr,
-                            )
-                        };
-                        (out, true)
-                    }
-                    LoweredValue::Handle {
-                        ptr: txt,
-                        kind: HandleKind::Text,
-                    } => {
-                        let out = if is_default {
-                            let imp = self.imports.dec_from_text();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[txt], Ty::Ptr)
-                        } else {
-                            let bits = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.bits())),
-                            );
-                            let scale = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.scale())),
-                            );
-                            let imp = self.imports.dec_from_text_ws();
-                            self.call_rt_import_val(
-                                &mut cursor.insts,
-                                imp,
-                                &[txt, bits, scale],
-                                Ty::Ptr,
-                            )
-                        };
-                        (out, true)
-                    }
-                    LoweredValue::Handle {
-                        ptr: inf,
-                        kind: HandleKind::Inf,
-                    } => {
-                        let txt_imp = self.imports.inf_text();
-                        let txt =
-                            self.call_rt_import_val(&mut cursor.insts, txt_imp, &[inf], Ty::Ptr);
-                        let out = if is_default {
-                            let imp = self.imports.dec_from_text();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[txt], Ty::Ptr)
-                        } else {
-                            let bits = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.bits())),
-                            );
-                            let scale = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(i32::from(fmt.scale())),
-                            );
-                            let imp = self.imports.dec_from_text_ws();
-                            self.call_rt_import_val(
-                                &mut cursor.insts,
-                                imp,
-                                &[txt, bits, scale],
-                                Ty::Ptr,
-                            )
-                        };
-                        (out, true)
-                    }
-                    _ => return Err(refuse("decimal-convert-src", &self.name)),
-                };
-                if fallible {
-                    if has_recovery {
-                        let failed = self.emit_parse_status_failed(&mut cursor.insts);
-                        self.emit_decimal_convert_with_recovery(
-                            failed,
-                            destination,
-                            conv,
-                            dst_repr,
-                            cursor,
-                            completed,
-                            |_, _, _| {
-                                Ok(LoweredValue::Handle {
-                                    ptr,
-                                    kind: HandleKind::Decimal,
-                                })
-                            },
-                        )?;
-                        return Ok(true);
-                    }
-                    self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                }
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                }
-            }
-            // Decimal -> Text
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                },
-                ValueRepr::Handle(HandleKind::Text),
-            ) => {
-                let imp = self.imports.dec_text();
-                let txt = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
-                LoweredValue::Handle {
-                    ptr: txt,
-                    kind: HandleKind::Text,
-                }
-            }
-            // Decimal -> Inf
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                },
-                ValueRepr::Handle(HandleKind::Inf),
-            ) => {
-                let mode = self.emit_const(
-                    &mut cursor.insts,
-                    Constant::I32(self.conversion_rounding_mode(conv, 2)),
-                );
-                let imp = self.imports.inf_from_dec();
-                let inf = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, mode], Ty::Ptr);
-                if has_recovery {
-                    let failed = self.emit_parse_status_failed(&mut cursor.insts);
-                    self.emit_decimal_convert_with_recovery(
-                        failed,
-                        destination,
-                        conv,
-                        dst_repr,
-                        cursor,
-                        completed,
-                        |_, _, _| {
-                            Ok(LoweredValue::Handle {
-                                ptr: inf,
-                                kind: HandleKind::Inf,
-                            })
-                        },
-                    )?;
-                    return Ok(true);
-                }
-                self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                LoweredValue::Handle {
-                    ptr: inf,
-                    kind: HandleKind::Inf,
-                }
-            }
-            // Decimal -> Bits / Int / Float
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Decimal,
-                },
-                ValueRepr::Scalar(dst_info),
-            ) => {
-                if matches!(dst_info.policy, ScalarPolicy::Bits) {
-                    let fmt =
-                        decimal_format_of_type(self.types, src_ty).unwrap_or(DecimalFormat::D64);
-                    let bits =
-                        self.emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.bits())));
-                    let scale =
-                        self.emit_const(&mut cursor.insts, Constant::I32(i32::from(fmt.scale())));
-                    let imp = self.imports.dec_to_bits_ws();
-                    let raw = self.call_rt_import_val(
-                        &mut cursor.insts,
-                        imp,
-                        &[ptr, bits, scale],
-                        Ty::I64,
-                    );
-                    let out =
-                        self.finish_scalar_to_dst(cursor, completed, raw, i64_info(), *dst_info);
-                    LoweredValue::Scalar(out, *dst_info)
-                } else if dst_info.ty.is_float() {
-                    let dst_fmt = any_float_format(self.types, dst_ty);
-                    let is_non_native =
-                        dst_fmt.is_some_and(|f| f != FloatFormat::F32 && f != FloatFormat::F64);
-                    let rounded = if is_non_native {
-                        let narrow = self.emit_const(&mut cursor.insts, Constant::I32(0));
-                        let imp = self.imports.dec_to_float();
-                        let f64_val = self.call_rt_import_val(
-                            &mut cursor.insts,
-                            imp,
-                            &[ptr, narrow],
-                            Ty::F64,
-                        );
-                        let fmt = dst_fmt.unwrap_or(FloatFormat::F64);
-                        let pf = self
-                            .emit_const(&mut cursor.insts, Constant::I32(pack_float_format(fmt)));
-                        let policy = float_policy_of_type(self.types, dst_ty);
-                        if matches!(policy, Some(FloatPolicy::Saturating)) {
-                            let imp = self.imports.param_float_saturating_round();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[f64_val, pf], Ty::F64)
-                        } else {
-                            let imp = self.imports.param_float_round();
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[f64_val, pf], Ty::F64)
-                        }
-                    } else {
-                        let narrow = self.emit_const(
-                            &mut cursor.insts,
-                            Constant::I32(i32::from(dst_info.ty == Ty::F32)),
-                        );
-                        let imp = self.imports.dec_to_float();
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, narrow], Ty::F64)
-                    };
-                    let checked = self.apply_float_policy_or_range(
-                        cursor,
-                        completed,
-                        rounded,
-                        f64_info(),
-                        rounded,
-                        f64_info(),
-                        dst_ty,
-                        conv,
-                    )?;
-                    let out = self.finish_scalar_to_dst(
-                        cursor,
-                        completed,
-                        checked,
-                        f64_info(),
-                        *dst_info,
-                    );
-                    LoweredValue::Scalar(out, *dst_info)
-                } else {
-                    let (lo_i, hi_i) =
-                        dst_info.int_range().map_or((i64::MIN, i64::MAX), |(l, h)| {
-                            (
-                                i64::try_from(l).unwrap_or(i64::MIN),
-                                i64::try_from(h).unwrap_or(i64::MAX),
-                            )
-                        });
-                    let mode = self.emit_const(
-                        &mut cursor.insts,
-                        Constant::I32(self.conversion_rounding_mode(conv, 2)),
-                    );
-                    let lo = self.emit_const(&mut cursor.insts, Constant::I64(lo_i));
-                    let hi = self.emit_const(&mut cursor.insts, Constant::I64(hi_i));
-                    let imp = self.imports.dec_to_int();
-                    let raw = self.call_rt_import_val(
-                        &mut cursor.insts,
-                        imp,
-                        &[ptr, mode, lo, hi],
-                        Ty::I64,
-                    );
-                    if has_recovery {
-                        let failed = self.emit_parse_status_failed(&mut cursor.insts);
-                        let dst_info = *dst_info;
-                        self.emit_decimal_convert_with_recovery(
-                            failed,
-                            destination,
-                            conv,
-                            dst_repr,
-                            cursor,
-                            completed,
-                            |this, cur, comp| {
-                                let out =
-                                    this.finish_scalar_to_dst(cur, comp, raw, i64_info(), dst_info);
-                                Ok(LoweredValue::Scalar(out, dst_info))
-                            },
-                        )?;
-                        return Ok(true);
-                    }
-                    self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                    let out =
-                        self.finish_scalar_to_dst(cursor, completed, raw, i64_info(), *dst_info);
-                    LoweredValue::Scalar(out, *dst_info)
-                }
-            }
-            _ => return Err(refuse("decimal-convert", &self.name)),
-        };
-        self.write_optional_dest(destination, out, cursor, completed)?;
-        Ok(true)
-    }
-
-    fn emit_dec_store_trap_branch(
+    pub(crate) fn emit_dec_store_trap_branch(
         &mut self,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,

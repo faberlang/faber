@@ -1710,3 +1710,179 @@ fn scalar_math_abs_signum_rounding_multi_arg_and_approximate_oracle() {
         );
     }
 }
+
+#[test]
+fn ldexp_clamps_i128_and_u128_exponents_to_i64() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+    use radix_mir::{MirParam, MirParamMode};
+    use radix_types::NumericWidth;
+
+    struct LdexpHost {
+        seen: Vec<(f64, i64, i8)>,
+    }
+    impl RuntimeHost for LdexpHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, radix_lir::TrapKind> {
+            match import.name.as_str() {
+                "__faber_rt_v1_float_ldexp" => {
+                    let [
+                        Scalar::Ptr(_),
+                        Scalar::F64(x),
+                        Scalar::I64(k),
+                        Scalar::I8(unsigned_exp),
+                        Scalar::I32(_),
+                    ] = args
+                    else {
+                        panic!("unexpected ldexp args: {args:?}");
+                    };
+                    self.seen.push((*x, *k, *unsigned_exp));
+                    let out = if *unsigned_exp != 0 {
+                        let ku = *k as u64;
+                        if ku > 2048 {
+                            f64::INFINITY
+                        } else {
+                            x * 2.0_f64.powi(ku as i32)
+                        }
+                    } else if *k > 2048 {
+                        f64::INFINITY
+                    } else if *k < -2048 {
+                        0.0
+                    } else {
+                        x * 2.0_f64.powi(*k as i32)
+                    };
+                    Ok(Some(Scalar::F64(out)))
+                }
+                other => panic!("unexpected import `{other}`"),
+            }
+        }
+    }
+
+    let make_ldexp_lir = |exp_width: NumericWidth| -> radix_lir::Program {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let f64_id = types.intern(Type::Primitive(Primitive::Float));
+        let exp_id = types.sized_numeric(Primitive::Int, exp_width);
+        let f64_ty = MirType::semantic(f64_id);
+        let exp_ty = MirType::semantic(exp_id);
+        let mut func = ret_fn(
+            vec![
+                local(0, f64_ty, false),
+                local(1, exp_ty, false),
+                local(2, f64_ty, true),
+            ],
+            f64_ty,
+            vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(2))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Ldexp),
+                    args: vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    return_ty: f64_ty,
+                },
+            })],
+            Some(2),
+        );
+        func.params = vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: f64_ty,
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: exp_ty,
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            },
+        ];
+        let (lir, _) = make_program(types, interner, HashMap::new(), HashMap::new(), func);
+        lir
+    };
+
+    // Signed i128 exponents: below i64::MIN, above i64::MAX, and in-range.
+    let lir_i128 = make_ldexp_lir(NumericWidth::SignedBits(128));
+    let checked_i128 = validate(&lir_i128).expect("validate ldexp i128");
+    let mut host = LdexpHost { seen: vec![] };
+    assert_eq!(
+        run(
+            &checked_i128,
+            radix_lir::FuncId(0),
+            &[
+                Scalar::Ptr(0),
+                Scalar::F64(1.5),
+                Scalar::I128(-1_000_000_000_000_000_000_000_i128),
+            ],
+            &mut host,
+        )
+        .expect("run i128 underflow"),
+        Outcome::Returned(vec![Scalar::F64(0.0)])
+    );
+    assert_eq!(
+        run(
+            &checked_i128,
+            radix_lir::FuncId(0),
+            &[
+                Scalar::Ptr(0),
+                Scalar::F64(1.5),
+                Scalar::I128(1_000_000_000_000_000_000_000_i128),
+            ],
+            &mut host,
+        )
+        .expect("run i128 overflow"),
+        Outcome::Returned(vec![Scalar::F64(f64::INFINITY)])
+    );
+    assert_eq!(
+        run(
+            &checked_i128,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(1.5), Scalar::I128(3_i128)],
+            &mut host,
+        )
+        .expect("run i128 in-range"),
+        Outcome::Returned(vec![Scalar::F64(12.0)])
+    );
+    assert_eq!(
+        host.seen,
+        vec![(1.5, i64::MIN, 0), (1.5, i64::MAX, 0), (1.5, 3, 0)]
+    );
+
+    // Unsigned u128 exponents: u128::MAX clamps to u64::MAX (unsigned_exp = 1), 2 passes through.
+    let lir_u128 = make_ldexp_lir(NumericWidth::UnsignedBits(128));
+    let checked_u128 = validate(&lir_u128).expect("validate ldexp u128");
+    let mut uhost = LdexpHost { seen: vec![] };
+    assert_eq!(
+        run(
+            &checked_u128,
+            radix_lir::FuncId(0),
+            &[
+                Scalar::Ptr(0),
+                Scalar::F64(1.5),
+                Scalar::I128(u128::MAX as i128),
+            ],
+            &mut uhost,
+        )
+        .expect("run u128 max"),
+        Outcome::Returned(vec![Scalar::F64(f64::INFINITY)])
+    );
+    assert_eq!(
+        run(
+            &checked_u128,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(1.5), Scalar::I128(2_i128)],
+            &mut uhost,
+        )
+        .expect("run u128 in-range"),
+        Outcome::Returned(vec![Scalar::F64(6.0)])
+    );
+    assert_eq!(uhost.seen, vec![(1.5, u64::MAX as i64, 1), (1.5, 2, 1)]);
+}
