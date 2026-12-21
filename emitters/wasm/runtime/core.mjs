@@ -1352,13 +1352,12 @@ function valToCompactString(v, displayTokens) {
     case "instant":
       return formatRfc3339Instant(v.v, v.precision ?? 0);
     case "array":
-      return "[" + v.v.map((x) => x.tag === "string" ? jsonEscapeString(x.v) : valToCompactString(x, displayTokens)).join(", ") + "]";
+      return "[" + v.v.map((x) => valToCompactString(x, displayTokens)).join(", ") + "]";
     case "map": {
       const keys = v.genusId !== undefined ? Array.from(v.v.keys()) : Array.from(v.v.keys()).sort(utf8Cmp);
       return "{" + keys.map((k) => {
         const item = v.v.get(k);
-        const vs = item.tag === "string" ? jsonEscapeString(item.v) : valToCompactString(item, displayTokens);
-        return jsonEscapeString(k) + ": " + vs;
+        return jsonEscapeString(k) + ": " + valToCompactString(item, displayTokens);
       }).join(", ") + "}";
     }
     default:
@@ -1598,6 +1597,20 @@ export function buildFaberHost({
     return VAL_NULL;
   }
 
+  function valConvErrorMessage(desc) {
+    if (desc === "f64" || desc === "f32") return "[ERR016] value to float conversion failed";
+    if (desc === "inf" || intRangeOfDesc(desc)) return "[ERR016] value to integer conversion failed";
+    if (desc === "bool") return "[ERR016] value to bool conversion failed";
+    if (desc === "str") return "[ERR016] value to text conversion failed";
+    if (desc === "ascii") return "[ERR016] value to ascii conversion failed";
+    if (desc === "ins" || desc.startsWith("ins:")) return "[ERR016] value to instant conversion failed";
+    if (desc === "d64") return "[ERR016] value to decimal conversion failed";
+    if (desc.startsWith("arr:")) return "[ERR016] value to list conversion failed";
+    if (desc.startsWith("map:")) return "[ERR016] value to map conversion failed";
+    if (desc.startsWith("set:")) return "[ERR016] value to set conversion failed";
+    return "[ERR016] value to record conversion failed";
+  }
+
   function failValueConv(msg = "value to record conversion failed") {
     if (raiseHostError(msg)) return false;
     throw new Error(msg);
@@ -1781,6 +1794,13 @@ export function buildFaberHost({
       if (v.tag === "instant") return { ok: true, raw: BigInt(texts.intern(formatRfc3339Instant(v.v, v.precision ?? 0))) };
       return { ok: false, raw: 0n };
     }
+    if (desc === "ascii") {
+      if (v.tag !== "string") return { ok: false, raw: 0n };
+      for (let i = 0; i < v.v.length; i += 1) {
+        if (v.v.charCodeAt(i) > 0x7f) return { ok: false, raw: 0n };
+      }
+      return { ok: true, raw: BigInt(texts.intern(v.v)) };
+    }
     if (desc === "ins" || desc.startsWith("ins:")) {
       const prec = desc.startsWith("ins:") ? Number(desc.slice(4)) : 0;
       if (v.tag === "instant") {
@@ -1951,7 +1971,7 @@ export function buildFaberHost({
     }
     if (desc === "val" || desc === "json") {
       const v = getValueObj(Number(raw));
-      if (quoteStrings && v.tag === "string") return jsonEscapeString(v.v);
+      if (quoteStrings && desc === "json" && v.tag === "string") return jsonEscapeString(v.v);
       return valToCompactString(v, displayTokens);
     }
     if (intRangeOfDesc(desc)) {
@@ -2010,7 +2030,7 @@ export function buildFaberHost({
       const schema = structSchemas.get(gid);
       if (!schema) return `Record#${gid}`;
       const isAnon = !schema.name || schema.name.startsWith("__record_");
-      if (schema.fields.length === 0) return isAnon ? "{}" : schema.name;
+      if (schema.fields.length === 0) return isAnon ? "{}" : `${schema.name} {}`;
       const parts = [];
       for (let i = 0; i < schema.fields.length; i += 1) {
         const f = schema.fields[i];
@@ -2693,6 +2713,10 @@ export function buildFaberHost({
         line = "error[ERR030]: interval bounds must be monotonic (start ≼ end)";
       } else if (msg === "negative shift count") {
         line = "error[ERR035]: negative shift count";
+      } else if (msg === "integer division failed") {
+        line = "error[ERR032]: integer division failed";
+      } else if (msg === "modular division failed") {
+        line = "error[ERR034]: modular division failed";
       } else if (msg === "iteration sources must have equal length") {
         line = "error: iteration sources must have equal length";
       } else {
@@ -3081,7 +3105,7 @@ export function buildFaberHost({
     __faber_rt_v1_text_parse_integer(h) {
       const s = texts.read(h).trim();
       if (!/^[+-]?\d+$/.test(s)) {
-        if (raiseHostError(`invalid integer: ${s}`)) return 0n;
+        if (raiseHostError("[ERR016] text to integer conversion failed")) return 0n;
         throw faberError(`invalid integer: ${s}`, "error[ERR016]: text to integer conversion failed", 65);
       }
       return BigInt(s);
@@ -3100,11 +3124,11 @@ export function buildFaberHost({
         re = /^[+-]?[01]+$/;
         prefix = "0b";
       } else {
-        if (raiseHostError(`invalid integer: ${s}`)) return 0n;
+        if (raiseHostError("[ERR016] text to integer conversion failed")) return 0n;
         throw faberError(`invalid integer: ${s}`, "error[ERR016]: text to integer conversion failed", 65);
       }
       if (!re.test(s)) {
-        if (raiseHostError(`invalid integer: ${s}`)) return 0n;
+        if (raiseHostError("[ERR016] text to integer conversion failed")) return 0n;
         throw faberError(`invalid integer: ${s}`, "error[ERR016]: text to integer conversion failed", 65);
       }
       const neg = s.startsWith("-");
@@ -3158,7 +3182,7 @@ export function buildFaberHost({
         if (lower === "nan" || lower === "+nan" || lower === "-nan") return NaN;
         return Number(s);
       }
-      if (raiseHostError(`invalid float: ${s}`)) return 0.0;
+      if (raiseHostError("[ERR016] text to float conversion failed")) return 0.0;
       throw faberError(`invalid float: ${s}`, "error[ERR016]: text to float conversion failed", 65);
     },
 
@@ -3962,8 +3986,10 @@ export function buildFaberHost({
         case 0x7f:
         case 0x81: {
           if (b === 0n) {
-            if (raiseHostError("integer division failed")) return 0n;
-            throw faberRangeError("integer division failed", "error[ERR032]: integer division failed", 70);
+            const msg = op === 0x81 ? "modular division failed" : "integer division failed";
+            const code = op === 0x81 ? "ERR034" : "ERR032";
+            if (raiseHostError(msg)) return 0n;
+            throw faberRangeError(msg, `error[${code}]: ${msg}`, 70);
           }
           const r = a % b;
           const adjust = r !== 0n && (r < 0n) !== (b < 0n);
@@ -4013,7 +4039,7 @@ export function buildFaberHost({
     __faber_rt_v1_inf_from_text(h) {
       const s = texts.read(h);
       if (!/^[+-]?\d+$/.test(s)) {
-        if (raiseHostError(`invalid integer: ${s}`)) return 0;
+        if (raiseHostError("[ERR016] text to integer conversion failed")) return 0;
         throw faberRangeError(`invalid integer: ${s}`, "error[ERR016]: text to integer conversion failed", 65);
       }
       return handles.alloc({ kind: "inf", value: BigInt(s) });
@@ -4060,6 +4086,12 @@ export function buildFaberHost({
       }
       const ok = isUnsigned ? BigInt.asUintN(effW, v) === v : BigInt.asIntN(effW, v) === v;
       if (!ok) {
+        if (policy === 3) {
+          const wname = `${isUnsigned ? "u" : "i"}${effW}`;
+          const msg = `${v} does not fit in \`${wname}\` (integer overflow)`;
+          if (raiseHostError(msg)) return 0n;
+          throw faberRangeError(msg, `error: ${msg}`, 70);
+        }
         if (raiseHostError("integer out of range")) return 0n;
         throw faberRangeError("integer out of range", "error[ERR017]: integer conversion out of range", 65);
       }
@@ -4247,7 +4279,10 @@ export function buildFaberHost({
       else if (srcKind === 3) v = handles.get(Number(val)).value;
       else if (srcKind === 4) v = d64QuantizeScale(handles.get(Number(val)), 0, 3);
       else v = BigInt(val);
-      const lo = BigInt(texts.read(loPtr));
+      const loRaw = texts.read(loPtr);
+      const colonIdx = loRaw.indexOf(":");
+      const carrier = colonIdx >= 0 ? loRaw.slice(0, colonIdx) : "";
+      const lo = BigInt(colonIdx >= 0 ? loRaw.slice(colonIdx + 1) : loRaw);
       const hi = BigInt(texts.read(hiPtr));
       let res = v;
       if (policy === 1) {
@@ -4258,7 +4293,8 @@ export function buildFaberHost({
         res = lo + (((res - lo) % span) + span) % span;
       } else if (res < lo || res > hi) {
         const site = texts.read(sitePtr);
-        const msg = `${v} does not fit in range ${lo}…${hi}${site}`;
+        const target = carrier ? `\`trapping<${carrier}, ${lo}‥${hi + 1n}>\`` : `range ${lo}…${hi}`;
+        const msg = `${v} does not fit in ${target}${site}`;
         if (raiseHostError(msg)) return 0n;
         throw faberRangeError(msg, `error: ${msg}`, 70);
       }
@@ -4363,8 +4399,10 @@ export function buildFaberHost({
             throw faberRangeError("sqrt of negative decimal", "error: sqrt of negative decimal", 70);
           }
           if (a.num === 0n) return handles.alloc(d64Canonical(0n, a.scale));
-          const root = d64IsqrtRounded(a.num * d64Pow10(a.scale));
-          return handles.alloc(d64Canonical(root, a.scale));
+          const rootScale = Math.max(D64_STORED_SCALE, a.scale);
+          const shift = 2 * rootScale - a.scale;
+          const root = d64IsqrtRounded(a.num * d64Pow10(shift));
+          return handles.alloc(d64Canonical(root, rootScale));
         }
         default:
           throw new Error(`unknown d64 unary op: ${op}`);
@@ -4845,7 +4883,7 @@ export function buildFaberHost({
       }
       const res = convertValToDesc(v, desc, strict !== 0);
       if (!res.ok) {
-        failValueConv("value to record conversion failed");
+        failValueConv(valConvErrorMessage(desc));
         return 0n;
       }
       return res.raw;

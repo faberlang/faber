@@ -838,7 +838,7 @@ class WasmEmitter {
     }
 
     fn produced_ty(es.FnState st, int expr_node) → int {
-        return ed.emit_produced_ty(self.htree, st, expr_node)
+        return ed.emit_produced_ty_in(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, st, expr_node)
     }
 
     fn emit_expr_join(mut es.FnState st, int expr_node, int expected_ty) → void {
@@ -1804,6 +1804,9 @@ class WasmEmitter {
 
         let string lname ← self.find_local_name(def_id)
         let string site ← when lname.length() ≻ 0 then «assignment to `§`»(lname) else "assignment"
+
+        if ed.try_emit_ranged_inc_dec_local(self.htree, self.type_nodes, mut self.resolved_types, mut st, mut self.mod, def_id, lidx, ty_id, op, site) then return
+
         el.emit_inc_dec_local_policy(mut st, mut self.mod, def_id, lidx, pol, ws[0], ws[1], ww, op, site)
     }
 
@@ -3229,6 +3232,7 @@ class WasmEmitter {
                     eso.emit_bits_shift_tail(mut st, mut self.mod, op, width)
                 }
                 else {
+                    ed.emit_mod_zero_check(mut st, mut self.mod, op)
                     mut es.EmitErr err ← es.new_emit_err()
                     eso.emit_i64_binop_ex(mut st, mut self.mod, mut err, op, width ≡ 64)
                     self.sync_err(err)
@@ -3255,6 +3259,7 @@ class WasmEmitter {
             st.local_set(lhs_loc)
             self.emit_expr(mut st, rhs_node)
             st.local_set(rhs_loc)
+            ed.emit_true_div_zero_check(self.htree, self.type_nodes, mut self.resolved_types, mut st, mut self.mod, rhs_loc, lty, rty)
             eo.emit_true_div_int_tail(mut st, lhs_loc, rhs_loc, self.word_width(lty) ≡ 64, self.word_width(rty) ≡ 64)
             self.emit_wrap_if_option(mut st, res_ty_id, "float")
             return
@@ -3999,6 +4004,8 @@ class WasmEmitter {
         }
 
         if ed.try_emit_wide_int_conv_ctx(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, src_ty, target_ty, conv_node, sk_raw, tk) then return
+
+        if ed.try_emit_val_to_ascii_conv(self.htree, self.type_nodes, mut self.resolved_types, mut st, mut self.mod, target_ty, sk_raw, tk) then return
 
         if ecli.try_emit_struct_remap_cast(self.trees, mut self.units, self.cur_unit, mut st, self.mod, src_ty, target_ty, sk_raw, tk) then return
 
@@ -5995,12 +6002,19 @@ class WasmEmitter {
                 st.call(self.mod.imp_array_extend)
             }
             else {
+                if outer ≡ "value" {
+                    let int el_ty ← self.expr_type(elk[1])
+                    ed.emit_box_expr_to_value(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, mut st, mut self.mod, self.cur_unit, el_ty)
+                }
+
                 ecol.emit_array_push_elem(mut st, self.mod, ekind, true)
             }
         }
 
         st.local_get(h_loc)
         ecol.emit_array_lit_cap_tail(self.htree, self.units[self.cur_unit].root_node, self.type_nodes, mut self.resolved_types, mut st, mut self.mod, ty_id)
+
+        if outer ≡ "value" then ed.emit_box_array_to_value(mut st, mut self.mod)
     }
 
     fn emit_set_from_array_literal(mut es.FnState st, int arr_node, int ty_id) → void {
