@@ -1171,6 +1171,257 @@ fn check_canonical_requires(types.LirHeader header) → void ⇥ string {
     }
 }
 
+fn max_func_blocks(program.Program prog) → int {
+    mut int mx ← 0
+
+    for from prog.functions let f {
+        if f.blocks.length() ≻ mx then mx ← f.blocks.length()
+    }
+
+    return mx
+}
+
+fn validate_program_fast(program.Program prog) → void ⇥ string {
+    mut map<int, bool> funcs ← empty
+
+    for from prog.functions let f {
+        if f.id ∈ funcs then throw "duplicate function fn§"(f.id)
+
+        let string ∪ none fsec ← f.section
+
+        if fsec ≢ null then throw "unsupported authored section placement on fn§: §"(f.id, fsec)
+
+        funcs[f.id] ← true
+    }
+
+    mut map<int, bool> imports ← empty
+
+    for from prog.imports let imp {
+        if imp.id ∈ imports then throw "duplicate import imp§"(imp.id)
+
+        if imp.sig.rets.length() ≻ 1 then throw "import § returns more than 1 value"(imp.name)
+
+        imports[imp.id] ← true
+    }
+
+    mut map<int, bool> datas ← empty
+
+    for from prog.data let d {
+        if d.id ∈ datas then throw "duplicate data data§"(d.id)
+
+        datas[d.id] ← true
+    }
+
+    mut int main_count ← 0
+
+    for from prog.entries let e {
+        if ¬ (e.func ∈ funcs) then throw "unknown entry function fn§"(e.func)
+
+        if program.entry_kind_name(e.kind) ≡ "main" {
+            main_count ↑
+
+            if main_count ≻ 1 then throw "multiple main entries"
+        }
+    }
+
+    for from prog.functions let f {
+        mut map<int, bool> slots ← empty
+
+        for from f.slots let s {
+            if s.id ∈ slots then throw "duplicate slot s§ in §"(s.id, f.name)
+
+            slots[s.id] ← true
+        }
+
+        mut map<int, int> blk_idx ← empty
+        mut map<int, int> def_blk ← empty
+        mut map<int, int> def_ord ← empty
+
+        for range 0 ‥ f.blocks.length() let bi {
+            let ir.Block b ← f.blocks[bi]
+
+            if b.id ∈ blk_idx then throw "duplicate block bb§ in §"(b.id, f.name)
+
+            blk_idx[b.id] ← bi
+
+            for from b.params let p {
+                if p.val ∈ def_blk then throw "duplicate value definition v§ in §"(p.val, f.name)
+
+                def_blk[p.val] ← bi
+                def_ord[p.val] ← -1
+            }
+
+            for range 0 ‥ b.insts.length() let ii {
+                for from b.insts[ii].results let r {
+                    if r.val ∈ def_blk then throw "duplicate value definition v§ in §"(r.val, f.name)
+
+                    def_blk[r.val] ← bi
+                    def_ord[r.val] ← ii
+                }
+            }
+        }
+
+        if f.blocks.length() ≡ 0 then continue
+
+        let int entry_bi ← when 0 ∈ blk_idx then blk_idx[0] else 0
+        let int nb ← f.blocks.length()
+        mut list<list<int>> succs ← []
+        mut list<list<int>> preds ← []
+
+        for range 0 ‥ nb let ? {
+            succs.append([])
+            preds.append([])
+        }
+
+        mut list<LirBlock> lbs ← []
+
+        for range 0 ‥ nb let bi {
+            let ir.Block b ← f.blocks[bi]
+            let LirBlock lb ← convert_block(b)
+            lbs.append(lb)
+
+            for from term_targets(lb) let tgt_name {
+                # targets are `bb<id>`; parse numeric suffix.
+                let int tval ← tgt_name.slice(2, tgt_name.length()) ↦ int ⊥ -1
+
+                if tval ≺ 0 or ¬ (tval ∈ blk_idx) then throw "unknown branch target § in §"(tgt_name, f.name)
+
+                let int tbi ← blk_idx[tval]
+                succs[bi].append(tbi)
+                preds[tbi].append(bi)
+            }
+        }
+
+        # Compute reachable order via iterative BFS from entry_bi.
+        mut list<int> rpo ← []
+        mut list<int> visited ← []
+
+        for range 0 ‥ nb let ? {
+            visited.append(0)
+        }
+
+        mut list<int> queue ← [entry_bi]
+        visited[entry_bi] ← 1
+        mut int qpos ← 0
+
+        for ∞ while qpos ≺ queue.length() {
+            let int u ← queue[qpos]
+            qpos ↑
+            rpo.append(u)
+
+            for from succs[u] let v {
+                if visited[v] ≡ 0 {
+                    visited[v] ← 1
+                    queue.append(v)
+                }
+            }
+        }
+
+        # Cooper-Harvey-Kennedy immediate dominators over reachable blocks.
+        mut list<int> pos_in_rpo ← []
+        mut list<int> idom ← []
+
+        for range 0 ‥ nb let ? {
+            pos_in_rpo.append(-1)
+            idom.append(-1)
+        }
+
+        for range 0 ‥ rpo.length() let ri {
+            pos_in_rpo[rpo[ri]] ← ri
+        }
+
+        idom[entry_bi] ← entry_bi
+
+        for ∞ {
+            mut bool changed ← false
+
+            for range 1 ‥ rpo.length() let ri {
+                let int b ← rpo[ri]
+                mut int new_idom ← -1
+
+                for from preds[b] let p {
+                    if idom[p] ≺ 0 then continue
+
+                    if new_idom ≺ 0 {
+                        new_idom ← p
+                    }
+                    else {
+                        mut int f1 ← p
+                        mut int f2 ← new_idom
+
+                        for ∞ while f1 ≢ f2 {
+                            for ∞ while pos_in_rpo[f1] ≻ pos_in_rpo[f2] {
+                                f1 ← idom[f1]
+                            }
+
+                            for ∞ while pos_in_rpo[f2] ≻ pos_in_rpo[f1] {
+                                f2 ← idom[f2]
+                            }
+                        }
+
+                        new_idom ← f1
+                    }
+                }
+
+                if new_idom ≽ 0 and new_idom ≢ idom[b] {
+                    idom[b] ← new_idom
+                    changed ← true
+                }
+            }
+
+            if ¬ changed then break
+        }
+
+        # Verify def-before-use via dominator tree walk.
+        for range 0 ‥ nb let bi {
+            if visited[bi] ≡ 0 then continue
+
+            let LirBlock lb ← lbs[bi]
+
+            for range 0 ‥ lb.insts.length() let ii {
+                for from inst_used_vals(lb.insts[ii]) let u_name {
+                    let int uval ← u_name.slice(1, u_name.length()) ↦ int ⊥ -1
+
+                    if uval ≺ 0 or ¬ (uval ∈ def_blk) then throw "undefined or non-dominating value § in §"(u_name, f.name)
+
+                    let int dbi ← def_blk[uval]
+
+                    if dbi ≡ bi {
+                        if def_ord[uval] ≽ ii then throw "undefined or non-dominating value § in §"(u_name, f.name)
+                    }
+                    else {
+                        mut int cur ← bi
+
+                        for ∞ while cur ≢ dbi and idom[cur] ≢ cur {
+                            cur ← idom[cur]
+                        }
+
+                        if cur ≢ dbi then throw "undefined or non-dominating value § in §"(u_name, f.name)
+                    }
+                }
+            }
+
+            for from term_used_vals(lb) let u_name {
+                let int uval ← u_name.slice(1, u_name.length()) ↦ int ⊥ -1
+
+                if uval ≺ 0 or ¬ (uval ∈ def_blk) then throw "undefined or non-dominating value § in §"(u_name, f.name)
+
+                let int dbi ← def_blk[uval]
+
+                if dbi ≢ bi {
+                    mut int cur ← bi
+
+                    for ∞ while cur ≢ dbi and idom[cur] ≢ cur {
+                        cur ← idom[cur]
+                    }
+
+                    if cur ≢ dbi then throw "undefined or non-dominating value § in §"(u_name, f.name)
+                }
+            }
+        }
+    }
+}
+
 @ public
 fn parse_program_sexp(string payload) → LirProgram ⇥ string {
     mut program.Program decoded ← program.Program { name ← "", data ← [], imports ← [], functions ← [], entries ← [] }
@@ -1189,9 +1440,14 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
 
     check_canonical_requires(header)
 
-    let list<validator.ValidationError> errs ← lir_codec.validate(decoded)
+    if max_func_blocks(decoded) ≼ 256 {
+        let list<validator.ValidationError> errs ← lir_codec.validate(decoded)
 
-    if errs.length() ≻ 0 then throw lir_codec.format_error(errs[0])
+        if errs.length() ≻ 0 then throw lir_codec.format_error(errs[0])
+    }
+    else {
+        validate_program_fast(decoded)
+    }
 
     # Enforce authored data-object section placement (fail closed per #902).
     mut list<LirData> data_objs ← []

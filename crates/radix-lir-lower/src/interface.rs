@@ -652,15 +652,20 @@ impl FnLowerer<'_> {
             return false;
         };
         match self.types.get(peeled) {
-            Type::Struct(_) => true,
+            Type::Struct(_)
+            | Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Map(..)
+            | Type::Ledger(..)
+            | Type::Set(_)
+            | Type::Option(_)
+            | Type::Primitive(Primitive::Instant)
+            | Type::SizedInstant(..) => true,
             Type::Applied(..) => {
                 let base = peel_applied_nominal(self.mir_ctx, peeled);
                 matches!(self.types.get(base), Type::Struct(_))
             }
-            Type::Array(elem)
-            | Type::BoundedArray { element: elem, .. }
-            | Type::RangedArray { element: elem, .. }
-            | Type::Option(elem) => self.type_needs_struct_valor_boxing(*elem, depth + 1),
             _ => false,
         }
     }

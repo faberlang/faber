@@ -1137,6 +1137,42 @@ impl FnLowerer<'_> {
                 })
             }
             (
+                GraphOp::DeepCopy,
+                ValueRepr::Handle(HandleKind::Bytes),
+                LoweredValue::Handle { ptr, .. },
+            ) => {
+                let len = self.load_i64(&mut cursor.insts, ptr);
+                let hdr = self.emit_const(&mut cursor.insts, Constant::I64(8));
+                let total = self.emit_tagged(
+                    &mut cursor.insts,
+                    Ty::I64,
+                    Op::IntBin {
+                        op: IntBinOp::Add,
+                        lhs: len,
+                        rhs: hdr,
+                    },
+                );
+                let align = self.emit_const(&mut cursor.insts, Constant::I64(8));
+                let imp = self.imports.arena_alloc();
+                let new_ptr =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[total, align], Ty::Ptr);
+                self.store_i64(&mut cursor.insts, new_ptr, len);
+                let src_data = self.emit_ptr_offset(&mut cursor.insts, ptr, 8);
+                let dst_data = self.emit_ptr_offset(&mut cursor.insts, new_ptr, 8);
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::MemCopy {
+                        dst: dst_data,
+                        src: src_data,
+                        len,
+                    },
+                });
+                Ok(LoweredValue::Handle {
+                    ptr: new_ptr,
+                    kind: HandleKind::Bytes,
+                })
+            }
+            (
                 GraphOp::Promote { child },
                 ValueRepr::Handle(k),
                 LoweredValue::Handle { ptr, .. },
