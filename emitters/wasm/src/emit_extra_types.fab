@@ -565,6 +565,416 @@ fn emit_bits_float_conv(
     return false
 }
 
+fn bulk_elem_spec(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → list<int> {
+    if ty_id ≺ 0 then return [0, 0, 0, 0]
+
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return [0, 0, 0, 0]
+
+    let string head ← hir.head_sym(htree, nid)
+
+    if head ≡ "bits" {
+        let int bw ← et.bits_width(htree, type_nodes, mut resolved_types, ty_id)
+        return when bw ≻ 0 then [1, bw, 0, 0] else [0, 0, 0, 0]
+    }
+
+    if head ≡ "sized-numeric" and hir.kid_count(htree, nid) ≽ 3 {
+        let string kind ← hir.atom_text(htree, hir.kid_at(htree, nid, 1))
+        let string w ← hir.atom_text(htree, hir.kid_at(htree, nid, 2))
+
+        if kind ≡ "float" {
+            switch w {
+                case "f16" { return [3, 16, 0, 0] }
+                case "bf16" { return [3, 16, 0, 1] }
+                case "f32" { return [3, 32, 0, 0] }
+                case "f64" { return [3, 64, 0, 0] }
+                default { return [0, 0, 0, 0] }
+            }
+        }
+
+        switch w {
+            case "i8" { return [2, 8, 1, 0] }
+            case "i16" { return [2, 16, 1, 0] }
+            case "i32" { return [2, 32, 1, 0] }
+            case "i64" { return [2, 64, 1, 0] }
+            case "u8" { return [2, 8, 0, 0] }
+            case "u16" { return [2, 16, 0, 0] }
+            case "u32" { return [2, 32, 0, 0] }
+            case "u64" { return [2, 64, 0, 0] }
+            default { return [0, 0, 0, 0] }
+        }
+    }
+
+    if head ≡ "modular-word" {
+        let int bw ← et.word_width(htree, type_nodes, mut resolved_types, ty_id)
+        return when bw ≻ 0 then [2, bw, 0, 0] else [0, 0, 0, 0]
+    }
+
+    if head ≡ "saturating-word" {
+        let list<int> ss ← et.saturating_word_spec(htree, type_nodes, mut resolved_types, ty_id)
+
+        if ss[0] ≻ 0 {
+            let int is_signed ← when ss[1] ≡ 0 then 1 else 0
+            return [2, ss[0], is_signed, 0]
+        }
+
+        return [0, 0, 0, 0]
+    }
+
+    if head ≡ "primitive" and hir.kid_count(htree, nid) ≽ 2 and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "int" {
+        return [2, 64, 1, 0]
+    }
+
+    return [0, 0, 0, 0]
+}
+
+fn bulk_array_spec(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → list<int> {
+    if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) {
+        let int cap ← index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+        return [1, 8, 0, 0, cap]
+    }
+
+    let int elem_ty ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
+
+    if elem_ty ≺ 0 then return [0, 0, 0, 0, -1]
+
+    let list<int> espec ← bulk_elem_spec(htree, type_nodes, mut resolved_types, elem_ty)
+
+    if espec[0] ≡ 0 then return [0, 0, 0, 0, -1]
+
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    mut int cap ← -1
+
+    if nid ≽ 0 and hir.head_sym(htree, nid) ≡ "bounded-array" and hir.kid_count(htree, nid) ≽ 3 {
+        cap ← index_literal_cap(htree, root_node, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+    }
+
+    return [espec[0], espec[1], espec[2], espec[3], cap]
+}
+
+fn is_byte_aligned_width(int bw) → bool {
+    return bw ≡ 8 or bw ≡ 16 or bw ≡ 32 or bw ≡ 64
+}
+
+fn emit_bulk_throw_if(mut es.FnState st, mb.WasmModule mod, int err_code) → void {
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.i64_const(err_code)
+    st.call(mod.imp_err_throw)
+
+    if st.catch_depths.length() ≻ 0 or st.is_failable {
+        es.emit_err_unwind(mut st)
+    }
+    else {
+        st.op(binary.OP_UNREACHABLE)
+    }
+
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
+fn emit_i64_mask_bits(mut es.FnState st, int bw) → void {
+    if bw ≡ 64 then return
+
+    if bw ≡ 32 {
+        st.i64_const(0xFFFFFFFF)
+        st.op(binary.OP_I64_AND)
+        return
+    }
+
+    if bw ≡ 16 {
+        st.i64_const(0xFFFF)
+        st.op(binary.OP_I64_AND)
+        return
+    }
+
+    if bw ≡ 8 {
+        st.i64_const(0xFF)
+        st.op(binary.OP_I64_AND)
+        return
+    }
+
+    if bw ≻ 0 and bw ≺ 64 {
+        let int sh ← 64 - bw
+        st.i64_const(sh)
+        st.op(binary.OP_I64_SHL)
+        st.i64_const(sh)
+        st.op(binary.OP_I64_SHR_U)
+    }
+}
+
+fn emit_i64_sign_extend_bits(mut es.FnState st, int bw) → void {
+    if bw ≻ 0 and bw ≺ 64 {
+        let int sh ← 64 - bw
+        st.i64_const(sh)
+        st.op(binary.OP_I64_SHL)
+        st.i64_const(sh)
+        st.op(binary.OP_I64_SHR_S)
+    }
+}
+
+fn emit_bulk_load_raw_i64(mut es.FnState st, mb.WasmModule mod, list<int> spec, int src_loc, int idx_loc, int offset) → void {
+    st.local_get(src_loc)
+    st.local_get(idx_loc)
+
+    if offset ≻ 0 {
+        st.i64_const(offset)
+        st.op(binary.OP_I64_ADD)
+    }
+
+    if spec[0] ≡ 3 {
+        st.call(mod.imp_array_get_f64)
+
+        if spec[1] ≡ 64 {
+            st.op(binary.OP_I64_REINTERPRET_F64)
+        }
+        elif spec[1] ≡ 32 {
+            st.op(binary.OP_F32_DEMOTE_F64)
+            st.op(binary.OP_I32_REINTERPRET_F32)
+            st.op(binary.OP_I64_EXTEND_I32_U)
+        }
+        else {
+            st.i32_const(spec[3])
+            st.call(mod.imp_bits_from_f16)
+        }
+
+        return
+    }
+
+    st.call(mod.imp_array_get)
+    emit_i64_mask_bits(mut st, spec[1])
+}
+
+fn emit_bulk_push_raw_i64(mut es.FnState st, mb.WasmModule mod, list<int> spec, int dst_loc, int val_loc) → void {
+    st.local_get(dst_loc)
+    st.local_get(val_loc)
+
+    if spec[0] ≡ 3 {
+        if spec[1] ≡ 64 {
+            st.op(binary.OP_F64_REINTERPRET_I64)
+        }
+        elif spec[1] ≡ 32 {
+            st.op(binary.OP_I32_WRAP_I64)
+            st.op(binary.OP_F32_REINTERPRET_I32)
+            st.op(binary.OP_F64_PROMOTE_F32)
+        }
+        else {
+            st.i32_const(spec[3])
+            st.call(mod.imp_f16_from_bits)
+        }
+
+        st.call(mod.imp_array_push_f64)
+        st.op(binary.OP_DROP)
+        return
+    }
+
+    emit_i64_mask_bits(mut st, spec[1])
+
+    if spec[0] ≡ 2 and spec[2] ≢ 0 {
+        emit_i64_sign_extend_bits(mut st, spec[1])
+    }
+
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+}
+
+fn emit_bulk_bits_list_conv(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int src_ty,
+    int target_ty,
+    string sk,
+    string tk,
+    int conv_node
+) → bool {
+    if sk ≢ "array" or tk ≢ "array" then return false
+
+    let list<int> src_spec ← bulk_array_spec(htree, root_node, type_nodes, mut resolved_types, src_ty)
+    let list<int> dst_spec ← bulk_array_spec(htree, root_node, type_nodes, mut resolved_types, target_ty)
+
+    if src_spec[0] ≡ 0 or dst_spec[0] ≡ 0 then return false
+
+    let int sbw ← src_spec[1]
+    let int dbw ← dst_spec[1]
+
+    if src_spec[0] ≡ dst_spec[0] and sbw ≡ dbw and src_spec[2] ≡ dst_spec[2] and src_spec[3] ≡ dst_spec[3] then return false
+
+    let int be ← conv_endian_be(htree, conv_node)
+
+    if src_spec[0] ≢ 1 and dst_spec[0] ≢ 1 and be ≺ 0 then return false
+
+    if sbw ≢ dbw {
+        if be ≺ 0 or ¬is_byte_aligned_width(sbw) or ¬is_byte_aligned_width(dbw) then return false
+    }
+
+    let int src_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int dst_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int src_len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int loop_len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int i_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int dst_hk ← when dst_spec[0] ≡ 3 then 2 else 1
+    let int dst_cap ← dst_spec[4]
+
+    st.local_set(src_loc)
+    st.local_get(src_loc)
+    st.call(mod.imp_array_length)
+    st.local_set(src_len_loc)
+
+    if sbw ≡ dbw {
+        st.local_get(src_len_loc)
+        st.local_set(loop_len_loc)
+
+        if dst_cap ≽ 0 {
+            st.local_get(loop_len_loc)
+            st.i64_const(dst_cap)
+            st.op(binary.OP_I64_GT_U)
+            emit_bulk_throw_if(mut st, mod, 27)
+        }
+    }
+    elif sbw ≺ dbw {
+        let int group ← dbw / sbw
+        st.local_get(src_len_loc)
+        st.i64_const(group)
+        st.op(binary.OP_I64_REM_U)
+        st.i64_const(0)
+        st.op(binary.OP_I64_NE)
+        emit_bulk_throw_if(mut st, mod, 16)
+        st.local_get(src_len_loc)
+        st.i64_const(group)
+        st.op(binary.OP_I64_DIV_U)
+        st.local_set(loop_len_loc)
+
+        if dst_cap ≽ 0 {
+            st.local_get(loop_len_loc)
+            st.i64_const(dst_cap)
+            st.op(binary.OP_I64_GT_U)
+            emit_bulk_throw_if(mut st, mod, 27)
+        }
+    }
+    else {
+        let int group ← sbw / dbw
+        st.local_get(src_len_loc)
+        st.local_set(loop_len_loc)
+
+        if dst_cap ≽ 0 {
+            st.local_get(src_len_loc)
+            st.i64_const(group)
+            st.op(binary.OP_I64_MUL)
+            st.i64_const(dst_cap)
+            st.op(binary.OP_I64_GT_U)
+            emit_bulk_throw_if(mut st, mod, 27)
+        }
+    }
+
+    st.i32_const(dst_hk)
+    st.call(mod.imp_array_new)
+    st.local_set(dst_loc)
+
+    if dst_cap ≽ 0 {
+        st.local_get(dst_loc)
+        st.i32_const(dst_cap)
+        st.call(mod.imp_array_set_cap)
+        st.op(binary.OP_DROP)
+    }
+
+    st.i64_const(0)
+    st.local_set(i_loc)
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 2
+    st.local_get(i_loc)
+    st.local_get(loop_len_loc)
+    st.op(binary.OP_I64_GE_U)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+
+    if sbw ≡ dbw {
+        emit_bulk_load_raw_i64(mut st, mod, src_spec, src_loc, i_loc, 0)
+        st.local_set(val_loc)
+        emit_bulk_push_raw_i64(mut st, mod, dst_spec, dst_loc, val_loc)
+    }
+    elif sbw ≺ dbw {
+        let int group ← dbw / sbw
+        let int base_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int acc_loc ← st.alloc_local(-1, binary.VAL_I64)
+        st.local_get(i_loc)
+        st.i64_const(group)
+        st.op(binary.OP_I64_MUL)
+        st.local_set(base_loc)
+        st.i64_const(0)
+        st.local_set(acc_loc)
+
+        for range 0 ‥ group let j {
+            let int shift ← when be ≢ 0 then (group - 1 - j) * sbw else j * sbw
+            emit_bulk_load_raw_i64(mut st, mod, src_spec, src_loc, base_loc, j)
+
+            if shift ≻ 0 {
+                st.i64_const(shift)
+                st.op(binary.OP_I64_SHL)
+            }
+
+            st.local_get(acc_loc)
+            st.op(binary.OP_I64_OR)
+            st.local_set(acc_loc)
+        }
+
+        emit_bulk_push_raw_i64(mut st, mod, dst_spec, dst_loc, acc_loc)
+    }
+    else {
+        let int group ← sbw / dbw
+        let int part_loc ← st.alloc_local(-1, binary.VAL_I64)
+        emit_bulk_load_raw_i64(mut st, mod, src_spec, src_loc, i_loc, 0)
+        st.local_set(val_loc)
+
+        for range 0 ‥ group let j {
+            let int shift ← when be ≢ 0 then (group - 1 - j) * dbw else j * dbw
+            st.local_get(val_loc)
+
+            if shift ≻ 0 {
+                st.i64_const(shift)
+                st.op(binary.OP_I64_SHR_U)
+            }
+
+            st.local_set(part_loc)
+            emit_bulk_push_raw_i64(mut st, mod, dst_spec, dst_loc, part_loc)
+        }
+    }
+
+    st.local_get(i_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(i_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+    st.ctrl_depth ← st.ctrl_depth - 2
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+    st.local_get(dst_loc)
+    return true
+}
+
 @ public
 fn emit_extra_conversion(
     sexp.Tree htree,
@@ -619,6 +1029,8 @@ fn emit_extra_conversion(
     if emit_bits_float_conv(htree, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk) then return true
 
     if emit_scalar_bytes_conv(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, conv_node) then return true
+
+    if emit_bulk_bits_list_conv(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, conv_node) then return true
 
     let bool src_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty)
     let bool dst_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty)
