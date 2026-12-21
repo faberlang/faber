@@ -5,9 +5,9 @@
 use crate::aggregate::{LoweredValue, ResolvedPlace};
 use crate::layout::{
     AggregateLayoutKind, HandleKind, PhysicalLayout, RT_ARRAY_OPT_ARG_MAX, RT_ARRAY_OPT_ARG_MIN,
-    RT_ARRAY_OPT_FIRST, RT_ARRAY_OPT_INDEX, RT_ARRAY_OPT_LAST, RT_ARRAY_OPT_REMOVE_FIRST,
-    RT_ARRAY_OPT_REMOVE_LAST, RT_ARRAY_RANGE_DROP_FIRST, RT_ARRAY_RANGE_SLICE, RT_ARRAY_RANGE_TAKE,
-    RT_ARRAY_RANGE_TAKE_LAST, RuntimeArrayInfo, ValueRepr, classify_repr_with_channels,
+    RT_ARRAY_OPT_FIRST, RT_ARRAY_OPT_LAST, RT_ARRAY_OPT_REMOVE_FIRST, RT_ARRAY_OPT_REMOVE_LAST,
+    RT_ARRAY_RANGE_DROP_FIRST, RT_ARRAY_RANGE_SLICE, RT_ARRAY_RANGE_TAKE, RT_ARRAY_RANGE_TAKE_LAST,
+    RuntimeArrayInfo, ValueRepr, classify_repr_with_channels,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
 use radix_lir::{
@@ -568,7 +568,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn emit_spread_loop(
+    pub(crate) fn emit_spread_loop(
         &mut self,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -654,7 +654,7 @@ impl FnLowerer<'_> {
         Ok(())
     }
 
-    fn load_i64(&mut self, insts: &mut Vec<Inst>, addr: ValId) -> ValId {
+    pub(crate) fn load_i64(&mut self, insts: &mut Vec<Inst>, addr: ValId) -> ValId {
         let v = self.alloc_val();
         insts.push(Inst {
             results: vec![(v, Ty::I64)],
@@ -668,7 +668,7 @@ impl FnLowerer<'_> {
         v
     }
 
-    fn store_i64(&mut self, insts: &mut Vec<Inst>, addr: ValId, val: ValId) {
+    pub(crate) fn store_i64(&mut self, insts: &mut Vec<Inst>, addr: ValId, val: ValId) {
         insts.push(Inst {
             results: vec![],
             op: Op::Store {
@@ -1138,42 +1138,14 @@ impl FnLowerer<'_> {
                 let [_, idx_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let idx = self.lower_i64_arg(idx_op, cursor, completed)?;
-                let dst_repr = classify_repr_with_channels(
-                    self.mir_ctx,
+                self.lower_runtime_array_collection_index(
+                    destination,
+                    handle,
+                    idx_op,
                     return_ty,
-                    &self.name,
-                    self.channel_handles,
-                )?;
-                if matches!(
-                    dst_repr,
-                    ValueRepr::Physical(PhysicalLayout {
-                        kind: AggregateLayoutKind::Option { .. },
-                        ..
-                    })
-                ) {
-                    self.emit_array_opt_result(
-                        destination,
-                        handle,
-                        RT_ARRAY_OPT_INDEX,
-                        idx,
-                        &dst_repr,
-                        cursor,
-                        completed,
-                    )
-                } else {
-                    let len_imp = self.imports.array_length();
-                    let len =
-                        self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
-                    let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-                    let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx, zero);
-                    let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx, len);
-                    let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
-                    self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
-                    let raw = self.emit_array_get(&mut cursor.insts, handle, idx);
-                    let decoded = self.decode_array_elem_value(&mut cursor.insts, raw, &dst_repr);
-                    self.write_opt_dest(destination, decoded, cursor, completed)
-                }
+                    cursor,
+                    completed,
+                )
             }
             MirCollectionOp::First
             | MirCollectionOp::Last
@@ -1248,7 +1220,7 @@ impl FnLowerer<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn emit_array_opt_result(
+    pub(crate) fn emit_array_opt_result(
         &mut self,
         destination: &Option<MirPlace>,
         handle: ValId,
@@ -1310,7 +1282,7 @@ impl FnLowerer<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn write_opt_from_flag(
+    pub(crate) fn write_opt_from_flag(
         &mut self,
         dst_addr: ValId,
         layout_size: u32,
@@ -1749,65 +1721,14 @@ impl FnLowerer<'_> {
                 let [_, idx_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let idx = self.lower_i64_arg(idx_op, cursor, completed)?;
-                let dst_repr = classify_repr_with_channels(
-                    self.mir_ctx,
+                self.lower_text_collection_index(
+                    destination,
+                    text_ptr,
+                    idx_op,
                     return_ty,
-                    &self.name,
-                    self.channel_handles,
-                )?;
-                if let ValueRepr::Physical(layout) = &dst_repr
-                    && let AggregateLayoutKind::Option {
-                        payload,
-                        payload_offset,
-                        ..
-                    } = &layout.kind
-                {
-                    let imp = self.imports.text_index_opt();
-                    let ch_ptr =
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, idx], Ty::Ptr);
-                    let null = self.emit_const(&mut cursor.insts, Constant::NullPtr);
-                    let present = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, ch_ptr, null);
-                    let slot = self.alloc_layout_slot(8, 8);
-                    let slot_addr = self.emit_stack_addr(&mut cursor.insts, slot);
-                    let bits =
-                        self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, ch_ptr, Ty::I64);
-                    self.store_i64(&mut cursor.insts, slot_addr, bits);
-                    let Some(dst_place) = destination else {
-                        return Ok(());
-                    };
-                    let ResolvedPlace::Physical {
-                        addr: dst_addr,
-                        layout: dst_layout,
-                        ..
-                    } = self.resolve_place_typed(dst_place, cursor, completed)?
-                    else {
-                        return Err(refuse("runtime-call-collection", &self.name));
-                    };
-                    self.write_opt_from_flag(
-                        dst_addr,
-                        dst_layout.size,
-                        present,
-                        slot_addr,
-                        payload,
-                        *payload_offset,
-                        cursor,
-                        completed,
-                    )
-                } else {
-                    let imp = self.imports.text_index();
-                    let out =
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, idx], Ty::Ptr);
-                    self.write_opt_dest(
-                        destination,
-                        LoweredValue::Handle {
-                            ptr: out,
-                            kind: HandleKind::Text,
-                        },
-                        cursor,
-                        completed,
-                    )
-                }
+                    cursor,
+                    completed,
+                )
             }
             MirCollectionOp::Find => {
                 let [_, needle_op, offset_op] = args else {

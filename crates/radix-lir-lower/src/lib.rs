@@ -1676,6 +1676,16 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed_blocks: &mut Vec<Block>,
     ) -> Result<LoweredValue, LowerError> {
+        self.lower_value_with_dst_info(value, None, cursor, completed_blocks)
+    }
+
+    pub(crate) fn lower_value_with_dst_info(
+        &mut self,
+        value: &MirValue,
+        dst_override: Option<ScalarInfo>,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
         let repr =
             classify_repr_with_channels(self.mir_ctx, value.ty, &self.name, self.channel_handles)?;
         if matches!(repr, ValueRepr::Never) {
@@ -1790,7 +1800,7 @@ impl FnLowerer<'_> {
                     _ => Err(refuse("non-scalar-value-op", &self.name)),
                 };
             }
-            ValueRepr::Scalar(info) => info,
+            ValueRepr::Scalar(info) => dst_override.unwrap_or(info),
         };
 
         let (val, info) = match &value.kind {
@@ -4388,6 +4398,8 @@ mod provider;
 mod ranged_int;
 mod runtime;
 mod scalar_math;
+mod text_windowing;
+mod valor_construct;
 mod wide;
 mod wide_int_ops;
 
@@ -4406,3 +4418,7 @@ mod store_trap_tests;
 #[cfg(test)]
 #[path = "wide_int_ops_test.rs"]
 mod wide_int_ops_tests;
+
+#[cfg(test)]
+#[path = "valor_text_windowing_test.rs"]
+mod valor_text_windowing_test;

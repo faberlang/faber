@@ -217,6 +217,34 @@ fn is_list_of_u64_exact(mir_ctx: &MirValidationContext<'_>, ty_id: TypeId) -> bo
     }
 }
 
+fn is_wide_propagating_binop(op: MirBinOp) -> bool {
+    matches!(
+        op.without_word_route(),
+        MirBinOp::Add
+            | MirBinOp::Sub
+            | MirBinOp::Mul
+            | MirBinOp::Div
+            | MirBinOp::Mod
+            | MirBinOp::BitAnd
+            | MirBinOp::BitOr
+            | MirBinOp::BitXor
+            | MirBinOp::Shl
+            | MirBinOp::Shr
+    )
+}
+
+fn is_wide_propagating_value(kind: &MirValueKind) -> bool {
+    match kind {
+        MirValueKind::Operand(_) => true,
+        MirValueKind::Binary { op, .. } => is_wide_propagating_binop(*op),
+        MirValueKind::Unary {
+            op: MirUnOp::Neg | MirUnOp::BitNot,
+            ..
+        } => true,
+        _ => false,
+    }
+}
+
 fn operand_slot_key(op: &MirOperand) -> Option<SlotKey> {
     match op {
         MirOperand::Temp(id) => Some(SlotKey::Temp(*id)),
@@ -296,13 +324,34 @@ pub(crate) fn analyze_wide_exact_slots(
                     }
                     if is_u64_exact_type(mir_ctx, value.ty.semantic_id()) {
                         promoted.insert(dst);
-                    } else if let MirValueKind::Operand(op) = &value.kind {
-                        if operand_type_id(op, &local_tys, &temp_tys)
-                            .is_some_and(|ty| is_u64_exact_type(mir_ctx, ty))
-                        {
-                            promoted.insert(dst);
-                        } else if let Some(src) = operand_slot_key(op) {
-                            copies.push((dst, src));
+                    } else {
+                        let mut consider = |op: &MirOperand| {
+                            if operand_type_id(op, &local_tys, &temp_tys)
+                                .is_some_and(|ty| is_u64_exact_type(mir_ctx, ty))
+                                || matches!(
+                                    op,
+                                    MirOperand::Constant(MirConstant::UInt(n))
+                                        if *n > i64::MAX as u64
+                                )
+                            {
+                                promoted.insert(dst);
+                            } else if let Some(src) = operand_slot_key(op) {
+                                copies.push((dst, src));
+                            }
+                        };
+                        match &value.kind {
+                            MirValueKind::Operand(op) => consider(op),
+                            MirValueKind::Binary { op, lhs, rhs }
+                                if is_wide_propagating_binop(*op) =>
+                            {
+                                consider(lhs);
+                                consider(rhs);
+                            }
+                            MirValueKind::Unary {
+                                op: MirUnOp::Neg | MirUnOp::BitNot,
+                                operand,
+                            } => consider(operand),
+                            _ => {}
                         }
                     }
                 }
@@ -577,9 +626,10 @@ impl FnLowerer<'_> {
         Ok(Some(LoweredValue::Scalar(prod, out_info)))
     }
 
-    /// When assigning a bare operand into a promoted wide exact `Primitive::Int` slot
-    /// (`Ty::I128`), lower the operand at its own native type instead of clamping it
-    /// through `Primitive::Int`'s unpromoted `Ty::I64` range inside `lower_value`.
+    /// When assigning a bare operand or integer arithmetic/bitwise value into a
+    /// promoted wide exact `Primitive::Int` slot (`Ty::I128`), lower the value at
+    /// `Ty::I128` signed instead of clamping it through `Primitive::Int`'s
+    /// unpromoted `Ty::I64` range inside `lower_value`.
     pub(crate) fn try_lower_wide_exact_assign(
         &mut self,
         place: &MirPlace,
@@ -595,14 +645,14 @@ impl FnLowerer<'_> {
             Some(crate::aggregate::LocalStorage::Scalar { info, .. })
                 if info.ty == Ty::I128
         );
-        if !is_promoted_i128 || !is_primitive_int_type(self.mir_ctx, value.ty.semantic_id()) {
+        if !is_promoted_i128
+            || !is_primitive_int_type(self.mir_ctx, value.ty.semantic_id())
+            || !is_wide_propagating_value(&value.kind)
+        {
             return Ok(None);
         }
-        let MirValueKind::Operand(op) = &value.kind else {
-            return Ok(None);
-        };
-        let (val, info) = self.lower_scalar_operand(op, cursor, completed, None)?;
-        Ok(Some(LoweredValue::Scalar(val, info)))
+        self.lower_value_with_dst_info(value, Some(wide_exact_slot_info()), cursor, completed)
+            .map(Some)
     }
 
     /// Lower `list<u64>.sum()` via `array_sum_wide` + `wide_hi` when the destination

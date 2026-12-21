@@ -1127,3 +1127,151 @@ fn list_u64_sum_uses_array_sum_wide_for_promoted_int_and_array_sum_u64_for_u64()
     );
     assert_eq!(host.sum_u64_calls, 1);
 }
+
+#[test]
+fn wide_exact_arithmetic_propagation_avoids_premature_i64_trap() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let u64_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)));
+    let i64_ty = MirType::semantic(types.intern(Type::Primitive(Primitive::Int)));
+    let i128_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(128),
+    )));
+    let u64_max_i128 = i128::from(u64::MAX);
+
+    // 1. `let int x <- u64_param; let int y <- x + 0;` returned via `i128`.
+    let chained_fn = |ret_ty: MirType| {
+        let mut locals = vec![local(0, u64_ty), local(1, i64_ty), local(2, i64_ty)];
+        let mut stmts = vec![
+            assign_place(
+                MirPlace::local(MirLocalId(1)),
+                0,
+                i64_ty,
+                MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+            ),
+            assign_place(
+                MirPlace::local(MirLocalId(2)),
+                1,
+                i64_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    rhs: MirOperand::Constant(MirConstant::Int(0)),
+                },
+            ),
+        ];
+        let ret_local = if ret_ty == i128_ty {
+            locals.push(local(3, i128_ty));
+            stmts.push(assign_place(
+                MirPlace::local(MirLocalId(3)),
+                2,
+                i128_ty,
+                MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            ));
+            MirLocalId(3)
+        } else {
+            MirLocalId(2)
+        };
+        MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![param(0, u64_ty)],
+            locals,
+            temps: vec![],
+            blocks: vec![block(
+                0,
+                stmts,
+                MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(ret_local)))),
+            )],
+            return_ty: ret_ty,
+            error_ty: None,
+            is_async: false,
+            is_arena: false,
+            shader_stage: None,
+            is_generator: false,
+            span: span(),
+        }
+    };
+
+    let (lir_wide, _) = lower_decode_validate(chained_fn(i128_ty), &types, &interner);
+    let mut host = WideOpsHost::default();
+    assert_eq!(
+        eval(
+            &lir_wide,
+            &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())],
+            &mut host
+        ),
+        Outcome::Returned(vec![Scalar::I128(u64_max_i128)])
+    );
+
+    // Narrowing `y` back into an `i64` return still traps `StoreOverflow`.
+    let (lir_narrow, _) = lower_decode_validate(chained_fn(i64_ty), &types, &interner);
+    let mut host = WideOpsHost::default();
+    let out = eval(
+        &lir_narrow,
+        &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())],
+        &mut host,
+    );
+    assert!(
+        matches!(
+            out,
+            Outcome::Trapped {
+                kind: TrapKind::StoreOverflow,
+                ..
+            }
+        ),
+        "{out:?}"
+    );
+
+    // 2. `let int z <- u64_param + 0;` returned via `i128` without trapping.
+    let direct_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, u64_ty)],
+        locals: vec![local(0, u64_ty), local(1, i64_ty), local(2, i128_ty)],
+        temps: vec![],
+        blocks: vec![block(
+            0,
+            vec![
+                assign_place(
+                    MirPlace::local(MirLocalId(1)),
+                    0,
+                    i64_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::Int(0)),
+                    },
+                ),
+                assign_place(
+                    MirPlace::local(MirLocalId(2)),
+                    1,
+                    i128_ty,
+                    MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                ),
+            ],
+            MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(2))))),
+        )],
+        return_ty: i128_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let (lir_direct, _) = lower_decode_validate(direct_fn, &types, &interner);
+    let mut host = WideOpsHost::default();
+    assert_eq!(
+        eval(
+            &lir_direct,
+            &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())],
+            &mut host
+        ),
+        Outcome::Returned(vec![Scalar::I128(u64_max_i128)])
+    );
+}
