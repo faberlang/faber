@@ -6,7 +6,7 @@ use crate::aggregate::LoweredValue;
 use crate::collections::{bool_info, i64_info};
 use crate::layout::{
     AggregateLayoutKind, HandleKind, PhysicalLayout, RT_ARRAY_RANGE_DROP_FIRST, ValueRepr,
-    classify_repr_with_channels, repr_abi_value_kind,
+    classify_repr_with_channels,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
 use radix_abi::TRAP_KIND_PROGRAM_LOGIC;
@@ -145,19 +145,22 @@ impl FnLowerer<'_> {
                 cursor,
                 completed,
             ),
-            MirCollectionOp::Sort | MirCollectionOp::DropFirst => self
-                .lower_bounded_via_runtime_array(
-                    destination,
-                    op,
-                    addr,
-                    elem,
-                    *elem_stride,
-                    *data_offset,
-                    args,
-                    return_ty,
-                    cursor,
-                    completed,
-                ),
+            MirCollectionOp::Sort
+            | MirCollectionOp::DropFirst
+            | MirCollectionOp::Slice
+            | MirCollectionOp::Take
+            | MirCollectionOp::TakeLast => self.lower_bounded_via_runtime_array(
+                destination,
+                op,
+                addr,
+                elem,
+                *elem_stride,
+                *data_offset,
+                args,
+                return_ty,
+                cursor,
+                completed,
+            ),
             _ => Err(refuse("runtime-call-collection", &self.name)),
         }
     }
@@ -494,7 +497,7 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
         let len = self.load_i64(&mut cursor.insts, addr);
-        let kind = i32::try_from(repr_abi_value_kind(elem)).unwrap_or(0);
+        let kind = i32::try_from(crate::ad_routes::container_abi_value_kind(elem)).unwrap_or(0);
         let kind_val = self.emit_const(&mut cursor.insts, Constant::I32(kind));
         let new_imp = self.imports.array_new();
         let tmp = self.call_rt_import_val(&mut cursor.insts, new_imp, &[kind_val], Ty::Ptr);
@@ -520,17 +523,32 @@ impl FnLowerer<'_> {
                 let imp = self.imports.array_sort();
                 self.call_rt_import_val(&mut cursor.insts, imp, &[tmp], Ty::Ptr)
             }
-            MirCollectionOp::DropFirst => {
+            MirCollectionOp::DropFirst | MirCollectionOp::Take | MirCollectionOp::TakeLast => {
                 let [_, count_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
                 let count = self.lower_i64_arg(count_op, cursor, completed)?;
-                let mode = self.emit_const(
-                    &mut cursor.insts,
-                    Constant::I32(RT_ARRAY_RANGE_DROP_FIRST as i32),
-                );
+                let mode_code = match op {
+                    MirCollectionOp::Take => crate::layout::RT_ARRAY_RANGE_TAKE,
+                    MirCollectionOp::TakeLast => crate::layout::RT_ARRAY_RANGE_TAKE_LAST,
+                    _ => RT_ARRAY_RANGE_DROP_FIRST,
+                };
+                let mode = self.emit_const(&mut cursor.insts, Constant::I32(mode_code as i32));
                 let imp = self.imports.array_range();
                 self.call_rt_import_val(&mut cursor.insts, imp, &[tmp, mode, count, zero], Ty::Ptr)
+            }
+            MirCollectionOp::Slice => {
+                let [_, start_op, end_op] = args else {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                };
+                let start = self.lower_i64_arg(start_op, cursor, completed)?;
+                let end = self.lower_i64_arg(end_op, cursor, completed)?;
+                let mode = self.emit_const(
+                    &mut cursor.insts,
+                    Constant::I32(crate::layout::RT_ARRAY_RANGE_SLICE as i32),
+                );
+                let imp = self.imports.array_range();
+                self.call_rt_import_val(&mut cursor.insts, imp, &[tmp, mode, start, end], Ty::Ptr)
             }
             _ => return Err(refuse("runtime-call-collection", &self.name)),
         };

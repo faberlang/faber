@@ -538,6 +538,7 @@ impl FnLowerer<'_> {
                 static_offset = 0;
                 current_repr = unboxed;
             }
+            let pre_proj_ty = current_ty;
             let next_ty = current_ty
                 .and_then(|raw| peel_aliases(self.mir_ctx, raw))
                 .and_then(|peeled| match proj {
@@ -602,26 +603,28 @@ impl FnLowerer<'_> {
                 });
             match proj {
                 MirProjection::Field(sym) => {
-                    let ValueRepr::Physical(layout) = current_repr else {
-                        return Err(refuse("place-projection-field-non-aggregate", &self.name));
-                    };
-                    let (field_offset, field_repr) = match layout.kind {
-                        AggregateLayoutKind::Record(fields)
-                        | AggregateLayoutKind::Struct { fields, .. } => {
-                            let Some(field) = fields.into_iter().find(|f| f.name == *sym) else {
-                                return Err(refuse("place-projection-unknown-field", &self.name));
-                            };
-                            (field.offset, field.repr)
+                    match self.resolve_field_projection(
+                        addr,
+                        static_offset,
+                        current_repr,
+                        pre_proj_ty,
+                        *sym,
+                        is_last,
+                        cursor,
+                        completed,
+                    )? {
+                        crate::text_windowing::ProjectedStep::Done(resolved) => {
+                            return Ok(resolved);
                         }
-                        AggregateLayoutKind::Enum { variants, .. } => {
-                            self.resolve_enum_shared_field(&variants, *sym)?
+                        crate::text_windowing::ProjectedStep::Next {
+                            addr: next_addr,
+                            repr,
+                        } => {
+                            addr = next_addr;
+                            static_offset = 0;
+                            current_repr = repr;
                         }
-                        _ => return Err(refuse("place-projection-field-kind", &self.name)),
-                    };
-                    static_offset = static_offset
-                        .checked_add(field_offset)
-                        .ok_or_else(|| refuse("place-projection-offset-overflow", &self.name))?;
-                    current_repr = field_repr;
+                    }
                 }
                 MirProjection::Index(idx_op) | MirProjection::ProvenIndex(idx_op) => {
                     match current_repr {
@@ -766,9 +769,13 @@ impl FnLowerer<'_> {
                                     flags: MemFlags::natural(),
                                 },
                             });
-                            let key = self.lower_typed_operand(idx_op, cursor, completed, None)?;
-                            let key_i64 =
-                                self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?;
+                            let (key_i64, map_ptr) = self.encode_map_index_key(
+                                map_ptr,
+                                pre_proj_ty,
+                                idx_op,
+                                cursor,
+                                completed,
+                            )?;
                             let val_repr = self.resolve_map_value_repr(place, proj_idx)?;
                             if is_last {
                                 return Ok(ResolvedPlace::MapEntry {

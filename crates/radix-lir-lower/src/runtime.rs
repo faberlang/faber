@@ -545,6 +545,7 @@ impl FnLowerer<'_> {
                         | HandleKind::Ledger
                         | HandleKind::Set
                         | HandleKind::Instant
+                        | HandleKind::Bytes
                 ) =>
             {
                 k
@@ -554,6 +555,8 @@ impl FnLowerer<'_> {
                 | (_, MirOperand::Constant(MirConstant::String(_))) => HandleKind::Text,
                 (MirOperand::Constant(MirConstant::Ascii(_)), _)
                 | (_, MirOperand::Constant(MirConstant::Ascii(_))) => HandleKind::Ascii,
+                (MirOperand::Constant(MirConstant::Bytes(_)), _)
+                | (_, MirOperand::Constant(MirConstant::Bytes(_))) => HandleKind::Bytes,
                 _ => return Ok(None),
             },
         };
@@ -619,6 +622,9 @@ impl FnLowerer<'_> {
                     return Ok(None);
                 };
                 res
+            }
+            (HandleKind::Bytes, eq_op @ (MirBinOp::Eq | MirBinOp::NotEq)) => {
+                self.lower_bytes_eq(eq_op, lp, rp, cursor, completed)
             }
             _ => return Ok(None),
         };
@@ -2360,7 +2366,9 @@ impl FnLowerer<'_> {
         )?;
         let k_kind = self.emit_const(
             &mut cursor.insts,
-            Constant::I32(i32::try_from(repr_abi_value_kind(&key_repr)).unwrap_or(0)),
+            Constant::I32(
+                i32::try_from(crate::ad_routes::container_abi_value_kind(&key_repr)).unwrap_or(0),
+            ),
         );
         let v_kind = self.emit_const(
             &mut cursor.insts,
@@ -2373,6 +2381,7 @@ impl FnLowerer<'_> {
         };
         let mut handle =
             self.call_rt_import_val(&mut cursor.insts, new_imp, &[k_kind, v_kind], Ty::Ptr);
+        handle = self.maybe_attach_key_desc(handle, Some(key_ty), &key_repr, cursor);
 
         match &aggregate.fields {
             MirAggregateFields::Keyed(entries) => {
@@ -2381,7 +2390,8 @@ impl FnLowerer<'_> {
                         self.lower_typed_operand(&entry.key, cursor, completed, Some(&key_repr))?;
                     let v_val =
                         self.lower_typed_operand(&entry.value, cursor, completed, Some(&val_repr))?;
-                    let k_i64 = self.encode_handle_or_scalar_i64(k_val, &mut cursor.insts)?;
+                    let k_i64 =
+                        self.encode_map_construct_key(k_val, &key_repr, cursor, completed)?;
                     let v_i64 =
                         self.encode_array_elem_value(v_val, &val_repr, cursor, completed)?;
                     let put_imp = self.imports.map_put();

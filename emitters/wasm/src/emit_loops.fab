@@ -8,6 +8,8 @@ import from "./binary"
 
 import from "./emit_state" let es
 
+import from "./emit_types" let et
+
 import from "./module_builder" let mb
 
 @ public
@@ -925,7 +927,7 @@ fn emit_lockstep_load_item(
         else {
             st.call(mod.imp_array_get)
 
-            if es.is_i32_handle_kind(elem_kind) {
+            if et.is_handle_kind(elem_kind) {
                 st.op(binary.OP_I32_WRAP_I64)
             }
         }

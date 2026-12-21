@@ -25,6 +25,12 @@ import from "./module_builder" let mb
 
 import from "./units" let ug
 
+fn handle_kind_code(string k) → int {
+    if k ≡ "d64" then return 3
+
+    return es.host_kind_code(k)
+}
+
 @ public
 fn emit_string_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string raw_op) → void {
     let string op ← eo.normalize_eq_op(raw_op)
@@ -446,10 +452,32 @@ fn emit_store_trap_wide_site(
     st.op(binary.BLOCK_VOID)
     st.call(mod.imp_err_take)
     st.op(binary.OP_DROP)
+    let int msg_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_get(wide_loc)
     st.call(mod.imp_wide_text)
     es.emit_text_const(mut st, mut mod, suffix)
     st.call(mod.imp_text_concat)
+    st.local_set(msg_loc)
+
+    if dst_uns ≢ 0 {
+        st.local_get(wide_loc)
+        st.i64_const(0)
+        st.call(mod.imp_wide_int)
+        st.i32_const(0x50)
+        st.i32_const(0)
+        st.call(mod.imp_wide_op)
+        st.i64_const(0)
+        st.op(binary.OP_I64_LT_S)
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        st.local_get(msg_loc)
+        es.emit_text_const(mut st, mut mod, " (a negative value cannot be stored in an unsigned slot)")
+        st.call(mod.imp_text_concat)
+        st.local_set(msg_loc)
+        st.op(binary.OP_END)
+    }
+
+    st.local_get(msg_loc)
     st.i32_const(0)
     st.call(mod.imp_trap)
     st.op(binary.OP_END)
@@ -475,10 +503,23 @@ fn emit_store_trap_unsigned_site(
     st.op(binary.BLOCK_VOID)
     st.call(mod.imp_err_take)
     st.op(binary.OP_DROP)
+    let int msg_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_get(val_loc)
     st.call(mod.imp_text_from_i64)
     es.emit_text_const(mut st, mut mod, suffix)
     st.call(mod.imp_text_concat)
+    st.local_set(msg_loc)
+    st.local_get(val_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(msg_loc)
+    es.emit_text_const(mut st, mut mod, " (a negative value cannot be stored in an unsigned slot)")
+    st.call(mod.imp_text_concat)
+    st.local_set(msg_loc)
+    st.op(binary.OP_END)
+    st.local_get(msg_loc)
     st.i32_const(0)
     st.call(mod.imp_trap)
     st.op(binary.OP_END)
@@ -853,7 +894,7 @@ fn emit_array_elem_into(mut es.FnState st, mb.WasmModule mod, int arr_loc, int i
     else {
         st.call(mod.imp_array_get)
 
-        if es.is_i32_handle_kind(kind) {
+        if et.is_handle_kind(kind) {
             st.op(binary.OP_I32_WRAP_I64)
         }
     }
@@ -1145,8 +1186,8 @@ fn emit_json_map(
     }
 
     let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
-    st.i32_const(es.host_kind_code(kkind))
-    st.i32_const(es.host_kind_code(vkind))
+    st.i32_const(handle_kind_code(kkind))
+    st.i32_const(handle_kind_code(vkind))
     st.call(mod.imp_map_new)
     st.local_set(h_loc)
 
@@ -1168,7 +1209,7 @@ fn emit_json_map(
             continue
         }
 
-        if es.is_i32_handle_kind(vkind) {
+        if et.is_handle_kind(vkind) {
             st.op(binary.OP_I64_EXTEND_I32_S)
         }
 
@@ -1329,7 +1370,7 @@ fn emit_conv_assign_store(
                 st.call(mod.imp_map_put_f64)
             }
             else {
-                if es.is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+                if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
 
                 st.call(mod.imp_map_put)
             }
@@ -1341,7 +1382,7 @@ fn emit_conv_assign_store(
                 st.call(mod.imp_array_set_f64)
             }
             else {
-                if es.is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+                if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
 
                 st.call(mod.imp_array_set)
             }
@@ -1388,7 +1429,7 @@ fn emit_conv_assign_cast(
     let int dst_ww ← when sk ≡ "int" and tk ≡ "int" then et.word_width(htree, type_nodes, mut resolved_types, target_ty) else 0
     let int src_ww ← when sk ≡ "int" and (tk ≡ "int" or tk ≡ "inf") then et.word_width(htree, type_nodes, mut resolved_types, src_ty) else 0
     let string dhead ← when sk ≡ "int" and tk ≡ "int" then hir.head_sym(htree, et.resolve_type_node(htree, type_nodes, mut resolved_types, target_ty)) else ""
-    let int dst_wide ← when tk ≡ "wide" and (sk ≡ "wide" or sk ≡ "inf") then et.wide_width(htree, type_nodes, mut resolved_types, target_ty) else 0
+    let int dst_wide ← when tk ≡ "wide" and (sk ≡ "wide" or sk ≡ "inf") then et.wide_width_signed(htree, type_nodes, mut resolved_types, target_ty) else 0
     mut int src_ew ← 0
 
     if sk ≡ "array" and tk ≡ "string" {
@@ -1418,10 +1459,17 @@ fn emit_conv_assign_cast(
     mut int src_int_w ← 64
     mut int src_int_sign ← 0
 
-    if tk ≡ "int" and (sk ≡ "int" or sk ≡ "inf" or sk ≡ "float" or sk ≡ "wide" or sk ≡ "string") {
-        let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
-        dst_int_w ← ws[0]
-        dst_int_sign ← ws[1]
+    if (tk ≡ "int" or tk ≡ "wide") and (sk ≡ "int" or sk ≡ "inf" or sk ≡ "float" or sk ≡ "wide" or sk ≡ "string") {
+        if tk ≡ "wide" {
+            let int ws ← et.wide_width_signed(htree, type_nodes, mut resolved_types, target_ty)
+            dst_int_w ← when ws ≺ 0 then -ws else ws
+            dst_int_sign ← when ws ≺ 0 then 1 else 0
+        }
+        else {
+            let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
+            dst_int_w ← ws[0]
+            dst_int_sign ← ws[1]
+        }
 
         if sk ≡ "int" {
             let list<int> sws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_ty)
@@ -1641,7 +1689,7 @@ fn emit_conversion_cast_op_ex(
     string store_suffix
 ) → void {
     if sk ≡ "wide" and (tk ≡ "int" or tk ≡ "wide") {
-        if is_store and tk ≡ "int" {
+        if is_store {
             if store_suffix.length() ≻ 0 {
                 let int w_loc ← st.alloc_local(-1, binary.VAL_I64)
                 st.local_set(w_loc)
@@ -1668,7 +1716,24 @@ fn emit_conversion_cast_op_ex(
     }
 
     if sk ≡ "int" and tk ≡ "wide" {
-        st.call(mod.imp_wide_int)
+        let bool src_u64 ← src_int_w ≡ 64 and src_int_sign ≢ 0
+        st.call(when src_u64 then mod.imp_wide_u64 else mod.imp_wide_int)
+
+        if is_store and dst_int_sign ≢ 0 and ¬src_u64 {
+            if store_suffix.length() ≻ 0 {
+                let int w_loc ← st.alloc_local(-1, binary.VAL_I64)
+                st.local_set(w_loc)
+                emit_store_trap_wide_site(mut st, mut mod, w_loc, dst_int_w, dst_int_sign, store_suffix)
+            }
+            else {
+                st.i32_const(dst_int_w)
+                st.i32_const(dst_int_sign)
+                st.call(mod.imp_wide_narrow_store)
+            }
+
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        }
+
         return
     }
 
@@ -1820,16 +1885,16 @@ fn emit_conversion_cast_op_ex(
 
     if tk ≡ "option" and sk ≢ "option" {
         if dst_opt_ekind ≡ "float" {
-            st.i32_const(es.host_kind_code(dst_opt_ekind))
+            st.i32_const(handle_kind_code(dst_opt_ekind))
             st.call(mod.imp_option_some_f64)
             return
         }
 
-        if es.is_i32_handle_kind(sk) {
+        if et.is_handle_kind(sk) {
             st.op(binary.OP_I64_EXTEND_I32_S)
         }
 
-        st.i32_const(es.host_kind_code(dst_opt_ekind))
+        st.i32_const(handle_kind_code(dst_opt_ekind))
         st.call(mod.imp_option_some)
         return
     }
@@ -1842,7 +1907,7 @@ fn emit_conversion_cast_op_ex(
 
         st.call(mod.imp_option_get)
 
-        if es.is_i32_handle_kind(tk) {
+        if et.is_handle_kind(tk) {
             st.op(binary.OP_I32_WRAP_I64)
         }
 
@@ -2097,18 +2162,18 @@ fn emit_collection_contains_tail(
                 st.call(mod.imp_array_contains_f64)
             }
             else {
-                if es.is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+                if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
 
                 st.call(mod.imp_array_contains)
             }
         }
         case "set" {
-            if es.is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+            if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
 
             st.call(mod.imp_set_contains)
         }
         case "map" {
-            if es.is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+            if et.is_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
 
             st.call(mod.imp_map_contains)
         }
@@ -2127,6 +2192,7 @@ fn emit_unary_tail(mut es.FnState st, mb.WasmModule mod, string op, string tk, i
         }
         else {
             st.op(binary.OP_I64_SUB)
+            es.mask_word(mut st, word_w)
         }
 
         return
@@ -2212,7 +2278,7 @@ fn emit_option_unwrap_kind(mut es.FnState st, mb.WasmModule mod, string kind) �
 
     st.call(mod.imp_option_get)
 
-    if es.is_i32_handle_kind(kind) {
+    if et.is_handle_kind(kind) {
         st.op(binary.OP_I32_WRAP_I64)
     }
 }
@@ -2332,14 +2398,14 @@ fn emit_option_some_literal_op(
             return
         }
 
-        st.i32_const(es.host_kind_code(ekind))
+        st.i32_const(handle_kind_code(ekind))
         st.call(mod.imp_option_some_f64)
         return
     }
 
     if ¬emit_option_payload_op(htree, mut st, mut mod, mut err, lkind, iks) then return
 
-    st.i32_const(es.host_kind_code(ekind))
+    st.i32_const(handle_kind_code(ekind))
     st.call(mod.imp_option_some)
 }
 
@@ -2514,7 +2580,7 @@ fn emit_conversion_cast_full(
     let int dst_ww ← when sk ≡ "int" and tk ≡ "int" then et.word_width(htree, type_nodes, mut resolved_types, target_ty) else 0
     let int src_ww ← when sk ≡ "int" and (tk ≡ "int" or tk ≡ "inf") then et.word_width(htree, type_nodes, mut resolved_types, src_ty) else 0
     let string dhead ← when sk ≡ "int" and tk ≡ "int" then hir.head_sym(htree, et.resolve_type_node(htree, type_nodes, mut resolved_types, target_ty)) else ""
-    let int dst_wide ← when tk ≡ "wide" and (sk ≡ "wide" or sk ≡ "inf") then et.wide_width(htree, type_nodes, mut resolved_types, target_ty) else 0
+    let int dst_wide ← when tk ≡ "wide" and (sk ≡ "wide" or sk ≡ "inf") then et.wide_width_signed(htree, type_nodes, mut resolved_types, target_ty) else 0
     mut int src_ew ← 0
 
     if sk ≡ "array" and tk ≡ "string" {
@@ -2544,10 +2610,17 @@ fn emit_conversion_cast_full(
     mut int src_int_w ← 64
     mut int src_int_sign ← 0
 
-    if tk ≡ "int" and (sk ≡ "int" or sk ≡ "inf" or sk ≡ "float" or sk ≡ "wide" or sk ≡ "string") {
-        let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
-        dst_int_w ← ws[0]
-        dst_int_sign ← ws[1]
+    if (tk ≡ "int" or tk ≡ "wide") and (sk ≡ "int" or sk ≡ "inf" or sk ≡ "float" or sk ≡ "wide" or sk ≡ "string") {
+        if tk ≡ "wide" {
+            let int ws ← et.wide_width_signed(htree, type_nodes, mut resolved_types, target_ty)
+            dst_int_w ← when ws ≺ 0 then -ws else ws
+            dst_int_sign ← when ws ≺ 0 then 1 else 0
+        }
+        else {
+            let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
+            dst_int_w ← ws[0]
+            dst_int_sign ← ws[1]
+        }
 
         if sk ≡ "int" {
             let list<int> sws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_ty)
