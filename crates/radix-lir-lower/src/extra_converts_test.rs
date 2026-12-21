@@ -506,8 +506,10 @@ impl RuntimeHost for ExtraHost {
                 };
                 let k_txt = Self::read_text(mem, k as u64);
                 let found = self.maps.get(&id).is_some_and(|m| {
-                    m.iter()
-                        .any(|(ek, _)| Self::read_text(mem, *ek as u64) == k_txt)
+                    m.iter().any(|(ek, _)| match self.vals.get(&(*ek as u64)) {
+                        Some(MockVal::Text(s)) => s == &k_txt,
+                        _ => Self::read_text(mem, *ek as u64) == k_txt,
+                    })
                 });
                 Ok(Some(Scalar::I8(i8::from(found))))
             }
@@ -518,7 +520,10 @@ impl RuntimeHost for ExtraHost {
                 let k_txt = Self::read_text(mem, k as u64);
                 let v = self.maps[&id]
                     .iter()
-                    .find(|(ek, _)| Self::read_text(mem, *ek as u64) == k_txt)
+                    .find(|(ek, _)| match self.vals.get(&(*ek as u64)) {
+                        Some(MockVal::Text(s)) => s == &k_txt,
+                        _ => Self::read_text(mem, *ek as u64) == k_txt,
+                    })
                     .expect("key present")
                     .1;
                 Ok(Some(Scalar::I64(v)))
@@ -2036,4 +2041,67 @@ fn wave7b_valor_list_map_and_genus() {
     ));
     let box_ptr = host.last_array.as_ref().expect("list")[0] as u64;
     let _ = box_ptr;
+
+    // 4 nested element/field failure assertions proving traps (never partial results):
+    // 4. valor -> Parent where nested Child has "wrong" for int field `count`
+    let (vk_child, vk_count) = (host.alloc_id(), host.alloc_id());
+    host.vals.insert(vk_child, MockVal::Text("child".into()));
+    host.vals.insert(vk_count, MockVal::Text("count".into()));
+    let (m_child_bad, m_parent_bad) = (host.alloc_id(), host.alloc_id());
+    host.maps
+        .insert(m_child_bad, vec![(vk_count as i64, vs_bad as i64)]);
+    let v_child_bad = host.alloc_id();
+    host.vals.insert(v_child_bad, MockVal::Map(m_child_bad));
+    host.maps
+        .insert(m_parent_bad, vec![(vk_child as i64, v_child_bad as i64)]);
+    let v_parent_bad = host.alloc_id();
+    host.vals.insert(v_parent_bad, MockVal::Map(m_parent_bad));
+    assert!(matches!(
+        run_s(val_t, parent_t, vec![], v_parent_bad, &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    // 1. valor -> list<list<int>> where [0]=[10,10], [1]=[10,"wrong"]
+    let li64_id = types.array(i64_id);
+    let lli64_t = MirType::semantic(types.array(li64_id));
+    let v_nested_bad = host.alloc_id();
+    host.vals
+        .insert(v_nested_bad, MockVal::List(vec![vl2, vl_bad]));
+    let lir_lli = lower_decode(&types, &interner, cv_fn(val_t, lli64_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_lli, &[Scalar::Ptr(v_nested_bad)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    // 2. valor -> map<string, list<int>> where "ok"->[10], "bad"->[10,"wrong"]
+    let mli64_t = MirType::semantic(types.map(str_id, li64_id));
+    let m_list_bad = host.alloc_id();
+    host.maps.insert(
+        m_list_bad,
+        vec![(0x9001, vl1 as i64), (0x9002, vl_bad as i64)],
+    );
+    let vm_list_bad = host.alloc_id();
+    host.vals.insert(vm_list_bad, MockVal::Map(m_list_bad));
+    let lir_mli = lower_decode(&types, &interner, cv_fn(val_t, mli64_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_mli, &[Scalar::Ptr(vm_list_bad)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    // 3. valor -> list<RangedInt> (non-empty [10], hits decode_valor_to_repr == Ok(None))
+    let lri_t = MirType::semantic(types.array(ri_id));
+    let lir_lri = lower_decode(&types, &interner, cv_fn(val_t, lri_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_lri, &[Scalar::Ptr(vl1)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
 }

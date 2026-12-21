@@ -425,6 +425,9 @@ impl FnLowerer<'_> {
             comp,
         )? {
             let [good_bb] = self.ab();
+            let cur_bad = self.ld_u8(&mut cur.insts, fail_slot, 0);
+            let nb = self.or_i8(&mut cur.insts, cur_bad, ebad);
+            self.st_u8(&mut cur.insts, fail_slot, 0, nb);
             seal_br(cur, comp, ebad, fail_bb, good_bb, good_bb, saved.clone());
             let word = self.encode_array_elem_value(ev, elem_repr, cur, comp)?;
             let ch = self.emit_load_ptr(&mut cur.insts, out_slot, 0);
@@ -598,6 +601,9 @@ impl FnLowerer<'_> {
             comp,
         )? {
             let [good_bb] = self.ab();
+            let cur_bad = self.ld_u8(&mut cur.insts, fail_slot, 0);
+            let nb = self.or_i8(&mut cur.insts, cur_bad, ebad);
+            self.st_u8(&mut cur.insts, fail_slot, 0, nb);
             seal_br(cur, comp, ebad, fail_bb, good_bb, good_bb, saved.clone());
             let vw = self.encode_array_elem_value(ev, v_repr, cur, comp)?;
             let put_imp = self.imports.map_put();
