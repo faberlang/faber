@@ -620,3 +620,100 @@ fn rt_v1_array_sum_wide_returns_exact_signed_and_unsigned_i128() {
         assert_eq!(u_sum, i128::from(u64::MAX) + 1);
     }
 }
+
+#[test]
+fn rt_v1_sermo_handler_fault_and_integer_wrappers() {
+    use crate::values::TAG_MAP;
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    unsafe {
+        // Null route returns null channel; unknown channel fails closed.
+        assert!(__faber_rt_v1_sermo_open_handler(arena_ptr, std::ptr::null()).is_null());
+        assert_eq!(
+            __faber_rt_v1_sermo_failed(arena_ptr, std::ptr::null_mut()),
+            1
+        );
+        assert!(__faber_rt_v1_sermo_fault_record(arena_ptr, std::ptr::null_mut()).is_null());
+        assert_eq!(
+            text_bytes(__faber_rt_v1_sermo_fault_message(
+                arena_ptr,
+                std::ptr::null_mut()
+            )),
+            b""
+        );
+        assert_eq!(
+            __faber_rt_v1_sermo_integer_status(arena_ptr, std::ptr::null_mut()),
+            0
+        );
+
+        // Open a local handler and record a valid integer reply.
+        let ch = with_aligned_static_buf(b"m:answer", |route| {
+            __faber_rt_v1_sermo_open_handler(arena_ptr, route)
+        });
+        assert!(!ch.is_null());
+        let ok_reply = __faber_rt_v1_valor_i64(arena_ptr, 42);
+        __faber_rt_v1_sermo_set_handler_reply(arena_ptr, ch, ok_reply);
+        assert_eq!(__faber_rt_v1_sermo_failed(arena_ptr, ch), 0);
+        assert!(__faber_rt_v1_sermo_fault_record(arena_ptr, ch).is_null());
+        assert_eq!(
+            __faber_rt_v1_sermo_materialize_integer(arena_ptr, ch, -1, i64::MIN, i64::MAX),
+            42
+        );
+        assert_eq!(__faber_rt_v1_sermo_integer_status(arena_ptr, ch), 0);
+
+        // Out-of-range float reply records integer conversion status 7.
+        let float_reply = __faber_rt_v1_valor_f64(arena_ptr, 128.0);
+        __faber_rt_v1_sermo_set_handler_reply(arena_ptr, ch, float_reply);
+        assert_eq!(
+            __faber_rt_v1_sermo_materialize_integer(arena_ptr, ch, -9, -128, 127),
+            -9
+        );
+        assert_eq!(__faber_rt_v1_sermo_integer_status(arena_ptr, ch), 7);
+
+        // Null payload records a unit reply without failing.
+        __faber_rt_v1_sermo_set_handler_reply(arena_ptr, ch, std::ptr::null());
+        assert_eq!(__faber_rt_v1_sermo_failed(arena_ptr, ch), 0);
+
+        // Non-numeric text reply records integer conversion status 1 (not a leaf fault).
+        with_aligned_static_buf(b"nope", |bad| {
+            let boxed = __faber_rt_v1_valor_text(arena_ptr, bad);
+            __faber_rt_v1_sermo_set_handler_reply(arena_ptr, ch, boxed);
+        });
+        assert_eq!(
+            __faber_rt_v1_sermo_materialize_integer(arena_ptr, ch, -7, i64::MIN, i64::MAX),
+            -7
+        );
+        assert_eq!(__faber_rt_v1_sermo_integer_status(arena_ptr, ch), 1);
+        assert_eq!(__faber_rt_v1_sermo_failed(arena_ptr, ch), 0);
+
+        // Alternate-exit handler error sets failed == 1 and surfaces exact message.
+        with_aligned_static_buf(b"bad 4", |msg| {
+            __faber_rt_v1_sermo_set_handler_error(arena_ptr, ch, msg);
+        });
+        assert_eq!(__faber_rt_v1_sermo_failed(arena_ptr, ch), 1);
+        assert_eq!(
+            text_bytes(__faber_rt_v1_sermo_fault_message(arena_ptr, ch)),
+            b"bad 4"
+        );
+        __faber_rt_v1_sermo_release_storage(arena_ptr, ch);
+
+        // Real leaf fault records a boxed {kind, path} fault record and non-empty message.
+        let leaf_ch = with_aligned_static_buf(b"tempus:dormiet", |route| {
+            __faber_rt_v1_sermo_open(arena_ptr, route)
+        });
+        assert!(!leaf_ch.is_null());
+        let zero = __faber_rt_v1_valor_i64(arena_ptr, 0);
+        __faber_rt_v1_sermo_set_opener(arena_ptr, leaf_ch, zero);
+        assert_eq!(
+            __faber_rt_v1_sermo_materialize_integer(arena_ptr, leaf_ch, -5, i64::MIN, i64::MAX),
+            -5
+        );
+        assert_eq!(__faber_rt_v1_sermo_failed(arena_ptr, leaf_ch), 1);
+        let rec = __faber_rt_v1_sermo_fault_record(arena_ptr, leaf_ch);
+        let present = rec.as_ref().expect("fault record present");
+        assert_eq!(present.tag, TAG_MAP);
+        assert!(!text_bytes(__faber_rt_v1_sermo_fault_message(arena_ptr, leaf_ch)).is_empty());
+        __faber_rt_v1_sermo_release_storage(arena_ptr, leaf_ch);
+    }
+}
