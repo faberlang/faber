@@ -1145,6 +1145,20 @@ impl FnLowerer<'_> {
                     out.push(atom);
                 }
             }
+            Type::Interface(_) | Type::Intersection(_) => {
+                if let Some(res) = crate::extra_types::interface::expand_interface_target_defs(
+                    self.mir_ctx,
+                    peeled,
+                    &self.name,
+                ) {
+                    for def in res? {
+                        let atom = TargetAtom::StructDef(def);
+                        if !out.contains(&atom) {
+                            out.push(atom);
+                        }
+                    }
+                }
+            }
             _ => {
                 let atom = TargetAtom::Ty(peeled);
                 if !out.contains(&atom) {
@@ -1577,6 +1591,10 @@ impl FnLowerer<'_> {
             (TargetAtom::StructDef(da), TargetAtom::Ty(b)) => {
                 matches!(self.types.get(b), Type::Struct(db) if da == *db)
             }
+            (TargetAtom::Ty(a), TargetAtom::StructDef(db)) => {
+                matches!(self.types.get(a), Type::Struct(da) if *da == db)
+            }
+            (TargetAtom::StructDef(da), TargetAtom::StructDef(db)) => da == db,
             _ => false,
         })
     }

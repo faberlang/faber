@@ -330,6 +330,12 @@ class WasmModule {
     mut int imp_heap_pop
     mut int imp_heap_peek
     mut int imp_collection_copy
+    mut int imp_set_exit_code
+    mut int imp_cli_argv
+    mut int imp_cli_parse
+    mut int imp_cli_has
+    mut int imp_cli_get_i64
+    mut int imp_cli_get_ptr
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -696,6 +702,19 @@ class WasmModule {
         self.imp_console_tty_raw ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_tty_raw", [i32], [])
         self.imp_console_tty_key ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_tty_key", [], [i32])
         self.imp_route_call_typed ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_typed", [i32, i32, i64, i32], [i64])
+    }
+
+    fn register_cli_imports() → void {
+        if self.imp_set_exit_code ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        self.imp_set_exit_code ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_exit_code", [i64, i32], [])
+        self.imp_cli_argv ← self.add_import("faber_rt_v1", "__faber_rt_v1_cli_argv", [], [i32])
+        self.imp_cli_parse ← self.add_import("faber_rt_v1", "__faber_rt_v1_cli_parse", [i32], [i32])
+        self.imp_cli_has ← self.add_import("faber_rt_v1", "__faber_rt_v1_cli_has", [i32], [i32])
+        self.imp_cli_get_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_cli_get_i64", [i32], [i64])
+        self.imp_cli_get_ptr ← self.add_import("faber_rt_v1", "__faber_rt_v1_cli_get_ptr", [i32], [i32])
     }
 
     fn reserve_table_slot() → int {
@@ -1192,6 +1211,12 @@ fn new_module() → WasmModule {
         imp_heap_push ← -1,
         imp_heap_pop ← -1,
         imp_heap_peek ← -1,
-        imp_collection_copy ← -1
+        imp_collection_copy ← -1,
+        imp_set_exit_code ← -1,
+        imp_cli_argv ← -1,
+        imp_cli_parse ← -1,
+        imp_cli_has ← -1,
+        imp_cli_get_i64 ← -1,
+        imp_cli_get_ptr ← -1
     }
 }
