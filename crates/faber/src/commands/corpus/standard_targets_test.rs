@@ -64,28 +64,53 @@ fn standard_mode_targets_carry_only_their_mode() {
 }
 
 #[test]
-fn wasm_default_recipe_runs_linked_browser_glue() {
-    let recipe = default_recipe_in("wasm", None, None).unwrap().unwrap();
-    assert_eq!(recipe.emit.as_deref(), Some("wasm"));
-    assert_eq!(recipe.extension.as_deref(), Some("wat"));
-    assert_eq!(recipe.runtime_tool.as_deref(), Some("node"));
-    assert_eq!(recipe.package_run.last().unwrap(), "{artifact}");
+fn wasm_default_recipe_uses_checkout_host_and_falls_back_to_browser_glue() {
+    let checkout = tempfile::tempdir().expect("tempdir");
+    let host = checkout
+        .path()
+        .join("emitters/wasm/runtime/host.mjs")
+        .display()
+        .to_string();
+    let with_checkout = default_recipe_in("wasm", Some(checkout.path()), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(with_checkout.mode.as_deref(), Some("external"));
+    assert_eq!(with_checkout.emit.as_deref(), Some("wasm"));
+    assert_eq!(with_checkout.extension.as_deref(), Some("wasm"));
+    assert!(with_checkout.product);
+    assert_eq!(with_checkout.runtime_tool.as_deref(), Some("node"));
+    assert_eq!(with_checkout.run, ["node", host.as_str(), "{artifact}"]);
+    assert_eq!(
+        with_checkout.package_run,
+        ["node", host.as_str(), "{artifact}"]
+    );
+
+    let without_checkout = default_recipe_in("wasm", None, None).unwrap().unwrap();
+    assert_eq!(without_checkout.mode.as_deref(), Some("external"));
+    assert_eq!(without_checkout.emit.as_deref(), Some("wasm"));
+    assert_eq!(without_checkout.extension.as_deref(), Some("wasm"));
+    assert!(without_checkout.product);
+    assert_eq!(without_checkout.runtime_tool.as_deref(), Some("node"));
+    assert_eq!(without_checkout.run, without_checkout.package_run);
+    assert_eq!(
+        &without_checkout.package_run[without_checkout.package_run.len() - 2..],
+        ["--", "{artifact}"]
+    );
     assert!(
-        recipe
+        without_checkout
             .package_run
             .iter()
             .any(|s| s.contains("instantiateFaber"))
     );
     assert!(
-        recipe
+        without_checkout
             .package_run
             .iter()
             .any(|s| s.contains("seams: m.browserSeams()"))
     );
-    assert!(recipe.run.iter().any(|s| s.contains("external host")));
-    assert!(recipe.package_run.iter().any(|s| {
+    assert!(without_checkout.package_run.iter().any(|s| {
         s.contains("basename(process.argv[1]) !== 'browser.mjs'")
-            && s.contains("non-browser wasm packages require an external host")
+            && s.contains("emitters/wasm/runtime/host.mjs")
     }));
 }
 
