@@ -1,0 +1,249 @@
+//! Auxiliary lowered-function queues (`AuxFuncs`) and cached recursive equality
+//! helper generation for boxed nominal structs/enums.
+
+use crate::layout::{HandleKind, ImportTable, ValueRepr};
+use crate::{BlockCursor, DataTable, FnLowerer, FnSigInfo, LowerConfig, LowerError, ScalarInfo};
+use radix_hir::DefId;
+use radix_lir::{Block, BlockHint, CallConv, FuncId, Function, Sig, Term, Ty, ValId};
+use radix_mir::{
+    MirClosureEnvironment, MirClosureEnvironmentId, MirFunctionId, MirValidationContext,
+};
+use radix_types::{TypeId, TypeTable};
+use std::collections::{HashMap, HashSet};
+
+/// Cache key for a generated recursive equality helper over boxed nominal structs/enums.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct BoxedEqHelperKey {
+    pub(crate) def: DefId,
+    pub(crate) lhs_kind: HandleKind,
+    pub(crate) rhs_kind: HandleKind,
+    pub(crate) lhs_ty: Option<TypeId>,
+    pub(crate) rhs_ty: Option<TypeId>,
+}
+
+/// Queued recursive equality helper function to be lowered after program functions.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingBoxedEqHelper {
+    pub(crate) id: FuncId,
+    pub(crate) key: BoxedEqHelperKey,
+}
+
+/// Shared function-generation state for value shims, producer trampolines, and
+/// recursive structural-equality helpers.
+pub(crate) struct AuxFuncs {
+    pub(crate) shim_map: HashMap<MirFunctionId, FuncId>,
+    pub(crate) pending_shims: Vec<MirFunctionId>,
+    pub(crate) producer_map: HashMap<MirFunctionId, FuncId>,
+    pub(crate) pending_producers: Vec<MirFunctionId>,
+    pub(crate) eq_helper_map: HashMap<BoxedEqHelperKey, FuncId>,
+    pub(crate) pending_eq_helpers: Vec<PendingBoxedEqHelper>,
+    pub(crate) next_func_id: u32,
+}
+
+impl AuxFuncs {
+    pub(crate) fn new(next_func_id: u32) -> Self {
+        Self {
+            shim_map: HashMap::new(),
+            pending_shims: Vec::new(),
+            producer_map: HashMap::new(),
+            pending_producers: Vec::new(),
+            eq_helper_map: HashMap::new(),
+            pending_eq_helpers: Vec::new(),
+            next_func_id,
+        }
+    }
+}
+
+/// Drain all queued structural-equality helpers, value shims, and producer trampolines
+/// into `functions`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drain_aux_functions(
+    aux: &mut AuxFuncs,
+    functions: &mut Vec<Function>,
+    fn_map: &HashMap<MirFunctionId, FnSigInfo>,
+    fn_names: &HashMap<MirFunctionId, String>,
+    def_index: &HashMap<DefId, Vec<MirFunctionId>>,
+    closure_envs: &HashMap<MirClosureEnvironmentId, &MirClosureEnvironment>,
+    channel_handles: &HashSet<TypeId>,
+    handler_targets: &HashMap<String, MirFunctionId>,
+    handler_routes: &HashSet<String>,
+    mir_ctx: &MirValidationContext<'_>,
+    types: &TypeTable,
+    interner: Option<&radix_lexer::Interner>,
+    data: &mut DataTable,
+    imports: &mut ImportTable,
+    config: LowerConfig,
+) -> Result<(), LowerError> {
+    while let Some(helper) = aux.pending_eq_helpers.pop() {
+        functions.push(build_boxed_eq_helper(
+            helper,
+            aux,
+            fn_map,
+            def_index,
+            closure_envs,
+            channel_handles,
+            handler_targets,
+            handler_routes,
+            mir_ctx,
+            types,
+            interner,
+            data,
+            imports,
+            config,
+        )?);
+    }
+    for mir_fn_id in std::mem::take(&mut aux.pending_shims) {
+        let shim_lir_id = aux.shim_map[&mir_fn_id];
+        let target_sig = &fn_map[&mir_fn_id];
+        let target_name = fn_names.get(&mir_fn_id).map(String::as_str).unwrap_or("fn");
+        functions.push(crate::closures::build_value_shim(
+            shim_lir_id,
+            target_sig,
+            target_name,
+            config,
+        ));
+    }
+    for gen_id in std::mem::take(&mut aux.pending_producers) {
+        let trampoline_id = aux.producer_map[&gen_id];
+        functions.push(crate::lifecycle::build_producer_trampoline(
+            trampoline_id,
+            gen_id,
+            fn_map,
+            imports,
+        )?);
+    }
+    Ok(())
+}
+
+/// Build a cached recursive equality helper function `(arena?, lhs_ptr, rhs_ptr) -> i8`
+/// for a boxed nominal struct or enum using its preserved `TypeId` (including `Type::Applied`).
+#[allow(clippy::too_many_arguments)]
+fn build_boxed_eq_helper(
+    helper: PendingBoxedEqHelper,
+    aux: &mut AuxFuncs,
+    fn_map: &HashMap<MirFunctionId, FnSigInfo>,
+    def_index: &HashMap<DefId, Vec<MirFunctionId>>,
+    closure_envs: &HashMap<MirClosureEnvironmentId, &MirClosureEnvironment>,
+    channel_handles: &HashSet<TypeId>,
+    handler_targets: &HashMap<String, MirFunctionId>,
+    handler_routes: &HashSet<String>,
+    mir_ctx: &MirValidationContext<'_>,
+    types: &TypeTable,
+    interner: Option<&radix_lexer::Interner>,
+    data: &mut DataTable,
+    imports: &mut ImportTable,
+    config: LowerConfig,
+) -> Result<Function, LowerError> {
+    let name = format!("__faber_struct_eq_{}", helper.id.0);
+    let mut params = Vec::with_capacity(3);
+    let mut param_vals = Vec::with_capacity(3);
+    let mut next_val = 0u32;
+    let arena_val = if config.thread_arena {
+        let v = ValId(next_val);
+        next_val += 1;
+        params.push(Ty::Ptr);
+        param_vals.push((v, Ty::Ptr));
+        Some(v)
+    } else {
+        None
+    };
+    let lp = ValId(next_val);
+    next_val += 1;
+    params.push(Ty::Ptr);
+    param_vals.push((lp, Ty::Ptr));
+    let rp = ValId(next_val);
+    next_val += 1;
+    params.push(Ty::Ptr);
+    param_vals.push((rp, Ty::Ptr));
+
+    let mut lowerer = FnLowerer {
+        name: name.clone(),
+        mir_ctx,
+        types,
+        fn_map,
+        def_index,
+        closure_envs,
+        aux,
+        lifecycle: crate::lifecycle::LifecycleState::default(),
+        lifecycle_has_error: false,
+        lifecycle_err_reg_ty: None,
+        ret_repr: ValueRepr::Scalar(ScalarInfo {
+            ty: Ty::I8,
+            policy: crate::ScalarPolicy::Bool,
+            bit_width: 1,
+        }),
+        err_repr: None,
+        err_out: false,
+        is_generator: false,
+        thread_arena: config.thread_arena,
+        channel_handles,
+        handler_targets,
+        handler_routes,
+        channel_handlers: HashMap::new(),
+        cur_channel_site: None,
+        interner,
+        data,
+        imports,
+        arena_val,
+        ret_out_ptr: None,
+        err_ptr: None,
+        mut_ref_out_slots: vec![],
+        next_val,
+        next_block: 1,
+        slots: vec![],
+        local_storage: HashMap::new(),
+        temp_storage: HashMap::new(),
+        local_tys: HashMap::new(),
+        temp_tys: HashMap::new(),
+        wrapping_temps: HashMap::new(),
+        block_val_tys: HashMap::new(),
+        block_map: HashMap::new(),
+        val_reprs: HashMap::new(),
+        extra_blocks: vec![],
+    };
+
+    let (_, l_layout) = lowerer.unbox_nominal_layout(helper.key.lhs_kind, helper.key.lhs_ty)?;
+    let (_, r_layout) = lowerer.unbox_nominal_layout(helper.key.rhs_kind, helper.key.rhs_ty)?;
+    let mut cursor = BlockCursor {
+        cur_bb_id: radix_lir::BlockId(0),
+        cur_bb_params: param_vals,
+        insts: vec![],
+        block_vals: HashMap::new(),
+    };
+    let mut completed = Vec::new();
+    let mut visiting = HashSet::new();
+    visiting.insert(helper.key.def);
+    let eq = lowerer.emit_physical_eq(
+        lp,
+        &l_layout,
+        helper.key.lhs_ty,
+        rp,
+        &r_layout,
+        helper.key.rhs_ty,
+        &mut visiting,
+        0,
+        &mut cursor,
+        &mut completed,
+    )?;
+    completed.push(Block {
+        id: cursor.cur_bb_id,
+        hint: BlockHint::Normal,
+        params: cursor.cur_bb_params,
+        insts: cursor.insts,
+        term: Term::Return { vals: vec![eq] },
+    });
+    completed.extend(lowerer.extra_blocks);
+
+    Ok(Function {
+        id: helper.id,
+        name,
+        sig: Sig {
+            cc: CallConv::FaberFast,
+            params,
+            rets: vec![Ty::I8],
+        },
+        section: None,
+        slots: lowerer.slots,
+        blocks: completed,
+    })
+}

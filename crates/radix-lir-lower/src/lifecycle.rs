@@ -1661,13 +1661,13 @@ impl FnLowerer<'_> {
     }
 
     fn get_or_register_producer_trampoline(&mut self, gen_id: MirFunctionId) -> FuncId {
-        if let Some(&existing) = self.producer_map.get(&gen_id) {
+        if let Some(&existing) = self.aux.producer_map.get(&gen_id) {
             return existing;
         }
-        let id = FuncId(*self.next_func_id);
-        *self.next_func_id += 1;
-        self.producer_map.insert(gen_id, id);
-        self.pending_producers.push(gen_id);
+        let id = FuncId(self.aux.next_func_id);
+        self.aux.next_func_id += 1;
+        self.aux.producer_map.insert(gen_id, id);
+        self.aux.pending_producers.push(gen_id);
         id
     }
 

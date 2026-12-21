@@ -682,6 +682,9 @@ impl FnLowerer<'_> {
         {
             return Ok(term);
         }
+        if let Some(term) = self.try_lower_text_switch(value, cases, default, cursor, completed)? {
+            return Ok(term);
+        }
         let (mut scrut, info) = self.lower_scalar_operand(value, cursor, completed, None)?;
         let default_bb = self.resolve_block(default)?;
         if info.ty.is_float() {
@@ -771,6 +774,109 @@ impl FnLowerer<'_> {
             target: next,
             args: vec![],
         })
+    }
+
+    /// Lower a `switch` (`elige`) over `Handle(Text | Ascii)` scrutinees using a
+    /// reverse-linked equality chain that preserves `Ascii` (NUL-terminated) vs `Text`
+    /// (length-prefixed) layout invariants.
+    fn try_lower_text_switch(
+        &mut self,
+        value: &MirOperand,
+        cases: &[MirSwitchCase],
+        default: MirBlockId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<Option<Term>, LowerError> {
+        let Some(repr) = self.peek_operand_repr(value, &cursor.block_vals) else {
+            return Ok(None);
+        };
+        let ValueRepr::Handle(HandleKind::Text | HandleKind::Ascii) = repr else {
+            return Ok(None);
+        };
+        let LoweredValue::Handle {
+            ptr: scrut_ptr,
+            kind,
+        } = self.lower_typed_operand(value, cursor, completed, Some(&repr))?
+        else {
+            return Ok(None);
+        };
+        let default_bb = self.resolve_block(default)?;
+        if cases.is_empty() {
+            return Ok(Some(Term::Jump {
+                target: default_bb,
+                args: vec![],
+            }));
+        }
+        for case in cases {
+            if !matches!(case.value, MirConstant::String(_) | MirConstant::Ascii(_)) {
+                return Err(refuse("switch-non-text-case", &self.name));
+            }
+        }
+        // Convert an ASCII scrutinee to Text at most once before the chain if any case is Text.
+        let scrut_as_text = if kind == HandleKind::Ascii
+            && cases
+                .iter()
+                .any(|c| matches!(c.value, MirConstant::String(_)))
+        {
+            let imp = self.imports.text_from_ascii();
+            Some(self.call_rt_import_val(&mut cursor.insts, imp, &[scrut_ptr], Ty::Ptr))
+        } else {
+            None
+        };
+        let mut next = default_bb;
+        for case in cases.iter().rev() {
+            let bb = self.alloc_block();
+            let mut insts = Vec::new();
+            let LoweredValue::Handle {
+                ptr: lit_ptr,
+                kind: lit_kind,
+            } = self.lower_static_constant(&case.value, &mut insts)?
+            else {
+                return Err(refuse("switch-non-text-case", &self.name));
+            };
+            let eq = match (kind, lit_kind) {
+                (HandleKind::Text, HandleKind::Text) => {
+                    let imp = self.imports.text_eq();
+                    self.call_rt_import_val(&mut insts, imp, &[scrut_ptr, lit_ptr], Ty::I8)
+                }
+                (HandleKind::Ascii, HandleKind::Ascii) => {
+                    let imp = self.imports.ascii_eq();
+                    self.call_rt_import_val(&mut insts, imp, &[scrut_ptr, lit_ptr], Ty::I8)
+                }
+                (HandleKind::Ascii, HandleKind::Text) => {
+                    let t_scrut =
+                        scrut_as_text.ok_or_else(|| refuse("switch-non-text-case", &self.name))?;
+                    let imp = self.imports.text_eq();
+                    self.call_rt_import_val(&mut insts, imp, &[t_scrut, lit_ptr], Ty::I8)
+                }
+                (HandleKind::Text, HandleKind::Ascii) => {
+                    let conv = self.imports.text_from_ascii();
+                    let t_lit = self.call_rt_import_val(&mut insts, conv, &[lit_ptr], Ty::Ptr);
+                    let imp = self.imports.text_eq();
+                    self.call_rt_import_val(&mut insts, imp, &[scrut_ptr, t_lit], Ty::I8)
+                }
+                _ => return Err(refuse("switch-non-text-case", &self.name)),
+            };
+            let target = self.resolve_block(case.target)?;
+            self.extra_blocks.push(Block {
+                id: bb,
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts,
+                term: Term::Branch {
+                    cond: eq,
+                    then_bb: target,
+                    then_args: vec![],
+                    else_bb: next,
+                    else_args: vec![],
+                },
+            });
+            next = bb;
+        }
+        Ok(Some(Term::Jump {
+            target: next,
+            args: vec![],
+        }))
     }
 
     pub(super) fn lower_runtime(
