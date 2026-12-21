@@ -56,7 +56,14 @@ def read_checksums(version, directory, component="faber"):
     return found
 
 
-def formula(version, checksums, device_version=None, device_checksums=None):
+def formula(
+    version,
+    checksums,
+    device_version=None,
+    device_checksums=None,
+    metal_version=None,
+    metal_checksums=None,
+):
     branches = []
     for triple, condition in PLATFORMS:
         if triple not in checksums:
@@ -75,18 +82,40 @@ def formula(version, checksums, device_version=None, device_checksums=None):
                 f'      sha256 "{device_checksums[triple]}"\n'
                 "    end\n"
             )
+        metal_block = ""
+        if metal_checksums is not None and "-apple-darwin" in triple:
+            if triple not in metal_checksums:
+                raise ValueError(f"missing faber-emit-metal checksum for triple {triple}")
+            m_ver = metal_version or version
+            m_archive = f"faber-emit-metal-v{m_ver}-{triple}.tar.gz"
+            metal_block = (
+                '    resource "faber-emit-metal" do\n'
+                f'      url "{RELEASES}/faber-emit-metal-v{m_ver}/{m_archive}"\n'
+                f'      sha256 "{metal_checksums[triple]}"\n'
+                "    end\n"
+            )
         branches.append(
             f"  {keyword} {condition}\n"
             f'    url "{RELEASES}/faber-v{version}/{archive}"\n'
             f'    sha256 "{checksums[triple]}"\n'
             + device_block
+            + metal_block
         )
     supported = ", ".join(t for t, _ in PLATFORMS if t in checksums)
     device_install = ""
     if device_checksums is not None:
         device_install = (
             '    resource("faber-device-runtime").stage do\n'
-            '      bin.install File.exist?("bin/faber-device-runtime") ? "bin/faber-device-runtime" : "faber-device-runtime"\n'
+            '      (prefix/"devices").install File.exist?("bin/faber-device-runtime") ? "bin/faber-device-runtime" : "faber-device-runtime"\n'
+            "    end\n"
+        )
+    metal_install = ""
+    if metal_checksums is not None:
+        metal_install = (
+            '    if OS.mac?\n'
+            '      resource("faber-emit-metal").stage do\n'
+            '        (prefix/"emitters").install File.exist?("bin/faber-emit-metal") ? "bin/faber-emit-metal" : "faber-emit-metal"\n'
+            "      end\n"
             "    end\n"
         )
     return (
@@ -106,7 +135,9 @@ def formula(version, checksums, device_version=None, device_checksums=None):
         "  def install\n"
         "    # Homebrew enters the archive's single top-level directory (bin/).\n"
         '    bin.install File.exist?("bin/faber") ? "bin/faber" : "faber"\n'
+        '    bin.install_symlink "faber" => "fsh"\n'
         + device_install
+        + metal_install
         + "  end\n"
         "\n"
         "  test do\n"
@@ -122,6 +153,8 @@ def main():
     parser.add_argument("--checksums", required=True)
     parser.add_argument("--device-version")
     parser.add_argument("--device-checksums")
+    parser.add_argument("--metal-version")
+    parser.add_argument("--metal-checksums")
     parser.add_argument("--out")
     args = parser.parse_args()
     version = args.version[1:] if args.version.startswith("v") else args.version
@@ -134,13 +167,31 @@ def main():
         device_version = raw_dev[1:] if raw_dev.startswith("v") else raw_dev
         if not VERSION_RE.match(device_version):
             sys.exit(f"homebrew-formula: device version must look like 1.38.0 (got {raw_dev})")
+    metal_version = None
+    metal_checksums = None
+    if args.metal_checksums:
+        raw_metal = args.metal_version or version
+        metal_version = raw_metal[1:] if raw_metal.startswith("v") else raw_metal
+        if not VERSION_RE.match(metal_version):
+            sys.exit(f"homebrew-formula: metal version must look like 1.38.0 (got {raw_metal})")
     try:
         checksums = read_checksums(version, args.checksums)
         if args.device_checksums:
             device_checksums = read_checksums(
                 device_version, args.device_checksums, component="faber-device-runtime"
             )
-        text = formula(version, checksums, device_version, device_checksums)
+        if args.metal_checksums:
+            metal_checksums = read_checksums(
+                metal_version, args.metal_checksums, component="faber-emit-metal"
+            )
+        text = formula(
+            version,
+            checksums,
+            device_version,
+            device_checksums,
+            metal_version,
+            metal_checksums,
+        )
     except ValueError as err:
         sys.exit(f"homebrew-formula: {err}")
     if args.out:

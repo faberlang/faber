@@ -22,6 +22,9 @@
 //!
 //! Active `~/.faber/development-links/` overrides and unmanaged files are never replaced.
 
+#[path = "release_registry_activation.rs"]
+mod activation;
+
 #[cfg(test)]
 #[path = "release_registry_test.rs"]
 mod tests;
@@ -33,7 +36,6 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use handroll::Sha256;
-use handroll::sha256_hex;
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
@@ -2500,628 +2502,7 @@ pub fn find_matching_receipts(home: &Path, selector: &str) -> Result<Vec<Release
         .collect())
 }
 
-/// Destination slot for an emitter (`emitters/faber-emit-<target>`), device plugin
-/// (`devices/faber-device-<target>`), or scoped library (`libraries/@<owner>/<package>`).
-#[derive(Clone, Copy)]
-enum ActivationSlot<'a> {
-    Emitter { target: &'a str },
-    Device { target: &'a str },
-    Library { owner: &'a str, package: &'a str },
-}
-
-/// Check destination collision rules before activating an emitter, device, or library symlink.
-fn check_activation_destination(
-    home: &Path,
-    slot: ActivationSlot<'_>,
-    package: &str,
-    force: bool,
-) -> Result<(), String> {
-    let (role, active_dir, link_name, display_slot) = match slot {
-        ActivationSlot::Emitter { target } => {
-            if has_dev_link(home, target) {
-                return Err(format!(
-                    "cannot activate emitter `{target}`: a development link is active at {}; remove it first with `faber library remove faber-emit-{target}`",
-                    home.join("development-links")
-                        .join(format!("faber-emit-{target}"))
-                        .display()
-                ));
-            }
-            (
-                PackageRole::Emitter,
-                home.join("emitters"),
-                emitter_active_name(target),
-                target.to_owned(),
-            )
-        }
-        ActivationSlot::Device { target } => {
-            if has_device_dev_link(home, target) {
-                return Err(format!(
-                    "cannot activate device `{target}`: a development link is active at {}; remove it first with `faber library remove faber-device-{target}`",
-                    home.join("development-links")
-                        .join(format!("faber-device-{target}"))
-                        .display()
-                ));
-            }
-            (
-                PackageRole::Device,
-                home.join("devices"),
-                device_active_name(target),
-                target.to_owned(),
-            )
-        }
-        ActivationSlot::Library {
-            owner,
-            package: pkg,
-        } => (
-            PackageRole::Library,
-            home.join("libraries").join(format!("@{owner}")),
-            pkg.to_owned(),
-            format!("@{owner}/{pkg}"),
-        ),
-    };
-
-    // Check if a different scoped package already owns this target/library slot.
-    for existing in list_installed(home)? {
-        if existing.package == package {
-            continue;
-        }
-        let same_slot = match (slot, existing.role) {
-            (ActivationSlot::Emitter { target }, PackageRole::Emitter)
-            | (ActivationSlot::Device { target }, PackageRole::Device) => {
-                existing.target.as_deref() == Some(target)
-            }
-            (
-                ActivationSlot::Library {
-                    owner,
-                    package: pkg,
-                },
-                PackageRole::Library,
-            ) => existing.owner == owner && existing.name == pkg,
-            _ => false,
-        };
-        if same_slot && !force {
-            return Err(format!(
-                "{} `{display_slot}` is already managed by `{}`; pass `--force` to replace it or remove it first",
-                role.as_str(),
-                existing.package
-            ));
-        }
-    }
-
-    let active = active_dir.join(&link_name);
-    match fs::symlink_metadata(&active) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(format!("cannot inspect {}: {err}", active.display())),
-        Ok(meta) => {
-            #[cfg(unix)]
-            let target = {
-                if !meta.file_type().is_symlink() {
-                    return Err(format!(
-                        "destination already exists and is not a managed symlink: {}",
-                        active.display()
-                    ));
-                }
-                fs::read_link(&active)
-                    .map_err(|err| format!("cannot read symlink {}: {err}", active.display()))?
-            };
-            #[cfg(not(unix))]
-            let target = {
-                let _meta = meta;
-                let Some(recorded) = read_active_target(&active) else {
-                    return Err(format!(
-                        "destination already exists and is not a managed package installation: {}",
-                        active.display()
-                    ));
-                };
-                recorded
-            };
-            let dev_links = home.join("development-links");
-            if target.starts_with(&dev_links) {
-                return Err(format!(
-                    "cannot overwrite active development link at {}",
-                    active.display()
-                ));
-            }
-            // Refuse overwriting a `local_install` snapshot unless explicitly removed first.
-            let local_packages = home.join("library-packages");
-            if target.starts_with(&local_packages) {
-                return Err(format!(
-                    "destination {} is managed by a local/source package installation; remove it first with `faber library remove {display_slot}`",
-                    active.display()
-                ));
-            }
-            // Managed release links are relative `<link_stem>-<semver>[.exe]`.
-            let expected_prefix = format!("{}-", strip_exe_suffix(&link_name));
-            let is_managed_release_link = target.components().count() == 1
-                && target
-                    .to_str()
-                    .map(strip_exe_suffix)
-                    .and_then(|s| s.strip_prefix(&expected_prefix))
-                    .is_some_and(|ver| Version::parse(ver).is_ok());
-            if !is_managed_release_link {
-                return Err(format!(
-                    "destination {} points to unmanaged target `{}`",
-                    active.display(),
-                    target.display()
-                ));
-            }
-            Ok(())
-        }
-    }
-}
-
-/// Validate an unpacked library snapshot's manifest and package layout, returning its provider name.
-fn validate_library_snapshot(
-    root: &Path,
-    expected_provider: Option<&str>,
-) -> Result<String, String> {
-    let manifest_path = root.join("faber.toml");
-    let meta = fs::symlink_metadata(&manifest_path)
-        .map_err(|err| format!("cannot inspect library manifest: {err}"))?;
-    if !meta.file_type().is_file() || meta.len() > 1024 * 1024 {
-        return Err("library manifest must be a regular file of at most 1 MiB".to_owned());
-    }
-    let manifest = super::read_manifest(&manifest_path)
-        .map_err(|err| format!("invalid library manifest: {err:?}"))?;
-    super::validate_manifest(&manifest, &manifest_path)
-        .map_err(|err| format!("invalid library manifest: {err:?}"))?;
-    let library = manifest
-        .library
-        .as_ref()
-        .ok_or("library release manifest declares no `[library]` section")?;
-    validate_library_provider(&library.provider)?;
-    if let Some(expected) = expected_provider
-        && library.provider != expected
-    {
-        return Err(format!(
-            "library manifest provider `{}` does not match catalog provider `{expected}`",
-            library.provider
-        ));
-    }
-    radix::program::discovery::discover_package(root)
-        .map_err(|err| format!("invalid library package layout: {err:?}"))?;
-    if !root.join(&manifest.paths.source).is_dir() {
-        return Err("library source directory does not exist".to_owned());
-    }
-    Ok(library.provider.clone())
-}
-
-/// Stage, verify, and atomically activate an emitter binary into `<home>/emitters/`.
-fn stage_and_activate_emitter(
-    home: &Path,
-    resolved: &ResolvedRelease,
-    archive_bytes: &[u8],
-    expected_binary_sha: &str,
-    verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
-) -> Result<(Option<String>, Option<String>, PathBuf, PathBuf), String> {
-    let target = resolved
-        .target
-        .as_deref()
-        .ok_or("emitter release is missing `target`")?;
-    let emitters_dir = home.join("emitters");
-    fs::create_dir_all(&emitters_dir)
-        .map_err(|err| format!("cannot create {}: {err}", emitters_dir.display()))?;
-    let staged_dir = tempfile::Builder::new()
-        .prefix(".stage-")
-        .tempdir_in(&emitters_dir)
-        .map_err(|err| format!("cannot create staging directory: {err}"))?;
-    let staged_bin = staged_dir
-        .path()
-        .join(format!("{}{EXE_SUFFIX}", resolved.component));
-    let actual_binary_sha =
-        extract_archive_binary(archive_bytes, &resolved.component, &staged_bin)?;
-    if actual_binary_sha != expected_binary_sha {
-        return Err(format!(
-            "extracted binary SHA-256 mismatch for `{}`: identity says {expected_binary_sha}, got {actual_binary_sha}",
-            resolved.spec.canonical_name()
-        ));
-    }
-    verify_emitter(&staged_bin, target)
-        .map_err(|err| format!("emitter capabilities verification failed: {err}"))?;
-    let versioned_name = emitter_versioned_name(target, &resolved.release.version);
-    let versioned_path = emitters_dir.join(&versioned_name);
-    if versioned_path.exists() {
-        fs::remove_file(&versioned_path)
-            .map_err(|err| format!("cannot replace {}: {err}", versioned_path.display()))?;
-    }
-    fs::rename(&staged_bin, &versioned_path)
-        .map_err(|err| format!("cannot install {}: {err}", versioned_path.display()))?;
-    let link_name = emitter_active_name(target);
-    point_relative_symlink(&emitters_dir, &link_name, &versioned_name)?;
-    Ok((
-        None,
-        Some(target.to_owned()),
-        emitters_dir.join(&link_name),
-        versioned_path,
-    ))
-}
-
-/// Stage, verify, and atomically activate a device runtime binary into `<home>/devices/`.
-fn stage_and_activate_device(
-    home: &Path,
-    resolved: &ResolvedRelease,
-    archive_bytes: &[u8],
-    expected_binary_sha: &str,
-) -> Result<(Option<String>, Option<String>, PathBuf, PathBuf), String> {
-    let target = resolved
-        .target
-        .as_deref()
-        .ok_or("device release is missing `target`")?;
-    let devices_dir = home.join("devices");
-    fs::create_dir_all(&devices_dir)
-        .map_err(|err| format!("cannot create {}: {err}", devices_dir.display()))?;
-    let staged_dir = tempfile::Builder::new()
-        .prefix(".stage-")
-        .tempdir_in(&devices_dir)
-        .map_err(|err| format!("cannot create staging directory: {err}"))?;
-    let staged_bin = staged_dir
-        .path()
-        .join(format!("{}{EXE_SUFFIX}", resolved.component));
-    let actual_binary_sha =
-        extract_archive_binary(archive_bytes, &resolved.component, &staged_bin)?;
-    if actual_binary_sha != expected_binary_sha {
-        return Err(format!(
-            "extracted binary SHA-256 mismatch for `{}`: identity says {expected_binary_sha}, got {actual_binary_sha}",
-            resolved.spec.canonical_name()
-        ));
-    }
-    let versioned_name = device_versioned_name(target, &resolved.release.version);
-    let versioned_path = devices_dir.join(&versioned_name);
-    if versioned_path.exists() {
-        fs::remove_file(&versioned_path)
-            .map_err(|err| format!("cannot replace {}: {err}", versioned_path.display()))?;
-    }
-    fs::rename(&staged_bin, &versioned_path)
-        .map_err(|err| format!("cannot install {}: {err}", versioned_path.display()))?;
-    let link_name = device_active_name(target);
-    point_relative_symlink(&devices_dir, &link_name, &versioned_name)?;
-    Ok((
-        None,
-        Some(target.to_owned()),
-        devices_dir.join(&link_name),
-        versioned_path,
-    ))
-}
-
-/// Stage, validate, and atomically activate a library archive into
-/// `<home>/libraries/@<owner>/<package>-<version>/` with active link
-/// `<home>/libraries/@<owner>/<package> -> <package>-<version>`.
-fn stage_and_activate_library(
-    home: &Path,
-    resolved: &ResolvedRelease,
-    archive_bytes: &[u8],
-    force: bool,
-) -> Result<(Option<String>, Option<String>, PathBuf, PathBuf), String> {
-    let owner_dir = home
-        .join("libraries")
-        .join(format!("@{}", resolved.spec.owner));
-    fs::create_dir_all(&owner_dir)
-        .map_err(|err| format!("cannot create {}: {err}", owner_dir.display()))?;
-    let staged_dir = tempfile::Builder::new()
-        .prefix(".stage-")
-        .tempdir_in(&owner_dir)
-        .map_err(|err| format!("cannot create staging directory: {err}"))?;
-    let extracted_root = extract_library_archive(archive_bytes, staged_dir.path())?;
-    let provider = validate_library_snapshot(&extracted_root, resolved.provider.as_deref())?;
-    check_activation_destination(
-        home,
-        ActivationSlot::Library {
-            owner: &resolved.spec.owner,
-            package: &resolved.spec.package,
-        },
-        &resolved.spec.canonical_name(),
-        force,
-    )?;
-    let versioned_name = format!("{}-{}", resolved.spec.package, resolved.release.version);
-    let versioned_path = owner_dir.join(&versioned_name);
-    if versioned_path.exists() {
-        fs::remove_dir_all(&versioned_path)
-            .map_err(|err| format!("cannot replace {}: {err}", versioned_path.display()))?;
-    }
-    fs::rename(&extracted_root, &versioned_path)
-        .map_err(|err| format!("cannot install {}: {err}", versioned_path.display()))?;
-    point_relative_symlink(&owner_dir, &resolved.spec.package, &versioned_name)?;
-    Ok((
-        Some(provider),
-        None,
-        owner_dir.join(&resolved.spec.package),
-        versioned_path,
-    ))
-}
-
-/// Download, verify, stage, and activate a resolved release (emitter or library).
-fn install_resolved_locked(
-    home: &Path,
-    resolved: &ResolvedRelease,
-    compat: &FaberCompatibility,
-    force: bool,
-    transport: &mut dyn RegistryTransport,
-    verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
-) -> Result<InstallSummary, String> {
-    let existing = read_receipt(home, &resolved.spec.owner, &resolved.spec.package)?;
-    let previous_version = existing.as_ref().map(|r| r.active_version.clone());
-
-    if resolved.role == PackageRole::Emitter {
-        let target = resolved
-            .target
-            .as_deref()
-            .ok_or("emitter release is missing `target`")?;
-        validate_emitter_target(target)?;
-        check_activation_destination(
-            home,
-            ActivationSlot::Emitter { target },
-            &resolved.spec.canonical_name(),
-            force,
-        )?;
-    } else if resolved.role == PackageRole::Device {
-        let target = resolved
-            .target
-            .as_deref()
-            .ok_or("device release is missing `target`")?;
-        validate_device_target(target)?;
-        check_activation_destination(
-            home,
-            ActivationSlot::Device { target },
-            &resolved.spec.canonical_name(),
-            force,
-        )?;
-    }
-
-    if let Some(summary) =
-        try_reuse_local_version(home, existing.as_ref(), resolved, force, verify_emitter)?
-    {
-        return Ok(summary);
-    }
-
-    let identity = match &resolved.prefetched_identity {
-        Some(identity) => identity.clone(),
-        None => {
-            let identity_url = format!(
-                "{}/{}/{}",
-                resolved.download_base, resolved.release.tag, resolved.asset.identity
-            );
-            let raw = transport
-                .fetch_bytes(&identity_url)
-                .map_err(|err| format!("cannot fetch identity receipt `{identity_url}`: {err}"))?;
-            serde_json::from_slice(&raw)
-                .map_err(|err| format!("cannot parse identity receipt `{identity_url}`: {err}"))?
-        }
-    };
-    let (identity_archive_sha, identity_binary_sha) = verify_identity(&identity, resolved, compat)?;
-
-    let archive_url = format!(
-        "{}/{}/{}",
-        resolved.download_base, resolved.release.tag, resolved.asset.archive
-    );
-    let checksum_url = format!(
-        "{}/{}/{}",
-        resolved.download_base, resolved.release.tag, resolved.asset.sha256
-    );
-    let archive_bytes = transport
-        .fetch_bytes(&archive_url)
-        .map_err(|err| format!("cannot download `{archive_url}`: {err}"))?;
-    let checksum_bytes = transport
-        .fetch_bytes(&checksum_url)
-        .map_err(|err| format!("cannot download `{checksum_url}`: {err}"))?;
-    let expected_checksum = parse_checksum(&checksum_bytes)?;
-    let actual_archive_sha = sha256_hex(&archive_bytes);
-    if actual_archive_sha != expected_checksum {
-        return Err(format!(
-            "checksum mismatch for `{archive_url}`: expected {expected_checksum}, got {actual_archive_sha}"
-        ));
-    }
-    if actual_archive_sha != identity_archive_sha {
-        return Err(format!(
-            "archive digest mismatch against identity receipt for `{archive_url}`: identity says {identity_archive_sha}, archive is {actual_archive_sha}"
-        ));
-    }
-
-    let (provider, target, active_path, versioned_path) = match resolved.role {
-        PackageRole::Emitter => {
-            let expected_binary_sha = identity_binary_sha
-                .as_deref()
-                .ok_or("emitter identity receipt is missing `binarySha256`")?;
-            stage_and_activate_emitter(
-                home,
-                resolved,
-                &archive_bytes,
-                expected_binary_sha,
-                verify_emitter,
-            )?
-        }
-        PackageRole::Device => {
-            let expected_binary_sha = identity_binary_sha
-                .as_deref()
-                .ok_or("device identity receipt is missing `binarySha256`")?;
-            stage_and_activate_device(home, resolved, &archive_bytes, expected_binary_sha)?
-        }
-        PackageRole::Library => stage_and_activate_library(home, resolved, &archive_bytes, force)?,
-    };
-
-    let version_record = InstalledVersionRecord {
-        version: resolved.release.version.clone(),
-        tag: resolved.release.tag.clone(),
-        faber: identity.faber.clone(),
-        protocol_version: identity.protocol_version,
-        schema_versions: identity.schema_versions.clone(),
-        commit: (!identity.commit.trim().is_empty()).then(|| identity.commit.trim().to_owned()),
-        target_triple: resolved.selected_triple.clone(),
-        archive_sha256: actual_archive_sha,
-        binary_sha256: identity_binary_sha,
-    };
-    let receipt = build_updated_receipt(existing, resolved, target, provider, version_record)?;
-    write_receipt(home, &receipt)?;
-
-    Ok(InstallSummary {
-        package: resolved.spec.canonical_name(),
-        role: resolved.role,
-        version: resolved.release.version.clone(),
-        previous_version,
-        active_path,
-        versioned_path,
-        reused_local: false,
-    })
-}
-
-/// Reuse an already-installed versioned artifact on disk when its integrity and capabilities pass.
-fn try_reuse_local_version(
-    home: &Path,
-    existing: Option<&ReleaseReceipt>,
-    resolved: &ResolvedRelease,
-    force: bool,
-    verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
-) -> Result<Option<InstallSummary>, String> {
-    let Some(receipt) = existing else {
-        return Ok(None);
-    };
-    let Some(record) = receipt
-        .installed_versions
-        .iter()
-        .find(|item| item.version == resolved.release.version && item.tag == resolved.release.tag)
-        .cloned()
-    else {
-        return Ok(None);
-    };
-    let Some(versioned_path) = receipt.versioned_path(home, &record.version) else {
-        return Ok(None);
-    };
-    let Some(active_path) = receipt.active_path(home) else {
-        return Ok(None);
-    };
-    let Some(relative_target) = receipt.relative_target_name(&record.version) else {
-        return Ok(None);
-    };
-
-    match receipt.role {
-        PackageRole::Emitter => {
-            if !versioned_path.is_file() {
-                return Ok(None);
-            }
-            let Some(expected_sha) = record.binary_sha256.as_deref() else {
-                return Ok(None);
-            };
-            if sha256_file_hex(&versioned_path).ok().as_deref() != Some(expected_sha) {
-                return Ok(None);
-            }
-            let Some(target) = receipt.target.as_deref() else {
-                return Ok(None);
-            };
-            if verify_emitter(&versioned_path, target).is_err() {
-                return Ok(None);
-            }
-            check_activation_destination(
-                home,
-                ActivationSlot::Emitter { target },
-                &receipt.package,
-                force,
-            )?;
-            let link_name = emitter_active_name(target);
-            point_relative_symlink(&home.join("emitters"), &link_name, &relative_target)?;
-        }
-        PackageRole::Device => {
-            if !versioned_path.is_file() {
-                return Ok(None);
-            }
-            let Some(expected_sha) = record.binary_sha256.as_deref() else {
-                return Ok(None);
-            };
-            if sha256_file_hex(&versioned_path).ok().as_deref() != Some(expected_sha) {
-                return Ok(None);
-            }
-            let Some(target) = receipt.target.as_deref() else {
-                return Ok(None);
-            };
-            check_activation_destination(
-                home,
-                ActivationSlot::Device { target },
-                &receipt.package,
-                force,
-            )?;
-            let link_name = device_active_name(target);
-            point_relative_symlink(&home.join("devices"), &link_name, &relative_target)?;
-        }
-        PackageRole::Library => {
-            if !versioned_path.is_dir() || !versioned_path.join("faber.toml").is_file() {
-                return Ok(None);
-            }
-            check_activation_destination(
-                home,
-                ActivationSlot::Library {
-                    owner: &receipt.owner,
-                    package: &receipt.name,
-                },
-                &receipt.package,
-                force,
-            )?;
-            let owner_dir = home.join("libraries").join(format!("@{}", receipt.owner));
-            point_relative_symlink(&owner_dir, &receipt.name, &relative_target)?;
-        }
-    }
-
-    let previous_version = Some(receipt.active_version.clone());
-    let updated = build_updated_receipt(
-        Some(receipt.clone()),
-        resolved,
-        receipt.target.clone(),
-        receipt.provider.clone(),
-        record,
-    )?;
-    write_receipt(home, &updated)?;
-    Ok(Some(InstallSummary {
-        package: updated.package,
-        role: updated.role,
-        version: updated.active_version,
-        previous_version,
-        active_path,
-        versioned_path,
-        reused_local: true,
-    }))
-}
-
-/// Merge a newly activated version record into an existing (or fresh) [`ReleaseReceipt`].
-fn build_updated_receipt(
-    existing: Option<ReleaseReceipt>,
-    resolved: &ResolvedRelease,
-    target: Option<String>,
-    provider: Option<String>,
-    record: InstalledVersionRecord,
-) -> Result<ReleaseReceipt, String> {
-    let mut versions = existing
-        .map(|receipt| receipt.installed_versions)
-        .unwrap_or_default();
-    versions.retain(|item| item.version != record.version);
-    versions.push(record.clone());
-    versions.sort_by(|a, b| {
-        let va = Version::parse(&a.version).ok();
-        let vb = Version::parse(&b.version).ok();
-        va.cmp(&vb).then_with(|| a.version.cmp(&b.version))
-    });
-    let installed_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|err| err.to_string())?
-        .as_secs();
-    Ok(ReleaseReceipt {
-        schema_version: SCHEMA_VERSION,
-        package: resolved.spec.canonical_name(),
-        owner: resolved.spec.owner.clone(),
-        name: resolved.spec.package.clone(),
-        component: resolved.component.clone(),
-        role: resolved.role,
-        target,
-        provider,
-        active_version: record.version,
-        origin: resolved.origin,
-        release_repo: resolved.release_repo.clone(),
-        tag: record.tag,
-        faber: record.faber,
-        protocol_version: record.protocol_version,
-        schema_versions: record.schema_versions,
-        installed_versions: versions,
-        installed_at,
-    })
-}
-
-/// Install a scoped `@owner/package[@ver]` release package into `home` (typically `~/.faber`).
+/// Install a scoped `@owner/package[@ver]` release package into `home` (legacy flat layout).
 ///
 /// # Errors
 /// Returns an error when resolution, compatibility filtering, checksum/identity verification,
@@ -3134,30 +2515,44 @@ pub fn install_scoped(
     transport: &mut dyn RegistryTransport,
     verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
 ) -> Result<ScopedInstallOutcome, String> {
-    if !home.is_absolute() {
-        return Err("library home must be absolute".to_owned());
-    }
-    let _lock = super::local_install::mutation_lock(home)?;
-    let triple: Option<&str> = options.host_triple.or(host_triple());
-    match resolve_scoped(spec, compat, triple, options.base_url, transport)? {
-        ResolveOutcome::FallbackToSource(github_spec) => {
-            Ok(ScopedInstallOutcome::FallbackToSource(github_spec))
-        }
-        ResolveOutcome::Release(resolved) => {
-            let summary = install_resolved_locked(
-                home,
-                &resolved,
-                compat,
-                options.force,
-                transport,
-                verify_emitter,
-            )?;
-            Ok(ScopedInstallOutcome::Installed(summary))
-        }
-    }
+    activation::install_scoped_with_target(
+        home,
+        activation::ActivationTarget::Legacy,
+        spec,
+        compat,
+        options,
+        transport,
+        verify_emitter,
+    )
 }
 
-/// Update one installed scoped package to the highest release compatible with `compat`.
+/// Install a scoped `@owner/package[@ver]` release package into `<home>/store/packages/` and link
+/// it into versioned toolchain directory `toolchain_dir`.
+///
+/// # Errors
+/// Returns an error when resolution, compatibility filtering, checksum/identity verification,
+/// capabilities validation, or activation fails.
+pub fn install_scoped_in_toolchain(
+    home: &Path,
+    toolchain_dir: &Path,
+    spec: &ScopedSpec,
+    compat: &FaberCompatibility,
+    options: &InstallOptions<'_>,
+    transport: &mut dyn RegistryTransport,
+    verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
+) -> Result<ScopedInstallOutcome, String> {
+    activation::install_scoped_with_target(
+        home,
+        activation::ActivationTarget::Toolchain(toolchain_dir),
+        spec,
+        compat,
+        options,
+        transport,
+        verify_emitter,
+    )
+}
+
+/// Update one installed scoped package to the highest release compatible with `compat` (legacy flat layout).
 ///
 /// # Errors
 /// Returns an error if the package is not installed, no compatible release is found, or
@@ -3170,127 +2565,71 @@ pub fn update_scoped(
     transport: &mut dyn RegistryTransport,
     verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
 ) -> Result<InstallSummary, String> {
-    if !home.is_absolute() {
-        return Err("library home must be absolute".to_owned());
-    }
-    let _lock = super::local_install::mutation_lock(home)?;
-    let spec = ScopedSpec::parse(package)?;
-    let existing = read_receipt(home, &spec.owner, &spec.package)?.ok_or_else(|| {
-        format!(
-            "scoped package `{}` is not installed",
-            spec.canonical_name()
-        )
-    })?;
-    let unpinned = ScopedSpec {
-        owner: existing.owner,
-        package: existing.name,
-        version: None,
-    };
-    let triple: Option<&str> = options.host_triple.or(host_triple());
-    match resolve_scoped(&unpinned, compat, triple, options.base_url, transport)? {
-        ResolveOutcome::Release(resolved) => {
-            install_resolved_locked(home, &resolved, compat, true, transport, verify_emitter)
-        }
-        ResolveOutcome::FallbackToSource(_) => Err(format!(
-            "cannot update `{}`: no release catalog or identity-backed releases found",
-            unpinned.canonical_name()
-        )),
-    }
+    activation::update_scoped_with_target(
+        home,
+        activation::ActivationTarget::Legacy,
+        package,
+        compat,
+        options,
+        transport,
+        verify_emitter,
+    )
+}
+
+/// Update one installed scoped package in `<home>/store/packages/` and link it into `toolchain_dir`.
+///
+/// # Errors
+/// Returns an error if the package is not installed, no compatible release is found, or
+/// verification/activation fails.
+pub fn update_scoped_in_toolchain(
+    home: &Path,
+    toolchain_dir: &Path,
+    package: &str,
+    compat: &FaberCompatibility,
+    options: &InstallOptions<'_>,
+    transport: &mut dyn RegistryTransport,
+    verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
+) -> Result<InstallSummary, String> {
+    activation::update_scoped_with_target(
+        home,
+        activation::ActivationTarget::Toolchain(toolchain_dir),
+        package,
+        compat,
+        options,
+        transport,
+        verify_emitter,
+    )
 }
 
 /// Remove a scoped release package, its managed active link (if still owned by this package),
-/// all its installed versioned binaries/directories, and its receipt.
+/// all its installed versioned binaries/directories, and its receipt (legacy flat layout).
 ///
 /// Never removes `~/.faber/development-links/` or an unmanaged file at the active path.
 ///
 /// # Errors
 /// Returns an error if the receipt is missing or a filesystem removal fails.
 pub fn remove_scoped(home: &Path, package: &str) -> Result<(), String> {
-    if !home.is_absolute() {
-        return Err("library home must be absolute".to_owned());
-    }
-    let _lock = super::local_install::mutation_lock(home)?;
-    let spec = ScopedSpec::parse(package)?;
-    let receipt = read_receipt(home, &spec.owner, &spec.package)?.ok_or_else(|| {
-        format!(
-            "scoped package `{}` is not installed",
-            spec.canonical_name()
-        )
-    })?;
-
-    // Unlink active slot only when it still points to one of this package's versioned targets.
-    if let Some(active) = receipt.active_path(home)
-        && let Some(link_target) = read_active_target(&active)
-    {
-        let owned_by_receipt = receipt.installed_versions.iter().any(|item| {
-            receipt
-                .relative_target_name(&item.version)
-                .is_some_and(|expected| link_target == Path::new(&expected))
-        }) || receipt
-            .relative_target_name(&receipt.active_version)
-            .is_some_and(|expected| link_target == Path::new(&expected));
-        if owned_by_receipt {
-            remove_active_slot(&active)?;
-        }
-    }
-
-    // Remove all installed versioned artifacts recorded for this package.
-    let mut versions: Vec<String> = receipt
-        .installed_versions
-        .iter()
-        .map(|item| item.version.clone())
-        .collect();
-    if !versions.contains(&receipt.active_version) {
-        versions.push(receipt.active_version.clone());
-    }
-    for version in versions {
-        let Some(path) = receipt.versioned_path(home, &version) else {
-            continue;
-        };
-        match fs::symlink_metadata(&path) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(format!("cannot inspect {}: {err}", path.display())),
-            Ok(meta) => {
-                if meta.file_type().is_dir() {
-                    fs::remove_dir_all(&path)
-                        .map_err(|err| format!("cannot remove {}: {err}", path.display()))?;
-                } else {
-                    fs::remove_file(&path)
-                        .map_err(|err| format!("cannot remove {}: {err}", path.display()))?;
-                }
-            }
-        }
-    }
-
-    let receipt_file = receipt_path(home, &receipt.owner, &receipt.name);
-    match fs::remove_file(&receipt_file) {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(format!("cannot remove {}: {err}", receipt_file.display())),
-    }
-    // Prune empty owner directories best-effort.
-    if receipt.role == PackageRole::Library {
-        let owner_lib_dir = home.join("libraries").join(format!("@{}", receipt.owner));
-        fs::remove_dir(&owner_lib_dir).ok();
-    }
-    if let Some(owner_dir) = receipt_file.parent() {
-        fs::remove_dir(owner_dir).ok();
-    }
-    Ok(())
+    activation::remove_scoped_with_target(home, activation::ActivationTarget::Legacy, package)
 }
 
-/// Synchronize all installed scoped packages to a version compatible with `compat`.
+/// Remove a scoped release package from versioned toolchains, prune unreferenced store entries,
+/// and remove its receipt.
 ///
-/// Designed for Phase 3 (`faber update` / version switching):
-/// - Skips targets overridden by `~/.faber/development-links/`.
-/// - If the currently active version is already compatible and intact on disk, leaves it untouched
-///   with zero network calls.
-/// - Otherwise checks locally cached versions in `receipt.installed_versions` on disk first; if a
-///   cached version matches `compat`, atomically flips the relative link offline with zero
-///   downloads (enabling instant offline downgrades!).
-/// - Otherwise resolves and downloads the highest compatible release from the catalog or repository
-///   releases, verifying digests and capabilities before flipping the link.
-/// - Records per-package failures without aborting remaining packages.
+/// # Errors
+/// Returns an error if the receipt is missing or a filesystem removal fails.
+pub fn remove_scoped_in_toolchain(
+    home: &Path,
+    toolchain_dir: &Path,
+    package: &str,
+) -> Result<(), String> {
+    activation::remove_scoped_with_target(
+        home,
+        activation::ActivationTarget::Toolchain(toolchain_dir),
+        package,
+    )
+}
+
+/// Synchronize all installed scoped packages to a version compatible with `compat` (legacy flat layout).
 ///
 /// # Errors
 /// Returns an error only if `home` is invalid, the lock cannot be acquired, or receipts cannot be read.
@@ -3301,313 +2640,47 @@ pub fn sync_installed_packages_for_faber(
     transport: &mut dyn RegistryTransport,
     verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
 ) -> Result<Vec<PackageSyncReport>, String> {
-    if !home.is_absolute() {
-        return Err("library home must be absolute".to_owned());
-    }
-    let _lock = super::local_install::mutation_lock(home)?;
-    let receipts = list_installed(home)?;
-    let triple: Option<&str> = options.host_triple.or(host_triple());
-    let mut reports = Vec::with_capacity(receipts.len());
-
-    for receipt in receipts {
-        if receipt.role == PackageRole::Emitter
-            && let Some(target) = receipt.target.as_deref()
-            && has_dev_link(home, target)
-        {
-            reports.push(PackageSyncReport {
-                package: receipt.package,
-                status: PackageSyncStatus::SkippedDevLink {
-                    target: target.to_owned(),
-                },
-            });
-            continue;
-        }
-        if receipt.role == PackageRole::Device
-            && let Some(target) = receipt.target.as_deref()
-            && has_device_dev_link(home, target)
-        {
-            reports.push(PackageSyncReport {
-                package: receipt.package,
-                status: PackageSyncStatus::SkippedDevLink {
-                    target: target.to_owned(),
-                },
-            });
-            continue;
-        }
-        if is_active_version_compatible(home, &receipt, compat, verify_emitter) {
-            reports.push(PackageSyncReport {
-                package: receipt.package,
-                status: PackageSyncStatus::UpToDate {
-                    version: receipt.active_version,
-                },
-            });
-            continue;
-        }
-        if let Ok(switched) = try_offline_local_switch(home, &receipt, compat, verify_emitter) {
-            reports.push(PackageSyncReport {
-                package: receipt.package,
-                status: switched,
-            });
-            continue;
-        }
-        let spec = ScopedSpec {
-            owner: receipt.owner.clone(),
-            package: receipt.name.clone(),
-            version: None,
-        };
-        let status = match resolve_scoped(&spec, compat, triple, options.base_url, transport) {
-            Ok(ResolveOutcome::Release(resolved)) => {
-                match install_resolved_locked(
-                    home,
-                    &resolved,
-                    compat,
-                    true,
-                    transport,
-                    verify_emitter,
-                ) {
-                    Ok(summary) => classify_sync_summary(&receipt.active_version, &summary),
-                    Err(reason) => PackageSyncStatus::Failed { reason },
-                }
-            }
-            Ok(ResolveOutcome::FallbackToSource(_)) => PackageSyncStatus::Failed {
-                reason: format!(
-                    "package `{}` has no published release catalog or identity-backed releases",
-                    receipt.package
-                ),
-            },
-            Err(remote_err) => PackageSyncStatus::Failed { reason: remote_err },
-        };
-        reports.push(PackageSyncReport {
-            package: receipt.package,
-            status,
-        });
-    }
-    Ok(reports)
-}
-
-/// Classify a successful sync activation into `UpToDate`, `SwitchedLocal`, or `Updated`.
-fn classify_sync_summary(previous: &str, summary: &InstallSummary) -> PackageSyncStatus {
-    if summary.reused_local {
-        if previous == summary.version {
-            PackageSyncStatus::UpToDate {
-                version: summary.version.clone(),
-            }
-        } else {
-            PackageSyncStatus::SwitchedLocal {
-                from: previous.to_owned(),
-                to: summary.version.clone(),
-            }
-        }
-    } else {
-        PackageSyncStatus::Updated {
-            from: previous.to_owned(),
-            to: summary.version.clone(),
-        }
-    }
-}
-
-/// Check whether `receipt.active_version` is already compatible with `compat`, intact on disk,
-/// and pointed to by its managed relative active link.
-fn is_active_version_compatible(
-    home: &Path,
-    receipt: &ReleaseReceipt,
-    compat: &FaberCompatibility,
-    verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
-) -> bool {
-    let Some(record) = receipt
-        .installed_versions
-        .iter()
-        .find(|item| item.version == receipt.active_version)
-    else {
-        return false;
-    };
-    let Ok(ver) = Version::parse(&record.version) else {
-        return false;
-    };
-    if check_release_compatibility(
-        receipt.role,
-        &ver,
-        &record.faber,
-        record.protocol_version,
-        &record.schema_versions,
+    activation::sync_installed_packages_with_target(
+        home,
+        activation::ActivationTarget::Legacy,
         compat,
+        options,
+        transport,
+        verify_emitter,
     )
-    .is_err()
-    {
-        return false;
-    }
-    let Some(versioned_path) = receipt.versioned_path(home, &record.version) else {
-        return false;
-    };
-    let Some(active_path) = receipt.active_path(home) else {
-        return false;
-    };
-    let Some(expected_target) = receipt.relative_target_name(&record.version) else {
-        return false;
-    };
-    if read_active_target(&active_path).as_deref() != Some(Path::new(&expected_target)) {
-        return false;
-    }
-    match receipt.role {
-        PackageRole::Emitter => {
-            let Some(expected_sha) = record.binary_sha256.as_deref() else {
-                return false;
-            };
-            let Some(target) = receipt.target.as_deref() else {
-                return false;
-            };
-            versioned_path.is_file()
-                && sha256_file_hex(&versioned_path).ok().as_deref() == Some(expected_sha)
-                && verify_emitter(&versioned_path, target).is_ok()
-        }
-        PackageRole::Device => {
-            let Some(expected_sha) = record.binary_sha256.as_deref() else {
-                return false;
-            };
-            versioned_path.is_file()
-                && sha256_file_hex(&versioned_path).ok().as_deref() == Some(expected_sha)
-        }
-        PackageRole::Library => {
-            versioned_path.is_dir() && versioned_path.join("faber.toml").is_file()
-        }
-    }
 }
 
-/// Offline fallback during sync: switch to the highest compatible already-installed local version.
-fn try_offline_local_switch(
+/// Synchronize all installed scoped packages into `<home>/store/packages/` and link compatible
+/// versions into `toolchain_dir` before flipping `<home>/current`.
+///
+/// # Errors
+/// Returns an error only if `home` is invalid, the lock cannot be acquired, or receipts cannot be read.
+pub fn sync_installed_packages_in_toolchain(
     home: &Path,
-    receipt: &ReleaseReceipt,
+    toolchain_dir: &Path,
     compat: &FaberCompatibility,
+    options: &InstallOptions<'_>,
+    transport: &mut dyn RegistryTransport,
     verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
-) -> Result<PackageSyncStatus, String> {
-    let mut best: Option<(Version, InstalledVersionRecord)> = None;
-    for record in &receipt.installed_versions {
-        let Ok(ver) = Version::parse(&record.version) else {
-            continue;
-        };
-        if check_release_compatibility(
-            receipt.role,
-            &ver,
-            &record.faber,
-            record.protocol_version,
-            &record.schema_versions,
-            compat,
-        )
-        .is_err()
-        {
-            continue;
-        }
-        let Some(versioned_path) = receipt.versioned_path(home, &record.version) else {
-            continue;
-        };
-        match receipt.role {
-            PackageRole::Emitter => {
-                let Some(expected_sha) = record.binary_sha256.as_deref() else {
-                    continue;
-                };
-                if !versioned_path.is_file()
-                    || sha256_file_hex(&versioned_path).ok().as_deref() != Some(expected_sha)
-                {
-                    continue;
-                }
-                let Some(target) = receipt.target.as_deref() else {
-                    continue;
-                };
-                if verify_emitter(&versioned_path, target).is_err() {
-                    continue;
-                }
-            }
-            PackageRole::Device => {
-                let Some(expected_sha) = record.binary_sha256.as_deref() else {
-                    continue;
-                };
-                if !versioned_path.is_file()
-                    || sha256_file_hex(&versioned_path).ok().as_deref() != Some(expected_sha)
-                {
-                    continue;
-                }
-            }
-            PackageRole::Library => {
-                if !versioned_path.is_dir() || !versioned_path.join("faber.toml").is_file() {
-                    continue;
-                }
-            }
-        }
-        if best.as_ref().is_none_or(|(current, _)| ver > *current) {
-            best = Some((ver, record.clone()));
-        }
-    }
-    let Some((_, selected)) = best else {
-        return Err(format!(
-            "no locally cached compatible version of `{}` for {}",
-            receipt.package,
-            compat.summary()
-        ));
-    };
-    let Some(relative_target) = receipt.relative_target_name(&selected.version) else {
-        return Err("invalid receipt target/provider".to_owned());
-    };
-    match receipt.role {
-        PackageRole::Emitter => {
-            let target = receipt.target.as_deref().ok_or("missing emitter target")?;
-            check_activation_destination(
-                home,
-                ActivationSlot::Emitter { target },
-                &receipt.package,
-                true,
-            )?;
-            point_relative_symlink(
-                &home.join("emitters"),
-                &emitter_active_name(target),
-                &relative_target,
-            )?;
-        }
-        PackageRole::Device => {
-            let target = receipt.target.as_deref().ok_or("missing device target")?;
-            check_activation_destination(
-                home,
-                ActivationSlot::Device { target },
-                &receipt.package,
-                true,
-            )?;
-            point_relative_symlink(
-                &home.join("devices"),
-                &device_active_name(target),
-                &relative_target,
-            )?;
-        }
-        PackageRole::Library => {
-            check_activation_destination(
-                home,
-                ActivationSlot::Library {
-                    owner: &receipt.owner,
-                    package: &receipt.name,
-                },
-                &receipt.package,
-                true,
-            )?;
-            let owner_dir = home.join("libraries").join(format!("@{}", receipt.owner));
-            point_relative_symlink(&owner_dir, &receipt.name, &relative_target)?;
-        }
-    }
-    let previous = receipt.active_version.clone();
-    let mut updated = receipt.clone();
-    updated.active_version.clone_from(&selected.version);
-    updated.tag.clone_from(&selected.tag);
-    updated.faber.clone_from(&selected.faber);
-    updated.protocol_version = selected.protocol_version;
-    updated
-        .schema_versions
-        .clone_from(&selected.schema_versions);
-    write_receipt(home, &updated)?;
-    if previous == selected.version {
-        Ok(PackageSyncStatus::UpToDate {
-            version: selected.version,
-        })
-    } else {
-        Ok(PackageSyncStatus::SwitchedLocal {
-            from: previous,
-            to: selected.version,
-        })
-    }
+) -> Result<Vec<PackageSyncReport>, String> {
+    activation::sync_installed_packages_with_target(
+        home,
+        activation::ActivationTarget::Toolchain(toolchain_dir),
+        compat,
+        options,
+        transport,
+        verify_emitter,
+    )
+}
+
+/// Update receipts under `<home>/packages/` after store garbage collection removes unreferenced
+/// store package directories.
+///
+/// # Errors
+/// Returns an error if receipts cannot be read or updated.
+pub fn prune_receipts_for_removed_store_keys(
+    home: &Path,
+    removed_keys: &[String],
+) -> Result<(), String> {
+    activation::prune_receipts_after_gc(home, removed_keys)
 }

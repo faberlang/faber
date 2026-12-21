@@ -19,7 +19,6 @@
 5108 crates/faber-device-runtime/src/device/session_dispatch.rs
 2676 crates/faber-device-runtime/src/device/session_residency.rs
 2151 crates/faber-device-runtime/src/device/span_plan.rs
-2067 crates/faber-emitter-protocol/src/lib.rs
 2220 crates/faber-leaf/src/http.rs
 3594 crates/faber/src/commands/corpus.rs
 2739 crates/faber/src/commands/corpus/external.rs
@@ -29,12 +28,12 @@
 3574 crates/faber/src/commands/ir_cache_driver.rs
 2459 crates/faber/src/commands/mod.rs
 2831 crates/faber/src/commands/perf.rs
-3045 crates/faber/src/commands/update.rs
+3017 crates/faber/src/commands/update.rs
 2440 crates/faber/src/device_cli/clif_device.rs
 2188 crates/faber/src/package/clif_device_cells.rs
 2744 crates/faber/src/package/clif_device_lift.rs
 2465 crates/faber/src/package/cmd.rs
-3613 crates/faber/src/package/release_registry.rs
+2686 crates/faber/src/package/release_registry.rs
 2093 crates/handroll/src/bfab.rs
 2036 crates/radix-air-bridge/src/same_shape_transform_proof.rs
 2010 crates/radix-air-bridge/src/to_mir.rs

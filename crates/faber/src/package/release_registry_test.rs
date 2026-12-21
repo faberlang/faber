@@ -1,4 +1,5 @@
 use super::*;
+use handroll::sha256_hex;
 
 use std::collections::HashMap;
 

@@ -6,10 +6,16 @@
 
 #![allow(clippy::missing_errors_doc)]
 
+mod discovery;
 mod exit_status;
 
+pub use discovery::{
+    Discovered, TOOLCHAIN_DIR_ENV, canonical_exe_parent_root, canonical_external_target, discover,
+    discover_in, is_executable, search_dirs, search_dirs_from, valid_name,
+};
+
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde::Deserialize;
@@ -1675,107 +1681,6 @@ impl Refusal {
     pub fn is_refusal(&self) -> bool {
         matches!(self.kind.as_str(), "refusal" | "target_refusal")
     }
-}
-
-/// Emitter search directories in precedence order.
-///
-/// The default `~/.faber/emitters` comes first, then `PATH`.
-/// Lookup and listing share this list so a plugin found for `--target` is also the plugin listed
-/// by `faber targets`.
-pub fn search_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
-    #[cfg(windows)]
-    let home = home.or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
-    if let Some(home) = home {
-        dirs.push(PathBuf::from(home).join(".faber").join("emitters"));
-    }
-    if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
-    }
-    dirs
-}
-
-/// Executable file check without following platform-specific extension rules beyond `PATH`.
-pub fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        path.is_file()
-            && path
-                .metadata()
-                .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-/// Map CLI aliases to the canonical descriptor and executable name.
-pub fn canonical_external_target(name: &str) -> &str {
-    match name {
-        word if ["stablehlo", "tpu", "xla"]
-            .iter()
-            .any(|alias| word.eq_ignore_ascii_case(alias)) =>
-        {
-            "stablehlo"
-        }
-        word if ["sexp", "racket", "lisp", "rkt"]
-            .iter()
-            .any(|alias| word.eq_ignore_ascii_case(alias)) =>
-        {
-            "sexp"
-        }
-        "wgsl-text" => "wgsl",
-        "wasm-text" | "wat" => "wasm",
-        "typescript" => "ts",
-        other => other,
-    }
-}
-
-pub fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// Locate `faber-emit-<name>` for a target spelling, searching emitter dirs then `PATH`.
-pub fn discover(name: &str) -> Result<PathBuf, String> {
-    discover_in(name, &search_dirs())
-}
-
-pub fn discover_in(name: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
-    let name = canonical_external_target(name);
-    if !valid_name(name) {
-        return Err(format!("invalid external target name `{name}`"));
-    }
-    let file = format!("faber-emit-{name}");
-    for dir in dirs {
-        // Windows installations normally include the executable suffix; keep directory
-        // precedence even when both suffixed and unsuffixed files are present.
-        #[cfg(windows)]
-        {
-            let candidate = dir.join(format!("{file}.exe"));
-            if is_executable(&candidate) {
-                return Ok(candidate);
-            }
-        }
-        let candidate = dir.join(&file);
-        if is_executable(&candidate) {
-            return Ok(candidate);
-        }
-    }
-    Err(format!(
-        "unknown target `{name}`: no executable `{file}` in ~/.faber/emitters or PATH; try installing it with `faber library install @faberlang/{file}`"
-    ))
-}
-
-/// One discovered plugin binary and the target name it serves.
-pub struct Discovered {
-    pub name: String,
-    pub path: PathBuf,
 }
 
 /// Run `<plugin> capabilities` and validate the descriptor against the requested target name.

@@ -1,9 +1,11 @@
 #!/bin/sh
 # Faber installer.
 #
-# Installs one released binary as <prefix>/bin/faber-<version> and points
-# <prefix>/bin/faber at it. Versions sit side by side; `faber update` moves the
-# symlink, and `faber update --version <VERSION>` switches back.
+# Installs one released binary under <prefix>/toolchains/<version>/bin/faber,
+# atomically flips <prefix>/current -> toolchains/<version>, and keeps
+# <prefix>/bin/faber pointing through <prefix>/current/bin/faber so PATH stays unchanged.
+# Versions sit side by side; `faber update` stages the next toolchain and flips
+# `current` atomically, and `faber update --version <VERSION>` switches back.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh | sh
@@ -29,8 +31,9 @@ usage: install.sh [--version VERSION] [--prefix DIR] [--base-url URL] [--no-devi
   --base-url URL     release asset base (default: the public release host)
   --no-device        install only the faber compiler binary (skip faber-device-runtime)
 
-Installs <prefix>/bin/faber-VERSION, points <prefix>/bin/faber at it, and
-installs the matching faber-device-runtime plugin when published for the release.
+Installs <prefix>/toolchains/VERSION/bin/faber, atomically points <prefix>/current
+at it, exposes <prefix>/bin/faber and <prefix>/bin/fsh, and installs the matching
+faber-device-runtime plugin (and faber-emit-metal on macOS) when published.
 EOF
 }
 
@@ -81,9 +84,11 @@ url="${BASE_URL}/faber-v${VERSION}/${archive}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
+TOOLCHAIN_DIR="${PREFIX}/toolchains/${VERSION}"
+
 echo "faber install — ${VERSION} (${TRIPLE})"
-echo "  prefix:   ${PREFIX}/bin"
-echo "  download: ${url}"
+echo "  toolchain: ${TOOLCHAIN_DIR}"
+echo "  download:  ${url}"
 
 curl -fsSL "$url" -o "${tmp}/${archive}"
 curl -fsSL "${url}.sha256" -o "${tmp}/${archive}.sha256"
@@ -97,30 +102,18 @@ else
     exit 1
 fi
 
-mkdir -p "${PREFIX}/bin"
+mkdir -p "${TOOLCHAIN_DIR}/bin" "${PREFIX}/bin"
 tar -xzf "${tmp}/${archive}" -C "$tmp" bin/faber
-mv "${tmp}/bin/faber" "${PREFIX}/bin/faber-${VERSION}"
-chmod 755 "${PREFIX}/bin/faber-${VERSION}"
+mv "${tmp}/bin/faber" "${TOOLCHAIN_DIR}/bin/faber"
+chmod 755 "${TOOLCHAIN_DIR}/bin/faber"
 
-rm -f "${PREFIX}/bin/.faber.link.tmp"
-ln -s "faber-${VERSION}" "${PREFIX}/bin/.faber.link.tmp"
-mv -f "${PREFIX}/bin/.faber.link.tmp" "${PREFIX}/bin/faber"
-
-if [ ! -e "${PREFIX}/bin/fsh" ] || [ -L "${PREFIX}/bin/fsh" ]; then
-    rm -f "${PREFIX}/bin/.fsh.link.tmp"
-    ln -s "faber" "${PREFIX}/bin/.fsh.link.tmp"
-    mv -f "${PREFIX}/bin/.fsh.link.tmp" "${PREFIX}/bin/fsh"
-fi
+rm -f "${TOOLCHAIN_DIR}/bin/.fsh.link.tmp"
+ln -s "faber" "${TOOLCHAIN_DIR}/bin/.fsh.link.tmp"
+mv -f "${TOOLCHAIN_DIR}/bin/.fsh.link.tmp" "${TOOLCHAIN_DIR}/bin/fsh"
 
 if [ "$INSTALL_DEVICE" = "1" ]; then
     default_prefix="${HOME}/.faber"
-    if [ "$PREFIX" = "$default_prefix" ] && [ "$BASE_URL" = "$DEFAULT_BASE_URL" ]; then
-        if "${PREFIX}/bin/faber" library install @faberlang/faber-device-runtime; then
-            echo "device:    ${PREFIX}/devices/faber-device-runtime"
-        else
-            echo "note: no compatible @faberlang/faber-device-runtime published for faber ${VERSION}; skipping device runtime plugin" >&2
-        fi
-    else
+    if [ "$PREFIX" != "$default_prefix" ] || [ "$BASE_URL" != "$DEFAULT_BASE_URL" ]; then
         device_archive="faber-device-runtime-v${VERSION}-${TRIPLE}.tar.gz"
         device_url="${BASE_URL}/faber-device-runtime-v${VERSION}/${device_archive}"
         if curl -fsSL "$device_url" -o "${tmp}/${device_archive}" 2>/dev/null \
@@ -130,26 +123,58 @@ if [ "$INSTALL_DEVICE" = "1" ]; then
             else
                 (cd "$tmp" && sha256sum -c "${device_archive}.sha256")
             fi
-            mkdir -p "${PREFIX}/devices"
+            device_store="${PREFIX}/store/packages/faber-device-runtime-${VERSION}"
+            mkdir -p "${device_store}" "${TOOLCHAIN_DIR}/devices"
             tar -xzf "${tmp}/${device_archive}" -C "$tmp" bin/faber-device-runtime
-            mv "${tmp}/bin/faber-device-runtime" "${PREFIX}/devices/faber-device-runtime-${VERSION}"
-            chmod 755 "${PREFIX}/devices/faber-device-runtime-${VERSION}"
-            rm -f "${PREFIX}/devices/.faber-device-runtime.link.tmp"
-            ln -s "faber-device-runtime-${VERSION}" "${PREFIX}/devices/.faber-device-runtime.link.tmp"
-            mv -f "${PREFIX}/devices/.faber-device-runtime.link.tmp" "${PREFIX}/devices/faber-device-runtime"
-            rm -f "${PREFIX}/bin/.faber-device-runtime.link.tmp"
-            ln -s "../devices/faber-device-runtime" "${PREFIX}/bin/.faber-device-runtime.link.tmp" # radix-self-contained: allow(relative symlink inside installed PREFIX)
-            mv -f "${PREFIX}/bin/.faber-device-runtime.link.tmp" "${PREFIX}/bin/faber-device-runtime"
-            echo "device:    ${PREFIX}/devices/faber-device-runtime -> faber-device-runtime-${VERSION}"
+            mv "${tmp}/bin/faber-device-runtime" "${device_store}/faber-device-runtime"
+            chmod 755 "${device_store}/faber-device-runtime"
+            rm -f "${TOOLCHAIN_DIR}/devices/.faber-device-runtime.link.tmp"
+            ln -s "../../../store/packages/faber-device-runtime-${VERSION}/faber-device-runtime" "${TOOLCHAIN_DIR}/devices/.faber-device-runtime.link.tmp" # radix-self-contained: allow(relative symlink inside installed PREFIX)
+            mv -f "${TOOLCHAIN_DIR}/devices/.faber-device-runtime.link.tmp" "${TOOLCHAIN_DIR}/devices/faber-device-runtime"
+            echo "device:    ${TOOLCHAIN_DIR}/devices/faber-device-runtime"
         else
             echo "note: no matching faber-device-runtime-v${VERSION} archive at ${BASE_URL}; skipping device runtime plugin" >&2
         fi
     fi
 fi
 
-echo "installed ${PREFIX}/bin/faber-${VERSION}"
-echo "active:    ${PREFIX}/bin/faber -> faber-${VERSION}"
-echo "shell:     ${PREFIX}/bin/fsh -> faber"
+# Atomically flip <prefix>/current -> toolchains/<version> and keep <prefix>/bin entrypoints stable.
+rm -f "${PREFIX}/.current.link.tmp"
+ln -s "toolchains/${VERSION}" "${PREFIX}/.current.link.tmp"
+mv -f "${PREFIX}/.current.link.tmp" "${PREFIX}/current"
+
+rm -f "${PREFIX}/bin/.faber.link.tmp"
+ln -s "../current/bin/faber" "${PREFIX}/bin/.faber.link.tmp" # radix-self-contained: allow(relative symlink inside installed PREFIX)
+mv -f "${PREFIX}/bin/.faber.link.tmp" "${PREFIX}/bin/faber"
+
+if [ ! -e "${PREFIX}/bin/fsh" ] || [ -L "${PREFIX}/bin/fsh" ]; then
+    rm -f "${PREFIX}/bin/.fsh.link.tmp"
+    ln -s "../current/bin/fsh" "${PREFIX}/bin/.fsh.link.tmp" # radix-self-contained: allow(relative symlink inside installed PREFIX)
+    mv -f "${PREFIX}/bin/.fsh.link.tmp" "${PREFIX}/bin/fsh"
+fi
+
+if [ "$INSTALL_DEVICE" = "1" ]; then
+    default_prefix="${HOME}/.faber"
+    if [ "$PREFIX" = "$default_prefix" ] && [ "$BASE_URL" = "$DEFAULT_BASE_URL" ]; then
+        if "${PREFIX}/bin/faber" library install @faberlang/faber-device-runtime; then
+            echo "device:    ${TOOLCHAIN_DIR}/devices/faber-device-runtime"
+        else
+            echo "note: no compatible @faberlang/faber-device-runtime published for faber ${VERSION}; skipping device runtime plugin" >&2
+        fi
+        if [ "$TRIPLE" = "aarch64-apple-darwin" ]; then
+            if "${PREFIX}/bin/faber" library install @faberlang/faber-emit-metal; then
+                echo "emitter:   ${TOOLCHAIN_DIR}/emitters/faber-emit-metal"
+            else
+                echo "note: no compatible @faberlang/faber-emit-metal published for faber ${VERSION}; skipping Metal emitter plugin" >&2
+            fi
+        fi
+    fi
+fi
+
+echo "installed ${TOOLCHAIN_DIR}/bin/faber"
+echo "active:    ${PREFIX}/current -> toolchains/${VERSION}"
+echo "binary:    ${PREFIX}/bin/faber -> ${PREFIX}/current/bin/faber"
+echo "shell:     ${PREFIX}/bin/fsh -> ${PREFIX}/current/bin/fsh"
 case ":${PATH}:" in
     *":${PREFIX}/bin:"*) ;;
     *) echo "add to PATH: export PATH=\"${PREFIX}/bin:\$PATH\"" ;;

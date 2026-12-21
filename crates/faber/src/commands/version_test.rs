@@ -47,6 +47,31 @@ fn exe_path_follows_symlinks_to_detect_rolling_channel() {
     assert_eq!(channel_from_exe_path(&link), Some(RuntimeChannel::Edge));
 }
 
+#[cfg(unix)]
+#[test]
+fn exe_path_detects_rolling_channel_from_versioned_toolchain_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let edge_bin = dir.path().join("toolchains/edge-a1b2c3d4e5f6/bin/faber");
+    std::fs::create_dir_all(edge_bin.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&edge_bin, b"").expect("write edge");
+    assert_eq!(channel_from_exe_path(&edge_bin), Some(RuntimeChannel::Edge));
+
+    let dz_bin = dir
+        .path()
+        .join("toolchains/danger-zone-0123456789ab/bin/faber");
+    std::fs::create_dir_all(dz_bin.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&dz_bin, b"").expect("write dz");
+    assert_eq!(
+        channel_from_exe_path(&dz_bin),
+        Some(RuntimeChannel::DangerZone)
+    );
+
+    let rel_bin = dir.path().join("toolchains/1.39.0/bin/faber");
+    std::fs::create_dir_all(rel_bin.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&rel_bin, b"").expect("write release");
+    assert_eq!(channel_from_exe_path(&rel_bin), None);
+}
+
 #[test]
 fn format_runtime_version_appends_channel_and_strips_build_metadata() {
     assert_eq!(format_runtime_version("1.39.0", None), "1.39.0");

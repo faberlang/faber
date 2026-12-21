@@ -114,6 +114,8 @@ pub mod target_gate;
 pub mod target_recipe;
 mod temp_dir;
 mod test_route;
+/// Versioned toolchain directories, shared package store, and atomic `current` activation.
+pub mod toolchain;
 
 /// Map a native architecture/OS pair to the embedded runtime's archive triple.
 ///

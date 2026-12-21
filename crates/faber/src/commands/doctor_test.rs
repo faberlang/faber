@@ -272,6 +272,11 @@ fn doctor_report_installed_plugins_report_paths_and_suppress_warnings() {
         kv(&rendered, "emitter.swift.path"),
         extra_emitter.display().to_string()
     );
+    assert_eq!(common_device_plugins(), &["runtime"]);
+    assert!(
+        !rendered.contains("device.metal.availability="),
+        "stale device.metal must not appear when only device.runtime is checked:\n{rendered}"
+    );
     assert_eq!(kv(&rendered, "device.runtime.availability"), "installed");
     assert_eq!(
         kv(&rendered, "device.runtime.path"),

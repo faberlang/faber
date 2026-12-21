@@ -116,6 +116,30 @@ class HomebrewFormulaTest(unittest.TestCase):
         self.assertIn(f'sha256 "{dev_mac}"', text)
         self.assertIn(f'sha256 "{dev_linux}"', text)
         self.assertIn('resource("faber-device-runtime").stage do', text)
+        self.assertIn('(prefix/"devices").install', text)
+        self.assertIn('bin.install_symlink "faber" => "fsh"', text)
+
+    def test_metal_emitter_resource_included_on_macos_only_when_given(self):
+        metal_mac = "f" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            write_checksums(tmp, "1.38.0", {
+                "aarch64-apple-darwin": MAC,
+                "x86_64-unknown-linux-gnu": LINUX,
+            })
+            metal_name = "faber-emit-metal-v1.38.0-aarch64-apple-darwin.tar.gz"
+            (Path(tmp) / f"{metal_name}.sha256").write_text(f"{metal_mac}  {metal_name}\n")
+            text = hf.formula(
+                "1.38.0",
+                hf.read_checksums("1.38.0", tmp),
+                metal_version="1.38.0",
+                metal_checksums=hf.read_checksums("1.38.0", tmp, component="faber-emit-metal"),
+            )
+        self.assertIn('resource "faber-emit-metal" do', text)
+        self.assertIn(f'sha256 "{metal_mac}"', text)
+        self.assertIn('(prefix/"emitters").install', text)
+        # Linux branch must not carry a Metal resource.
+        linux_branch = text[text.index("elsif OS.linux?"):text.index("else\n")]
+        self.assertNotIn("faber-emit-metal", linux_branch)
 
 
 if __name__ == "__main__":

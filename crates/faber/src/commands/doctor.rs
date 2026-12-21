@@ -95,24 +95,20 @@ pub(crate) fn common_emitter_targets() -> &'static [&'static str] {
 }
 
 /// Common device runtime plugin names inspected by `faber doctor` on the current host platform.
+///
+/// The unified `faber-device-runtime` executable serves CPU, Metal, CUDA, and AMD backends;
+/// backend-specific legacy names (such as `device.metal`) are only listed if explicitly installed.
 pub(crate) fn common_device_plugins() -> &'static [&'static str] {
-    #[cfg(target_os = "macos")]
-    {
-        &["runtime", "metal"]
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        &["runtime", "cuda", "amd"]
-    }
+    &["runtime"]
 }
 
 /// Resolve ambient home policy and plugin search directories, then inspect without failing on
 /// absent installations.
 ///
 /// Reads the current directory, process-wide configured library home, and standard plugin search
-/// locations (`~/.faber/emitters`, `~/.faber/devices`, sibling exe dir, `PATH`). Falling back to
-/// embedded libraries can materialize its runtime cache; this function does not install the home
-/// into the configured setting or modify provider files.
+/// locations (development links, running toolchain, `~/.faber/current`, legacy `~/.faber`, and
+/// `PATH`). Falling back to embedded libraries can materialize its runtime cache; this function
+/// does not install the home into the configured setting or modify provider files.
 pub(crate) fn doctor_report() -> DoctorReport {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let emitter_dirs = device_plugin::emitter_plugin_dirs();
@@ -305,7 +301,7 @@ fn collect_doctor_warnings(
         .any(|row| matches!(row.availability, "installed" | "built-in"));
     if !any_device_available {
         warnings.push(
-            "no device runtime plugin installed (`faber-device-runtime` or platform `faber-device-<backend>` in ~/.faber/devices or PATH); install with `faber library install @faberlang/faber-device-runtime`"
+            "no device runtime plugin installed (`faber-device-runtime` in active toolchain, ~/.faber/devices, or PATH); install with `faber library install @faberlang/faber-device-runtime`"
                 .to_owned(),
         );
     }
