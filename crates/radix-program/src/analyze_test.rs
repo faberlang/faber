@@ -1737,9 +1737,10 @@ fn external_emitter_preflight_scans_real_package_for_every_registry_plugin() {
         .collect();
     assert!(!routes.is_empty());
     assert!(preflight_external_emitter(&package, "rust", "faber-emit-rust").is_ok());
+    assert!(preflight_external_emitter(&package, "wasm-text", "faber-emit-wasm").is_ok());
     for (target, plugin) in routes
         .into_iter()
-        .filter(|(target, _)| *target != "rust")
+        .filter(|(target, _)| !matches!(*target, "rust" | "wasm-text"))
         .chain([
             ("haskell", "faber-emit-haskell"),
             ("future-plugin", "faber-emit-future-plugin"),

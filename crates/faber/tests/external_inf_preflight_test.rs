@@ -25,7 +25,7 @@ fn external_inf_refuses_before_plugin_or_output() {
                 .map(|plugin| plugin.strip_prefix("faber-emit-").unwrap().to_owned())
         })
         .collect();
-    routes.retain(|target| target != "rust");
+    routes.retain(|target| !matches!(target.as_str(), "rust" | "wasm"));
     routes.extend(["haskell".to_owned(), "future-plugin".to_owned()]);
     for target in routes {
         use clap::ValueEnum;
@@ -107,4 +107,31 @@ fn external_inf_refuses_before_plugin_or_output() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("inf_target_unsupported"));
     assert!(!artifact.exists());
+
+    // The admitted wasm plugin bypasses the inf preflight refusal and is invoked.
+    let wasm_artifact = dir.path().join("wasm-plugin-artifact");
+    let wasm_plugin = emitters.join("faber-emit-wasm");
+    std::fs::write(
+        &wasm_plugin,
+        "#!/bin/sh\necho invoked > wasm-plugin-artifact\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&wasm_plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let wasm_result = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .args(["emit", "--target", "wasm", "-o"])
+        .arg(&output)
+        .arg(&source)
+        .output()
+        .unwrap();
+    let wasm_stderr = String::from_utf8_lossy(&wasm_result.stderr);
+    assert!(
+        !wasm_stderr.contains("inf_target_unsupported"),
+        "wasm emit should not refuse inf in preflight: {wasm_stderr}"
+    );
+    assert!(
+        wasm_artifact.exists(),
+        "wasm emit should reach faber-emit-wasm plugin: {wasm_stderr}"
+    );
 }
