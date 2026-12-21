@@ -1310,6 +1310,164 @@ fn arena_fn_promotes_applied_boxed_struct_and_list_of_boxed_structs() {
 }
 
 #[test]
+fn duplicate_boxed_struct_works_with_thread_arena_false() {
+    struct NoArenaHost {
+        next_map: u64,
+        maps: HashMap<u64, BTreeMap<i64, i64>>,
+    }
+    impl RuntimeHost for NoArenaHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            match import.name.as_str() {
+                SYMBOL_ARENA_ALLOC => {
+                    let size = usize::try_from(s_i64(args[0]).max(1)).unwrap_or(1);
+                    let align = usize::try_from(s_i64(args[1]).max(1)).unwrap_or(1);
+                    Ok(Some(Scalar::Ptr(mem.alloc_bytes(size, align))))
+                }
+                SYMBOL_MAP_NEW => {
+                    let id = self.next_map;
+                    self.next_map += 0x10;
+                    self.maps.insert(id, BTreeMap::new());
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_MAP_CONTAINS => {
+                    let hit = self
+                        .maps
+                        .get(&s_ptr(args[0]))
+                        .is_some_and(|m| m.contains_key(&s_i64(args[1])));
+                    Ok(Some(Scalar::I8(i8::from(hit))))
+                }
+                SYMBOL_MAP_GET => {
+                    let v = self
+                        .maps
+                        .get(&s_ptr(args[0]))
+                        .and_then(|m| m.get(&s_i64(args[1])))
+                        .copied()
+                        .ok_or(TrapKind::ProgramLogic)?;
+                    Ok(Some(Scalar::I64(v)))
+                }
+                SYMBOL_MAP_PUT => {
+                    let h = s_ptr(args[0]);
+                    self.maps
+                        .entry(h)
+                        .or_default()
+                        .insert(s_i64(args[1]), s_i64(args[2]));
+                    Ok(Some(Scalar::Ptr(h)))
+                }
+                _ => Err(TrapKind::ProgramLogic),
+            }
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let f_x = interner.intern("x");
+    let i64_t = i64_ty(&mut types);
+    let cell_def = DefId(9060);
+    let cell_t = MirType::semantic(types.intern(Type::Struct(cell_def)));
+
+    // orig = Cell { x: 10 }; copy = duplicate(orig); copy.x = 77; return copy.x * 100 + orig.x
+    let prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                local(0, cell_t),
+                local(1, cell_t),
+                local(2, i64_t),
+                local(3, i64_t),
+            ],
+            temps: vec![],
+            blocks: vec![blk(
+                0,
+                vec![
+                    construct(
+                        place(0),
+                        MirAggregate {
+                            kind: MirAggregateKind::Struct(cell_def),
+                            ty: cell_t,
+                            fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                                name: f_x,
+                                value: MirOperand::Constant(MirConstant::Int(10)),
+                            }]),
+                        },
+                    ),
+                    dup_stmt(place(1), MirOperand::Place(place(0)), cell_t),
+                    assign(
+                        proj(1, vec![MirProjection::Field(f_x)]),
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(77))),
+                        i64_t,
+                    ),
+                    assign(
+                        place(2),
+                        1,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Mul,
+                            lhs: MirOperand::Place(proj(1, vec![MirProjection::Field(f_x)])),
+                            rhs: MirOperand::Constant(MirConstant::Int(100)),
+                        },
+                        i64_t,
+                    ),
+                    assign(
+                        place(3),
+                        2,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: MirOperand::Place(place(2)),
+                            rhs: MirOperand::Place(proj(0, vec![MirProjection::Field(f_x)])),
+                        },
+                        i64_t,
+                    ),
+                ],
+                ret(3),
+            )],
+            return_ty: i64_t,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_fields
+        .entry(cell_def)
+        .or_default()
+        .insert(f_x, i64_t);
+    ctx.struct_field_order.insert(cell_def, vec![f_x]);
+
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let cfg = LowerConfig {
+        thread_arena: false,
+    };
+    let lir = lower_program_with_config(&validated, cfg).expect("LIR lowers without arena");
+    let helper = lir
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("__faber_deep_copy_"))
+        .expect("deep-copy helper emitted when thread_arena=false");
+    assert_eq!(helper.sig.params, vec![Ty::Ptr, Ty::Ptr]);
+    let enc = sexp::encode(&lir).to_string_pretty();
+    let dec = sexp::decode(&enc).expect("LIR decode");
+    let checked = validate(&dec).expect("decoded LIR validates");
+    let mut host = NoArenaHost {
+        next_map: 0x40_0000,
+        maps: HashMap::new(),
+    };
+    let out = run(&checked, FuncId(0), &[], &mut host).expect("oracle run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(7710)]));
+}
+
+#[test]
 fn io_fault_panic_emits_err001_and_exit_66() {
     let mut types = TypeTable::new();
     let interner = Interner::new();

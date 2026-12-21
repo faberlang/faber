@@ -543,7 +543,7 @@ impl FnLowerer<'_> {
             ),
             _ => false,
         };
-        let cloned = if !needs_graph || !self.thread_arena {
+        let cloned = if !needs_graph {
             self.lower_duplicate_fast(val, &mut cursor.insts)
         } else {
             let memo_slot = self.emit_new_memo_slot(&mut cursor.insts);
@@ -1159,13 +1159,17 @@ impl FnLowerer<'_> {
                     opt_ty: key_ty,
                     is_promote,
                 });
-                let arena = self
-                    .arena_val
-                    .ok_or_else(|| refuse("runtime-call-duplicate", &self.name))?;
-                let args = match op {
-                    GraphOp::Promote { child } => vec![arena, child, ptr, memo_slot],
-                    GraphOp::DeepCopy => vec![arena, ptr, memo_slot],
-                };
+                let mut args = Vec::with_capacity(4);
+                if let Some(arena) = self.arena_val {
+                    args.push(arena);
+                } else if is_promote {
+                    return Err(refuse("runtime-call-duplicate", &self.name));
+                }
+                if let GraphOp::Promote { child } = op {
+                    args.push(child);
+                }
+                args.push(ptr);
+                args.push(memo_slot);
                 let out = self.alloc_val();
                 cursor.insts.push(Inst {
                     results: vec![(out, Ty::Ptr)],
@@ -1816,6 +1820,7 @@ pub(crate) fn build_deep_copy_helper(
     handler_routes: &HashSet<String>,
     data: &mut DataTable,
     imports: &mut ImportTable,
+    config: crate::LowerConfig,
 ) -> Result<Function, LowerError> {
     let prefix = if entry.key.is_promote {
         "promote"
@@ -1833,17 +1838,27 @@ pub(crate) fn build_deep_copy_helper(
         HandleKind::BoxedStruct(entry.key.def)
     };
     let layout = unbox_nominal_for_ty(mir_ctx, kind, entry.key.opt_ty, &name, channel_handles)?;
-    let params = if entry.key.is_promote {
-        vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::Ptr]
+    let with_arena = entry.key.is_promote || config.thread_arena;
+    let mut params = Vec::with_capacity(4);
+    let mut next_p = 0u32;
+    let arena_val = with_arena.then(|| {
+        let v = ValId(next_p);
+        next_p += 1;
+        params.push(Ty::Ptr);
+        v
+    });
+    let graph_op = if entry.key.is_promote {
+        let child = ValId(next_p);
+        next_p += 1;
+        params.push(Ty::Ptr);
+        GraphOp::Promote { child }
     } else {
-        vec![Ty::Ptr, Ty::Ptr, Ty::Ptr]
+        GraphOp::DeepCopy
     };
-    let arena_param = ValId(0);
-    let (graph_op, src_param, memo_slot_param, first_val) = if entry.key.is_promote {
-        (GraphOp::Promote { child: ValId(1) }, ValId(2), ValId(3), 4)
-    } else {
-        (GraphOp::DeepCopy, ValId(1), ValId(2), 3)
-    };
+    let src_param = ValId(next_p);
+    let memo_slot_param = ValId(next_p + 1);
+    let first_val = next_p + 2;
+    params.extend([Ty::Ptr, Ty::Ptr]);
     let entry_params: Vec<(ValId, Ty)> = params
         .iter()
         .enumerate()
@@ -1864,7 +1879,7 @@ pub(crate) fn build_deep_copy_helper(
         err_repr: None,
         err_out: false,
         is_generator: false,
-        thread_arena: true,
+        thread_arena: with_arena,
         channel_handles,
         handler_targets,
         handler_routes,
@@ -1873,7 +1888,7 @@ pub(crate) fn build_deep_copy_helper(
         interner: None,
         data,
         imports,
-        arena_val: Some(arena_param),
+        arena_val,
         ret_out_ptr: None,
         err_ptr: None,
         mut_ref_out_slots: Vec::new(),

@@ -110,6 +110,7 @@ pub(crate) fn drain_aux_functions(
             handler_routes,
             data,
             imports,
+            config,
         )?);
     }
     for mir_fn_id in std::mem::take(&mut aux.pending_shims) {
