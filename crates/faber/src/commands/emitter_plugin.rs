@@ -2770,11 +2770,10 @@ pub(crate) fn is_builtin_target(name: &str) -> bool {
     crate::cli::FaberCliTarget::from_str(name, true).is_ok()
 }
 
-/// Exit status for an external-emit failure of the given kind.
-fn refuse(message: &str) -> ! {
-    eprintln!("error: {message}");
-    exit_with(faber_cli::exit_status::USAGE)
-}
+#[path = "emitter_plugin_validate.rs"]
+mod validate;
+
+use validate::refuse;
 
 /// Handle `faber emit --target <external>` after ordinary clap parsing.
 ///
@@ -2791,57 +2790,7 @@ pub(crate) fn dispatch_emit(
         if args.cache { "emit-cache" } else { "emit" },
         canonical_external_target(target),
     );
-    if args.internal_standalone_air
-        || args.internal_mir_arena
-        || args.internal_hir_host_float_widen
-        || args.internal_hir_canonical
-        || args.internal_lir_canonical
-    {
-        refuse("HIR, MIR and AIR lowering options are negotiated by the plugin descriptor");
-    }
-    if args.kir_target.is_some() {
-        refuse(
-            "`--kir-target` is negotiated by the plugin descriptor, not selectable for an \
-             external target",
-        );
-    }
-    if args.format || args.linter || args.reflection || args.threads.is_some() {
-        refuse(
-            "external emit targets accept no `--format`, `--linter`, `--reflection` or \
-             `--threads`; the plugin defines its own output",
-        );
-    }
-    if args.routing.no_package {
-        refuse("`--no-package` is not supported for an external emit target");
-    }
-    if args.source.locale.is_some() && canonical_external_target(target) != "isa" {
-        refuse("`--locale` is not supported for an external emit target");
-    }
-    let diagnostics = &args.diagnostics;
-    if diagnostics.no_diagnostics
-        || diagnostics.diagnostics_locale.is_some()
-        || diagnostics.deny_warnings
-        || diagnostics.deny_deprecated
-        || !diagnostics.allow.is_empty()
-        || !diagnostics.warn.is_empty()
-        || !diagnostics.deny.is_empty()
-    {
-        refuse("diagnostic presentation policy is not supported for an external emit target");
-    }
-    let kernel = &args.kernel;
-    if kernel.safe
-        || kernel.deterministic
-        || kernel.providers.is_some()
-        || kernel.device_mode != crate::cli::DeviceMode::Explicit
-    {
-        refuse(
-            "kernel lowering policy (`--safe`, `--deterministic`, `--providers`, \
-             `--device-mode`) is not supported for an external emit target",
-        );
-    }
-    if args.input.len() > 1 {
-        refuse("an external emit target accepts at most one input");
-    }
+    validate::validate_emit_args(target, args);
     let input = args.input.first().map(String::as_str).unwrap_or("-");
     let package = args.routing.package
         || Path::new(input).is_dir()
@@ -2941,60 +2890,13 @@ pub(crate) fn dispatch_build(
         "build",
         canonical_external_target(args.target.as_deref().unwrap_or("")),
     );
-    if args
-        .target
-        .as_deref()
-        .is_some_and(|name| canonical_external_target(name) == "stablehlo")
-    {
-        refuse("stablehlo is an emit-only target; use faber emit --target stablehlo");
-    }
-    if args.routing.no_package {
-        refuse("`--no-package` is not supported for an external build target");
-    }
+    let target = validate::validate_build_args(args);
     let package = args.routing.package
         || Path::new(&args.input).is_dir()
         || Path::new(&args.input)
             .file_name()
             .is_some_and(|name| name == "faber.toml");
-    let is_isa_build = args
-        .target
-        .as_deref()
-        .is_some_and(|name| canonical_external_target(name) == "isa");
-    if (!is_isa_build && (args.release || args.source.locale.is_some()))
-        || args.threads.is_some()
-        || args.format
-        || args.linter
-    {
-        refuse(
-            "external build cannot honor release, threads, formatting, linting or locale options",
-        );
-    }
-    let diagnostics = &args.diagnostics;
-    if diagnostics.no_diagnostics
-        || diagnostics.diagnostics_locale.is_some()
-        || diagnostics.deny_warnings
-        || diagnostics.deny_deprecated
-        || !diagnostics.allow.is_empty()
-        || !diagnostics.warn.is_empty()
-        || !diagnostics.deny.is_empty()
-    {
-        refuse("diagnostic presentation policy is not supported for an external build target");
-    }
-    let kernel = &args.kernel;
-    if kernel.safe
-        || kernel.deterministic
-        || kernel.providers.is_some()
-        || kernel.device_mode != crate::cli::DeviceMode::Explicit
-    {
-        refuse("kernel lowering policy is not supported for an external build target");
-    }
-    if args.input == "-" {
-        refuse("external build requires a named input file");
-    }
     let dir = args.out_dir.as_deref().unwrap_or_else(|| Path::new("."));
-    let Some(target) = args.target.as_deref() else {
-        refuse("external build requires a target");
-    };
     let default_dir;
     let dir = if target == "python" && args.out_dir.is_none() && package {
         default_dir = faber_cli::package::discover_package(Path::new(&args.input))
