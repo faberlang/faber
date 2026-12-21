@@ -16,6 +16,7 @@ fn prelude() → string {
             _first = sys.path.pop(0)
         try:
             import asyncio
+            import copy
             import math
             import operator
             import os
@@ -43,12 +44,30 @@ fn prelude() → string {
         # Keep decimal intermediates exact past 128-bit carriers until store time.
         getcontext().prec = max(getcontext().prec, 1024)
 
+        _CLASS_DEFAULTS = {}
+
         class _Object(dict):
-            def __init__(self, kind, fields, name, variant=False):
+            def __init__(self, kind, fields, name='record', variant=False):
+                defaults = _CLASS_DEFAULTS.get(kind)
+                if defaults is not None and not variant:
+                    merged = defaults()
+                    merged.update(fields)
+                    fields = merged
                 super().__init__(fields)
                 self.kind = kind
                 self.name = name
                 self.variant = variant
+
+            def __deepcopy__(self, memo):
+                copied = dict.__new__(_Object)
+                dict.__init__(copied)
+                copied.kind = self.kind
+                copied.name = self.name
+                copied.variant = self.variant
+                memo[id(self)] = copied
+                for key, value in self.items():
+                    copied[copy.deepcopy(key, memo)] = copy.deepcopy(value, memo)
+                return copied
 
             def __eq__(self, other):
                 return (isinstance(other, _Object) and self.kind == other.kind
@@ -71,6 +90,8 @@ fn prelude() → string {
                 return len(left) == len(right) and all(_equal(a, b) for a, b in zip(left, right))
             if isinstance(left, dict) and isinstance(right, dict):
                 return len(left) == len(right) and all(k in right and _equal(left[k], right[k]) for k in left)
+            if isinstance(left, set) and isinstance(right, set):
+                return left == right
             return left == right
 
         def _is_kind(value, kind):
@@ -166,68 +187,111 @@ fn prelude() → string {
             line = sys.stdin.readline()
             return line.removesuffix('\n') if line else None
 
-        class _Shifted:
-            __slots__ = ('base', 'shift')
+        def _as_terms(value):
+            if isinstance(value, _Shifted):
+                return value.terms
+            return () if value == 0 else ((0, value),)
 
-            def __init__(self, base, shift):
-                self.base = base
-                self.shift = shift
+        def _shifted_from_terms(pairs):
+            items = [(s, c) for s, c in pairs if c]
+            if not items:
+                return 0
+            while True:
+                buckets = {}
+                for s, c in items:
+                    if not c:
+                        continue
+                    tz = (c & -c).bit_length() - 1
+                    if tz > 0:
+                        s += tz
+                        c >>= tz
+                    buckets[s] = buckets.get(s, 0) + c
+                ordered = sorted((s, c) for s, c in buckets.items() if c)
+                if not ordered:
+                    return 0
+                merged = []
+                changed = False
+                for s, c in ordered:
+                    while merged and s - merged[-1][0] <= max(1024, merged[-1][1].bit_length() + 1):
+                        ps, pc = merged.pop()
+                        c = pc + (c << (s - ps))
+                        s = ps
+                        changed = True
+                        if not c:
+                            break
+                    if c:
+                        tz = (c & -c).bit_length() - 1
+                        if tz > 0:
+                            s += tz
+                            c >>= tz
+                            changed = True
+                        merged.append((s, c))
+                if not changed:
+                    break
+                items = merged
+            if not merged:
+                return 0
+            if merged[-1][0] <= 1024:
+                total = 0
+                for s, c in merged:
+                    total += c << s
+                return total
+            return _Shifted(tuple(merged))
+
+        class _Shifted:
+            __slots__ = ('terms',)
+
+            def __init__(self, terms):
+                self.terms = terms
 
             def __neg__(self):
-                return _Shifted(-self.base, self.shift)
+                return _shifted_from_terms([(s, -c) for s, c in self.terms])
 
             def __pos__(self):
                 return self
 
             def __bool__(self):
-                return bool(self.base)
+                return bool(self.terms)
 
             def _materialize(self):
-                if self.shift > 65536:
+                if self.terms[-1][0] > 65536:
                     _trap('integer overflow')
-                return self.base << self.shift
+                total = 0
+                for s, c in self.terms:
+                    total += c << s
+                return total
 
-            def _combine(self, other, sign):
-                lo = min(self.shift, other.shift)
-                diff = abs(self.shift - other.shift)
-                if diff <= 65536:
-                    a = self.base << (self.shift - lo)
-                    b = other.base << (other.shift - lo)
-                    total = a + sign * b
-                    if total == 0:
-                        return 0
-                    return _Shifted(total, lo) if lo > 1024 else (total << lo)
-                return self._materialize() + sign * other._materialize()
+            def _low_bits(self, bits):
+                mask = (1 << bits) - 1
+                total = 0
+                for s, c in self.terms:
+                    if s < bits:
+                        total = (total + ((c & ((1 << (bits - s)) - 1)) << s)) & mask
+                return total
 
             def __add__(self, other):
-                if isinstance(other, _Shifted):
-                    return self._combine(other, 1)
-                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
-                    return self
+                if isinstance(other, (_Shifted, int)) and not isinstance(other, bool):
+                    return _shifted_from_terms(_as_terms(self) + _as_terms(other))
                 return self._materialize() + other
 
             def __radd__(self, other):
-                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
-                    return self
+                if isinstance(other, (_Shifted, int)) and not isinstance(other, bool):
+                    return _shifted_from_terms(_as_terms(other) + _as_terms(self))
                 return other + self._materialize()
 
             def __sub__(self, other):
-                if isinstance(other, _Shifted):
-                    return self._combine(other, -1)
-                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
-                    return self
+                if isinstance(other, (_Shifted, int)) and not isinstance(other, bool):
+                    return _shifted_from_terms(_as_terms(self) + tuple((s, -c) for s, c in _as_terms(other)))
                 return self._materialize() - other
 
             def __rsub__(self, other):
-                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
-                    return -self
+                if isinstance(other, (_Shifted, int)) and not isinstance(other, bool):
+                    return _shifted_from_terms(_as_terms(other) + tuple((s, -c) for s, c in _as_terms(self)))
                 return other - self._materialize()
 
             def __mul__(self, other):
-                if isinstance(other, _Shifted):
-                    return _Shifted(self.base * other.base, self.shift + other.shift)
-                if isinstance(other, int) and not isinstance(other, bool):
-                    return 0 if other == 0 else _Shifted(self.base * other, self.shift)
+                if isinstance(other, (_Shifted, int)) and not isinstance(other, bool):
+                    return _shifted_from_terms([(s1 + s2, c1 * c2) for s1, c1 in self.terms for s2, c2 in _as_terms(other)])
                 return self._materialize() * other
 
             def __rmul__(self, other):
@@ -235,73 +299,63 @@ fn prelude() → string {
 
             def __eq__(self, other):
                 if isinstance(other, _Shifted):
-                    if self.shift == other.shift:
-                        return self.base == other.base
-                    if self.shift > other.shift:
-                        d = self.shift - other.shift
-                        return d <= other.base.bit_length() and (self.base << d) == other.base
-                    d = other.shift - self.shift
-                    return d <= self.base.bit_length() and self.base == (other.base << d)
+                    return self.terms == other.terms
                 if isinstance(other, int) and not isinstance(other, bool):
-                    if other == 0 or (other < 0) != (self.base < 0) or other.bit_length() <= self.shift:
-                        return False
-                    tz = (other & -other).bit_length() - 1
-                    return tz >= self.shift and (other >> self.shift) == self.base
+                    return (self - other) == 0
                 return NotImplemented
 
             def __lt__(self, other):
-                if isinstance(other, _Shifted):
-                    if (self.base < 0) != (other.base < 0):
-                        return self.base < 0
-                    if self.shift == other.shift:
-                        return self.base < other.base
-                    if self.shift > other.shift:
-                        d = self.shift - other.shift
-                        if d > other.base.bit_length():
-                            return self.base < 0
-                        return (self.base << d) < other.base
-                    d = other.shift - self.shift
-                    if d > self.base.bit_length():
-                        return other.base > 0
-                    return self.base < (other.base << d)
-                if isinstance(other, int) and not isinstance(other, bool):
-                    if (self.base < 0) != (other < 0) or other == 0 or other.bit_length() <= self.shift:
-                        return self.base < 0
-                    q = other >> self.shift
-                    if self.base != q:
-                        return self.base < q
-                    tz = (other & -other).bit_length() - 1
-                    return tz < self.shift
+                if isinstance(other, (_Shifted, int)) and not isinstance(other, bool):
+                    d = self - other
+                    return (d.terms[-1][1] < 0) if isinstance(d, _Shifted) else (d < 0)
                 return NotImplemented
 
             def __le__(self, other):
-                return self == other or self < other
+                if isinstance(other, (_Shifted, int)) and not isinstance(other, bool):
+                    d = self - other
+                    return (d.terms[-1][1] < 0) if isinstance(d, _Shifted) else (d <= 0)
+                return NotImplemented
 
             def __gt__(self, other):
-                return not (self <= other)
+                if isinstance(other, (_Shifted, int)) and not isinstance(other, bool):
+                    d = self - other
+                    return (d.terms[-1][1] > 0) if isinstance(d, _Shifted) else (d > 0)
+                return NotImplemented
 
             def __ge__(self, other):
-                return not (self < other)
+                if isinstance(other, (_Shifted, int)) and not isinstance(other, bool):
+                    d = self - other
+                    return (d.terms[-1][1] > 0) if isinstance(d, _Shifted) else (d >= 0)
+                return NotImplemented
 
         def _store(value, width, policy, context):
             bits = int(width[1:])
             size = 1 << bits
-            lower = -(size // 2) if width[0] == 'i' else 0
+            signed = width[0] == 'i'
+            lower = -(size // 2) if signed else 0
             upper = lower + size - 1
             if isinstance(value, _Shifted):
-                if value.shift >= bits:
-                    if policy == 'modular-word':
-                        return 0
-                    if policy == 'saturating-word':
-                        return upper if value.base > 0 else lower
+                if policy == 'modular-word':
+                    total = value._low_bits(bits)
+                    if signed and total >= (1 << (bits - 1)):
+                        total -= size
+                    return total
+                if policy == 'saturating-word':
+                    if value < lower:
+                        return lower
+                    if value > upper:
+                        return upper
+                    return value._materialize()
+                if not (lower <= value <= upper):
                     if not context:
                         raise _Failure('integer conversion out of range', 65, 'ERR017')
                     rendered = context.replace(' was inferred from ', f' was inferred as `{width}` from ', 1)
-                    display = str(value._materialize()) if value.shift <= 4096 else f'{value.base}<<{value.shift}'
+                    top_s, top_c = value.terms[-1]
+                    display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
                     detail = f'{display} does not fit in `{width}`{rendered}'
                     if not context.startswith(' (declaration of '):
                         detail += ' (integer overflow)'
-                    if value.base < 0 and width[0] == 'u':
+                    if top_c < 0 and not signed:
                         detail += ' (a negative value cannot be stored in an unsigned slot)'
                     _trap(detail)
                 value = value._materialize()
@@ -341,25 +395,33 @@ fn prelude() → string {
                 return range(0)
             return range(begin, end + int(inclusive), step)
 
+        def _range_len(r):
+            if r.step > 0:
+                return max(0, (r.stop - r.start + r.step - 1) // r.step)
+            return max(0, (r.start - r.stop - r.step - 1) // (-r.step))
+
+        def _source_len(source):
+            return _range_len(source) if isinstance(source, range) else len(source)
+
         def _lockstep(*sources):
-            if len({len(source) for source in sources}) != 1:
+            if len({_source_len(source) for source in sources}) != 1:
                 _trap('iteration sources must have equal length')
             return zip(*sources)
 
         def _divide(left, right, operation):
-            if isinstance(right, _Shifted):
-                right = right._materialize()
             if not right:
                 if operation is operator.mod:
                     _trap('integer division failed', 70, 'ERR032')
                 if operation is operator.floordiv:
                     _trap('integer division failed', 70, 'ERR032')
                 _trap('integer division failed')
+            if isinstance(right, _Shifted):
+                right = right._materialize()
             if isinstance(left, _Shifted):
-                if right > 0 and (right & (right - 1)) == 0:
+                if isinstance(right, int) and right > 0 and (right & (right - 1)) == 0:
                     k = right.bit_length() - 1
                     if operation is operator.mod:
-                        return 0 if left.shift >= k else left._materialize() % right
+                        return left._low_bits(k)
                     if operation is operator.floordiv:
                         return _shift(left, k, False)
                 left = left._materialize()
@@ -370,15 +432,28 @@ fn prelude() → string {
                 _trap('negative shift count')
             if isinstance(value, _Shifted):
                 if left:
-                    return _Shifted(value.base, value.shift + count)
-                if count < value.shift:
-                    rem = value.shift - count
-                    return _Shifted(value.base, rem) if rem > 1024 else (value.base << rem)
-                return _shift(value.base, count - value.shift, False)
+                    return _shifted_from_terms([(s + count, c) for s, c in value.terms])
+                high = []
+                low = []
+                for s, c in value.terms:
+                    if s >= count:
+                        high.append((s - count, c))
+                    elif s + c.bit_length() >= count:
+                        q = c >> (count - s)
+                        r = c - (q << (count - s))
+                        if q:
+                            high.append((0, q))
+                        if r:
+                            low.append((s, r))
+                    else:
+                        low.append((s, c))
+                if low and low[-1][1] < 0:
+                    high.append((0, -1))
+                return _shifted_from_terms(high)
             if not value:
                 return 0
             if left:
-                return _Shifted(value, count) if count > 1024 else (value << count)
+                return _shifted_from_terms([(count, value)]) if count > 1024 else (value << count)
             if count > value.bit_length():
                 return -1 if value < 0 else 0
             return value >> count
@@ -510,7 +585,18 @@ fn prelude() → string {
             return {i: x for i, x in enumerate(values) if x != 0}
 
         def _expand(cells, shape, element):
-            zero = {'bool': False, 'f32': _f32(0), 'f64': 0.0}.get(element, 0)
+            if element == 'b8':
+                zero = _Byte(0)
+            else:
+                zero = {
+                    'bool': False,
+                    'f32': _f32(0),
+                    'f64': 0.0,
+                    'd64': Decimal(0),
+                    'string': '',
+                    'ascii': '',
+                    'char': '',
+                }.get(element, 0)
             return [cells.get(i, zero) for i in range(math.prod(shape))]
 
         def _tensor(values, shape):
@@ -526,8 +612,15 @@ fn prelude() → string {
         def _cell(value, element):
             if element == 'f32':
                 return _f32(value)
-            if element == 'i32':
-                return _store(value, 'i32', 'checked', ' (collection element)')
+            if element in ('i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64'):
+                return _store(value, element, 'checked', ' (collection element)')
+            if element == 'd64':
+                return _decimal_store(value, ' (collection element)') if isinstance(value, Decimal) else value
+            if element == 'b8':
+                return value if isinstance(value, _Byte) else _Byte(value)
+            if ':' in element:
+                policy, width = element.split(':', 1)
+                return _store(value, width, policy, ' (collection element)')
             return value
 
         def _filled(value, supplied, shape, element):
@@ -575,8 +668,8 @@ fn prelude() → string {
         def _order(x):
             if isinstance(x, float):
                 if math.isnan(x):
-                    return (1, 0, 0)
-                return (0, x, math.copysign(1, x))
+                    return (-1, 0, 0) if math.copysign(1.0, x) < 0 else (1, 0, 0)
+                return (0, x, math.copysign(1.0, x))
             return x
 
         class _Byte(int):
@@ -685,6 +778,10 @@ fn prelude() → string {
                 if not fields:
                     return value.name if value.variant else value.name + ' {}'
                 return value.name + ' { ' + fields + ' }'
+            if isinstance(value, dict):
+                return '{' + ', '.join(_show(k, words, True) + ': ' + _show(v, words, True) for k, v in value.items()) + '}'
+            if isinstance(value, set):
+                return '[' + ', '.join(_show(v, words, True) for v in value) + ']'
             if isinstance(value, tuple):
                 return words[3] + ' ' + _show(list(value), words)
             if isinstance(value, list):
