@@ -119,7 +119,9 @@ fn is_channel_type(
     channel_handles: &HashSet<TypeId>,
     ty: radix_mir::MirType,
 ) -> bool {
-    peel_aliases(ctx, ty.semantic_id()).is_some_and(|id| channel_handles.contains(&id))
+    peel_aliases(ctx, ty.semantic_id()).is_some_and(|id| {
+        channel_handles.contains(&id) || crate::sermo_ops::is_sermo_struct_type(ctx, id)
+    })
 }
 
 fn join_state_into(
@@ -478,31 +480,12 @@ impl ChannelSlot {
     }
 }
 
-/// Collect all peeled `TypeId`s produced by `ChannelOpen`, `SendView`, and `ReceiveView`
-/// in `program` (plus directional-view receiver types).
+/// Collect all peeled `TypeId`s representing `sermo` / directional-view handles in `program`.
 pub(crate) fn collect_channel_handle_types(
     program: &MirProgram,
     ctx: &MirValidationContext<'_>,
 ) -> HashSet<TypeId> {
-    use radix_mir::MirSermoOp;
-    let mut handles = HashSet::new();
-    for func in &program.functions {
-        for block in &func.blocks {
-            for stmt in &block.statements {
-                if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
-                    && matches!(
-                        call.intrinsic,
-                        MirIntrinsic::ChannelOpen
-                            | MirIntrinsic::Channel(MirSermoOp::SendView | MirSermoOp::ReceiveView)
-                    )
-                    && let Some(peeled) = peel_aliases(ctx, call.return_ty.semantic_id())
-                {
-                    handles.insert(peeled);
-                }
-            }
-        }
-    }
-    handles
+    crate::sermo_ops::collect_channel_handle_types_impl(program, ctx)
 }
 
 /// Resolve declared `@answer` / `@ad` route strings to unique local `MirFunctionId`s.
@@ -883,15 +866,9 @@ impl FnLowerer<'_> {
         Ok(())
     }
 
-    /// Lower `Handle(Channel)` materialization (`channel ↦ void | text | value | scalar`).
-    pub(crate) fn lower_channel_materialize(
-        &mut self,
-        destination: &Option<MirPlace>,
+    pub(super) fn check_channel_materialize_origin(
+        &self,
         arg: &MirOperand,
-        src_repr: &ValueRepr,
-        dst_repr: &ValueRepr,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
         if !self.handler_routes.is_empty() {
             let origin = ChannelSlot::from_operand(arg)
@@ -908,6 +885,20 @@ impl FnLowerer<'_> {
                 | None => return Err(refuse("ad-handler-ambiguous", &self.name)),
             }
         }
+        Ok(())
+    }
+
+    /// Lower `Handle(Channel)` materialization (`channel ↦ void | text | value | scalar`).
+    pub(crate) fn lower_channel_materialize(
+        &mut self,
+        destination: &Option<MirPlace>,
+        arg: &MirOperand,
+        src_repr: &ValueRepr,
+        dst_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        self.check_channel_materialize_origin(arg)?;
         let LoweredValue::Handle {
             ptr: channel_ptr,
             kind: HandleKind::Channel,
@@ -1103,10 +1094,8 @@ impl FnLowerer<'_> {
                 _ => {}
             }
         }
-        if matches!(&callee_sig.ret_repr, ValueRepr::Physical(_)) {
-            return Err(refuse("ad-handler-reply-repr", &self.name));
-        }
         let mut results = Vec::new();
+        let mut ret_out_addr = None;
         let payload_val = match &callee_sig.ret_repr {
             ValueRepr::Scalar(r) => {
                 let v = self.alloc_val();
@@ -1117,6 +1106,13 @@ impl FnLowerer<'_> {
                 let v = self.alloc_val();
                 results.push((v, Ty::Ptr));
                 Some(v)
+            }
+            ValueRepr::Physical(layout) if callee_sig.ret_out => {
+                let slot = self.alloc_layout_slot(layout.size, layout.align);
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                lir_args.push(addr);
+                ret_out_addr = Some(addr);
+                None
             }
             ValueRepr::Void | ValueRepr::Nil => None,
             ValueRepr::Never | ValueRepr::Physical(_) => {
@@ -1182,18 +1178,25 @@ impl FnLowerer<'_> {
                 },
             });
 
-            let mut ok_insts = Vec::new();
+            let mut ok_cursor = BlockCursor {
+                cur_bb_id: ok_bb,
+                cur_bb_params: Vec::new(),
+                insts: Vec::new(),
+                block_vals: old_vals.clone(),
+            };
             self.emit_store_ad_handler_reply(
                 channel_ptr,
                 &callee_sig.ret_repr,
                 payload_val,
-                &mut ok_insts,
+                ret_out_addr,
+                &mut ok_cursor,
+                completed,
             )?;
             completed.push(Block {
-                id: ok_bb,
+                id: ok_cursor.cur_bb_id,
                 hint: BlockHint::Normal,
-                params: vec![],
-                insts: ok_insts,
+                params: ok_cursor.cur_bb_params,
+                insts: ok_cursor.insts,
                 term: Term::Jump {
                     target: join_bb,
                     args: vec![],
@@ -1228,7 +1231,9 @@ impl FnLowerer<'_> {
                 channel_ptr,
                 &callee_sig.ret_repr,
                 payload_val,
-                &mut cursor.insts,
+                ret_out_addr,
+                cursor,
+                completed,
             )?;
         }
         Ok(())
@@ -1239,23 +1244,38 @@ impl FnLowerer<'_> {
         channel_ptr: ValId,
         ret_repr: &ValueRepr,
         payload_val: Option<ValId>,
-        insts: &mut Vec<Inst>,
+        ret_out_addr: Option<ValId>,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
-        let boxed_ptr = match (ret_repr, payload_val) {
-            (ValueRepr::Void | ValueRepr::Nil, _) => self.emit_const(insts, Constant::NullPtr),
-            (ValueRepr::Scalar(info), Some(v)) => {
-                self.box_to_value(LoweredValue::Scalar(v, *info), insts)?
+        let boxed_ptr = match (ret_repr, payload_val, ret_out_addr) {
+            (ValueRepr::Void | ValueRepr::Nil, _, _) => {
+                self.emit_const(&mut cursor.insts, Constant::NullPtr)
             }
-            (ValueRepr::Handle(kind), Some(ptr)) => {
-                self.box_to_value(LoweredValue::Handle { ptr, kind: *kind }, insts)?
+            (ValueRepr::Scalar(info), Some(v), _) => {
+                self.box_to_value(LoweredValue::Scalar(v, *info), &mut cursor.insts)?
             }
-            (ValueRepr::RuntimeArray(_), Some(handle)) => {
-                self.box_to_value(LoweredValue::RuntimeArray { handle }, insts)?
+            (ValueRepr::Handle(kind), Some(ptr), _) => {
+                self.box_to_value(LoweredValue::Handle { ptr, kind: *kind }, &mut cursor.insts)?
             }
+            (ValueRepr::RuntimeArray(_), Some(handle), _) => {
+                self.box_to_value(LoweredValue::RuntimeArray { handle }, &mut cursor.insts)?
+            }
+            (ValueRepr::Physical(layout), _, Some(addr)) => self.box_to_value_typed(
+                LoweredValue::Physical {
+                    addr,
+                    layout: layout.clone(),
+                    base_place: None,
+                },
+                None,
+                cursor,
+                completed,
+                0,
+            )?,
             _ => return Err(refuse("ad-handler-reply-repr", &self.name)),
         };
         let reply_imp = self.imports.channel_set_handler_reply();
-        self.call_rt_import_void(insts, reply_imp, &[channel_ptr, boxed_ptr]);
+        self.call_rt_import_void(&mut cursor.insts, reply_imp, &[channel_ptr, boxed_ptr]);
         Ok(())
     }
 

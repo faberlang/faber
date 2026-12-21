@@ -4396,6 +4396,7 @@ mod provider;
 mod ranged_int;
 mod runtime;
 mod scalar_math;
+mod sermo_ops;
 mod structural_eq;
 mod structural_eq_helper;
 mod text_windowing;
