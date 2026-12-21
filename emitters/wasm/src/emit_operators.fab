@@ -298,17 +298,32 @@ fn emit_word_bit_reverse(mut es.FnState st, int word_w) → void {
     st.local_get(out_loc)
 }
 
-fn emit_word_rotate(mut es.FnState st, int word_w, bool left, bool is_unsigned) → void {
+fn emit_word_rotate(mut es.FnState st, mb.WasmModule mod, int word_w, bool left, bool is_unsigned) → void {
+    let int k_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(k_loc)
+    st.local_set(x_loc)
+    # Match emit_checked_shl/emit_checked_shr: reject negative rotate counts before rem_u/rotl/rotr.
+    st.local_get(k_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    emit_int_method_err(mut st, mod)
+    st.op(binary.OP_END)
+
     if word_w ≡ 64 {
+        st.local_get(x_loc)
+        st.local_get(k_loc)
         st.op(when left then binary.OP_I64_ROTL else binary.OP_I64_ROTR)
         return
     }
 
-    let int k_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_get(k_loc)
     st.i64_const(word_w)
     st.op(binary.OP_I64_REM_U)
     st.local_set(k_loc)
+    st.local_get(x_loc)
     es.mask_word(mut st, word_w)
     st.local_set(x_loc)
     st.local_get(k_loc)
@@ -611,8 +626,8 @@ fn emit_int_method_op(
 
             st.op(binary.OP_I64_POPCNT)
         }
-        case "rotl" { emit_word_rotate(mut st, eff_w, true, is_unsigned) }
-        case "rotr" { emit_word_rotate(mut st, eff_w, false, is_unsigned) }
+        case "rotl" { emit_word_rotate(mut st, mod, eff_w, true, is_unsigned) }
+        case "rotr" { emit_word_rotate(mut st, mod, eff_w, false, is_unsigned) }
         case "bswap" { emit_word_bswap(mut st, eff_w) }
         case "reverse", "retro", "inverte" { emit_word_bit_reverse(mut st, eff_w) }
         case "sinistrata" { emit_checked_shl(mut st, mod, is_unsigned) }
@@ -622,6 +637,80 @@ fn emit_int_method_op(
         default {
             err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on int»(mname))
         }
+    }
+}
+
+@ public
+fn emit_modular_power_op(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int word_w,
+    bool is_unsigned
+) → void {
+    let int eff_w ← when word_w ≻ 0 then word_w else 64
+    let int exp_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int base_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int res_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(exp_loc)
+    st.local_set(base_loc)
+
+    if ¬is_unsigned {
+        st.local_get(exp_loc)
+        st.i64_const(0)
+        st.op(binary.OP_I64_LT_S)
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        emit_int_method_err(mut st, mod)
+        st.op(binary.OP_END)
+    }
+
+    st.local_get(base_loc)
+    es.mask_word(mut st, eff_w)
+    st.local_set(base_loc)
+    st.i64_const(1)
+    st.local_set(res_loc)
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(exp_loc)
+    st.op(binary.OP_I64_EQZ)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+    st.local_get(exp_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(0)
+    st.op(binary.OP_I64_NE)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(res_loc)
+    st.local_get(base_loc)
+    st.op(binary.OP_I64_MUL)
+    es.mask_word(mut st, eff_w)
+    st.local_set(res_loc)
+    st.op(binary.OP_END)
+    st.local_get(exp_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_SHR_U)
+    st.local_set(exp_loc)
+    st.local_get(base_loc)
+    st.local_get(base_loc)
+    st.op(binary.OP_I64_MUL)
+    es.mask_word(mut st, eff_w)
+    st.local_set(base_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+    st.local_get(res_loc)
+
+    if ¬is_unsigned and eff_w ≺ 64 {
+        let int sh ← 64 - eff_w
+        st.i64_const(sh)
+        st.op(binary.OP_I64_SHL)
+        st.i64_const(sh)
+        st.op(binary.OP_I64_SHR_S)
     }
 }
 

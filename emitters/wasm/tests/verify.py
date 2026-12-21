@@ -3608,6 +3608,69 @@ def test_wave8_abi_aggregates():
     print(r.stdout.strip())
 
 
+def test_wave8_core_and_fixes():
+    """Verify Wave 8 PR 1 runtime tests and corpus regressions."""
+    script = WASM_DIR / "tests" / "wave8_core_and_fixes_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"wave8_core_and_fixes test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_wave8_loops_math():
+    """Verify Wave 8 PR 2 float/word conversions, string->bool, value->ascii, and complex lists."""
+    script = WASM_DIR / "tests" / "wave8_loops_math_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"wave8_loops_math test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_wave9_sinks_and_ops():
+    """Verify Wave 9 PR 3 negative word-rotate traps, modular remainder-by-zero, and fail-closed refusals."""
+    script = WASM_DIR / "tests" / "wave9_sinks_and_ops_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"wave9_sinks_and_ops test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_wave7_pr3_regressions():
     """Verify Wave 7 PR 3 fixes: non-byte int aliases, non-native fields, d64 display, wide unsigned gating, and bits.inverte."""
     parity_cases = [
@@ -4545,6 +4608,9 @@ if __name__ == "__main__":
     test_wave7_collections_loops()
     test_wave7_pr3_regressions()
     test_wave8_abi_aggregates()
+    test_wave8_core_and_fixes()
+    test_wave8_loops_math()
+    test_wave9_sinks_and_ops()
     test_radix_traps_wide()
     test_wave4_traps_coalesce_convassign_loops()
     test_wave5_generics_copy_conv_wrapping()
