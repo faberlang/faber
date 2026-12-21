@@ -299,6 +299,16 @@ fn label() → string {
     let full: serde_json::Value = serde_json::from_slice(&full.stdout).expect("full AST");
     assert_eq!(summary["ast"][0]["kind"], "Func");
     assert_eq!(full["statements"], 2);
+
+    let stdin = Command::new(faber())
+        .args(["debug", "parse", "--full", "-"])
+        .stdin(std::fs::File::open(&path).expect("open input for stdin"))
+        .output()
+        .expect("parse stdin");
+    assert!(stdin.status.success());
+    let stdin: serde_json::Value = serde_json::from_slice(&stdin.stdout).expect("stdin AST");
+    assert_eq!(stdin["ast"], full["ast"]);
+
     let items = &full["ast"]["statements"];
     let twice = &items[0]["kind"]["Func"];
     assert_eq!(twice["name"]["name"], "twice");
