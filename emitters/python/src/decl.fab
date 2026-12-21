@@ -70,6 +70,54 @@ fn imported_class(mut state.Emitter em, int resolver, string source, string symb
     throw "missing class interface"
 }
 
+fn import_namespace_classes(mut state.Emitter em, int resolver, string source, string alias_name, string owner) → void ⇥ string {
+    let _ fi_node ← hir.find_child_by_tag(em.tree, resolver, "file-interfaces")
+
+    if fi_node ≺ 0 then return
+
+    let _ rows ← em.kids(fi_node)
+
+    for range 1 ‥ rows.length() let i {
+        let _ row ← em.kids(rows[i])
+
+        if row.length() ≢ 3 then continue
+
+        let _ row_name ← em.atom(row[1])
+
+        if row_name ≢ source and row_name ≢ alias_name and "./" + row_name ≢ source then continue
+
+        let _ exports_node ← hir.find_child_by_tag(em.tree, row[2], "exports")
+
+        if exports_node ≺ 0 then continue
+
+        let _ entries ← em.kids(exports_node)
+
+        for range 1 ‥ entries.length() let j {
+            let _ field ← em.kids(entries[j])
+
+            if field.length() ≢ 3 or em.tag(field[2]) ≢ "struct" then continue
+
+            let _ symbol ← em.atom(field[1])
+            let _ class_key ← "class:§§"(owner, symbol)
+
+            if ¬ em.exports.has(class_key) then continue
+
+            let _ decl ← em.kids(field[2])
+
+            if decl.length() ≺ 3 then throw "invalid class interface"
+
+            let _ owner_class ← em.exports[class_key]
+            let _ id ← hir.decode_def_id(em.tree, decl[1])
+            let _ key ← "§"(id)
+
+            if id ≺ 0 or (em.names.has(key) and em.names[key] ≢ owner_class) then throw "invalid class identity"
+
+            em.names[key] ← owner_class
+            em.classes[owner_class] ← symbol
+        }
+    }
+}
+
 fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string> imports) → void ⇥ string {
     let _ imp ← em.kids(node)
 
@@ -128,7 +176,10 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
         em.text_def ← id
     }
     elif imports.has(name) {
-        em.namespaces["§"(id)] ← imports[name]
+        let _ owner ← imports[name]
+        let _ source_name ← em.atom(imp[1])
+        em.namespaces["§"(id)] ← owner
+        import_namespace_classes(mut em, resolver, source_name, name, owner)
     }
     elif em.atom(imp[1]).starts_with("norma:") {
         state.unsupported_feature("unsupported provider " + em.atom(imp[1]))
@@ -154,7 +205,7 @@ fn check_item_annotations(state.Emitter em, int ann_node) → bool ⇥ string {
         let _ name ← em.atom(mark[1])
 
         if name ≡ "nucleum" then state.unsupported_feature("unsupported kernel declaration")
-        elif name ≡ "publica" then is_public ← true
+        elif name ≡ "publica" or name ≡ "interna" then is_public ← true
         elif is_metadata_annotation(name) then continue
         else {
             throw "unsupported annotations"
@@ -263,7 +314,7 @@ fn register_class(mut state.Emitter em, string owner, int node) → void ⇥ str
 fn definition(mut state.Emitter em, string name, list<int> fnparts, string receiver) → list<string> ⇥ string {
     if fnparts.length() ≺ 10 or ¬ ["sync-finite", "async-finite"].contains(em.atom(fnparts[8])) then throw "unsupported function"
 
-    if ¬ hir.is_nil(em.tree, fnparts[6]) and em.type_name(hir.parse_int_atom(em.tree, fnparts[6])) ≢ "string" then throw "unsupported function error channel"
+    if ¬ hir.is_nil(em.tree, fnparts[6]) and em.type_name(hir.parse_int_atom(em.tree, fnparts[6])) ≡ "" then throw "unsupported function error channel"
 
     em.check_generics(fnparts[2])
 
@@ -389,9 +440,13 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
             if decl.length() ≢ 7 or em.atom(decl[4]) ≢ "#false" or em.atom(decl[5]) ≢ "#false" then throw "unsupported constant"
 
+            let _ const_type ← em.type_name(hir.parse_int_atom(em.tree, decl[2]))
+
+            if ¬ ["int", "bool", "b8", "char", "string", "ascii", "option", "float", "f32", "f64", "d64", "array", "bounded-array", "tuple", "record", "struct", "enum", "union"].contains(const_type) then throw "unsupported constant type"
+
             let _ initializer ← em.kids(decl[3])
 
-            if initializer.length() ≢ 5 or em.tag(initializer[4]) ≢ "literal" or em.expr_type(decl[3]) ≢ "int" then throw "unsupported constant initializer"
+            if initializer.length() ≢ 5 then throw "unsupported constant initializer"
 
             let _ ? ← em.bind(item[2])
             publish_item(em, item, prefix + em.atom(decl[1]), mut exports)
@@ -431,7 +486,13 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
         if kind ≡ "constant" {
             let _ constant ← em.kids(item[4])
-            out.append("§ = §"(em.name(item[2]), expr.emit_expr(mut em, constant[3])))
+            mut string val ← expr.emit_expr(mut em, constant[3])
+
+            if em.type_name(hir.parse_int_atom(em.tree, constant[2])) ≡ "f32" {
+                val ← "_f32(§)"(val)
+            }
+
+            out.append("§ = §"(em.name(item[2]), val))
         }
 
         if kind ≡ "enum" {

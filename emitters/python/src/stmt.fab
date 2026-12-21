@@ -20,6 +20,36 @@ fn block_expr(state.Emitter em, int node) → int ⇥ string {
     return block[1]
 }
 
+fn unwrap_ref_type(state.Emitter em, int type_atom) → int {
+    let _ ty ← em.type_node(type_atom)
+    let _ parts ← em.kids(ty)
+
+    if em.tag(ty) ≡ "ref" and parts.length() ≡ 3 then return parts[2]
+
+    return type_atom
+}
+
+fn store_int(state.Emitter em, int type_atom, string value, string context) → string ⇥ string {
+    let _ val_atom ← unwrap_ref_type(em, type_atom)
+    let _ node ← em.type_node(val_atom)
+    let _ fields ← em.kids(node)
+    let _ tag ← em.tag(node)
+
+    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "int" then return em.word(val_atom, value, context)
+
+    if ["sized-numeric", "modular-word", "saturating-word"].contains(tag) and fields.length() ≽ 2 {
+        let _ width ← em.atom(fields[fields.length() - 1])
+
+        if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return em.word(val_atom, value, context)
+    }
+
+    return value
+}
+
+fn supported_binding_type(string ty) → bool {
+    return ["int", "bool", "b8", "char", "string", "ascii", "option", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func"].contains(ty)
+}
+
 @ public
 fn parameters(mut state.Emitter em, int node) → list<string> ⇥ string {
     if em.tag(node) ≢ "parameters" then throw "invalid parameters"
@@ -40,8 +70,18 @@ fn parameters(mut state.Emitter em, int node) → list<string> ⇥ string {
 
             names.append(em.cell(param[1]))
         }
+        elif em.atom(param[4]) ≡ "ref" {
+            let _ ty ← em.type_node(param[3])
+            let _ ref_parts ← em.kids(ty)
+
+            if em.tag(ty) ≢ "ref" or ref_parts.length() ≢ 3 or em.atom(ref_parts[1]) ≢ "immutable" then throw "unsupported ref type"
+
+            if ¬ supported_binding_type(em.type_name(hir.parse_int_atom(em.tree, ref_parts[2]))) then throw "unsupported parameter type"
+
+            names.append(em.bind(param[1]))
+        }
         elif em.atom(param[4]) ≡ "owned" {
-            if ¬ ["int", "bool", "b8", "char", "string", "ascii", "option", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func"].contains(em.type_name(hir.parse_int_atom(em.tree, param[3]))) then throw "unsupported parameter type"
+            if ¬ supported_binding_type(em.type_name(hir.parse_int_atom(em.tree, param[3]))) then throw "unsupported parameter type"
 
             names.append(em.bind(param[1]))
         }
@@ -51,6 +91,169 @@ fn parameters(mut state.Emitter em, int node) → list<string> ⇥ string {
     }
 
     return names
+}
+
+fn literal_condition(state.Emitter em, int lit_node, bool negated, string subject) → string ⇥ string {
+    let _ ty ← em.tag(lit_node)
+    let _ lit ← em.kids(lit_node)
+
+    if ty ≡ "nil" and lit.length() ≡ 1 and ¬ negated then return "§ is None"(subject)
+
+    if ty ≡ "infinity" and lit.length() ≡ 1 {
+        let _ val ← when negated then "-math.inf" else "math.inf"
+        return "(isinstance(§, float) and § == §)"(subject, subject, val)
+    }
+
+    if ty ≡ "nan" and lit.length() ≡ 1 and ¬ negated then return "(isinstance(§, float) and math.isnan(§))"(subject, subject)
+
+    if ty ≡ "int" and lit.length() ≡ 2 {
+        let _ raw ← em.atom(lit[1])
+
+        if raw.length() ≡ 0 or raw.length() ≻ 78 then throw "invalid integer"
+
+        for from raw let c {
+            if ¬ "0123456789".contains(c ↦ string) then throw "invalid integer digit"
+        }
+
+        let _ val ← when negated then "-§"(raw) else raw
+        return "(isinstance(§, int) and not isinstance(§, bool) and § == §)"(subject, subject, subject, val)
+    }
+
+    if ty ≡ "float" and lit.length() ≡ 2 and em.tag(lit[1]) ≡ "f64-bits" {
+        let _ bits ← em.kids(lit[1])
+
+        if bits.length() ≡ 2 and em.atom(bits[1]) ≡ "0" {
+            let _ val ← when negated then "-0.0" else "0.0"
+            return "(isinstance(§, float) and § == §)"(subject, subject, val)
+        }
+
+        throw "unsupported binary float literal"
+    }
+
+    if ty ≡ "float-text" and lit.length() ≡ 3 {
+        let _ num ← state.literal(em.atom(lit[2]))
+        let _ val ← when negated then "(-float(§))"(num) else "float(§)"(num)
+        return "(isinstance(§, float) and § == §)"(subject, subject, val)
+    }
+
+    if ty ≡ "bool" and lit.length() ≡ 2 and ¬ negated {
+        let _ raw ← em.atom(lit[1])
+
+        if raw ≢ "#true" and raw ≢ "#false" then throw "invalid boolean"
+
+        let _ val ← when raw ≡ "#true" then "True" else "False"
+        return "(type(§) is bool and § == §)"(subject, subject, val)
+    }
+
+    if ["string", "text", "ascii", "char"].contains(ty) and lit.length() ≡ 2 and ¬ negated {
+        return "(type(§) is str and § == §)"(subject, subject, state.literal(em.atom(lit[1])))
+    }
+
+    throw "unsupported literal pattern"
+}
+
+fn match_pattern(mut state.Emitter em, int pat_node, string subject, string nested) → list<string> ⇥ string {
+    let _ pattern ← em.kids(pat_node)
+    let _ tag ← em.tag(pat_node)
+
+    if tag ≡ "wildcard" and pattern.length() ≡ 1 then return ["*"]
+
+    if tag ≡ "binding" and pattern.length() ≽ 2 then return ["*", "§§ = §"(nested, em.bind(pattern[1]), subject)]
+
+    if (tag ≡ "literal" or tag ≡ "negated-literal") and pattern.length() ≡ 2 {
+        return [literal_condition(em, pattern[1], tag ≡ "negated-literal", subject)]
+    }
+
+    if tag ≡ "alias" and pattern.length() ≡ 4 {
+        let _ inner ← match_pattern(mut em, pattern[3], subject, nested)
+        mut list<string> result ← [inner[0], "§§ = §"(nested, em.bind(pattern[1]), subject)]
+
+        for range 1 ‥ inner.length() let k {
+            result.append(inner[k])
+        }
+
+        return result
+    }
+
+    if tag ≡ "or" and pattern.length() ≽ 2 {
+        mut list<string> conds ← []
+
+        for range 1 ‥ pattern.length() let k {
+            let _ inner ← match_pattern(mut em, pattern[k], subject, nested)
+
+            if inner.length() ≻ 1 then throw "unsupported binding in or pattern"
+
+            if inner[0] ≡ "*" then return ["*"]
+
+            conds.append(inner[0])
+        }
+
+        return ["(§)"(conds.join(" or "))]
+    }
+
+    if tag ≡ "variant" and pattern.length() ≽ 2 {
+        let _ name ← em.name(pattern[1])
+
+        if ¬ em.variants.has(name) then throw "unknown variant"
+
+        let _ fields ← em.variants[name]
+
+        if pattern.length() ≻ fields.length() + 2 then throw "invalid pattern arity"
+
+        mut list<string> result ← ["_is_kind(§, §)"(subject, state.literal(name))]
+
+        for range 2 ‥ pattern.length() let j {
+            let _ sub_tag ← em.tag(pattern[j])
+
+            if sub_tag ≡ "wildcard" then continue
+
+            let _ binding ← em.kids(pattern[j])
+
+            if binding.length() ≺ 2 or sub_tag ≢ "binding" then throw "unsupported variant binding"
+
+            result.append("§§ = §[§]"(nested, em.bind(binding[1]), subject, state.literal(fields[j - 2])))
+        }
+
+        return result
+    }
+
+    if pattern.length() ≡ 4 and (tag ≡ "type-test" or tag ≡ "family") {
+        let _ binding_id ← when tag ≡ "family" then pattern[2] else pattern[3]
+        mut string condition ← ""
+
+        if tag ≡ "family" {
+            if em.atom(pattern[1]) ≢ "record" then throw "unsupported type family"
+
+            condition ← "_is_kind(§, 'record')"(subject)
+        }
+        else {
+            if ¬ hir.is_nil(em.tree, pattern[2]) then throw "unsupported type pattern"
+
+            let _ ty ← em.type_name(hir.parse_int_atom(em.tree, pattern[1]))
+
+            if ty ≡ "int" then condition ← "(isinstance(§, int) and not isinstance(§, bool))"(subject, subject)
+            elif ty ≡ "bool" then condition ← "type(§) is bool"(subject)
+            elif ty ≡ "none" then condition ← "§ is None"(subject)
+            elif ty ≡ "string" then condition ← "type(§) is str"(subject)
+            else {
+                condition ← "_is_kind(§, §)"(subject, state.literal(em.object_kind(pattern[1])))
+            }
+        }
+
+        mut list<string> result ← [condition]
+
+        if ¬ hir.is_nil(em.tree, binding_id) {
+            let _ binding ← em.kids(binding_id)
+
+            if em.tag(binding_id) ≢ "binding" or binding.length() ≺ 2 then throw "invalid type binding"
+
+            result.append("§§ = §"(nested, em.bind(binding[1]), subject))
+        }
+
+        return result
+    }
+
+    throw "unsupported match pattern"
 }
 
 fn match_lines(mut state.Emitter em, int node, string indent) → list<string> ⇥ string {
@@ -74,68 +277,48 @@ fn match_lines(mut state.Emitter em, int node, string indent) → list<string> �
 
         let _ patterns ← em.kids(arm[1])
 
-        if patterns.length() ≢ 2 then throw "unsupported match patterns"
+        if patterns.length() ≺ 2 then throw "unsupported match patterns"
 
-        let _ pattern ← em.kids(patterns[1])
-        let _ tag ← em.tag(patterns[1])
         mut string condition ← ""
         mut list<string> assignments ← []
 
-        if tag ≡ "variant" and pattern.length() ≽ 2 {
-            let _ name ← em.name(pattern[1])
+        if patterns.length() ≡ 2 {
+            let _ matched ← match_pattern(mut em, patterns[1], subject, nested)
+            condition ← matched[0]
 
-            if ¬ em.variants.has(name) then throw "unknown variant"
-
-            let _ fields ← em.variants[name]
-
-            if pattern.length() ≻ fields.length() + 2 then throw "invalid pattern arity"
-
-            condition ← "_is_kind(§, §)"(subject, state.literal(name))
-
-            for range 2 ‥ pattern.length() let j {
-                let _ binding ← em.kids(pattern[j])
-
-                if binding.length() ≺ 2 or em.tag(pattern[j]) ≢ "binding" then throw "unsupported variant binding"
-
-                assignments.append("§§ = §[§]"(nested, em.bind(binding[1]), subject, state.literal(fields[j - 2])))
-            }
-        }
-        elif pattern.length() ≡ 4 and (tag ≡ "type-test" or tag ≡ "family") {
-            let _ binding_id ← when tag ≡ "family" then pattern[2] else pattern[3]
-
-            if tag ≡ "family" {
-                if em.atom(pattern[1]) ≢ "record" then throw "unsupported type family"
-
-                condition ← "_is_kind(§, 'record')"(subject)
-            }
-            else {
-                if ¬ hir.is_nil(em.tree, pattern[2]) then throw "unsupported type pattern"
-
-                let _ ty ← em.type_name(hir.parse_int_atom(em.tree, pattern[1]))
-
-                if ty ≡ "int" then condition ← "type(§) is int"(subject)
-                elif ty ≡ "bool" then condition ← "type(§) is bool"(subject)
-                elif ty ≡ "none" then condition ← "§ is None"(subject)
-                elif ty ≡ "string" then condition ← "type(§) is str"(subject)
-                else {
-                    condition ← "_is_kind(§, §)"(subject, state.literal(em.object_kind(pattern[1])))
-                }
-            }
-
-            if ¬ hir.is_nil(em.tree, binding_id) {
-                let _ binding ← em.kids(binding_id)
-
-                if em.tag(binding_id) ≢ "binding" or binding.length() ≺ 2 then throw "invalid type binding"
-
-                assignments.append("§§ = §"(nested, em.bind(binding[1]), subject))
+            for range 1 ‥ matched.length() let k {
+                assignments.append(matched[k])
             }
         }
         else {
-            throw "unsupported match pattern"
+            mut list<string> conds ← []
+
+            for range 1 ‥ patterns.length() let p {
+                let _ matched ← match_pattern(mut em, patterns[p], subject, nested)
+
+                if matched.length() ≻ 1 then throw "unsupported binding in or pattern"
+
+                if matched[0] ≡ "*" {
+                    condition ← "*"
+                    break
+                }
+
+                conds.append(matched[0])
+            }
+
+            if condition ≢ "*" then condition ← "(§)"(conds.join(" or "))
         }
 
-        let _ keyword ← when i ≡ 1 then "if" else "elif"
-        lines.append("§§ §:"(indent, keyword, condition))
+        if condition ≡ "*" {
+            if i ≡ 1 then lines.append(indent + "if True:")
+            else {
+                lines.append(indent + "else:")
+            }
+        }
+        else {
+            let _ keyword ← when i ≡ 1 then "if" else "elif"
+            lines.append("§§ §:"(indent, keyword, condition))
+        }
 
         for from assignments let line {
             lines.append(line)
@@ -146,6 +329,8 @@ fn match_lines(mut state.Emitter em, int node, string indent) → list<string> �
         for from emit_block(mut em, arm_block, nested) let line {
             lines.append(line)
         }
+
+        if condition ≡ "*" then break
     }
 
     return lines
@@ -181,10 +366,20 @@ fn local_lines(mut state.Emitter em, int node, string indent) → list<string> �
 
     if local.length() ≺ 8 then throw "malformed local"
 
-    if em.atom(local[7]) ≡ "#true" and hir.is_nil(em.tree, local[4]) and em.entry_plan ≢ "" {
-        let _ line ← "§§ = §"(indent, em.bind(local[1]), em.entry_plan)
-        em.entry_plan ← ""
-        return [line]
+    if hir.is_nil(em.tree, local[4]) {
+        if em.atom(local[7]) ≡ "#true" and em.entry_plan ≢ "" {
+            let _ line ← "§§ = §"(indent, em.bind(local[1]), em.entry_plan)
+            em.entry_plan ← ""
+            return [line]
+        }
+
+        if em.atom(local[7]) ≢ "#false" then throw "unsupported uninitialized local"
+
+        if ¬ ["int", "bool", "b8", "string", "ascii", "option", "char", "array", "bounded-array", "tuple", "promise", "float", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor", "sparse"].contains(em.type_name(hir.parse_int_atom(em.tree, local[3]))) then throw "unsupported local type"
+
+        if em.atom(local[5]) ≡ "#true" then return ["§§ = [None]"(indent, em.cell(local[1]))]
+
+        return ["§§ = None"(indent, em.bind(local[1]))]
     }
 
     if ¬ ["int", "bool", "b8", "string", "ascii", "option", "char", "array", "bounded-array", "tuple", "promise", "float", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor", "sparse"].contains(em.type_name(hir.parse_int_atom(em.tree, local[3]))) then throw "unsupported local type"
@@ -241,6 +436,7 @@ fn local_lines(mut state.Emitter em, int node, string indent) → list<string> �
         if ¬ em.async_context then throw "await outside async body"
 
         val ← "(await §)"(val)
+        val ← store_int(em, local[3], val, " (await-binding `§`)"(em.atom(local[2])))
     }
 
     if em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "f32" {
@@ -303,12 +499,17 @@ fn iteration(mut state.Emitter em, int node, string indent) → list<string> ⇥
         if parts.length() ≢ 13 or ¬ hir.is_nil(em.tree, parts[3]) or em.atom(parts[8]) ≢ "0" or ¬ ["#false", "#true"].contains(em.atom(parts[12])) then throw "unsupported iteration policy"
 
         if em.atom(parts[1]) ≡ "range" then source ← range_source(mut em, parts[7], false)
-        elif em.atom(parts[1]) ≡ "from" and ["string", "ascii", "array", "bounded-array", "tensor"].contains(em.operand_type(parts[7])) then source ← expr.emit_expr(mut em, parts[7])
+        elif ["from", "ref"].contains(em.atom(parts[1])) and ["string", "ascii", "array", "bounded-array", "tensor"].contains(em.operand_type(parts[7])) then source ← expr.emit_expr(mut em, parts[7])
         else {
             throw "unsupported loop source"
         }
 
-        binding ← em.bind(parts[4])
+        if hir.decode_def_id(em.tree, parts[4]) ≺ 0 or (em.atom(parts[5]) ≡ "?" and em.atom(parts[12]) ≡ "#false") {
+            binding ← "_"
+        }
+        else {
+            binding ← em.bind(parts[4])
+        }
 
         if em.atom(parts[12]) ≡ "#true" then mutable_names.append(binding)
 
@@ -352,7 +553,12 @@ fn iteration(mut state.Emitter em, int node, string indent) → list<string> ⇥
                 inputs.append(interval)
             }
 
-            names.append(em.bind(pair[1]))
+            if hir.decode_def_id(em.tree, pair[1]) ≺ 0 or (em.atom(pair[2]) ≡ "?" and em.atom(parts[8]) ≡ "#false") {
+                names.append("_")
+            }
+            else {
+                names.append(em.bind(pair[1]))
+            }
         }
 
         source ← "_lockstep(§)"(inputs.join(", "))
@@ -463,6 +669,55 @@ fn emit_block(mut state.Emitter em, int node, string indent) → list<string> �
         elif tag ≡ "continue" and em.loop_depth ≻ 0 then out.append(indent + "continue")
         elif tag ≡ "break" and em.loop_depth ≻ 0 {
             out.append(indent + "break")
+        }
+        elif tag ≡ "inc-dec" and parts.length() ≡ 3 {
+            let _ op ← em.atom(parts[2])
+
+            if op ≢ "inc" and op ≢ "dec" then throw "invalid inc-dec op"
+
+            let _ lhs ← em.kids(parts[1])
+
+            if lhs.length() ≢ 5 then throw "invalid inc-dec place"
+
+            if em.operand_type(parts[1]) ≢ "int" then throw "unsupported inc-dec type"
+
+            let _ step ← when op ≡ "inc" then " + 1" else " - 1"
+            let _ place_tag ← em.tag(lhs[4])
+
+            if place_tag ≡ "path" {
+                let _ place ← expr.emit_expr(mut em, parts[1])
+                let _ next ← store_int(em, lhs[3], "((§)§)"(place, step), " (assignment)")
+                out.append("§§ = §"(indent, place, next))
+            }
+            elif place_tag ≡ "field" {
+                let _ field ← em.kids(lhs[4])
+
+                if field.length() ≢ 3 then throw "invalid inc-dec field"
+
+                let _ base_tmp ← "_place_§"(body)
+                let _ field_name ← em.atom(field[2])
+                let _ key ← state.literal(field_name)
+                let _ current ← "§[§]"(base_tmp, key)
+                let _ next ← store_int(em, lhs[3], "(§)§"(current, step), " (assignment to `§`)"(field_name))
+                out.append("§§ = §"(indent, base_tmp, expr.emit_expr(mut em, field[1])))
+                out.append("§§[§] = §"(indent, base_tmp, key, next))
+            }
+            elif place_tag ≡ "index" {
+                let _ index ← em.kids(lhs[4])
+
+                if index.length() ≢ 3 or em.operand_type(index[1]) ≢ "array" then throw "unsupported inc-dec index"
+
+                let _ base_tmp ← "_place_§"(body)
+                let _ idx_tmp ← "_index_§"(body)
+                let _ current ← "_index(§, §)"(base_tmp, idx_tmp)
+                let _ next ← store_int(em, lhs[3], "(§)§"(current, step), " (assignment)")
+                out.append("§§ = §"(indent, base_tmp, expr.emit_expr(mut em, index[1])))
+                out.append("§§ = §"(indent, idx_tmp, expr.emit_expr(mut em, index[2])))
+                out.append("§_set_index(§, §, §)"(indent, base_tmp, idx_tmp, next))
+            }
+            else {
+                throw "unsupported inc-dec place"
+            }
         }
         elif tag ≡ "local-statement" and parts.length() ≽ 2 {
             for from local_lines(mut em, parts[1], indent) let line {
