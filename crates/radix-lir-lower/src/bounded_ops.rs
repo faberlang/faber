@@ -9,11 +9,13 @@ use crate::layout::{
     classify_repr_with_channels, repr_abi_value_kind,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
+use radix_abi::TRAP_KIND_PROGRAM_LOGIC;
 use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, Term,
     TrapKind, Ty, ValId,
 };
 use radix_mir::{MirBinOp, MirCollectionOp, MirOperand, MirPlace, MirType};
+use radix_runtime_contract::trap::text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY;
 
 fn is_unit_enum(layout: &PhysicalLayout) -> bool {
     matches!(
@@ -160,7 +162,8 @@ impl FnLowerer<'_> {
         }
     }
 
-    /// Emit `Append` on an inline `BoundedArray`, trapping with `IndexOutOfBounds` at capacity.
+    /// Emit `Append` on an inline `BoundedArray`, trapping with
+    /// `BOUNDED_COLLECTION_PUSH_AT_CAPACITY` when already full.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn lower_bounded_append(
         &mut self,
@@ -183,7 +186,14 @@ impl FnLowerer<'_> {
             Constant::I64(i64::try_from(capacity).unwrap_or(i64::MAX)),
         );
         let full = self.emit_cmp(&mut cursor.insts, CmpOp::UGe, len, cap);
-        self.emit_trap_branch(cursor, completed, full, TrapKind::IndexOutOfBounds);
+        self.emit_message_trap_branch(
+            cursor,
+            completed,
+            full,
+            BOUNDED_COLLECTION_PUSH_AT_CAPACITY,
+            TRAP_KIND_PROGRAM_LOGIC,
+            TrapKind::ProgramLogic,
+        );
 
         let item = self.lower_typed_operand(item_op, cursor, completed, Some(elem))?;
         let stride_v = self.emit_const(&mut cursor.insts, Constant::I64(i64::from(elem_stride)));

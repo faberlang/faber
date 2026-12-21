@@ -7,8 +7,9 @@ use radix_abi::{
     SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_OPT_OUT,
     SYMBOL_ARRAY_PUSH, SYMBOL_ARRAY_WINDOW, SYMBOL_ASCII_FROM_TEXT, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT,
     SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_TEXT_FROM_ASCII, SYMBOL_TEXT_INDEX, SYMBOL_TEXT_INDEX_OPT,
-    SYMBOL_TEXT_RANGE, SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_ASCII, SYMBOL_VALOR_I1, SYMBOL_VALOR_I64,
-    SYMBOL_VALOR_MAP, SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_TEXT, VALUE_KIND_TEXT, VALUE_KIND_VALOR,
+    SYMBOL_TEXT_RANGE, SYMBOL_TRAP, SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_ASCII, SYMBOL_VALOR_I1,
+    SYMBOL_VALOR_I64, SYMBOL_VALOR_MAP, SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_TEXT, VALUE_KIND_TEXT,
+    VALUE_KIND_VALOR,
 };
 use radix_lexer::{Interner, Span};
 use radix_lir::Import;
@@ -132,6 +133,7 @@ struct RecordingHost {
     spread_items: Vec<i64>,
     text_indices: Vec<i64>,
     opt_array_indices: Vec<i64>,
+    traps: Vec<String>,
 }
 
 impl RuntimeHost for RecordingHost {
@@ -209,6 +211,16 @@ impl RuntimeHost for RecordingHost {
             SYMBOL_VALOR_ARRAY => Ok(Some(Scalar::Ptr(0x4600))),
             SYMBOL_VALOR_MAP => Ok(Some(Scalar::Ptr(0x4700))),
             SYMBOL_SERMO_RELEASE_STORAGE => Ok(None),
+            SYMBOL_TRAP => {
+                if let Some(Scalar::Ptr(p)) = args.get(1) {
+                    let len_bytes = _mem.read(*p, 8).unwrap_or(&[0; 8]);
+                    let len =
+                        i64::from_le_bytes(len_bytes.try_into().unwrap_or([0; 8])).max(0) as usize;
+                    let bytes = _mem.read(*p + 8, len).unwrap_or(&[]);
+                    self.traps.push(String::from_utf8_lossy(bytes).into_owned());
+                }
+                Ok(None)
+            }
             other => panic!("unexpected import {other}"),
         }
     }
@@ -917,7 +929,8 @@ fn runtime_array_u128_overflow_index_traps_or_returns_none() {
     let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
     let huge_idx = Scalar::I128(1_i128 << 64);
 
-    // 1. MirProjection::Index with u128 (1 << 64) must trap IndexOutOfBounds (never wrap to 0).
+    // 1. MirProjection::Index with u128 (1 << 64) must trap ProgramLogic with
+    // `integer index out of range` (never wrap to 0 or report plain IndexOutOfBounds).
     let proj_place = MirPlace {
         base: MirPlaceBase::Local(MirLocalId(0)),
         projections: vec![MirProjection::Index(MirOperand::Place(place(1)))],
@@ -968,12 +981,13 @@ fn runtime_array_u128_overflow_index_traps_or_returns_none() {
         matches!(
             out,
             Outcome::Trapped {
-                kind: TrapKind::IndexOutOfBounds,
+                kind: TrapKind::ProgramLogic,
                 ..
             }
         ),
-        "expected IndexOutOfBounds trap, got {out:?}"
+        "expected ProgramLogic trap for oversized u128 index, got {out:?}"
     );
+    assert_eq!(host.traps, vec!["integer index out of range".to_owned()]);
     assert!(!host.calls.contains(&SYMBOL_ARRAY_GET.to_owned()));
 
     // 2. Option-returning MirCollectionOp::Index with u128 (1 << 64) must pass -1 and yield None.

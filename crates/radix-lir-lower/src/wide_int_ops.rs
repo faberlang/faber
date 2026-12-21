@@ -8,7 +8,7 @@ use crate::layout::peel_aliases;
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, scalar};
 use radix_abi::TRAP_KIND_PROGRAM_LOGIC;
 use radix_lir::{
-    BitOp, Block, CmpOp, Constant, ConvertOp, Inst, IntOvfOp, Op, TrapKind, Ty, ValId,
+    BitOp, Block, CmpOp, Constant, ConvertOp, FloatBinOp, Inst, IntOvfOp, Op, TrapKind, Ty, ValId,
 };
 use radix_mir::{
     MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirIntrinsic, MirLocalId, MirOperand,
@@ -217,6 +217,46 @@ fn is_list_of_u64_exact(mir_ctx: &MirValidationContext<'_>, ty_id: TypeId) -> bo
     }
 }
 
+fn is_list_of_ranged_u64(mir_ctx: &MirValidationContext<'_>, ty_id: TypeId) -> bool {
+    let Some(peeled) = peel_aliases(mir_ctx, ty_id) else {
+        return false;
+    };
+    let elem = match mir_ctx.types.as_table().get(peeled) {
+        Type::Array(elem) | Type::RangedArray { element: elem, .. } => *elem,
+        _ => return false,
+    };
+    peel_aliases(mir_ctx, elem).is_some_and(|e| {
+        matches!(
+            mir_ctx.types.as_table().get(e),
+            Type::RangedInt {
+                width: NumericWidth::U64,
+                ..
+            } | Type::WitnessRangedInt {
+                width: NumericWidth::U64,
+                ..
+            }
+        )
+    })
+}
+
+fn is_wide_constant_shl(lhs: &MirOperand, rhs: &MirOperand) -> bool {
+    let (MirOperand::Constant(MirConstant::Int(l)), MirOperand::Constant(MirConstant::Int(r))) =
+        (lhs, rhs)
+    else {
+        return false;
+    };
+    if *l <= 0 || !(0..=63).contains(r) {
+        return false;
+    }
+    let Ok(shift) = u32::try_from(*r) else {
+        return false;
+    };
+    let Some(exact) = i128::from(*l).checked_shl(shift) else {
+        return false;
+    };
+    exact > i128::from(i64::MAX) && exact <= i128::from(u64::MAX)
+}
+
 fn is_wide_propagating_binop(op: MirBinOp) -> bool {
     matches!(
         op.without_word_route(),
@@ -300,10 +340,33 @@ pub(crate) fn analyze_wide_exact_slots(
             eligible.insert(SlotKey::Local(local.id));
         }
     }
+    let mut ranged_u64_sum_temps = HashSet::new();
+    for block in &func.blocks {
+        for stmt in &block.statements {
+            if let MirStatementKind::RuntimeCall {
+                destination: Some(place),
+                call,
+            } = &stmt.kind
+                && place.projections.is_empty()
+                && let MirPlaceBase::Temp(tid) = place.base
+                && matches!(
+                    call.intrinsic,
+                    MirIntrinsic::Collection(MirCollectionOp::Sum)
+                )
+                && let Some(first) = call.args.first()
+                && operand_type_id(first, &local_tys, &temp_tys)
+                    .is_some_and(|ty| is_list_of_ranged_u64(mir_ctx, ty))
+            {
+                ranged_u64_sum_temps.insert(tid);
+            }
+        }
+    }
     for temp in &func.temps {
         if !fused_temps.contains(&temp.id)
             && special_slots.get_temp(temp.id).is_none()
-            && is_primitive_int_type(mir_ctx, temp.ty.semantic_id())
+            && (is_primitive_int_type(mir_ctx, temp.ty.semantic_id())
+                || (ranged_u64_sum_temps.contains(&temp.id)
+                    && is_u64_exact_type(mir_ctx, temp.ty.semantic_id())))
         {
             eligible.insert(SlotKey::Temp(temp.id));
         }
@@ -341,6 +404,12 @@ pub(crate) fn analyze_wide_exact_slots(
                         };
                         match &value.kind {
                             MirValueKind::Operand(op) => consider(op),
+                            MirValueKind::Binary { op, lhs, rhs }
+                                if op.without_word_route() == MirBinOp::Shl
+                                    && is_wide_constant_shl(lhs, rhs) =>
+                            {
+                                promoted.insert(dst);
+                            }
                             MirValueKind::Binary { op, lhs, rhs }
                                 if is_wide_propagating_binop(*op) =>
                             {
@@ -482,7 +551,10 @@ impl FnLowerer<'_> {
         Ok((out, dst_info))
     }
 
-    /// Lower floating-point `MirBinOp::Mod` via `__faber_rt_v1_float_rem`.
+    /// Lower floating-point `MirBinOp::Mod` as divisor-sign floored remainder,
+    /// mirroring `radix-mir-clif`'s `float_floor_rem`: call `__faber_rt_v1_float_rem`
+    /// (`fmod`), add `b` when the remainder and divisor have opposite signs, and give
+    /// an exact zero remainder the sign of the divisor (`copysign(0.0, b)`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn lower_float_rem(
         &mut self,
@@ -497,7 +569,29 @@ impl FnLowerer<'_> {
         let lhs64 = self.widen_scalar(&mut cursor.insts, lhs, lhs_info, Ty::F64);
         let rhs64 = self.widen_scalar(&mut cursor.insts, rhs, rhs_info, Ty::F64);
         let imp = self.imports.float_rem();
-        let res = self.call_rt_import_val(&mut cursor.insts, imp, &[lhs64, rhs64], Ty::F64);
+        let rest = self.call_rt_import_val(&mut cursor.insts, imp, &[lhs64, rhs64], Ty::F64);
+        let zero = self.emit_const(&mut cursor.insts, Constant::F64(0.0));
+        let exact = self.emit_cmp(&mut cursor.insts, CmpOp::FEq, rest, zero);
+        // Exact IEEE 754 `copysign(0.0, rhs64)` so `-0.0` divisors preserve their sign.
+        let rhs_bits = self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, rhs64, Ty::I64);
+        let sign_mask = self.emit_const(&mut cursor.insts, Constant::I64(i64::MIN));
+        let sign_bits = self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I64, rhs_bits, sign_mask);
+        let signed_zero =
+            self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, sign_bits, Ty::F64);
+        let rest_neg = self.emit_cmp(&mut cursor.insts, CmpOp::FLt, rest, zero);
+        let rhs_neg = self.emit_cmp(&mut cursor.insts, CmpOp::FLt, rhs64, zero);
+        let differ = self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, rest_neg, rhs_neg);
+        let shifted = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::F64,
+            Op::FloatBin {
+                op: FloatBinOp::Add,
+                lhs: rest,
+                rhs: rhs64,
+            },
+        );
+        let adjusted = self.emit_select(&mut cursor.insts, Ty::F64, differ, shifted, rest);
+        let res = self.emit_select(&mut cursor.insts, Ty::F64, exact, signed_zero, adjusted);
         let f64_i = scalar(Ty::F64, ScalarPolicy::Float, 64);
         let out = self.finish_scalar_to_dst(cursor, completed, res, f64_i, dst_info);
         (out, dst_info)

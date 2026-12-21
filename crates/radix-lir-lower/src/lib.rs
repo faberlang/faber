@@ -346,7 +346,12 @@ pub(crate) fn classify_scalar_type(
     context: &str,
 ) -> Result<ScalarInfo, LowerError> {
     match types.get(ty_id) {
-        Type::Primitive(Primitive::Int) => Ok(scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64)),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
+            Ok(scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64))
+        }
+        Type::Primitive(Primitive::Unsigned) => {
+            Ok(scalar(Ty::I64, ScalarPolicy::TrappingUnsigned, 64))
+        }
         Type::Primitive(Primitive::Float)
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F64)
         | Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F64) => {
@@ -4342,6 +4347,7 @@ mod conversion_errors;
 mod deep_copy;
 mod emit;
 mod extra_converts;
+mod extra_types;
 mod fusion;
 mod layout;
 mod lifecycle;

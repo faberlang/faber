@@ -1710,15 +1710,28 @@ impl FnLowerer<'_> {
         } else {
             None
         };
+        let dst_bound = bound_hint.unwrap_or_else(i64_info);
         let (s, s_info) = self.lower_scalar_operand(start_op, cursor, completed, bound_hint)?;
         let (e, e_info) = self.lower_scalar_operand(end_op, cursor, completed, bound_hint)?;
-        let s64 = self.widen_scalar(&mut cursor.insts, s, s_info, Ty::I64);
-        let e64 = self.widen_scalar(&mut cursor.insts, e, e_info, Ty::I64);
+        let s64 = if s_info.ty == Ty::I128 {
+            self.finish_scalar_to_dst(cursor, completed, s, s_info, dst_bound)
+        } else {
+            self.widen_scalar(&mut cursor.insts, s, s_info, Ty::I64)
+        };
+        let e64 = if e_info.ty == Ty::I128 {
+            self.finish_scalar_to_dst(cursor, completed, e, e_info, dst_bound)
+        } else {
+            self.widen_scalar(&mut cursor.insts, e, e_info, Ty::I64)
+        };
         let inc = self.emit_const(&mut cursor.insts, Constant::I32(i32::from(inclusive)));
         let ptr = if let Some(st_op) = step_op {
             let (st, st_info) =
                 self.lower_scalar_operand(st_op, cursor, completed, Some(i64_info()))?;
-            let st64 = self.widen_scalar(&mut cursor.insts, st, st_info, Ty::I64);
+            let st64 = if st_info.ty == Ty::I128 {
+                self.finish_scalar_to_dst(cursor, completed, st, st_info, i64_info())
+            } else {
+                self.widen_scalar(&mut cursor.insts, st, st_info, Ty::I64)
+            };
             let imp = self.imports.interval_new_stepped();
             self.call_rt_import_val(&mut cursor.insts, imp, &[s64, e64, inc, st64], Ty::Ptr)
         } else {

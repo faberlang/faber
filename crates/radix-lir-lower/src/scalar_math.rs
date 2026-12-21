@@ -1068,10 +1068,13 @@ impl FnLowerer<'_> {
                 if conv.store.is_some() {
                     self.emit_dec_store_trap_branch(cursor, completed, failed, ptr, conv, fmt);
                 } else {
-                    let s4 = self.emit_const(&mut cursor.insts, Constant::I32(4));
+                    // Mirror CLIF `convert.rs::convert_dec_store`: explicit `d64 -> d64`
+                    // overflow reports `Failure::conversion("OutOfRange", "textus", "numerus")`
+                    // (status 2: `text to integer conversion out of range`).
+                    let s2 = self.emit_const(&mut cursor.insts, Constant::I32(2));
                     self.emit_conversion_failure(
                         failed,
-                        crate::conversion_errors::ConversionFailureSource::Status(s4),
+                        crate::conversion_errors::ConversionFailureSource::Status(s2),
                         cursor,
                         completed,
                     )?;

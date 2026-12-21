@@ -1617,3 +1617,191 @@ fn nested_generic_applied_boxed_struct_eq_in_record_and_runtime_array() {
         Scalar::I8(0)
     );
 }
+
+#[test]
+fn b64_switch_preserves_full_u64_max_case_value() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let b64_ty = MirType::semantic(types.intern(Type::Bits(radix_types::BitsWidth::B64)));
+    let i64_ty = MirType::semantic(types.intern(Type::Primitive(Primitive::Int)));
+    let prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![radix_mir::MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: b64_ty,
+                mode: radix_mir::MirParamMode::Owned,
+                span: span(),
+            }],
+            locals: vec![local(0, b64_ty)],
+            temps: vec![],
+            blocks: vec![
+                MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Switch {
+                            value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            cases: vec![
+                                MirSwitchCase {
+                                    value: MirConstant::Int(0xFF),
+                                    target: MirBlockId(1),
+                                },
+                                MirSwitchCase {
+                                    value: MirConstant::UInt(u64::MAX),
+                                    target: MirBlockId(2),
+                                },
+                            ],
+                            default: MirBlockId(3),
+                        },
+                        span: span(),
+                    },
+                    span: span(),
+                },
+                block(
+                    1,
+                    vec![],
+                    MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                            MirConstant::Int(1),
+                        ))),
+                        span: span(),
+                    },
+                ),
+                block(
+                    2,
+                    vec![],
+                    MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                            MirConstant::Int(2),
+                        ))),
+                        span: span(),
+                    },
+                ),
+                block(
+                    3,
+                    vec![],
+                    MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                            MirConstant::Int(0),
+                        ))),
+                        span: span(),
+                    },
+                ),
+            ],
+            return_ty: i64_ty,
+            error_ty: None,
+            is_async: false,
+            is_arena: false,
+            shader_stage: None,
+            is_generator: false,
+            span: span(),
+        }],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let decoded = lower_and_decode(&validated);
+    let checked = validate(&decoded).expect("valid LIR");
+    let mut host = StructuralTestHost::new();
+    for (input, expected) in [(0xFFu64, 1i64), (0xFEu64, 0i64), (u64::MAX, 2i64)] {
+        let out = run(
+            &checked,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(input.cast_signed())],
+            &mut host,
+        )
+        .expect("run");
+        assert_eq!(out, Outcome::Returned(vec![Scalar::I64(expected)]));
+    }
+}
+
+#[test]
+fn map_with_boxed_struct_values_uses_structural_eq_loop() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let str_ty = MirType::semantic(types.intern(Type::Primitive(Primitive::String)));
+    let i64_ty = MirType::semantic(types.intern(Type::Primitive(Primitive::Int)));
+    let bool_ty = MirType::semantic(types.intern(Type::Primitive(Primitive::Bool)));
+    let box_def = radix_hir::DefId(77);
+    let sym_val = interner.intern("value");
+    let box_ty = MirType::semantic(types.intern(Type::Struct(box_def)));
+    let map_ty =
+        MirType::semantic(types.intern(Type::Map(str_ty.semantic_id(), box_ty.semantic_id())));
+    let prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![
+                radix_mir::MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: map_ty,
+                    mode: radix_mir::MirParamMode::Owned,
+                    span: span(),
+                },
+                radix_mir::MirParam {
+                    local: MirLocalId(1),
+                    name: None,
+                    ty: map_ty,
+                    mode: radix_mir::MirParamMode::Owned,
+                    span: span(),
+                },
+            ],
+            locals: vec![local(0, map_ty), local(1, map_ty), local(2, bool_ty)],
+            temps: vec![],
+            blocks: vec![block(
+                0,
+                vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(2)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            ty: bool_ty,
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Eq,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            },
+                            span: span(),
+                        },
+                    },
+                    span: span(),
+                }],
+                MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(2),
+                    )))),
+                    span: span(),
+                },
+            )],
+            return_ty: bool_ty,
+            error_ty: None,
+            is_async: false,
+            is_arena: false,
+            shader_stage: None,
+            is_generator: false,
+            span: span(),
+        }],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_field_order.insert(box_def, vec![sym_val]);
+    ctx.struct_fields
+        .insert(box_def, [(sym_val, i64_ty)].into_iter().collect());
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let decoded = lower_and_decode(&validated);
+    validate(&decoded).expect("valid LIR");
+    let names: Vec<&str> = decoded.imports.iter().map(|i| i.name.as_str()).collect();
+    assert!(names.contains(&radix_abi::SYMBOL_MAP_LENGTH));
+    assert!(names.contains(&radix_abi::SYMBOL_MAP_KEYS));
+    assert!(names.contains(&radix_abi::SYMBOL_MAP_CONTAINS));
+    assert!(names.contains(&radix_abi::SYMBOL_MAP_GET));
+    assert!(!names.contains(&radix_abi::SYMBOL_MAP_EQ));
+}
