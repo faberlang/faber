@@ -555,6 +555,57 @@ def test_entry_contracts(tmpdir):
                     assert f"R_X86_64_PLT32\t{imp_sym}-0x4" in dis, (label, arch, dis)
                     assert f"R_X86_64_PLT32\t{local_sym}-0x4" in dis, (label, arch, dis)
 
+    # Confirm explicit export names are reserved before allocating helper symbols:
+    # helper `fn1 "write"` (prefixed because `write` is imported) appears BEFORE
+    # direct export `fn2 "faber_fn_write"` and must not claim or duplicate `faber_fn_write`.
+    helper_before_export_doc = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "helper_before_export")\n'
+        b'  (imports\n'
+        b'    (import imp0 "write" (sig (cc c) (params i32) (rets i64))))\n'
+        b'  (entries (entry export "faber_fn_write" fn2))\n'
+        b'  (functions\n'
+        b'    (fn fn1 "write" (sig (cc fast) (params) (rets i64))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i64)) (const (i64 +3)))\n'
+        b'        (ret v0)))\n'
+        b'    (fn fn2 "faber_fn_write" (sig (cc fast) (params i32) (rets i64))\n'
+        b'      (block bb0 (params (v0 i32))\n'
+        b'        (inst (res (v1 i64)) (call.import imp0 v0))\n'
+        b'        (inst (res (v2 i64)) (call fn1))\n'
+        b'        (inst (res (v3 i64)) (int add v1 v2))\n'
+        b'        (ret v3)))))\n'
+    )
+    for arch, imp_sym, exp_sym, helper_sym in [
+        ("aarch64-apple-darwin", "_write", "_faber_fn_write", "_faber_fn_write_fn1"),
+        ("x86_64-unknown-linux-gnu", "write", "faber_fn_write", "faber_fn_write_fn1"),
+    ]:
+        res = run(str(PLUGIN), "emit", "--arch", arch, input_bytes=helper_before_export_doc)
+        obj_path = tmpdir / f"helper-before-export-{arch}.o"
+        obj_path.write_bytes(res.stdout)
+        nm_out = subprocess.check_output([nm_tool, str(obj_path)], text=True, timeout=30)
+        seen_names = []
+        for line in nm_out.splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                seen_names.append(parts[1])
+            elif len(parts) >= 3:
+                seen_names.append(parts[2])
+        assert seen_names.count(exp_sym) == 1, (arch, exp_sym, nm_out)
+        assert seen_names.count(helper_sym) == 1, (arch, helper_sym, nm_out)
+        syms = parse_nm(nm_tool, obj_path)
+        assert syms.get(imp_sym) == "U", (arch, syms)
+        assert syms.get(exp_sym) == "T", (arch, syms)
+        assert syms.get(helper_sym) == "t", (arch, syms)
+        if objdump is not None:
+            dis = subprocess.check_output([objdump, "-dr", str(obj_path)], text=True, timeout=30)
+            if arch == "aarch64-apple-darwin":
+                assert f"ARM64_RELOC_BRANCH26\t{imp_sym}" in dis, (arch, dis)
+                assert f"ARM64_RELOC_BRANCH26\t{helper_sym}" in dis, (arch, dis)
+            else:
+                assert f"R_X86_64_PLT32\t{imp_sym}-0x4" in dis, (arch, dis)
+                assert f"R_X86_64_PLT32\t{helper_sym}-0x4" in dis, (arch, dis)
+
 
 def test_trap_symbols(tmpdir):
     nm_tool = shutil.which("llvm-nm") or shutil.which("nm")

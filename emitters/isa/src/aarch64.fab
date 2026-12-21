@@ -3939,6 +3939,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
     mut map<string, bool> used_syms ← {}
     mut map<string, bool> import_syms ← {}
     mut map<string, bool> export_pairs ← {}
+    mut map<string, bool> claimed_exports ← {}
 
     for from prog.imports let imp {
         let string imp_base ← lir.sanitize_symbol(imp.name)
@@ -3972,6 +3973,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
             if lir.is_reserved_entry_symbol(raw_ename) then continue
 
             export_pairs[prog.entry_fids[idx] + ":" + raw_ename] ← true
+            used_syms[raw_ename] ← true
         }
     }
 
@@ -3988,8 +3990,9 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         let string raw_base ← when f.name.length() ≡ 0 then "faber_fn_" + f.id else lir.sanitize_symbol(f.name)
         let bool is_reserved ← lir.is_reserved_entry_symbol(raw_base)
         let bool is_direct_export ← has_explicit_exports and (f.id + ":" + raw_base) ∈ export_pairs
-        let bool is_import_collision ← raw_base ∈ import_syms and ¬ is_direct_export
-        let bool needs_prefix ← is_reserved or (f.name.length() ≻ 0 and ¬ is_direct_export and (has_main or is_import_collision))
+        let bool is_primary_export ← is_direct_export and ¬ (raw_base ∈ claimed_exports)
+        let bool is_import_collision ← raw_base ∈ import_syms and ¬ is_primary_export
+        let bool needs_prefix ← is_reserved or (f.name.length() ≻ 0 and ¬ is_primary_export and (has_main or is_import_collision))
         mut string base ← raw_base
 
         if is_reserved {
@@ -4004,7 +4007,11 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         used_names[base] ← cnt + 1
         mut bool disambiguated ← false
 
-        if ¬ (is_direct_export and cnt ≡ 0) {
+        if is_primary_export {
+            claimed_exports[raw_base] ← true
+            cand ← raw_base
+        }
+        else {
             mut int disambig ← 0
 
             for ∞ while cand ∈ import_syms or cand ∈ used_syms {
@@ -4029,7 +4036,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
             is_glob ← ¬ disambiguated
         }
         elif has_explicit_exports {
-            is_glob ← is_direct_export and cnt ≡ 0 and ¬ disambiguated
+            is_glob ← is_primary_export
         }
         elif ¬ has_main and ¬ is_import_collision and ¬ disambiguated and cand ≡ raw_base {
             is_glob ← true
