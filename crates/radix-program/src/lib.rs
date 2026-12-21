@@ -232,6 +232,19 @@ pub(crate) fn package_diagnostic_error(
     )
 }
 
+pub(crate) fn missing_local_interface_error(
+    import_path: &str,
+    path: &std::path::Path,
+    span: radix_module::lexer::Span,
+) -> radix_module::diagnostics::Diagnostic {
+    package_diagnostic_error(format!(
+        "local import `{import_path}` interface was not analyzed before importer"
+    ))
+    .with_arg("issue", "local_import_not_analyzed_before_importer")
+    .with_file(path.display().to_string())
+    .with_span(span)
+}
+
 #[cfg(test)]
 #[path = "bounded_param_pkg001_test.rs"]
 mod bounded_param_pkg001_test;

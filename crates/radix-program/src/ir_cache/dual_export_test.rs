@@ -622,7 +622,7 @@ fn widened_non_neutral_wrong_carriage_stale_and_aliased_paths_fail_closed_withou
         provider_carriage: ProviderCarriageMode::IncludeCarried,
         policy: TierPolicy::Hir {
             host_float_widen: false,
-            init_mode: HirInitMode::DeferredImportedPraefixum,
+            init_mode: HirInitMode::DeferredImportedPrefix,
         },
     };
     assert!(matches!(

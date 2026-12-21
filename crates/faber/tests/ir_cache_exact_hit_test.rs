@@ -1151,6 +1151,7 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
         .output()
         .unwrap();
     assert!(clean_out.status.success());
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(String::from_utf8_lossy(&clean_out.stderr).contains("W0046"));
 
     // Cold populate publishes warning-bearing generation with replay blob.
@@ -1231,6 +1232,7 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
         .output()
         .unwrap();
     assert!(clean_inc.status.success());
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(String::from_utf8_lossy(&clean_inc.stderr).contains("W0046"));
 
     let inc_counts = dir.path().join("w0046-inc.json");

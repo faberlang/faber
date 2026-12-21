@@ -222,8 +222,9 @@ fn hir_artifact_rational_check_matches_text_decode_without_decoding_text() {
     let direct_err = direct_err.unwrap_err();
     let text_err = text_err.unwrap_err();
     assert_eq!(direct_err.status, text_err.status);
-    assert_eq!(direct_err.message, text_err.message);
-    assert!(direct_err.message.contains("rational"));
+    let direct_text = direct_err.to_string();
+    assert_eq!(direct_text, text_err.to_string());
+    assert!(direct_text.contains("rational"));
     assert_eq!(direct_counts.decodes.hir_document_decodes, 0);
     assert_eq!(direct_counts.decodes.hir_artifact_validations, 1);
     assert_eq!(text_counts.decodes.hir_document_decodes, 1);
@@ -271,8 +272,9 @@ fn hir_artifact_rational_check_matches_text_decode_without_decoding_text() {
     let text_err = reject_document_rational(Tier::Hir, &with_nested_rat_text, "mock").unwrap_err();
     let direct_err = direct_err.unwrap_err();
     assert_eq!(direct_err.status, text_err.status);
-    assert_eq!(direct_err.message, text_err.message);
-    assert!(direct_err.message.contains("rational"));
+    let direct_text = direct_err.to_string();
+    assert_eq!(direct_text, text_err.to_string());
+    assert!(direct_text.contains("rational"));
     assert_eq!(direct_counts.decodes.hir_document_decodes, 0);
     assert_eq!(direct_counts.decodes.hir_artifact_validations, 1);
     assert_eq!(direct_counts.decodes.rational_type_table_decodes, 3);
@@ -306,7 +308,7 @@ fn hir_artifact_rational_check_matches_text_decode_without_decoding_text() {
         let text_err = reject_document_rational(Tier::Hir, &text, "mock").unwrap_err();
         let direct_err = direct_err.unwrap_err();
         assert_eq!(direct_err.status, text_err.status);
-        assert_eq!(direct_err.message, text_err.message);
+        assert_eq!(direct_err.to_string(), text_err.to_string());
         assert_eq!(direct_counts.decodes.hir_document_decodes, 0);
         assert_eq!(direct_counts.decodes.hir_artifact_validations, 1);
 

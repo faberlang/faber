@@ -145,7 +145,7 @@ pub enum ColdPathExclusion {
     SignedInputTrailer,
     /// Non-Wasm targets, standalone single-file builds/emits, `check`, `test`, stdin, `--library`, `--cache`.
     NonWasmOrStandaloneRoute,
-    /// Experimental BFAB wire transport (`FABER_EXPERIMENTAL_BFAB=1`).
+    /// Experimental BFAB wire transport (`--experimental-bfab`).
     BfabExperimental,
 }
 
@@ -218,7 +218,7 @@ const ALLOWLIST_ENTRIES: &[AllowlistEntry] = &[
         class: EligibilityClass::ComptimeLinkedReadClosure,
         issue: "#345",
         layer: AllowlistLayer::LiveCliAndLibrary,
-        preconditions: "Complete pre-eval transitive body/const/insere read manifest with verified digest and authored-vs-shadow flag",
+        preconditions: "Complete pre-eval transitive body/const/embed read manifest with verified digest and authored-vs-shadow flag",
         fallback: "ComptimeReuseVerdict::ClosureInvalidation forces cold path",
     },
     AllowlistEntry {
@@ -341,7 +341,7 @@ const COLD_PATH_EXCLUSIONS: &[ColdPathExclusionEntry] = &[
         exclusion: ColdPathExclusion::BfabExperimental,
         issue: "#355",
         reason: "BFAB v1 decision is REVISE; compact single-line HIR text remains the production format",
-        behavior: "Frontend skip disabled when FABER_EXPERIMENTAL_BFAB=1",
+        behavior: "Frontend skip disabled when --experimental-bfab is set",
     },
 ];
 

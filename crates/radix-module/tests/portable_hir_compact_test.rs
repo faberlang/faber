@@ -191,7 +191,9 @@ fn compact_package_document_preserves_admission_failures() {
     let compact_err = encode_portable_hir_package_document_compact(&root_name, &unit, &config, false)
         .expect_err("compact must reject failed provider");
     assert_eq!(compact_err.len(), pretty_err.len());
-    assert_eq!(compact_err[0].message, pretty_err[0].message);
+    assert_eq!(compact_err[0].diagnostic_id, pretty_err[0].diagnostic_id);
+    assert_eq!(compact_err[0].code, pretty_err[0].code);
+    assert_eq!(compact_err[0].args, pretty_err[0].args);
 
     let omitted = BTreeSet::from(["./failed_provider".to_owned()]);
     let pretty_omit_err =
@@ -202,7 +204,9 @@ fn compact_package_document_preserves_admission_failures() {
     )
     .expect_err("compact must never omit failed provider");
     assert_eq!(compact_omit_err.len(), pretty_omit_err.len());
-    assert_eq!(compact_omit_err[0].message, pretty_omit_err[0].message);
+    assert_eq!(compact_omit_err[0].diagnostic_id, pretty_omit_err[0].diagnostic_id);
+    assert_eq!(compact_omit_err[0].code, pretty_omit_err[0].code);
+    assert_eq!(compact_omit_err[0].args, pretty_omit_err[0].args);
 }
 
 #[test]

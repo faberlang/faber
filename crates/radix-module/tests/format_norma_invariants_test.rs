@@ -48,7 +48,7 @@ fn format_file_with_style(rel_path: &str, style: FormatStyle) -> String {
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .map(|d| (d.code, &d.message, &d.args))
+            .map(|d| (d.code, &d.args))
             .collect::<Vec<_>>()
     );
     result.output.expect("formatted output").code

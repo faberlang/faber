@@ -1969,3 +1969,7 @@ pub(crate) fn build_deep_copy_helper(
         blocks: completed,
     })
 }
+
+#[cfg(test)]
+#[path = "deep_copy_test.rs"]
+mod tests;

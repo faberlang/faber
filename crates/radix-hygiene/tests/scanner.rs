@@ -171,7 +171,7 @@ fn diagnostic_code_token_scanner_catches_flat_and_legacy_codes() {
 #[test]
 fn native_cpu_fault_test_is_not_diagnostic_text_allowlisted() {
     let workspace = workspace_root();
-    let native_test = workspace.join("device/radix-device-cpu/src/native_test.rs");
+    let native_test = workspace.join("crates/radix-device-cpu/src/native_test.rs");
 
     assert!(!diagnostic_text_assertion_allowlisted(
         &workspace,
@@ -592,7 +592,7 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         || rel == "crates/radix-kir-lower/src/kernel_decomposition_test.rs"
         // HostError `Display` contract: `{code}: {message}` rendering, pinned
         // in its own file; every other HostError test asserts code and args.
-        || rel == "device/radix-device-core/src/error_display_test.rs"
+        || rel == "crates/radix-device-core/src/error_display_test.rs"
         // Schema contract: locale pack scaffold envelope uses its flat diagnostic
         // code as the message with no help, and rejects retired nested `.issues` tables.
         || rel == "crates/radix-semantic/src/locale_schema_test.rs"

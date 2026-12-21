@@ -82,6 +82,7 @@ fn deprecated_io_rewrite_native_build_route_child() {
             locale: None,
             diagnostics_locale: None,
             diagnostic_mode: DiagnosticMode::Normal,
+            linker: None,
         },
         false,
         false,

@@ -437,7 +437,7 @@ impl Validator<'_, '_> {
                         MirType::semantic(bound),
                         self.primitive(Primitive::Int),
                         span,
-                        "list window range bounds are not numerus",
+                        "list window range bounds are not int",
                     );
                 }
                 let window = self.context.types.as_table().find_array(inner);
@@ -450,7 +450,7 @@ impl Validator<'_, '_> {
                 window.map(MirType::semantic)
             }
             Type::Array(inner) => {
-                let message = "array index is not numerus";
+                let message = "array index is not int";
                 if list_read {
                     self.require_list_index(index, span, message);
                 } else {
@@ -461,7 +461,7 @@ impl Validator<'_, '_> {
             // A stepped cursor walk reads the item the runtime cached for this
             // index; the element type is the cursor's payload.
             Type::Cursor(inner) => {
-                self.require_numerus_index(index, span, "cursor index is not numerus");
+                self.require_numerus_index(index, span, "cursor index is not int");
                 Some(MirType::semantic(inner))
             }
             // Queue/stack iteration reads the array-backed runtime carrier
@@ -471,13 +471,13 @@ impl Validator<'_, '_> {
             | Type::BoundedQueue { element: inner, .. }
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. } => {
-                self.require_numerus_index(index, span, "queue or stack index is not numerus");
+                self.require_numerus_index(index, span, "queue or stack index is not int");
                 Some(MirType::semantic(inner))
             }
             // Bounded storage keeps a live length distinct from capacity;
             // this layer checks the index type, not whether a lane is live.
             Type::BoundedArray { element, .. } | Type::RangedArray { element, .. } => {
-                self.require_numerus_index(index, span, "bounded array index is not numerus");
+                self.require_numerus_index(index, span, "bounded array index is not int");
                 Some(MirType::semantic(element))
             }
             // Bounded text buffers use the shared scalar-result rules, while
@@ -491,7 +491,7 @@ impl Validator<'_, '_> {
                         MirType::semantic(bound),
                         self.primitive(Primitive::Int),
                         span,
-                        "bounded cord index range bounds are not numerus",
+                        "bounded cord index range bounds are not int",
                     );
                     let family = if matches!(self.type_kind(base_ty), Type::BoundedAscii { .. }) {
                         Primitive::Ascii
@@ -500,7 +500,7 @@ impl Validator<'_, '_> {
                     };
                     return Some(self.primitive(family));
                 }
-                self.require_numerus_index(index, span, "bounded buffer index is not numerus");
+                self.require_numerus_index(index, span, "bounded buffer index is not int");
                 match crate::ty::index_projection_result_ty(base_ty, self.context.types.as_table())
                 {
                     Ok(ty) => Some(ty),
@@ -514,7 +514,7 @@ impl Validator<'_, '_> {
             // validates the index type only; unlike VectorLane, it does not compare
             // even a constant operand with the vector's declared width.
             Type::Vector(element, _) => {
-                self.require_numerus_index(index, span, "vector lane index is not numerus");
+                self.require_numerus_index(index, span, "vector lane index is not int");
                 Some(MirType::semantic(element))
             }
             Type::Tensor(inner, _) => {
@@ -541,7 +541,7 @@ impl Validator<'_, '_> {
                 self.project_octeti_index(base_ty, index, span)
             }
             Type::Bits(width) if width.is_word_aligned() => {
-                self.require_numerus_index(index, span, "words lane index is not numerus");
+                self.require_numerus_index(index, span, "words lane index is not int");
                 self.context
                     .types
                     .as_table()
@@ -549,7 +549,7 @@ impl Validator<'_, '_> {
                     .map(MirType::semantic)
             }
             Type::Pages { .. } => {
-                self.require_numerus_index(index, span, "pages block index is not numerus");
+                self.require_numerus_index(index, span, "pages block index is not int");
                 self.context
                     .types
                     .as_table()
@@ -711,11 +711,11 @@ impl Validator<'_, '_> {
                     MirType::semantic(range_bound),
                     self.primitive(Primitive::Int),
                     span,
-                    "textus index range bounds are not numerus",
+                    "string index range bounds are not int",
                 );
                 return self.primitive(Primitive::String);
             }
-            self.require_numerus_index(index, span, "textus index is not numerus");
+            self.require_numerus_index(index, span, "string index is not int");
         }
         if let Some(id) = self.context.types.find_bounded_string_one() {
             MirType::semantic(id)
@@ -738,11 +738,11 @@ impl Validator<'_, '_> {
                     MirType::semantic(range_bound),
                     self.primitive(Primitive::Int),
                     span,
-                    "ascii index range bounds are not numerus",
+                    "ascii index range bounds are not int",
                 );
                 return self.primitive(Primitive::Ascii);
             }
-            self.require_numerus_index(index, span, "ascii index is not numerus");
+            self.require_numerus_index(index, span, "ascii index is not int");
         }
         if let Some(id) = self.context.types.find_bounded_ascii_one() {
             MirType::semantic(id)
@@ -770,11 +770,11 @@ impl Validator<'_, '_> {
                     MirType::semantic(range_bound),
                     self.primitive(Primitive::Int),
                     span,
-                    "octeti index range bounds are not numerus",
+                    "bytes index range bounds are not int",
                 );
                 return Some(self.primitive(Primitive::Bytes));
             }
-            self.require_numerus_index(index, span, "octeti index is not numerus");
+            self.require_numerus_index(index, span, "bytes index is not int");
         }
         match crate::ty::index_projection_result_ty(base_ty, self.context.types.as_table()) {
             Ok(ty) => Some(ty),
@@ -918,7 +918,7 @@ impl Validator<'_, '_> {
                     && layout.family == MirAggregateFamily::Struct =>
             {
                 let MirProjection::Field(name) = projection else {
-                    self.error(span, "genus value projection must be a field read");
+                    self.error(span, "struct value projection must be a field read");
                     return;
                 };
                 // A refused device struct layout need not invalidate an
@@ -934,12 +934,12 @@ impl Validator<'_, '_> {
                 else {
                     self.error(
                         span,
-                        "genus field projection references an undeclared field",
+                        "struct field projection references an undeclared field",
                     );
                     return;
                 };
                 let Ok(result_layout) = self.context.layouts.layout_for_type(result_ty) else {
-                    self.error(span, "genus field projection result has no layout");
+                    self.error(span, "struct field projection result has no layout");
                     return;
                 };
                 if matches!(
@@ -953,7 +953,7 @@ impl Validator<'_, '_> {
                                 && array.carrier == MirAggregateCarrier::PhysicalValue
                     );
                     if !physical_array {
-                        self.error(span, "genus field projection element layout mismatch");
+                        self.error(span, "struct field projection element layout mismatch");
                     }
                     return;
                 }
@@ -971,7 +971,7 @@ impl Validator<'_, '_> {
                     ),
                 };
                 if expected.is_some_and(|expected| result_layout.kind != expected) {
-                    self.error(span, "genus field projection element layout mismatch");
+                    self.error(span, "struct field projection element layout mismatch");
                 }
             }
             MirLayoutKind::Aggregate(layout)

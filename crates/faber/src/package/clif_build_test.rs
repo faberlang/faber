@@ -1235,6 +1235,7 @@ fn link_native_object_rejects_missing_runtime_archive_before_writing_or_linking(
         validate_object: true,
         entry_trampoline_c: Some(ISA_ENTRY_TRAMPOLINE_C),
         runtime_archive_override: Some(&missing_archive),
+        linker_override: None,
     })
     .unwrap_err();
     assert!(diagnostic_has_arg(
@@ -1322,4 +1323,61 @@ fn link_isa_executable_with_entry_validates_arch_for_entryless_and_entry_program
             "object must not be written when header validation fails"
         );
     }
+}
+
+#[test]
+fn select_linker_and_manifest_override_honor_cli_over_manifest_over_default() {
+    assert_eq!(
+        select_linker("aarch64-apple-darwin", Some(Path::new("/custom/ld"))),
+        std::ffi::OsString::from("/custom/ld")
+    );
+    assert_eq!(
+        select_linker("aarch64-apple-darwin", Some(Path::new(""))),
+        std::ffi::OsString::from(UNIX_LINKER)
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/main.fab"), "main {}\n").unwrap();
+    let manifest_path = dir.path().join("faber.toml");
+    fs::write(
+        &manifest_path,
+        "[package]\nname = \"linker_pkg\"\nversion = \"0.1.0\"\n[paths]\nentry = \"main.fab\"\n[target.clif]\nlinker = \"/opt/lld/bin/ld.lld\"\n",
+    )
+    .unwrap();
+    let manifest = crate::package::read_manifest(&manifest_path).expect("read manifest");
+    crate::package::validate_manifest(&manifest, &manifest_path).expect("valid clif linker");
+
+    assert_eq!(
+        crate::package::resolve_clif_linker(None, dir.path()),
+        Some(PathBuf::from("/opt/lld/bin/ld.lld"))
+    );
+    assert_eq!(
+        crate::package::resolve_clif_linker(Some(Path::new("/cli/cc")), dir.path()),
+        Some(PathBuf::from("/cli/cc"))
+    );
+
+    let bad_manifest_path = dir.path().join("bad.toml");
+    fs::write(
+        &bad_manifest_path,
+        "[package]\nname = \"linker_pkg\"\nversion = \"0.1.0\"\n[paths]\nentry = \"main.fab\"\n[target.rust]\nlinker = \"/opt/lld/bin/ld.lld\"\n",
+    )
+    .unwrap();
+    let bad = crate::package::read_manifest(&bad_manifest_path).expect("read bad manifest");
+    let err = crate::package::validate_manifest(&bad, &bad_manifest_path)
+        .expect_err("non-clif target linker must be rejected");
+    assert!(diagnostic_has_arg(&err, "issue", "invalid_target_linker"));
+}
+
+#[test]
+fn linker_identity_digest_distinguishes_explicit_linker_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let linker_a = dir.path().join("linker-a");
+    let linker_b = dir.path().join("linker-b");
+    fs::write(&linker_a, b"#!/bin/sh\n# a\n").unwrap();
+    fs::write(&linker_b, b"#!/bin/sh\n# b\n").unwrap();
+    let triple = host_clif_target_triple().unwrap_or_else(|_| "aarch64-apple-darwin".to_owned());
+    let digest_a = linker_identity_digest(&triple, Some(&linker_a)).expect("digest a");
+    let digest_b = linker_identity_digest(&triple, Some(&linker_b)).expect("digest b");
+    assert_ne!(digest_a, digest_b);
 }

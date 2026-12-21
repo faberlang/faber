@@ -380,6 +380,14 @@ pub struct BuildArgs {
     #[arg(long = "with-tests")]
     pub with_tests: bool,
 
+    /// Opt in to experimental BFAB v1 binary HIR package transport for external emitter plugins.
+    #[arg(long = "experimental-bfab")]
+    pub experimental_bfab: bool,
+
+    /// Linker executable override for native `clif` / `isa` builds; overrides `[target.clif] linker` in `faber.toml`.
+    #[arg(long = "linker", value_name = "PATH")]
+    pub linker: Option<PathBuf>,
+
     /// Reader locale policy; `None` retains manifest and product defaults.
     #[command(flatten)]
     pub source: SourcePolicyArgs,

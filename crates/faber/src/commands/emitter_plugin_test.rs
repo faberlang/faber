@@ -2443,10 +2443,10 @@ fn missing_required_features_refuse_before_prepare_or_plugin_stdin() {
     let err = result.unwrap_err();
     assert_eq!(err.status, faber_cli::exit_status::DATA_ERROR);
     assert!(err.rendered);
+    let rendered = err.to_string();
     assert!(
-        err.message.contains("rational-v1") && err.message.contains("targeted-break-v1"),
-        "{}",
-        err.message
+        rendered.contains("rational-v1") && rendered.contains("targeted-break-v1"),
+        "{rendered}"
     );
     assert_eq!(
         prepare_calls.get(),

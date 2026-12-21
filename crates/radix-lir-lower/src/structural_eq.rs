@@ -1706,3 +1706,7 @@ impl FnLowerer<'_> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "structural_eq_test.rs"]
+mod tests;

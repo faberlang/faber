@@ -1063,11 +1063,11 @@ pub struct SummaryCallableParam {
 )]
 pub enum SummaryGenericParamDefault {
     /// Type-valued default.
-    Typus(Box<SummaryType>),
+    Type(Box<SummaryType>),
     /// Size-valued default.
-    Magnitudo(u64),
+    Size(u64),
     /// Policy-valued default.
-    Via(String),
+    Policy(String),
 }
 
 /// Generic parameter constraint.
@@ -1138,13 +1138,13 @@ pub enum SummaryNominalKind {
 #[serde(rename_all = "snake_case")]
 pub enum SummaryBuiltinNominal {
     /// `Sermo` frame struct.
-    Sermo,
+    Conversation,
     /// `Scrinium` frame struct.
-    Scrinium,
+    Vault,
     /// `Meus` frame struct.
-    Meus,
+    Mine,
     /// `Tuus` frame struct.
-    Tuus,
+    Yours,
     /// `Status` frame enum.
     Status,
 }
@@ -1364,12 +1364,12 @@ pub enum SummaryType {
         element: Box<SummaryType>,
     },
     /// Asynchronous result.
-    Promissum {
+    Promise {
         /// Success type.
         inner: Box<SummaryType>,
     },
     /// Failable asynchronous result.
-    PromissumFailable {
+    PromiseFailable {
         /// Success type.
         success: Box<SummaryType>,
         /// Alternate-exit type.
@@ -1409,7 +1409,7 @@ pub enum SummaryType {
         shape: SummaryIndex,
     },
     /// Sparse tensor.
-    Sparsa {
+    Sparse {
         /// Element type.
         element: Box<SummaryType>,
         /// Shape index.
@@ -1426,7 +1426,7 @@ pub enum SummaryType {
         element: Box<SummaryType>,
     },
     /// Interval.
-    Intervallum {
+    Interval {
         /// Bound type.
         bound: Box<SummaryType>,
     },
@@ -1478,7 +1478,7 @@ pub enum SummaryType {
         width: NumericWidth,
     },
     /// Instant at fixed precision.
-    SizedInstans {
+    SizedInstant {
         /// Precision.
         precision: InstansPrecision,
     },
@@ -1667,11 +1667,11 @@ impl BuildContext<'_> {
             InterfaceTypeSnapshot::Set(element) => SummaryType::Set {
                 element: Box::new(self.build_type(label, element)),
             },
-            InterfaceTypeSnapshot::Promissum(inner) => SummaryType::Promissum {
+            InterfaceTypeSnapshot::Promissum(inner) => SummaryType::Promise {
                 inner: Box::new(self.build_type(label, inner)),
             },
             InterfaceTypeSnapshot::PromissumFailable(success, alternate) => {
-                SummaryType::PromissumFailable {
+                SummaryType::PromiseFailable {
                     success: Box::new(self.build_type(label, success)),
                     alternate: Box::new(self.build_type(label, alternate)),
                 }
@@ -1695,7 +1695,7 @@ impl BuildContext<'_> {
                 element: Box::new(self.build_type(label, element)),
                 shape: build_index(shape),
             },
-            InterfaceTypeSnapshot::Sparsa(element, shape) => SummaryType::Sparsa {
+            InterfaceTypeSnapshot::Sparsa(element, shape) => SummaryType::Sparse {
                 element: Box::new(self.build_type(label, element)),
                 shape: build_index(shape),
             },
@@ -1705,7 +1705,7 @@ impl BuildContext<'_> {
             InterfaceTypeSnapshot::Complex(element) => SummaryType::Complex {
                 element: Box::new(self.build_type(label, element)),
             },
-            InterfaceTypeSnapshot::Intervallum(bound) => SummaryType::Intervallum {
+            InterfaceTypeSnapshot::Intervallum(bound) => SummaryType::Interval {
                 bound: Box::new(self.build_type(label, bound)),
             },
             InterfaceTypeSnapshot::SizedNumeric(primitive, width) => SummaryType::SizedNumeric {
@@ -1735,7 +1735,7 @@ impl BuildContext<'_> {
                 policy: *policy,
                 width: *width,
             },
-            InterfaceTypeSnapshot::SizedInstans(precision) => SummaryType::SizedInstans {
+            InterfaceTypeSnapshot::SizedInstans(precision) => SummaryType::SizedInstant {
                 precision: *precision,
             },
             InterfaceTypeSnapshot::Option(inner) => SummaryType::Option {
@@ -1918,13 +1918,13 @@ impl BuildContext<'_> {
     ) -> SummaryGenericParamDefault {
         match default {
             InterfaceGenericParamDefault::Typus(ty) => {
-                SummaryGenericParamDefault::Typus(Box::new(self.build_type(label, ty)))
+                SummaryGenericParamDefault::Type(Box::new(self.build_type(label, ty)))
             }
             InterfaceGenericParamDefault::Magnitudo(value) => {
-                SummaryGenericParamDefault::Magnitudo(*value)
+                SummaryGenericParamDefault::Size(*value)
             }
             InterfaceGenericParamDefault::Via(member) => {
-                SummaryGenericParamDefault::Via(member.clone())
+                SummaryGenericParamDefault::Policy(member.clone())
             }
         }
     }
@@ -3416,10 +3416,10 @@ fn rebuild_type(ty: &SummaryType) -> InterfaceTypeSnapshot {
                 .collect(),
         ),
         SummaryType::Set { element } => InterfaceTypeSnapshot::Set(Box::new(rebuild_type(element))),
-        SummaryType::Promissum { inner } => {
+        SummaryType::Promise { inner } => {
             InterfaceTypeSnapshot::Promissum(Box::new(rebuild_type(inner)))
         }
-        SummaryType::PromissumFailable { success, alternate } => {
+        SummaryType::PromiseFailable { success, alternate } => {
             InterfaceTypeSnapshot::PromissumFailable(
                 Box::new(rebuild_type(success)),
                 Box::new(rebuild_type(alternate)),
@@ -3439,7 +3439,7 @@ fn rebuild_type(ty: &SummaryType) -> InterfaceTypeSnapshot {
         SummaryType::Matrix { element, shape } => {
             InterfaceTypeSnapshot::Matrix(Box::new(rebuild_type(element)), rebuild_index(shape))
         }
-        SummaryType::Sparsa { element, shape } => {
+        SummaryType::Sparse { element, shape } => {
             InterfaceTypeSnapshot::Sparsa(Box::new(rebuild_type(element)), rebuild_index(shape))
         }
         SummaryType::Atomic { element } => {
@@ -3448,7 +3448,7 @@ fn rebuild_type(ty: &SummaryType) -> InterfaceTypeSnapshot {
         SummaryType::Complex { element } => {
             InterfaceTypeSnapshot::Complex(Box::new(rebuild_type(element)))
         }
-        SummaryType::Intervallum { bound } => {
+        SummaryType::Interval { bound } => {
             InterfaceTypeSnapshot::Intervallum(Box::new(rebuild_type(bound)))
         }
         SummaryType::SizedNumeric { primitive, width } => {
@@ -3472,7 +3472,7 @@ fn rebuild_type(ty: &SummaryType) -> InterfaceTypeSnapshot {
         SummaryType::PolicyFloat { policy, width } => {
             InterfaceTypeSnapshot::PolicyFloat(*policy, *width)
         }
-        SummaryType::SizedInstans { precision } => InterfaceTypeSnapshot::SizedInstans(*precision),
+        SummaryType::SizedInstant { precision } => InterfaceTypeSnapshot::SizedInstans(*precision),
         SummaryType::Option { inner } => {
             InterfaceTypeSnapshot::Option(Box::new(rebuild_type(inner)))
         }
@@ -3612,13 +3612,11 @@ fn rebuild_constraint(constraint: &SummaryTypeParamConstraint) -> InterfaceTypeP
 
 fn rebuild_generic_default(default: &SummaryGenericParamDefault) -> InterfaceGenericParamDefault {
     match default {
-        SummaryGenericParamDefault::Typus(ty) => {
+        SummaryGenericParamDefault::Type(ty) => {
             InterfaceGenericParamDefault::Typus(Box::new(rebuild_type(ty)))
         }
-        SummaryGenericParamDefault::Magnitudo(value) => {
-            InterfaceGenericParamDefault::Magnitudo(*value)
-        }
-        SummaryGenericParamDefault::Via(member) => {
+        SummaryGenericParamDefault::Size(value) => InterfaceGenericParamDefault::Magnitudo(*value),
+        SummaryGenericParamDefault::Policy(member) => {
             InterfaceGenericParamDefault::Via(member.clone())
         }
     }
@@ -3700,10 +3698,10 @@ impl From<SummaryNominalKind> for InterfaceNominalKind {
 impl From<radix_semantic::file_interface::InterfaceBuiltinNominal> for SummaryBuiltinNominal {
     fn from(value: radix_semantic::file_interface::InterfaceBuiltinNominal) -> Self {
         match value {
-            radix_semantic::file_interface::InterfaceBuiltinNominal::Sermo => Self::Sermo,
-            radix_semantic::file_interface::InterfaceBuiltinNominal::Scrinium => Self::Scrinium,
-            radix_semantic::file_interface::InterfaceBuiltinNominal::Meus => Self::Meus,
-            radix_semantic::file_interface::InterfaceBuiltinNominal::Tuus => Self::Tuus,
+            radix_semantic::file_interface::InterfaceBuiltinNominal::Sermo => Self::Conversation,
+            radix_semantic::file_interface::InterfaceBuiltinNominal::Scrinium => Self::Vault,
+            radix_semantic::file_interface::InterfaceBuiltinNominal::Meus => Self::Mine,
+            radix_semantic::file_interface::InterfaceBuiltinNominal::Tuus => Self::Yours,
             radix_semantic::file_interface::InterfaceBuiltinNominal::Status => Self::Status,
         }
     }
@@ -3712,10 +3710,10 @@ impl From<radix_semantic::file_interface::InterfaceBuiltinNominal> for SummaryBu
 impl From<SummaryBuiltinNominal> for radix_semantic::file_interface::InterfaceBuiltinNominal {
     fn from(value: SummaryBuiltinNominal) -> Self {
         match value {
-            SummaryBuiltinNominal::Sermo => Self::Sermo,
-            SummaryBuiltinNominal::Scrinium => Self::Scrinium,
-            SummaryBuiltinNominal::Meus => Self::Meus,
-            SummaryBuiltinNominal::Tuus => Self::Tuus,
+            SummaryBuiltinNominal::Conversation => Self::Sermo,
+            SummaryBuiltinNominal::Vault => Self::Scrinium,
+            SummaryBuiltinNominal::Mine => Self::Meus,
+            SummaryBuiltinNominal::Yours => Self::Tuus,
             SummaryBuiltinNominal::Status => Self::Status,
         }
     }

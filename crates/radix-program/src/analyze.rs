@@ -3247,11 +3247,11 @@ fn file_interfaces_for_file(
                 // violation, not an empty interface or a reason to re-analyze.
                 let Some(interface) = state.analyzed_interfaces_by_path.get(&target).cloned()
                 else {
-                    return Err(crate::package_diagnostic_error(format!(
-                        "local import `{import_path}` interface was not analyzed before importer"
-                    ))
-                    .with_file(file.path.display().to_string())
-                    .with_span(decl.span));
+                    return Err(crate::missing_local_interface_error(
+                        import_path,
+                        &file.path,
+                        decl.span,
+                    ));
                 };
                 // A local provider owns its binding outright: a library row that
                 // reached the name first keeps its canonical registrations
@@ -3383,11 +3383,11 @@ fn install_transitive_local_interfaces(
             continue;
         }
         let Some(interface) = state.analyzed_interfaces_by_path.get(&inner).cloned() else {
-            return Err(crate::package_diagnostic_error(format!(
-                "local import `{import_path}` interface was not analyzed before importer"
-            ))
-            .with_file(target_file.path.display().to_string())
-            .with_span(decl.span));
+            return Err(crate::missing_local_interface_error(
+                import_path,
+                &target_file.path,
+                decl.span,
+            ));
         };
         // These registrations satisfy types named by a provider's signature;
         // they do not grant the consumer another source-level namespace import.
