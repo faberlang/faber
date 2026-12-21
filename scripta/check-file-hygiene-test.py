@@ -145,21 +145,45 @@ class CheckFileHygiene(unittest.TestCase):
         result = run(root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_write_allow_and_report_flags(self):
+    def test_lower_tightens_and_drops_resolved_entries(self):
         root = self.repo(
             {
                 "crates/a/src/small.rs": 100,
-                "crates/a/src/big.rs": PROD_RED + 25,
-                "crates/a/src/big_test.rs": TEST_RED + 50,
+                "crates/a/src/shrunk.rs": PROD_RED + 10,
+                "crates/a/src/now_orange.rs": PROD_RED - 1,
+                "crates/a/src/big_test.rs": TEST_RED + 20,
+                ALLOW: (
+                    f"{PROD_RED + 100} crates/a/src/shrunk.rs\n"
+                    f"{PROD_RED + 50} crates/a/src/now_orange.rs\n"
+                    f"{TEST_RED + 50} crates/a/src/big_test.rs\n"
+                ),
             }
         )
-        write_res = run(root, "--write-allow", "--by-crate")
-        self.assertEqual(write_res.returncode, 0, write_res.stdout + write_res.stderr)
-        self.assertIn("Production .rs (1x):", write_res.stdout)
-        self.assertIn("Test .rs (2x):", write_res.stdout)
-        self.assertIn("crates/a", write_res.stdout)
+        lower_res = run(root, "--lower", "--by-crate")
+        self.assertEqual(lower_res.returncode, 0, lower_res.stdout + lower_res.stderr)
+        self.assertIn("Production .rs (1x):", lower_res.stdout)
+        self.assertIn("Test .rs (2x):", lower_res.stdout)
+        self.assertIn("crates/a", lower_res.stdout)
+        allow_text = (root / ALLOW).read_text(encoding="utf-8")
+        self.assertIn(f"{PROD_RED + 10} crates/a/src/shrunk.rs", allow_text)
+        self.assertIn(f"{TEST_RED + 20} crates/a/src/big_test.rs", allow_text)
+        self.assertNotIn("now_orange.rs", allow_text)
         check_res = run(root)
         self.assertEqual(check_res.returncode, 0, check_res.stdout + check_res.stderr)
+
+    def test_lower_refuses_new_or_grown_red_files(self):
+        original = f"{PROD_RED + 10} crates/a/src/frozen.rs\n"
+        root = self.repo(
+            {
+                "crates/a/src/frozen.rs": PROD_RED + 20,
+                "crates/a/src/unlisted.rs": PROD_RED + 5,
+                ALLOW: original,
+            }
+        )
+        res = run(root, "--lower")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("refusing to raise ceilings", res.stderr)
+        self.assertEqual((root / ALLOW).read_text(encoding="utf-8"), original)
 
     def test_malformed_allowlist_exits_2(self):
         root = self.repo({"crates/a/src/ok.rs": 10, ALLOW: "not-a-number crates/a/src/ok.rs\n"})

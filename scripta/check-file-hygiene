@@ -27,7 +27,7 @@ with their line-count ceilings (`<max_lines> <path>`). The gate fails on:
      stays honest.
 
 Usage:
-  scripta/check-file-hygiene [--root <dir>] [--report] [--by-crate] [--write-allow]
+  scripta/check-file-hygiene [--root <dir>] [--report] [--by-crate] [--lower]
 
 Exit codes: 0 clean, 1 offenders found, 2 usage, malformed allowlist, or
 unreadable tree.
@@ -62,7 +62,7 @@ FIX = (
     "fix: split the file into focused submodules (aim for <500-1000 LOC; "
     "orange <2000 is fine for cohesive dispatchers). If a red file is genuinely "
     f"required, record `<max_lines> <path>` in {ALLOWLIST} in the same commit "
-    "with a reason comment, or run `scripta/check-file-hygiene --write-allow` "
+    "with a reason comment, or run `scripta/check-file-hygiene --lower` "
     "to tighten ceilings after splitting."
 )
 
@@ -184,17 +184,39 @@ def load_allowlist(root: Path) -> dict[str, int] | None:
     return entries
 
 
-def write_allowlist(root: Path, counts: dict[str, tuple[int, bool]]) -> None:
-    """Write an exact red-tier allowlist sorted by path."""
+def lower_allowlist(
+    root: Path,
+    counts: dict[str, tuple[int, bool]],
+    allow: dict[str, int],
+) -> list[tuple[str, str]]:
+    """Tighten ceilings monotonically downward; refuse new or grown red files."""
+    offenders: list[tuple[str, str]] = []
     red_prod: list[tuple[str, int]] = []
     red_test: list[tuple[str, int]] = []
     for rel, (lines, is_test) in sorted(counts.items()):
         if classify(lines, is_test) != "red":
             continue
+        _, _, red_min = thresholds_for(is_test)
+        kind = "test" if is_test else "prod"
+        ceiling = allow.get(rel)
+        if ceiling is None:
+            offenders.append(
+                (rel, f"{lines} lines ({kind}): new red file (threshold {red_min})")
+            )
+            continue
+        if lines > ceiling:
+            offenders.append(
+                (rel, f"{lines} lines ({kind}): grew past its red ceiling of {ceiling}")
+            )
+            continue
+        new_ceiling = min(ceiling, lines)
         if is_test:
-            red_test.append((rel, lines))
+            red_test.append((rel, new_ceiling))
         else:
-            red_prod.append((rel, lines))
+            red_prod.append((rel, new_ceiling))
+
+    if offenders:
+        return offenders
 
     buf = [ALLOW_HEADER]
     if red_prod:
@@ -208,6 +230,7 @@ def write_allowlist(root: Path, counts: dict[str, tuple[int, bool]]) -> None:
     out_path = root / ALLOWLIST
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("".join(buf), encoding="utf-8")
+    return []
 
 
 def print_report(counts: dict[str, tuple[int, bool]], by_crate: bool) -> None:
@@ -263,7 +286,7 @@ def main(argv: list[str]) -> int:
     root = Path(__file__).resolve().parent.parent
     report = False
     by_crate = False
-    write_allow = False
+    lower = False
     args = argv[1:]
     while args:
         arg = args.pop(0)
@@ -274,12 +297,12 @@ def main(argv: list[str]) -> int:
         elif arg == "--by-crate":
             report = True
             by_crate = True
-        elif arg == "--write-allow":
-            write_allow = True
+        elif arg == "--lower":
+            lower = True
         else:
             print(
                 "usage: check-file-hygiene [--root <dir>] [--report] "
-                "[--by-crate] [--write-allow]",
+                "[--by-crate] [--lower]",
                 file=sys.stderr,
             )
             return 2
@@ -295,16 +318,25 @@ def main(argv: list[str]) -> int:
         if path.is_file():
             counts[rel] = (count_lines(path), is_test_path(rel))
 
-    if write_allow:
-        write_allowlist(root, counts)
-        print(f"wrote {ALLOWLIST}")
-        if report:
-            print_report(counts, by_crate)
-        return 0
-
     allow = load_allowlist(root)
     if allow is None:
         return 2
+
+    if lower:
+        offenders = lower_allowlist(root, counts, allow)
+        if offenders:
+            for rel, reason in offenders:
+                print(f"offender: {rel}: {reason}")
+            print(FIX)
+            print(
+                f"error: {len(offenders)} file-hygiene offender(s); refusing to raise ceilings",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"lowered {ALLOWLIST}")
+        if report:
+            print_report(counts, by_crate)
+        return 0
 
     prod_tiers = {t: 0 for t in TIERS}
     test_tiers = {t: 0 for t in TIERS}

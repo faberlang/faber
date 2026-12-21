@@ -514,7 +514,7 @@ test files (`*_test.rs`, `*_tests.rs`, `tests/**`) given a 2× multiplier:
 | Red | `≥ 2,000` LOC | `≥ 4,000` LOC | Strong recommendation to split; ratcheted in `scripta/check-file-hygiene.allow` |
 
 Run `./scripta/check-file-hygiene --by-crate` for a full tier breakdown and
-`./scripta/check-file-hygiene --write-allow` to tighten ceilings after splitting
+`./scripta/check-file-hygiene --lower` to tighten ceilings after splitting
 red files.
 
 ## Refusal invariants
