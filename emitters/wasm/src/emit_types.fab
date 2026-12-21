@@ -68,11 +68,46 @@ fn wide_width(
     if hir.kid_count(htree, nid) ≺ 3 then return 0
 
     let int spec ← hir.kid_at(htree, nid, 2)
+    let string shead ← hir.head_sym(htree, spec)
 
-    if hir.head_sym(htree, spec) ≢ "signed-bits" then return 0
+    if shead ≢ "signed-bits" and shead ≢ "unsigned-bits" then return 0
 
     let int width ← hir.parse_int_atom(htree, hir.kid_at(htree, spec, 1))
     return when width ≻ 64 then width else 0
+}
+
+@ public
+fn wide_is_unsigned(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 then return false
+
+    return hir.head_sym(htree, hir.kid_at(htree, nid, 2)) ≡ "unsigned-bits"
+}
+
+@ public
+fn wide_width_signed(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int w ← wide_width(htree, type_nodes, mut resolved_types, ty_id)
+
+    if w ≼ 0 then return 0
+
+    return when wide_is_unsigned(htree, type_nodes, mut resolved_types, ty_id) then -w else w
+}
+
+@ public
+fn is_handle_kind(string k) → bool {
+    return k ≡ "d64" or es.is_i32_handle_kind(k)
 }
 
 @ public
@@ -312,7 +347,13 @@ fn compute_type_kind(
     let string head ← hir.head_sym(htree, nid)
     let int kn ← hir.kid_count(htree, nid)
 
-    if head ≡ "primitive" and kn ≽ 2 then return es.primitive_kind(hir.atom_text(htree, hir.kid_at(htree, nid, 1)))
+    if head ≡ "primitive" and kn ≽ 2 {
+        let string pname ← hir.atom_text(htree, hir.kid_at(htree, nid, 1))
+
+        if pname ≡ "decimal" then return "d64"
+
+        return es.primitive_kind(pname)
+    }
 
     if head ≡ "sized-numeric" and kn ≽ 2 {
         if wide_width(htree, type_nodes, mut resolved_types, ty_id) ≻ 0 then return "wide"
@@ -323,7 +364,9 @@ fn compute_type_kind(
 
             if w ≡ "inf" then return "inf"
 
-            if w ≡ "d32" or w ≡ "d64" or w ≡ "d128" or hir.head_sym(htree, w_nid) ≡ "decimal-bits" then return "unsupported"
+            if w ≡ "d64" then return "d64"
+
+            if w ≡ "d32" or w ≡ "d128" or hir.head_sym(htree, w_nid) ≡ "decimal-bits" then return "unsupported"
         }
 
         return when hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "float" then "float" else "int"
@@ -351,7 +394,7 @@ fn compute_type_kind(
             return ik
         }
 
-        if rmode ≢ "mutable" and (ik ≡ "string" or ik ≡ "cursor-string" or ik ≡ "option" or ik ≡ "enum" or ik ≡ "inf" or ik ≡ "wide" or ik ≡ "bool" or ik ≡ "int" or ik ≡ "float" or ik ≡ "regex" or ik ≡ "match" or ik ≡ "json" or ik ≡ "value" or ik ≡ "instant" or ik ≡ "fn") {
+        if rmode ≢ "mutable" and (ik ≡ "string" or ik ≡ "cursor-string" or ik ≡ "option" or ik ≡ "enum" or ik ≡ "inf" or ik ≡ "wide" or ik ≡ "d64" or ik ≡ "bool" or ik ≡ "int" or ik ≡ "float" or ik ≡ "regex" or ik ≡ "match" or ik ≡ "json" or ik ≡ "value" or ik ≡ "instant" or ik ≡ "fn") {
             return ik
         }
     }
@@ -426,7 +469,7 @@ fn wasm_val_type_of_kind(string k) → int {
 
     if k ≡ "float" then return binary.VAL_F64
 
-    if es.is_i32_handle_kind(k) then return binary.VAL_I32
+    if k ≡ "d64" or es.is_i32_handle_kind(k) then return binary.VAL_I32
 
     return 0
 }
