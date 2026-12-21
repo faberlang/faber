@@ -10,8 +10,9 @@ use crate as root;
 use crate::{
     bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
     numeric, packed_byte_list, pages, producer, rational, regex_rt, rt_v1, rt_v1_collections,
-    rt_v1_containers, rt_v1_lifecycle, rt_v1_numerics, rt_v1_provider, rt_v1_wide, sermo, tensor,
-    tensor_bytes, tensor_routed, tensor_scaled, tensor_topk, text, values, wide_limbs,
+    rt_v1_containers, rt_v1_instans, rt_v1_lifecycle, rt_v1_numerics, rt_v1_provider, rt_v1_wide,
+    sermo, tensor, tensor_bytes, tensor_routed, tensor_scaled, tensor_topk, text, values,
+    wide_limbs,
 };
 
 macro_rules! sym {
@@ -939,5 +940,20 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1_lifecycle, __faber_rt_v1_eligibility_enter),
         sym!(rt_v1_lifecycle, __faber_rt_v1_eligibility_exit),
         sym!(rt_v1, __faber_rt_v1_char_code),
+        // `faber-rt-v1` instant facade and remaining `valor_get_*_or` extractors.
+        sym!(rt_v1_instans, __faber_rt_v1_instans_from_text),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_from_text_or),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_from_valor),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_from_valor_or),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_retag),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_get_text),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_display),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_from_epoch),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_epoch),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_compare),
+        sym!(rt_v1_instans, __faber_rt_v1_instans_box),
+        sym!(rt_v1_instans, __faber_rt_v1_valor_get_ascii_or),
+        sym!(rt_v1_instans, __faber_rt_v1_valor_get_octeti_or),
+        sym!(rt_v1_instans, __faber_rt_v1_valor_get_array_or),
     ]
 }

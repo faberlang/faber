@@ -17,7 +17,7 @@ use crate::producer::{
 use crate::promote::promote_to_arena;
 use crate::regex_program::{MatchValue, RegexProgram};
 use crate::rt_v1::{RtArray, RtMap};
-use crate::values::{Present, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_TEXT};
+use crate::values::{Present, TAG_INS, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_TEXT};
 use crate::{
     __faber_clif_v1_arena_detach, __faber_clif_v1_arena_enter, __faber_clif_v1_arena_promote,
     __faber_clif_v1_arena_release, __faber_clif_v1_call_enter, __faber_clif_v1_call_leave,
@@ -34,6 +34,7 @@ pub(crate) const PROMOTE_KIND_SET: i32 = 6;
 pub(crate) const PROMOTE_KIND_REGEX: i32 = 7;
 pub(crate) const PROMOTE_KIND_MATCH: i32 = 8;
 pub(crate) const PROMOTE_KIND_VALUE: i32 = 9;
+pub(crate) const PROMOTE_KIND_INSTANS: i32 = 10;
 
 thread_local! {
     /// Active nesting depth of `do eligible` (`fac idonea`) scopes on this thread.
@@ -206,6 +207,9 @@ pub unsafe extern "C" fn __faber_rt_v1_arena_promote(
             });
             out.addr() as i64
         }
+        PROMOTE_KIND_INSTANS => unsafe {
+            __faber_clif_v1_arena_promote(arena, child, TAG_INS, bits)
+        },
         _ => unsafe { __faber_clif_v1_arena_promote(arena, child, kind, bits) },
     }
 }
