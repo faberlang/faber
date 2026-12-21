@@ -411,6 +411,43 @@ fn prelude() → string {
                 detail += ' (a negative value cannot be stored in an unsigned slot)'
             _trap(detail)
 
+        def _store_ranged(value, width, policy, lo, hi, context):
+            if isinstance(value, _Shifted):
+                if policy == 'saturating':
+                    if value < lo:
+                        return lo
+                    if value > hi:
+                        return hi
+                    return value._materialize()
+                if policy == 'wrapping':
+                    span = hi - lo + 1
+                    if span == 1:
+                        return lo
+                    if span & (span - 1) == 0:
+                        shifted = value - lo
+                        if isinstance(shifted, _Shifted):
+                            return lo + shifted._low_bits(span.bit_length() - 1)
+                        return lo + (shifted % span)
+                    value = value._materialize()
+                else:
+                    if lo <= value <= hi:
+                        return value._materialize()
+                    if not context:
+                        raise _Failure('integer conversion out of range', 65, 'ERR017')
+                    top_s, top_c = value.terms[-1]
+                    display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
+                    _trap(f'{display} does not fit in `trapping<{width}, {lo}‥{hi + 1}>`{context} (integer overflow)')
+            if lo <= value <= hi:
+                return value
+            if policy == 'saturating':
+                return lo if value < lo else hi
+            if policy == 'wrapping':
+                span = hi - lo + 1
+                return lo + ((value - lo) % span)
+            if not context:
+                raise _Failure('integer conversion out of range', 65, 'ERR017')
+            _trap(f'{value} does not fit in `trapping<{width}, {lo}‥{hi + 1}>`{context} (integer overflow)')
+
         def _walk(begin, end, step, inclusive, implied, descending):
             if step <= 0:
                 _trap('range step must be positive')
@@ -608,6 +645,77 @@ fn prelude() → string {
             except OverflowError:
                 return _F32(math.copysign(math.inf, value))
 
+        class _F16(float):
+            def __neg__(self):
+                return _F16(-float(self))
+
+        class _BF16(float):
+            def __neg__(self):
+                return _BF16(-float(self))
+
+        def _f16_to_bits(value):
+            f = float(value)
+            try:
+                return struct.unpack('!H', struct.pack('!e', f))[0]
+            except OverflowError:
+                return 0xfc00 if math.copysign(1.0, f) < 0 else 0x7c00
+
+        def _bits_to_f16(bits):
+            return _F16(struct.unpack('!e', struct.pack('!H', int(bits) & 0xffff))[0])
+
+        def _f16(value):
+            return _bits_to_f16(_f16_to_bits(value))
+
+        def _bf16_to_bits(value):
+            f = float(value)
+            bits = struct.unpack('!Q', struct.pack('!d', f))[0]
+            sign = (bits >> 63) & 1
+            exp = (bits >> 52) & 0x7ff
+            frac = bits & ((1 << 52) - 1)
+            if exp == 0x7ff:
+                if frac != 0:
+                    return (sign << 15) | 0x7fc0
+                return (sign << 15) | 0x7f80
+            if exp == 0 and frac == 0:
+                return sign << 15
+            unbiased = exp - 1023
+            if unbiased > 127:
+                return (sign << 15) | 0x7f80
+            if unbiased >= -126:
+                sig = (1 << 52) | frac
+                shift = 45
+                rounded = sig >> shift
+                rem = sig & ((1 << shift) - 1)
+                half = 1 << (shift - 1)
+                if rem > half or (rem == half and (rounded & 1)):
+                    rounded += 1
+                if rounded >= (1 << 8):
+                    rounded >>= 1
+                    unbiased += 1
+                    if unbiased > 127:
+                        return (sign << 15) | 0x7f80
+                return (sign << 15) | ((unbiased + 127) << 7) | (rounded & 0x7f)
+            if exp == 0:
+                return sign << 15
+            shift = 45 + (-126 - unbiased)
+            if shift > 53:
+                return sign << 15
+            sig = (1 << 52) | frac
+            rounded = sig >> shift
+            rem = sig & ((1 << shift) - 1)
+            half = 1 << (shift - 1)
+            if rem > half or (rem == half and (rounded & 1)):
+                rounded += 1
+            if rounded >= (1 << 7):
+                return (sign << 15) | (1 << 7)
+            return (sign << 15) | rounded
+
+        def _bits_to_bf16(bits):
+            return _BF16(struct.unpack('!f', struct.pack('!I', (int(bits) & 0xffff) << 16))[0])
+
+        def _bf16(value):
+            return _bits_to_bf16(_bf16_to_bits(value))
+
         def _rank(values, shape):
             return len(shape)
 
@@ -625,6 +733,16 @@ fn prelude() → string {
                 zero = _Byte(0)
             elif element in ('b16', 'b32', 'b64'):
                 zero = _Bits(0, int(element[1:]))
+            elif element == 'f16':
+                zero = _f16(0.0)
+            elif element == 'bf16':
+                zero = _bf16(0.0)
+            elif element == 'option':
+                zero = None
+            elif element.startswith('ranged:'):
+                parts = element.split(':')
+                lo, hi = int(parts[3]), int(parts[4])
+                zero = 0 if lo <= 0 <= hi else (lo if lo > 0 else hi)
             else:
                 zero = {
                     'bool': False,
@@ -649,7 +767,14 @@ fn prelude() → string {
         def _cell(value, element):
             if element == 'f32':
                 return _f32(value)
-            if element in ('i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64'):
+            if element == 'f16':
+                return _f16(value)
+            if element == 'bf16':
+                return _bf16(value)
+            if element.startswith('ranged:'):
+                _, policy, width, lo, hi = element.split(':')
+                return _store_ranged(value, width, policy, int(lo), int(hi), ' (collection element)')
+            if len(element) >= 2 and element[0] in ('i', 'u') and element[1:].isascii() and element[1:].isdecimal():
                 return _store(value, element, 'checked', ' (collection element)')
             if element == 'd64':
                 return _decimal_store(value, ' (collection element)') if isinstance(value, Decimal) else value

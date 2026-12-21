@@ -28,6 +28,28 @@ fn module_key(list<string> segments) → string {
 }
 
 @ public
+fn is_signed_int_text(string raw) → bool {
+    if raw.length() ≡ 0 then return false
+
+    mut int seen_digit ← 0
+    mut int index ← 0
+
+    for from raw let c {
+        if index ≡ 0 and ["+", "-"].contains(c) {
+            index ← index + 1
+            continue
+        }
+
+        if ¬ ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].contains(c) then return false
+
+        seen_digit ← seen_digit + 1
+        index ← index + 1
+    }
+
+    return seen_digit ≻ 0
+}
+
+@ public
 fn literal(string raw) → string ⇥ string {
     mut list<string> chars ← []
     mut bool escaped ← false
@@ -283,6 +305,22 @@ class Emitter {
         return context
     }
 
+    fn word_width(int width_node) → string ⇥ string {
+        let _ width ← self.atom(width_node)
+
+        if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return width
+
+        let _ bits ← self.kids(width_node)
+        let _ width_tag ← self.tag(width_node)
+        let _ bit_count ← when bits.length() ≡ 2 then hir.parse_int_atom(self.tree, bits[1]) else 0
+
+        if width_tag ≡ "signed-bits" and bit_count ≻ 0 then return "i§"(bit_count)
+
+        if width_tag ≡ "unsigned-bits" and bit_count ≻ 0 then return "u§"(bit_count)
+
+        throw "unsupported integer width"
+    }
+
     fn word(int type_atom, string expression, string context) → string ⇥ string {
         let _ node ← self.type_node(type_atom)
         let _ fields ← self.kids(node)
@@ -290,23 +328,23 @@ class Emitter {
 
         if tag ≡ "primitive" and fields.length() ≡ 2 and self.atom(fields[1]) ≡ "int" then return "_store(§, 'i64', 'checked', §)"(expression, literal(context))
 
-        if ¬ ["sized-numeric", "modular-word", "saturating-word"].contains(tag) then throw "unsupported numeric destination"
+        if tag ≡ "ranged-int" and fields.length() ≡ 5 {
+            let _ policy ← self.atom(fields[1])
 
-        let _ width_node ← fields[fields.length() - 1]
-        mut string width ← self.atom(width_node)
+            if ¬ ["trapping", "saturating", "wrapping"].contains(policy) then throw "unsupported ranged integer policy"
 
-        if ¬ ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) {
-            let _ bits ← self.kids(width_node)
-            let _ width_tag ← self.tag(width_node)
-            let _ bit_count ← when bits.length() ≡ 2 then hir.parse_int_atom(self.tree, bits[1]) else 0
+            let _ width ← self.word_width(fields[2])
+            let _ lo ← self.atom(fields[3])
+            let _ hi ← self.atom(fields[4])
 
-            if width_tag ≡ "signed-bits" and bit_count ≻ 0 then width ← "i§"(bit_count)
-            elif width_tag ≡ "unsigned-bits" and bit_count ≻ 0 then width ← "u§"(bit_count)
-            else {
-                throw "unsupported integer width"
-            }
+            if ¬ is_signed_int_text(lo) or ¬ is_signed_int_text(hi) then throw "invalid ranged integer bound"
+
+            return "_store_ranged(§, §, §, §, §, §)"(expression, literal(width), literal(policy), lo, hi, literal(context))
         }
 
+        if ¬ ["sized-numeric", "modular-word", "saturating-word"].contains(tag) then throw "unsupported numeric destination"
+
+        let _ width ← self.word_width(fields[fields.length() - 1])
         return "_store(§, §, §, §)"(expression, literal(width), literal(tag), literal(context))
     }
 
@@ -350,15 +388,39 @@ class Emitter {
             let _ width ← self.atom(fields[2])
 
             if ["f32", "f64", "d64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return width
+
+            if self.atom(fields[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(self.tag(fields[2])) then return self.word_width(fields[2])
         }
 
         if tag ≡ "bits" and fields.length() ≡ 2 and ["b8", "b16", "b32", "b64"].contains(self.atom(fields[1])) then return self.atom(fields[1])
 
         if ["modular-word", "saturating-word"].contains(tag) and fields.length() ≡ 2 {
-            let _ width ← self.atom(fields[1])
-
-            if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return "§:§"(tag, width)
+            let _ width ← self.word_width(fields[1])
+            return "§:§"(tag, width)
         }
+
+        if tag ≡ "ranged-int" and fields.length() ≡ 5 {
+            let _ policy ← self.atom(fields[1])
+
+            if ["trapping", "saturating", "wrapping"].contains(policy) {
+                let _ width ← self.word_width(fields[2])
+                let _ lo ← self.atom(fields[3])
+                let _ hi ← self.atom(fields[4])
+
+                if is_signed_int_text(lo) and is_signed_int_text(hi) then return "ranged:§:§:§:§"(policy, width, lo, hi)
+            }
+        }
+
+        if tag ≡ "option" and fields.length() ≡ 2 {
+            let _ inner_node ← self.type_node(fields[1])
+
+            if inner_node ≢ node {
+                let _ ? ← self.element_kind(fields[1])
+                return "option"
+            }
+        }
+
+        if ["struct", "record", "enum"].contains(tag) then return tag
 
         throw "unsupported tensor element"
     }
