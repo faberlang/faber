@@ -312,7 +312,7 @@ fn register_class(mut state.Emitter em, string owner, int node) → void ⇥ str
 }
 
 fn definition(mut state.Emitter em, string name, list<int> fnparts, string receiver) → list<string> ⇥ string {
-    if fnparts.length() ≺ 10 or ¬ ["sync-finite", "async-finite"].contains(em.atom(fnparts[8])) then throw "unsupported function"
+    if fnparts.length() ≺ 10 or ¬ ["sync-finite", "async-finite", "sync-stream", "async-stream"].contains(em.atom(fnparts[8])) then throw "unsupported function"
 
     if ¬ hir.is_nil(em.tree, fnparts[6]) and em.type_name(hir.parse_int_atom(em.tree, fnparts[6])) ≡ "" then throw "unsupported function error channel"
 
@@ -336,7 +336,8 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
         names.append(param)
     }
 
-    em.async_context ← em.atom(fnparts[8]) ≡ "async-finite"
+    let _ fn_mode ← em.atom(fnparts[8])
+    em.async_context ← ["async-finite", "async-stream"].contains(fn_mode)
     let _ prev_return ← em.return_type
     em.return_type ← em.type_name(hir.parse_int_atom(em.tree, fnparts[5]))
     let _ qualifier ← when em.async_context then "async " else ""
