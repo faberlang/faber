@@ -33,14 +33,14 @@ use radix_lir::{
     Function, Inst, IntBinOp, IntOvfOp, IntSatOp, MemFlags, Op, Program, Sig, SlotId, SlotKind,
     StackSlot, Term, TrapKind, Ty, ValId, ValidationError, sexp, validate,
 };
+#[cfg(test)]
+use radix_mir::MirPlaceBase;
 use radix_mir::{
     MirBinOp, MirBlockId, MirCallee, MirClosureEnvironment, MirClosureEnvironmentId, MirConstant,
-    MirFunction, MirFunctionId, MirLocalId, MirOperand, MirStatementKind, MirTempId,
-    MirTerminatorKind, MirType, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind,
-    ValidatedMir,
+    MirFunction, MirFunctionId, MirLocalId, MirOperand, MirParamMode, MirPlace, MirStatementKind,
+    MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValidationContext, MirValue, MirValueId,
+    MirValueKind, ValidatedMir,
 };
-#[cfg(test)]
-use radix_mir::{MirPlace, MirPlaceBase};
 use radix_types::{BitsWidth, FloatPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -557,6 +557,8 @@ struct FnSigInfo {
     sig: Sig,
     /// Full MIR parameter representations in MIR parameter order (including erased `Void`).
     param_reprs: Vec<ValueRepr>,
+    /// Whether each MIR parameter crosses the ABI by copy-in/copy-out address (`MutRef`).
+    param_by_ref: Vec<bool>,
     /// Semantic parameter types in MIR parameter order (for monomorphized overload selection).
     param_tys: Vec<TypeId>,
     ret_repr: ValueRepr,
@@ -666,6 +668,7 @@ pub fn lower_program_with_options(
 
         let mut params = Vec::new();
         let mut param_reprs = Vec::with_capacity(func.params.len());
+        let mut param_by_ref = Vec::with_capacity(func.params.len());
         let mut param_tys = Vec::with_capacity(func.params.len());
         if config.thread_arena {
             params.push(Ty::Ptr);
@@ -679,15 +682,26 @@ pub fn lower_program_with_options(
         }
         for param in &func.params {
             let repr = classify_repr_with_channels(mir_ctx, param.ty, &name, &channel_handles)?;
-            match &repr {
-                ValueRepr::Void | ValueRepr::Nil => {}
-                ValueRepr::Never => return Err(refuse("never-param", &name)),
-                ValueRepr::Scalar(info) => params.push(info.ty),
-                ValueRepr::Physical(_) | ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
-                    params.push(Ty::Ptr);
+            if matches!(repr, ValueRepr::Never) {
+                return Err(refuse("never-param", &name));
+            }
+            let by_ref = !func.is_generator
+                && param.mode == MirParamMode::MutRef
+                && !matches!(repr, ValueRepr::Void | ValueRepr::Nil);
+            if by_ref {
+                params.push(Ty::Ptr);
+            } else {
+                match &repr {
+                    ValueRepr::Void | ValueRepr::Nil => {}
+                    ValueRepr::Never => return Err(refuse("never-param", &name)),
+                    ValueRepr::Scalar(info) => params.push(info.ty),
+                    ValueRepr::Physical(_) | ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
+                        params.push(Ty::Ptr);
+                    }
                 }
             }
             param_reprs.push(repr);
+            param_by_ref.push(by_ref);
             param_tys.push(param.ty.semantic_id());
         }
 
@@ -753,6 +767,7 @@ pub fn lower_program_with_options(
                     cc: CallConv::FaberFast,
                 },
                 param_reprs,
+                param_by_ref,
                 param_tys,
                 ret_repr,
                 ret_out,
@@ -893,6 +908,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) arena_val: Option<ValId>,
     pub(crate) ret_out_ptr: Option<ValId>,
     pub(crate) err_ptr: Option<ValId>,
+    pub(crate) mut_ref_out_slots: Vec<(MirLocalId, SlotId)>,
     pub(crate) next_val: u32,
     pub(crate) next_block: u32,
     pub(crate) slots: Vec<StackSlot>,
@@ -1016,6 +1032,103 @@ impl FnLowerer<'_> {
                 flags: MemFlags::natural(),
             },
         });
+    }
+
+    /// Copy every `MutRef` parameter's final value back through its caller-supplied address.
+    ///
+    /// When `child` is `Some`, heap handles and pointer-bearing physical aggregates are
+    /// promoted out of the detached child arena before writing through `*out_addr` and
+    /// before the child arena is released.
+    pub(crate) fn emit_mut_ref_writebacks(
+        &mut self,
+        child: Option<ValId>,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let entries = self.mut_ref_out_slots.clone();
+        for (local_id, addr_slot) in entries {
+            let out_addr = self.load_slot(&mut cursor.insts, addr_slot, Ty::Ptr);
+            let storage = self.local_storage[&local_id].clone();
+            match storage {
+                LocalStorage::Void | LocalStorage::Nil => {}
+                LocalStorage::Scalar { slot, info } => {
+                    let val = self.load_slot(&mut cursor.insts, slot, info.ty);
+                    self.store_through(&mut cursor.insts, out_addr, val);
+                }
+                LocalStorage::RuntimeArray { slot, info } => {
+                    let mut handle = self.load_slot(&mut cursor.insts, slot, Ty::Ptr);
+                    if let Some(c) = child {
+                        let repr = ValueRepr::RuntimeArray(info);
+                        handle =
+                            self.emit_arena_promote_ptr(&mut cursor.insts, c, handle, &repr)?;
+                    }
+                    self.store_through(&mut cursor.insts, out_addr, handle);
+                }
+                LocalStorage::Handle { slot, kind } => {
+                    let mut ptr = self.load_slot(&mut cursor.insts, slot, Ty::Ptr);
+                    if let Some(c) = child {
+                        let repr = ValueRepr::Handle(kind);
+                        ptr = self.emit_arena_promote_ptr(&mut cursor.insts, c, ptr, &repr)?;
+                    }
+                    self.store_through(&mut cursor.insts, out_addr, ptr);
+                }
+                LocalStorage::Physical { slot, layout } => {
+                    let src_addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                    self.emit_mem_copy(&mut cursor.insts, out_addr, src_addr, layout.size);
+                    if let Some(c) = child {
+                        self.emit_arena_promote_physical_in_place(
+                            c, out_addr, &layout, cursor, completed,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Write caller `MutRef` scratch cells back to their original places or temporaries.
+    pub(crate) fn apply_mut_ref_writebacks(
+        &mut self,
+        args: &[MirOperand],
+        writebacks: &[MutRefWriteback],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        for wb in writebacks {
+            let final_val = match &wb.repr {
+                ValueRepr::Void => LoweredValue::Void,
+                ValueRepr::Nil => LoweredValue::Nil,
+                ValueRepr::Never => return Err(refuse("never-arg", &self.name)),
+                ValueRepr::Scalar(info) => {
+                    let v = self.load_slot(&mut cursor.insts, wb.cell_slot, info.ty);
+                    LoweredValue::Scalar(v, *info)
+                }
+                ValueRepr::RuntimeArray(_) => {
+                    let handle = self.load_slot(&mut cursor.insts, wb.cell_slot, Ty::Ptr);
+                    LoweredValue::RuntimeArray { handle }
+                }
+                ValueRepr::Handle(kind) => {
+                    let ptr = self.load_slot(&mut cursor.insts, wb.cell_slot, Ty::Ptr);
+                    LoweredValue::Handle { ptr, kind: *kind }
+                }
+                ValueRepr::Physical(layout) => {
+                    let addr = self.emit_stack_addr(&mut cursor.insts, wb.cell_slot);
+                    LoweredValue::Physical {
+                        addr,
+                        layout: layout.clone(),
+                        base_place: None,
+                    }
+                }
+            };
+            let place = match &args[wb.arg_idx] {
+                MirOperand::Place(p) => p.clone(),
+                MirOperand::Temp(id) => MirPlace::temp(*id),
+                _ => continue,
+            };
+            let dest = self.resolve_place_typed(&place, cursor, completed)?;
+            self.write_resolved_place(dest, final_val, cursor, completed)?;
+        }
+        Ok(())
     }
 
     fn resolve_block(&self, id: MirBlockId) -> Result<BlockId, LowerError> {
@@ -2493,25 +2606,77 @@ fn bind_entry_params(
             lowerer.store_slot(&mut cursor.insts, slot, env_param);
         }
     }
-    for param in &func.params {
+    for (idx, param) in func.params.iter().enumerate() {
+        let by_ref = sig_info.param_by_ref.get(idx).copied().unwrap_or(false);
         let storage = lowerer.local_storage[&param.local].clone();
-        match storage {
-            LocalStorage::Void | LocalStorage::Nil => {}
-            LocalStorage::Scalar { slot, info } => {
-                let pv = lowerer.alloc_val();
-                cursor.cur_bb_params.push((pv, info.ty));
-                lowerer.store_slot(&mut cursor.insts, slot, pv);
+        if by_ref {
+            match storage {
+                LocalStorage::Void | LocalStorage::Nil => {}
+                LocalStorage::Scalar { slot, info } => {
+                    let addr_val = lowerer.alloc_val();
+                    cursor.cur_bb_params.push((addr_val, Ty::Ptr));
+                    let addr_slot = lowerer.alloc_slot(Ty::Ptr);
+                    lowerer.store_slot(&mut cursor.insts, addr_slot, addr_val);
+                    lowerer.mut_ref_out_slots.push((param.local, addr_slot));
+                    let init_val = lowerer.alloc_val();
+                    cursor.insts.push(Inst {
+                        results: vec![(init_val, info.ty)],
+                        op: Op::Load {
+                            addr: addr_val,
+                            offset: 0,
+                            ty: info.ty,
+                            flags: MemFlags::natural(),
+                        },
+                    });
+                    lowerer.store_slot(&mut cursor.insts, slot, init_val);
+                }
+                LocalStorage::Physical { slot, layout } => {
+                    let addr_val = lowerer.alloc_val();
+                    cursor.cur_bb_params.push((addr_val, Ty::Ptr));
+                    let addr_slot = lowerer.alloc_slot(Ty::Ptr);
+                    lowerer.store_slot(&mut cursor.insts, addr_slot, addr_val);
+                    lowerer.mut_ref_out_slots.push((param.local, addr_slot));
+                    let dst_ptr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
+                    lowerer.emit_mem_copy(&mut cursor.insts, dst_ptr, addr_val, layout.size);
+                }
+                LocalStorage::RuntimeArray { slot, .. } | LocalStorage::Handle { slot, .. } => {
+                    let addr_val = lowerer.alloc_val();
+                    cursor.cur_bb_params.push((addr_val, Ty::Ptr));
+                    let addr_slot = lowerer.alloc_slot(Ty::Ptr);
+                    lowerer.store_slot(&mut cursor.insts, addr_slot, addr_val);
+                    lowerer.mut_ref_out_slots.push((param.local, addr_slot));
+                    let init_val = lowerer.alloc_val();
+                    cursor.insts.push(Inst {
+                        results: vec![(init_val, Ty::Ptr)],
+                        op: Op::Load {
+                            addr: addr_val,
+                            offset: 0,
+                            ty: Ty::Ptr,
+                            flags: MemFlags::natural(),
+                        },
+                    });
+                    lowerer.store_slot(&mut cursor.insts, slot, init_val);
+                }
             }
-            LocalStorage::Physical { slot, layout } => {
-                let src_ptr = lowerer.alloc_val();
-                cursor.cur_bb_params.push((src_ptr, Ty::Ptr));
-                let dst_ptr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
-                lowerer.emit_mem_copy(&mut cursor.insts, dst_ptr, src_ptr, layout.size);
-            }
-            LocalStorage::RuntimeArray { slot, .. } | LocalStorage::Handle { slot, .. } => {
-                let pv = lowerer.alloc_val();
-                cursor.cur_bb_params.push((pv, Ty::Ptr));
-                lowerer.store_slot(&mut cursor.insts, slot, pv);
+        } else {
+            match storage {
+                LocalStorage::Void | LocalStorage::Nil => {}
+                LocalStorage::Scalar { slot, info } => {
+                    let pv = lowerer.alloc_val();
+                    cursor.cur_bb_params.push((pv, info.ty));
+                    lowerer.store_slot(&mut cursor.insts, slot, pv);
+                }
+                LocalStorage::Physical { slot, layout } => {
+                    let src_ptr = lowerer.alloc_val();
+                    cursor.cur_bb_params.push((src_ptr, Ty::Ptr));
+                    let dst_ptr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
+                    lowerer.emit_mem_copy(&mut cursor.insts, dst_ptr, src_ptr, layout.size);
+                }
+                LocalStorage::RuntimeArray { slot, .. } | LocalStorage::Handle { slot, .. } => {
+                    let pv = lowerer.alloc_val();
+                    cursor.cur_bb_params.push((pv, Ty::Ptr));
+                    lowerer.store_slot(&mut cursor.insts, slot, pv);
+                }
             }
         }
     }
@@ -2601,6 +2766,7 @@ fn lower_function(
         arena_val: None,
         ret_out_ptr: None,
         err_ptr: None,
+        mut_ref_out_slots: vec![],
         next_val: 0,
         next_block: 0,
         slots: vec![],
@@ -2892,10 +3058,11 @@ fn lower_function(
                             context: lowerer.name.clone(),
                         });
                     }
-                    let mut lir_args = lower_call_args(
+                    let (mut lir_args, writebacks) = lower_call_args(
                         &mut lowerer,
                         args,
                         &callee_sig.param_reprs,
+                        &callee_sig.param_by_ref,
                         &mut cursor,
                         &mut completed_blocks,
                     )?;
@@ -2927,6 +3094,12 @@ fn lower_function(
                             args: lir_args,
                         },
                     });
+                    lowerer.apply_mut_ref_writebacks(
+                        args,
+                        &writebacks,
+                        &mut cursor,
+                        &mut completed_blocks,
+                    )?;
                     if let Some(dest_place) = destination {
                         match (&callee_sig.ret_repr, ret_val, out_slot) {
                             (ValueRepr::Void | ValueRepr::Nil | ValueRepr::Never, _, _) => {}
@@ -3178,6 +3351,7 @@ fn lower_function(
                     let tag = lowerer.emit_const(&mut cursor.insts, Constant::I8(0));
                     vals.push(tag);
                 }
+                lowerer.emit_mut_ref_writebacks(child, &mut cursor, &mut completed_blocks)?;
                 lowerer.emit_lifecycle_epilogue_finish(&mut cursor.insts, child)?;
                 Term::Return { vals }
             }
@@ -3363,6 +3537,7 @@ fn lower_function(
                 if err_child.is_none() {
                     err_child = lowerer.emit_arena_detach(&mut cursor.insts)?;
                 }
+                lowerer.emit_mut_ref_writebacks(err_child, &mut cursor, &mut completed_blocks)?;
                 lowerer.emit_lifecycle_epilogue_finish(&mut cursor.insts, err_child)?;
                 Term::Return { vals }
             }
@@ -3443,10 +3618,11 @@ fn lower_function(
                     .get(&callee_id)
                     .ok_or(LowerError::UnknownFunction(callee_id))?
                     .clone();
-                let mut lir_args = lower_call_args(
+                let (mut lir_args, writebacks) = lower_call_args(
                     &mut lowerer,
                     args,
                     &callee_sig.param_reprs,
+                    &callee_sig.param_by_ref,
                     &mut cursor,
                     &mut completed_blocks,
                 )?;
@@ -3528,6 +3704,12 @@ fn lower_function(
                         args: lir_args,
                     },
                 });
+                lowerer.apply_mut_ref_writebacks(
+                    args,
+                    &writebacks,
+                    &mut cursor,
+                    &mut completed_blocks,
+                )?;
 
                 let zero_tag = lowerer.emit_const(&mut cursor.insts, Constant::I8(0));
                 let is_err = lowerer.alloc_val();
@@ -3793,23 +3975,35 @@ pub(crate) fn alloc_storage(
     }
 }
 
+/// Pending caller copy-out record for a `MutRef` call argument.
+#[derive(Debug, Clone)]
+pub(crate) struct MutRefWriteback {
+    pub(crate) arg_idx: usize,
+    pub(crate) cell_slot: SlotId,
+    pub(crate) repr: ValueRepr,
+}
+
 /// Lower MIR call arguments aligned to the unfiltered `param_reprs` list so
 /// erased `Void` parameters never drift subsequent argument indices.
 pub(crate) fn lower_call_args(
     lowerer: &mut FnLowerer<'_>,
     args: &[MirOperand],
     param_reprs: &[ValueRepr],
+    param_by_ref: &[bool],
     cursor: &mut BlockCursor,
     completed: &mut Vec<Block>,
-) -> Result<Vec<ValId>, LowerError> {
+) -> Result<(Vec<ValId>, Vec<MutRefWriteback>), LowerError> {
     if args.len() != param_reprs.len() {
         return Err(refuse("call-arg-arity-mismatch", &lowerer.name));
     }
     let mut lir_args = Vec::with_capacity(args.len() + usize::from(lowerer.arena_val.is_some()));
+    let mut writebacks = Vec::new();
     if let Some(arena) = lowerer.arena_val {
         lir_args.push(arena);
     }
-    for (arg, repr) in args.iter().zip(param_reprs) {
+    for (arg_idx, (arg, repr)) in args.iter().zip(param_reprs).enumerate() {
+        let by_ref = param_by_ref.get(arg_idx).copied().unwrap_or(false);
+        let writes_back = by_ref && matches!(arg, MirOperand::Place(_) | MirOperand::Temp(_));
         match repr {
             ValueRepr::Void => {
                 // Validate the operand cleanly without emitting any LIR argument lane.
@@ -3833,7 +4027,21 @@ pub(crate) fn lower_call_args(
                 let (v, v_info) =
                     lowerer.lower_scalar_operand(arg, cursor, completed, Some(*info))?;
                 let v = lowerer.widen_scalar(&mut cursor.insts, v, v_info, info.ty);
-                lir_args.push(v);
+                if by_ref {
+                    let cell_slot = lowerer.alloc_slot(info.ty);
+                    lowerer.store_slot(&mut cursor.insts, cell_slot, v);
+                    let cell_addr = lowerer.emit_stack_addr(&mut cursor.insts, cell_slot);
+                    lir_args.push(cell_addr);
+                    if writes_back {
+                        writebacks.push(MutRefWriteback {
+                            arg_idx,
+                            cell_slot,
+                            repr: repr.clone(),
+                        });
+                    }
+                } else {
+                    lir_args.push(v);
+                }
             }
             ValueRepr::RuntimeArray(_) => {
                 let raw = lowerer.lower_typed_operand(arg, cursor, completed, Some(repr))?;
@@ -3841,7 +4049,21 @@ pub(crate) fn lower_call_args(
                 let LoweredValue::RuntimeArray { handle, .. } = coerced else {
                     return Err(refuse("call-arg-repr-mismatch", &lowerer.name));
                 };
-                lir_args.push(handle);
+                if by_ref {
+                    let cell_slot = lowerer.alloc_slot(Ty::Ptr);
+                    lowerer.store_slot(&mut cursor.insts, cell_slot, handle);
+                    let cell_addr = lowerer.emit_stack_addr(&mut cursor.insts, cell_slot);
+                    lir_args.push(cell_addr);
+                    if writes_back {
+                        writebacks.push(MutRefWriteback {
+                            arg_idx,
+                            cell_slot,
+                            repr: repr.clone(),
+                        });
+                    }
+                } else {
+                    lir_args.push(handle);
+                }
             }
             ValueRepr::Handle(kind) => {
                 let raw = lowerer.lower_typed_operand(arg, cursor, completed, Some(repr))?;
@@ -3856,7 +4078,21 @@ pub(crate) fn lower_call_args(
                 if val_kind != *kind {
                     return Err(refuse("call-arg-repr-mismatch", &lowerer.name));
                 }
-                lir_args.push(ptr);
+                if by_ref {
+                    let cell_slot = lowerer.alloc_slot(Ty::Ptr);
+                    lowerer.store_slot(&mut cursor.insts, cell_slot, ptr);
+                    let cell_addr = lowerer.emit_stack_addr(&mut cursor.insts, cell_slot);
+                    lir_args.push(cell_addr);
+                    if writes_back {
+                        writebacks.push(MutRefWriteback {
+                            arg_idx,
+                            cell_slot,
+                            repr: repr.clone(),
+                        });
+                    }
+                } else {
+                    lir_args.push(ptr);
+                }
             }
             ValueRepr::Physical(layout) => {
                 let raw = lowerer.lower_typed_operand(arg, cursor, completed, Some(repr))?;
@@ -3864,14 +4100,28 @@ pub(crate) fn lower_call_args(
                 let LoweredValue::Physical { addr, .. } = coerced else {
                     return Err(refuse("call-arg-repr-mismatch", &lowerer.name));
                 };
-                // Snapshot into caller-owned argument storage to preserve by-value semantics
-                // even if callee accesses aliases or caller passes overlapping storage.
-                let arg_addr = lowerer.snapshot_physical(&mut cursor.insts, addr, layout);
-                lir_args.push(arg_addr);
+                if by_ref {
+                    let cell_slot = lowerer.alloc_layout_slot(layout.size, layout.align);
+                    let cell_addr = lowerer.emit_stack_addr(&mut cursor.insts, cell_slot);
+                    lowerer.emit_mem_copy(&mut cursor.insts, cell_addr, addr, layout.size);
+                    lir_args.push(cell_addr);
+                    if writes_back {
+                        writebacks.push(MutRefWriteback {
+                            arg_idx,
+                            cell_slot,
+                            repr: repr.clone(),
+                        });
+                    }
+                } else {
+                    // Snapshot into caller-owned argument storage to preserve by-value semantics
+                    // even if callee accesses aliases or caller passes overlapping storage.
+                    let arg_addr = lowerer.snapshot_physical(&mut cursor.insts, addr, layout);
+                    lir_args.push(arg_addr);
+                }
             }
         }
     }
-    Ok(lir_args)
+    Ok((lir_args, writebacks))
 }
 
 mod adt;
