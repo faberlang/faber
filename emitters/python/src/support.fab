@@ -18,6 +18,7 @@ fn prelude() → string {
             import asyncio
             import math
             import operator
+            import os
             import itertools
             import struct
             from decimal import Decimal, ROUND_HALF_EVEN, getcontext, localcontext
@@ -25,6 +26,19 @@ fn prelude() → string {
         finally:
             if _script_dir:
                 sys.path.insert(0, _first)
+
+        # Match the runner's 10000-call depth limit without crashing on Python's default 1000.
+        sys.setrecursionlimit(max(sys.getrecursionlimit(), 10003))
+        _prev_excepthook = sys.excepthook
+
+        def _excepthook(exc_type, exc, tb):
+            if issubclass(exc_type, RecursionError):
+                sys.stdout.flush()
+                print('error: call depth limit of 10000 exceeded', file=sys.stderr, flush=True)
+                os._exit(70)
+            _prev_excepthook(exc_type, exc, tb)
+
+        sys.excepthook = _excepthook
 
         # Keep decimal intermediates exact past 128-bit carriers until store time.
         getcontext().prec = max(getcontext().prec, 1024)
@@ -85,9 +99,22 @@ fn prelude() → string {
             print(prefix + reason, file=sys.stderr)
             raise SystemExit(exit_code)
 
+        _ABORT_EXIT_CODES = {
+            'ERR001': 66, 'ERR002': 77, 'ERR003': 74, 'ERR004': 74,
+            'ERR006': 73, 'ERR007': 75, 'ERR008': 69, 'ERR009': 74,
+            'ERR010': 73, 'ERR011': 74, 'ERR012': 74, 'ERR014': 69,
+            'ERR015': 75,
+        }
+
         def _abort(reason='assertion failed'):
             print('abort: ' + reason, file=sys.stderr)
-            raise SystemExit(70)
+            code = 70
+            if reason and not reason[0].isspace():
+                for i, ch in enumerate(reason):
+                    if ch.isspace():
+                        code = _ABORT_EXIT_CODES.get(reason[:i], 70)
+                        break
+            raise SystemExit(code)
 
         def _parse_decimal_int(text):
             negative = text.startswith('-')
@@ -139,10 +166,145 @@ fn prelude() → string {
             line = sys.stdin.readline()
             return line.removesuffix('\n') if line else None
 
+        class _Shifted:
+            __slots__ = ('base', 'shift')
+
+            def __init__(self, base, shift):
+                self.base = base
+                self.shift = shift
+
+            def __neg__(self):
+                return _Shifted(-self.base, self.shift)
+
+            def __pos__(self):
+                return self
+
+            def __bool__(self):
+                return bool(self.base)
+
+            def _materialize(self):
+                if self.shift > 65536:
+                    _trap('integer overflow')
+                return self.base << self.shift
+
+            def _combine(self, other, sign):
+                lo = min(self.shift, other.shift)
+                diff = abs(self.shift - other.shift)
+                if diff <= 65536:
+                    a = self.base << (self.shift - lo)
+                    b = other.base << (other.shift - lo)
+                    total = a + sign * b
+                    if total == 0:
+                        return 0
+                    return _Shifted(total, lo) if lo > 1024 else (total << lo)
+                return self._materialize() + sign * other._materialize()
+
+            def __add__(self, other):
+                if isinstance(other, _Shifted):
+                    return self._combine(other, 1)
+                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+                    return self
+                return self._materialize() + other
+
+            def __radd__(self, other):
+                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+                    return self
+                return other + self._materialize()
+
+            def __sub__(self, other):
+                if isinstance(other, _Shifted):
+                    return self._combine(other, -1)
+                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+                    return self
+                return self._materialize() - other
+
+            def __rsub__(self, other):
+                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+                    return -self
+                return other - self._materialize()
+
+            def __mul__(self, other):
+                if isinstance(other, _Shifted):
+                    return _Shifted(self.base * other.base, self.shift + other.shift)
+                if isinstance(other, int) and not isinstance(other, bool):
+                    return 0 if other == 0 else _Shifted(self.base * other, self.shift)
+                return self._materialize() * other
+
+            def __rmul__(self, other):
+                return self.__mul__(other)
+
+            def __eq__(self, other):
+                if isinstance(other, _Shifted):
+                    if self.shift == other.shift:
+                        return self.base == other.base
+                    if self.shift > other.shift:
+                        d = self.shift - other.shift
+                        return d <= other.base.bit_length() and (self.base << d) == other.base
+                    d = other.shift - self.shift
+                    return d <= self.base.bit_length() and self.base == (other.base << d)
+                if isinstance(other, int) and not isinstance(other, bool):
+                    if other == 0 or (other < 0) != (self.base < 0) or other.bit_length() <= self.shift:
+                        return False
+                    tz = (other & -other).bit_length() - 1
+                    return tz >= self.shift and (other >> self.shift) == self.base
+                return NotImplemented
+
+            def __lt__(self, other):
+                if isinstance(other, _Shifted):
+                    if (self.base < 0) != (other.base < 0):
+                        return self.base < 0
+                    if self.shift == other.shift:
+                        return self.base < other.base
+                    if self.shift > other.shift:
+                        d = self.shift - other.shift
+                        if d > other.base.bit_length():
+                            return self.base < 0
+                        return (self.base << d) < other.base
+                    d = other.shift - self.shift
+                    if d > self.base.bit_length():
+                        return other.base > 0
+                    return self.base < (other.base << d)
+                if isinstance(other, int) and not isinstance(other, bool):
+                    if (self.base < 0) != (other < 0) or other == 0 or other.bit_length() <= self.shift:
+                        return self.base < 0
+                    q = other >> self.shift
+                    if self.base != q:
+                        return self.base < q
+                    tz = (other & -other).bit_length() - 1
+                    return tz < self.shift
+                return NotImplemented
+
+            def __le__(self, other):
+                return self == other or self < other
+
+            def __gt__(self, other):
+                return not (self <= other)
+
+            def __ge__(self, other):
+                return not (self < other)
+
         def _store(value, width, policy, context):
-            size = 1 << int(width[1:])
+            bits = int(width[1:])
+            size = 1 << bits
             lower = -(size // 2) if width[0] == 'i' else 0
             upper = lower + size - 1
+            if isinstance(value, _Shifted):
+                if value.shift >= bits:
+                    if policy == 'modular-word':
+                        return 0
+                    if policy == 'saturating-word':
+                        return upper if value.base > 0 else lower
+                    if not context:
+                        raise _Failure('integer conversion out of range', 65, 'ERR017')
+                    rendered = context.replace(' was inferred from ', f' was inferred as `{width}` from ', 1)
+                    display = str(value._materialize()) if value.shift <= 4096 else f'{value.base}<<{value.shift}'
+                    detail = f'{display} does not fit in `{width}`{rendered}'
+                    if not context.startswith(' (declaration of '):
+                        detail += ' (integer overflow)'
+                    if value.base < 0 and width[0] == 'u':
+                        detail += ' (a negative value cannot be stored in an unsigned slot)'
+                    _trap(detail)
+                value = value._materialize()
             if lower <= value <= upper:
                 return value
             if policy == 'modular-word':
@@ -185,20 +347,41 @@ fn prelude() → string {
             return zip(*sources)
 
         def _divide(left, right, operation):
+            if isinstance(right, _Shifted):
+                right = right._materialize()
             if not right:
                 if operation is operator.mod:
-                    _trap('modular division failed', 70, 'ERR034')
+                    _trap('integer division failed', 70, 'ERR032')
                 if operation is operator.floordiv:
                     _trap('integer division failed', 70, 'ERR032')
                 _trap('integer division failed')
+            if isinstance(left, _Shifted):
+                if right > 0 and (right & (right - 1)) == 0:
+                    k = right.bit_length() - 1
+                    if operation is operator.mod:
+                        return 0 if left.shift >= k else left._materialize() % right
+                    if operation is operator.floordiv:
+                        return _shift(left, k, False)
+                left = left._materialize()
             return operation(left, right)
 
         def _shift(value, count, left):
             if count < 0:
                 _trap('negative shift count')
-            if left and value and count > 64:
-                _trap('integer overflow')
-            return value << count if left else value >> count
+            if isinstance(value, _Shifted):
+                if left:
+                    return _Shifted(value.base, value.shift + count)
+                if count < value.shift:
+                    rem = value.shift - count
+                    return _Shifted(value.base, rem) if rem > 1024 else (value.base << rem)
+                return _shift(value.base, count - value.shift, False)
+            if not value:
+                return 0
+            if left:
+                return _Shifted(value, count) if count > 1024 else (value << count)
+            if count > value.bit_length():
+                return -1 if value < 0 else 0
+            return value >> count
 
         def _index(items, i):
             if not 0 <= i < len(items):
@@ -352,23 +535,23 @@ fn prelude() → string {
                 _trap('tensor create invalid shape')
             return [_cell(value, element)] * math.prod(shape)
 
-        def _offset(shape, coords):
+        def _offset(shape, coords, message='tensor get invalid index'):
             if isinstance(coords, int) and not isinstance(coords, bool):
                 coords = [coords]
             if len(shape) != len(coords):
-                _trap('tensor get invalid index')
+                _trap(message)
             position = 0
             for extent, i in zip(shape, coords):
                 if not 0 <= i < extent:
-                    _trap('tensor get invalid index')
+                    _trap(message)
                 position = position * extent + i
             return position
 
         def _get(values, shape, coords):
-            return values[_offset(shape, coords)]
+            return values[_offset(shape, coords, 'tensor get invalid index')]
 
         def _put(values, shape, coords, value, element):
-            values[_offset(shape, coords)] = _cell(value, element)
+            values[_offset(shape, coords, 'tensor set invalid index')] = _cell(value, element)
 
         def _matmul(a, left_shape, b, right_shape):
             rows, k = left_shape
@@ -421,6 +604,68 @@ fn prelude() → string {
                 a, b, epsilon = _f32(a), _f32(b), _f32(epsilon)
             return abs(a - b) <= epsilon * max(abs(a), abs(b))
 
+        _FAULT_TYPE_WORDS = {
+            'bivalens': 'bool',
+            'instans': 'instant',
+            'littera': 'character',
+            'valor': 'value',
+            'lista': 'list',
+            'verba': 'words',
+            'paginae': 'pages',
+            'ranged lista': 'ranged list',
+            'tabula': 'map',
+            'genus': 'record',
+            'nihil': 'none',
+            'sermo': 'channel',
+            'numerus': 'integer',
+            'fractus': 'float',
+            'textus': 'text',
+            'decimal': 'decimal',
+        }
+
+        _FAULT_DISPLAY = {
+            'IndexFault.NegativeIndex': ('ERR018', 'expected non-negative integer index'),
+            'IndexFault.ListIndexOutOfBounds': ('ERR019', 'array index out of bounds'),
+            'IndexFault.ListWindowOutOfBounds': ('ERR020', 'list window out of bounds'),
+            'IndexFault.TextIndexOutOfBounds': ('ERR021', 'text index out of bounds'),
+            'IndexFault.TextWindowOutOfBounds': ('ERR022', 'text window out of bounds'),
+            'IndexFault.BytesIndexOutOfBounds': ('ERR023', 'list<b8> index trap'),
+            'IndexFault.TensorStoreOutOfBounds': ('ERR024', 'tensor set invalid index'),
+            'MapFault.MissingKey': ('ERR025', 'map missing key'),
+            'MapFault.ChangedDuringIteration': ('ERR026', 'map changed size during iteration'),
+            'MapFault.PushAtCapacity': ('ERR027', 'bounded collection push at capacity'),
+            'RangeFault.RangeStep': ('ERR028', 'range step must be positive'),
+            'RangeFault.IntervalStep': ('ERR029', 'interval step must be positive'),
+            'RangeFault.IntervalBoundsMonotonic': ('ERR030', 'interval bounds must be monotonic (start ≼ end)'),
+            'RangeFault.IntervalClampEmpty': ('ERR031', 'interval clamp produced an empty interval'),
+            'ArithmeticaFault.DivideByZero': ('ERR032', 'integer division failed'),
+            'ArithmeticaFault.Overflow': ('ERR033', 'integer overflow'),
+            'ArithmeticaFault.ModulusDivideByZero': ('ERR034', 'modular division failed'),
+            'ArithmeticaFault.NegativeShiftCount': ('ERR035', 'negative shift count'),
+            'ArithmeticaFault.ShiftCountTooLarge': ('ERR036', 'integer overflow'),
+            'ArithmeticaFault.NegativeExponent': ('ERR037', 'integer power failed: negative exponent'),
+        }
+
+        def _fault_display(value):
+            if not value.variant:
+                return None
+            if value.name == 'ConversioFault.Failed':
+                src = _FAULT_TYPE_WORDS.get(value.get('from', ''), value.get('from', ''))
+                dst = _FAULT_TYPE_WORDS.get(value.get('to', ''), value.get('to', ''))
+                return f'[ERR016] {src} to {dst} conversion failed'
+            if value.name == 'ConversioFault.OutOfRange':
+                src = _FAULT_TYPE_WORDS.get(value.get('from', ''), value.get('from', ''))
+                dst = _FAULT_TYPE_WORDS.get(value.get('to', ''), value.get('to', ''))
+                if src == dst == 'integer':
+                    return '[ERR017] integer conversion out of range'
+                if src == 'float' and dst == 'integer':
+                    return '[ERR017] float to integer conversion out of range'
+                if src == dst:
+                    return f'[ERR017] {dst} conversion out of range'
+                return f'[ERR017] {src} to {dst} conversion out of range'
+            entry = _FAULT_DISPLAY.get(value.name)
+            return f'[{entry[0]}] {entry[1]}' if entry else None
+
         def _show(value, words, nested=False):
             if isinstance(value, bool):
                 return words[0] if value else words[1]
@@ -431,6 +676,9 @@ fn prelude() → string {
             if isinstance(value, Decimal):
                 return _decimal_text(value)
             if isinstance(value, _Object):
+                fault = _fault_display(value)
+                if fault is not None:
+                    return fault
                 fields = ', '.join(key + ' = ' + _show(item, words, True) for key, item in value.items())
                 if value.kind == 'record':
                     return '{ ' + fields + ' }' if fields else '{}'
