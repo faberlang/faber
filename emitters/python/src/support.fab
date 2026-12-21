@@ -22,7 +22,7 @@ fn prelude() → string {
             import os
             import itertools
             import struct
-            from decimal import Decimal, ROUND_HALF_EVEN, getcontext, localcontext
+            from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP, getcontext, localcontext
             from fractions import Fraction
         finally:
             if _script_dir:
@@ -285,6 +285,9 @@ fn prelude() → string {
 
             def __pos__(self):
                 return self
+
+            def __abs__(self):
+                return -self if self.terms and self.terms[-1][1] < 0 else self
 
             def __bool__(self):
                 return bool(self.terms)
@@ -619,13 +622,21 @@ fn prelude() → string {
                 return 'NaN' if math.isnan(value) else str(value)
             if not narrow and value.is_integer():
                 return format(value, '.1f')
-            text = repr(value)
             if narrow:
+                if value == 0.0:
+                    return '-0.0' if math.copysign(1.0, value) < 0 else '0.0'
+                exact = Decimal(value)
                 for digits in range(1, 10):
-                    text = format(value, f'.{digits}g')
+                    with localcontext() as ctx:
+                        ctx.prec = digits
+                        ctx.rounding = ROUND_HALF_UP
+                        cand = +exact
+                    text = format(cand, 'f')
                     if _f32(float(text)) == value:
-                        break
-            text = format(Decimal(text), 'f')
+                        return text if '.' in text else text + '.0'
+                text = format(exact, 'f')
+                return text if '.' in text else text + '.0'
+            text = format(Decimal(repr(value)), 'f')
             return text if '.' in text else text + '.0'
 
         def _frac_to_f64(value):
