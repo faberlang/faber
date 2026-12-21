@@ -354,6 +354,103 @@ assert nested == nested2 and hash(nested) == hash(nested2)
 '''
     run("python3", "-c", runtime_check, scalar_script)
 
+    wave7_check = r'''
+import io, math, runpy, struct, sys
+from contextlib import redirect_stderr
+m = runpy.run_path(sys.argv[1])
+_store_ranged = m["_store_ranged"]
+_shift, _recover, _Failure = m["_shift"], m["_recover"], m["_Failure"]
+_cell, _expand = m["_cell"], m["_expand"]
+_f16, _f16_to_bits, _bits_to_f16 = m["_f16"], m["_f16_to_bits"], m["_bits_to_f16"]
+_bf16, _bf16_to_bits, _bits_to_bf16 = m["_bf16"], m["_bf16_to_bits"], m["_bits_to_bf16"]
+
+# _store_ranged: trapping, saturating, wrapping, u64 endpoints, and _Shifted
+assert _store_ranged(2, "i32", "trapping", -2, 2, " (declaration of `a`)") == 2
+assert _store_ranged(-2, "i32", "trapping", -2, 2, " (declaration of `a`)") == -2
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store_ranged(3, "i32", "trapping", -2, 2, " (declaration of `boom`)")
+    raise AssertionError("expected trapping ranged-int trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: 3 does not fit in `trapping<i32, -2‥3>` (declaration of `boom`) (integer overflow)\n", buf.getvalue()
+
+u64_max = (1 << 64) - 1
+u64_hi = 1 << 63
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store_ranged(u64_hi - 1, "u64", "trapping", u64_hi, u64_max, " (declaration of `value`)")
+    raise AssertionError("expected u64 ranged-int trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert "does not fit in `trapping<u64, 9223372036854775808‥18446744073709551616>`" in buf.getvalue(), buf.getvalue()
+assert _recover(lambda: _store_ranged(5, "u8", "trapping", 1, 4, ""), lambda: 42) == 42
+
+assert _store_ranged(-5, "i16", "saturating", -2, 2, "") == -2
+assert _store_ranged(99, "i16", "saturating", -2, 2, "") == 2
+assert _store_ranged(0, "i16", "saturating", -2, 2, "") == 0
+assert _store_ranged(_shift(1, 2000, True), "u64", "saturating", 10, u64_max, "") == u64_max
+assert _store_ranged(_shift(-1, 2000, True), "i64", "saturating", -10, 10, "") == -10
+
+assert _store_ranged(6, "i32", "wrapping", -2, 2, "") == 1
+assert _store_ranged(-1, "u64", "wrapping", 0, u64_max, "") == u64_max
+assert _store_ranged(0, "u64", "wrapping", u64_max, u64_max, "") == u64_max
+assert _store_ranged(-1, "u64", "wrapping", 1, u64_max, "") == u64_max - 1
+assert _store_ranged(_shift(1, 2000, True), "u64", "wrapping", 0, u64_max, "") == 0
+assert _store_ranged(_shift(1, 2000, True) + 3, "u8", "wrapping", 0, 15, "") == 3
+assert _store_ranged(_shift(1, 1025, True), "u8", "wrapping", 1, 3, "") == 1 + (((1 << 1025) - 1) % 3)
+
+# _cell and _expand for non-native ints, ranged-int, narrow floats, and option
+assert _cell(20, "i12") == 20
+assert _cell(63, "u6") == 63
+assert _cell(70, "modular-word:u6") == 6
+assert _cell(-100, "saturating-word:i4") == -8
+assert _cell(3, "ranged:trapping:u8:1:5") == 3
+assert _cell(9, "ranged:saturating:i8:-2:2") == 2
+assert _cell(0, "ranged:wrapping:u64:18446744073709551615:18446744073709551615") == u64_max
+assert _expand({}, [2], "ranged:trapping:u8:3:5") == [3, 3]
+assert _expand({}, [2], "ranged:trapping:i8:-5:-1") == [-1, -1]
+assert _expand({}, [2], "ranged:trapping:i8:-2:2") == [0, 0]
+assert _expand({}, [2], "option") == [None, None]
+assert _expand({}, [2], "f16") == [_f16(0.0), _f16(0.0)]
+assert _expand({}, [2], "bf16") == [_bf16(0.0), _bf16(0.0)]
+
+# _f16 IEEE 754 binary16 round-to-nearest-even and bitcasts
+assert _f16_to_bits(0.0) == 0x0000
+assert _f16_to_bits(-0.0) == 0x8000
+assert _f16_to_bits(1.0) == 0x3c00
+assert _f16_to_bits(1.5) == 0x3e00
+assert _f16_to_bits(65504.0) == 0x7bff
+assert _f16_to_bits(65520.0) == 0x7c00
+assert _f16_to_bits(-65520.0) == 0xfc00
+assert math.isnan(_bits_to_f16(0x7e00))
+assert math.isinf(_bits_to_f16(0x7c00)) and _bits_to_f16(0x7c00) > 0
+assert math.isinf(_bits_to_f16(0xfc00)) and _bits_to_f16(0xfc00) < 0
+assert _f16_to_bits(2.0 ** -24) == 0x0001
+assert _f16_to_bits(2049.0) == _f16_to_bits(2048.0)
+assert _f16_to_bits(2051.0) == _f16_to_bits(2052.0)
+assert _f16(1.0) == 1.0 and -_f16(1.5) == -1.5
+
+# _bf16 IEEE 754 bfloat16 round-to-nearest-even and bitcasts (no f32 double rounding)
+assert _bf16_to_bits(0.0) == 0x0000
+assert _bf16_to_bits(-0.0) == 0x8000
+assert _bf16_to_bits(1.0) == 0x3f80
+assert _bf16_to_bits(1.5) == 0x3fc0
+assert _bf16_to_bits(math.inf) == 0x7f80
+assert _bf16_to_bits(-math.inf) == 0xff80
+assert math.isnan(_bits_to_bf16(_bf16_to_bits(math.nan)))
+assert _bf16_to_bits(1.0 + 2.0 ** -8) == 0x3f80
+assert _bf16_to_bits(1.0 + 2.0 ** -8 + 2.0 ** -30) == 0x3f81
+assert _bf16_to_bits(1.0 + 2.0 ** -7 + 2.0 ** -8) == 0x3f82
+assert _bf16_to_bits(2.0 ** -133) == 0x0001
+assert _bf16_to_bits(1e39) == 0x7f80
+assert _bf16_to_bits(-1e39) == 0xff80
+assert _bits_to_bf16(0x3f80) == 1.0 and -_bf16(1.5) == -1.5
+'''
+    run("python3", "-c", wave7_check, scalar_script)
+
     # Probe dispatch without assuming the compiler has released this target.
     caps["target"] = "pyprobe"
     caps.pop("package_files_v1")  # Exercise the original single-artifact negotiation.
