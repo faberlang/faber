@@ -140,12 +140,101 @@ fn import_namespace_classes(mut state.Emitter em, int resolver, string source, s
     }
 }
 
+fn import_namespace_enums(mut state.Emitter em, int resolver, string source, string alias_name, string owner) → void ⇥ string {
+    let _ fi_node ← hir.find_child_by_tag(em.tree, resolver, "file-interfaces")
+
+    if fi_node ≺ 0 then return
+
+    let _ rows ← em.kids(fi_node)
+
+    for range 1 ‥ rows.length() let i {
+        let _ row ← em.kids(rows[i])
+
+        if row.length() ≢ 3 then continue
+
+        let _ row_name ← em.atom(row[1])
+
+        if row_name ≢ source and row_name ≢ alias_name and "./" + row_name ≢ source then continue
+
+        let _ exports_node ← hir.find_child_by_tag(em.tree, row[2], "exports")
+
+        if exports_node ≺ 0 then continue
+
+        let _ entries ← em.kids(exports_node)
+
+        for range 1 ‥ entries.length() let j {
+            let _ field ← em.kids(entries[j])
+
+            if field.length() ≢ 3 or em.tag(field[2]) ≢ "enum" then continue
+
+            let _ enum_sym ← em.atom(field[1])
+            let _ decl ← em.kids(field[2])
+
+            if decl.length() ≺ 4 then continue
+
+            let _ variants_node ← decl[3]
+            let _ variants ← em.kids(variants_node)
+
+            for range 1 ‥ variants.length() let v {
+                let _ vrow ← em.kids(variants[v])
+
+                if vrow.length() ≺ 4 or em.tag(variants[v]) ≢ "variant" then continue
+
+                let _ variant_sym ← em.atom(vrow[2])
+                let _ ekey ← "variant:§:§:§"(owner, enum_sym, variant_sym)
+
+                if ¬ em.exports.has(ekey) then continue
+
+                let _ packed ← em.exports[ekey]
+                let _ parts ← packed.split("|")
+                let _ py_name ← parts[0]
+                let _ raw_fields ← when parts.length() ≽ 2 then parts[1] else ""
+                let _ vid ← hir.decode_def_id(em.tree, vrow[1])
+                let _ vkey ← "§"(vid)
+
+                if vid ≺ 0 then continue
+
+                if ¬ em.names.has(vkey) then em.names[vkey] ← py_name
+
+                if raw_fields ≡ "" {
+                    em.variants[py_name] ← []
+                }
+                else {
+                    em.variants[py_name] ← raw_fields.split(",")
+                }
+
+                em.classes[py_name] ← "§.§"(enum_sym, variant_sym)
+            }
+        }
+    }
+}
+
 fn is_console_module(string source) → bool {
     return source ≡ "norma:console" or source ≡ "faber:console"
 }
 
 fn is_text_module(string source) → bool {
     return source ≡ "norma:text" or source ≡ "faber:text"
+}
+
+fn bind_text_selective(mut state.Emitter em, list<int> bindings, mut list<string> text_shims) → void ⇥ string {
+    for range 1 ‥ bindings.length() let j {
+        let _ selected ← em.kids(bindings[j])
+
+        if selected.length() ≢ 4 or (¬ hir.is_nil(em.tree, selected[3]) and ¬ sexp.is_string(em.tree, selected[3])) then throw "unsupported selective import"
+
+        let _ member ← em.atom(selected[2])
+        let _ id ← hir.decode_def_id(em.tree, selected[1])
+        let _ local ← "§"(id)
+
+        if id ≺ 0 or em.names.has(local) then throw "invalid selective binding"
+
+        if member ≢ "reverse" and member ≢ "retorta" then state.unsupported_feature("unsupported text member " + member)
+
+        em.names[local] ← "_text_reverse"
+
+        if ¬ text_shims.contains("reverse") then text_shims.append("reverse")
+    }
 }
 
 fn bind_console_selective(mut state.Emitter em, list<int> bindings, mut list<string> console_shims) → void ⇥ string {
@@ -169,7 +258,7 @@ fn bind_console_selective(mut state.Emitter em, list<int> bindings, mut list<str
     }
 }
 
-fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string> imports, mut list<string> console_shims) → void ⇥ string {
+fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string> imports, mut list<string> console_shims, mut list<string> text_shims) → void ⇥ string {
     let _ imp ← em.kids(node)
 
     if imp.length() ≺ 5 then throw "invalid import"
@@ -179,6 +268,11 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
 
     if em.atom(imp[4]) ≡ "#true" and is_console_module(source_name) {
         bind_console_selective(mut em, bindings, mut console_shims)
+        return
+    }
+
+    if em.atom(imp[4]) ≡ "#true" and is_text_module(source_name) {
+        bind_text_selective(mut em, bindings, mut text_shims)
         return
     }
 
@@ -235,6 +329,7 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
         let _ owner ← imports[name]
         em.namespaces["§"(id)] ← owner
         import_namespace_classes(mut em, resolver, source_name, name, owner)
+        import_namespace_enums(mut em, resolver, source_name, name, owner)
     }
     elif source_name.starts_with("norma:") or source_name.starts_with("faber:") {
         state.unsupported_feature("unsupported provider " + source_name)
@@ -396,14 +491,14 @@ fn register_class(mut state.Emitter em, string owner, int node) → void ⇥ str
     }
 }
 
-fn definition(mut state.Emitter em, string name, list<int> fnparts, string receiver) → list<string> ⇥ string {
+fn definition(mut state.Emitter em, string name, list<int> fnparts, string receiver, map<string, list<string>> class_const_keys) → list<string> ⇥ string {
     if fnparts.length() ≺ 10 or ¬ ["sync-finite", "async-finite", "sync-stream", "async-stream"].contains(em.atom(fnparts[8])) then throw "unsupported function"
 
     if ¬ hir.is_nil(em.tree, fnparts[6]) and em.type_name(hir.parse_int_atom(em.tree, fnparts[6])) ≡ "" then throw "unsupported function error channel"
 
     em.check_generics(fnparts[2])
 
-    if ¬ ["int", "bool", "b8", "char", "string", "ascii", "option", "void", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func", "map", "set", "promise"].contains(em.type_name(hir.parse_int_atom(em.tree, fnparts[5]))) then throw "unsupported return type"
+    if ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "option", "void", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "promise"].contains(em.type_name(hir.parse_int_atom(em.tree, fnparts[5]))) then throw "unsupported return type"
 
     mut list<string> names ← []
 
@@ -428,7 +523,7 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
     let _ qualifier ← when em.async_context then "async " else ""
     mut list<string> lines ← ["§def §(§):"(qualifier, name, names.join(", "))]
 
-    for from stmt.copy_param_lines(em, fnparts[3], "    ") let line {
+    for from stmt.copy_param_lines(mut em, fnparts[3], "    ") let line {
         lines.append(line)
     }
 
@@ -436,44 +531,138 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
         lines.append(line)
     }
 
+    if receiver ≢ "" and class_const_keys.has(receiver) {
+        let _ keys ← class_const_keys[receiver]
+        let _ global_ref ← "globals()[§]"(state.literal(receiver))
+
+        for range 1 ‥ lines.length() let li {
+            mut string updated ← lines[li]
+
+            for from keys let ckey {
+                let _ needle ← "§[§]"(receiver, state.literal(ckey))
+                let _ repl ← "§[§]"(global_ref, state.literal(ckey))
+                updated ← updated.replace(needle, repl)
+            }
+
+            lines[li] ← updated
+        }
+    }
+
     em.return_type ← prev_return
     lines.append("")
     return lines
 }
 
-fn emit_class_defaults(mut state.Emitter em, list<int> items, mut list<string> out) → list<string> ⇥ string {
-    mut list<string> const_lines ← []
+fn collect_const_deps(state.Emitter em, int node, map<string, int> key_to_idx, mut list<int> deps) → void {
+    if hir.is_nil(em.tree, node) then return
+
+    let _ tag ← em.tag(node)
+    let _ ks ← em.kids(node)
+
+    if tag ≡ "field" and ks.length() ≡ 3 {
+        let _ base ← em.kids(ks[1])
+
+        if base.length() ≽ 5 and em.tag(base[4]) ≡ "path" {
+            let _ path ← em.kids(base[4])
+
+            if path.length() ≽ 2 {
+                let _ cid ← hir.decode_def_id(em.tree, path[1])
+                let _ dkey ← "c:§:§"(cid, em.atom(ks[2]))
+
+                if key_to_idx.has(dkey) {
+                    let _ idx ← key_to_idx[dkey]
+
+                    if ¬ deps.contains(idx) then deps.append(idx)
+
+                    return
+                }
+            }
+        }
+    }
+    elif tag ≡ "path" and ks.length() ≽ 2 {
+        let _ id ← hir.decode_def_id(em.tree, ks[1])
+        let _ dkey ← "m:§"(id)
+
+        if key_to_idx.has(dkey) {
+            let _ idx ← key_to_idx[dkey]
+
+            if ¬ deps.contains(idx) then deps.append(idx)
+        }
+
+        return
+    }
+
+    for range 1 ‥ ks.length() let i {
+        collect_const_deps(em, ks[i], key_to_idx, mut deps)
+    }
+}
+
+fn topo_visit_const(int idx, list<list<int>> deps, mut list<int> state_arr, mut list<int> order) → void {
+    if state_arr[idx] ≢ 0 then return
+
+    state_arr[idx] ← 1
+
+    for from deps[idx] let dep {
+        topo_visit_const(dep, deps, mut state_arr, mut order)
+    }
+
+    state_arr[idx] ← 2
+    order.append(idx)
+}
+
+fn emit_class_defaults_and_consts(mut state.Emitter em, list<int> items, mut list<string> out, mut map<string, list<string>> class_const_keys) → void ⇥ string {
+    mut list<string> const_keys ← []
+    mut list<string> const_targets ← []
+    mut list<int> const_exprs ← []
+    mut list<int> const_types ← []
 
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
+        let _ kind ← em.tag(item[4])
 
-        if em.tag(item[4]) ≢ "struct" then continue
+        if kind ≡ "constant" {
+            let _ constant ← em.kids(item[4])
+            let _ id ← hir.decode_def_id(em.tree, item[2])
+            const_keys.append("m:§"(id))
+            const_targets.append(em.name(item[2]))
+            const_exprs.append(constant[3])
+            const_types.append(constant[2])
+            continue
+        }
+
+        if kind ≢ "struct" then continue
 
         let _ owner ← em.name(item[2])
+        let _ cid ← hir.decode_def_id(em.tree, item[2])
         let _ decl ← em.kids(item[4])
         let _ fields ← em.kids(decl[3])
         mut list<string> default_entries ← []
-        mut list<string> const_entries ← []
+        mut list<string> ckeys ← []
 
         for range 1 ‥ fields.length() let j {
             let _ field ← em.kids(fields[j])
 
             if field.length() ≺ 8 then throw "invalid field declaration"
 
-            let _ key ← state.literal(em.atom(field[2]))
+            let _ fname ← em.atom(field[2])
+            let _ key ← state.literal(fname)
             let _ modifier ← em.atom(field[4])
 
             if ¬ hir.is_nil(em.tree, field[7]) {
-                mut string val ← expr.emit_expr(mut em, field[7])
-
-                if em.type_name(hir.parse_int_atom(em.tree, field[3])) ≡ "f32" {
-                    val ← "_f32(§)"(val)
-                }
-
                 if modifier ≡ "const" {
-                    const_entries.append("§: §"(key, val))
+                    ckeys.append(fname)
+                    const_keys.append("c:§:§"(cid, fname))
+                    const_targets.append("§[§]"(owner, key))
+                    const_exprs.append(field[7])
+                    const_types.append(field[3])
                 }
                 else {
+                    mut string val ← expr.emit_expr(mut em, field[7])
+
+                    if em.type_name(hir.parse_int_atom(em.tree, field[3])) ≡ "f32" {
+                        val ← "_f32(§)"(val)
+                    }
+
                     default_entries.append("§: §"(key, val))
                 }
             }
@@ -486,13 +675,44 @@ fn emit_class_defaults(mut state.Emitter em, list<int> items, mut list<string> o
             out.append("_CLASS_DEFAULTS[§] = lambda: {§}"(state.literal(owner), default_entries.join(", ")))
         }
 
-        if const_entries.length() ≻ 0 {
+        if ckeys.length() ≻ 0 {
             let _ label ← when em.classes.has(owner) then em.classes[owner] else em.atom(decl[1])
-            const_lines.append("§ = _Object(§, {§}, §)"(owner, state.literal("const:" + owner), const_entries.join(", "), state.literal(label)))
+            out.append("§ = _Object(§, {}, §)"(owner, state.literal("const:" + owner), state.literal(label)))
+            class_const_keys[owner] ← ckeys
         }
     }
 
-    return const_lines
+    mut map<string, int> key_to_idx ← {}
+
+    for range 0 ‥ const_keys.length() let k {
+        key_to_idx[const_keys[k]] ← k
+    }
+
+    mut list<list<int>> deps ← []
+    mut list<int> visit_state ← []
+
+    for range 0 ‥ const_keys.length() let k {
+        mut list<int> row_deps ← []
+        collect_const_deps(em, const_exprs[k], key_to_idx, mut row_deps)
+        deps.append(row_deps)
+        visit_state.append(0)
+    }
+
+    mut list<int> order ← []
+
+    for range 0 ‥ const_keys.length() let k {
+        topo_visit_const(k, deps, mut visit_state, mut order)
+    }
+
+    for from order let k {
+        mut string val ← expr.emit_expr(mut em, const_exprs[k])
+
+        if em.type_name(hir.parse_int_atom(em.tree, const_types[k])) ≡ "f32" {
+            val ← "_f32(§)"(val)
+        }
+
+        out.append("§ = §"(const_targets[k], val))
+    }
 }
 
 @ public
@@ -551,6 +771,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     let _ items ← em.kids(mks[1])
     let _ user_annotations ← collect_user_annotations(em, mks[1])
     mut list<string> console_shims ← []
+    mut list<string> text_shims ← []
 
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
@@ -588,7 +809,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
             let _ const_type ← em.type_name(hir.parse_int_atom(em.tree, decl[2]))
 
-            if ¬ ["int", "bool", "b8", "char", "string", "ascii", "option", "float", "f32", "f64", "d64", "array", "bounded-array", "tuple", "record", "struct", "enum", "union"].contains(const_type) then throw "unsupported constant type"
+            if ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "option", "float", "f32", "f64", "d64", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "vector", "matrix", "record", "struct", "enum", "union"].contains(const_type) then throw "unsupported constant type"
 
             let _ initializer ← em.kids(decl[3])
 
@@ -598,8 +819,22 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
             publish_item(em, item, prefix + em.atom(decl[1]), mut exports, user_annotations)
         }
         elif kind ≡ "enum" {
-            let _ ? ← check_item_annotations(em, item[3], user_annotations)
+            let _ is_public ← check_item_annotations(em, item[3], user_annotations)
             enum_items(mut em, item[4])
+
+            if is_public {
+                let _ decl ← em.kids(item[4])
+                let _ enum_sym ← em.atom(decl[1])
+                let _ variants ← em.kids(decl[4])
+
+                for range 1 ‥ variants.length() let v {
+                    let _ vrow ← em.kids(variants[v])
+                    let _ vname ← em.name(vrow[1])
+                    let _ vsym ← em.atom(vrow[2])
+                    let _ ekey ← "variant:§:§:§"(prefix, enum_sym, vsym)
+                    exports[ekey] ← "§|§"(vname, em.variants[vname].join(","))
+                }
+            }
         }
         elif kind ≡ "struct" {
             let _ owner ← em.bind(item[2])
@@ -620,7 +855,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
             }
         }
         elif kind ≡ "import" {
-            bind_import(mut em, item[4], resolver, imports, mut console_shims)
+            bind_import(mut em, item[4], resolver, imports, mut console_shims, mut text_shims)
         }
         else {
             throw "unsupported module item"
@@ -633,6 +868,8 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         out ← ["#!/usr/bin/env python3", "# Generated by faber-emit-python", ""]
 
         if ¬ shared_runtime then out.append(support.prelude())
+
+        out.append("_UNSET = object()\n")
 
         if libraries ≢ "" then out.append(libraries)
     }
@@ -649,24 +886,20 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         }
     }
 
-    let _ class_consts ← emit_class_defaults(mut em, items, mut out)
+    for from text_shims let member {
+        if member ≡ "reverse" {
+            out.append("def _text_reverse(value):\n    return value[::-1]\n")
+        }
+    }
+
+    mut map<string, list<string>> class_const_keys ← {}
+    emit_class_defaults_and_consts(mut em, items, mut out, mut class_const_keys)
 
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
         let _ kind ← em.tag(item[4])
 
-        if ["type-alias", "interface"].contains(kind) then continue
-
-        if kind ≡ "constant" {
-            let _ constant ← em.kids(item[4])
-            mut string val ← expr.emit_expr(mut em, constant[3])
-
-            if em.type_name(hir.parse_int_atom(em.tree, constant[2])) ≡ "f32" {
-                val ← "_f32(§)"(val)
-            }
-
-            out.append("§ = §"(em.name(item[2]), val))
-        }
+        if ["type-alias", "interface", "constant"].contains(kind) then continue
 
         if kind ≡ "enum" {
             let _ decl ← em.kids(item[4])
@@ -692,7 +925,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
                 let _ method_parts ← em.kids(method[2])
                 let _ receiver_name ← em.name(item[2])
 
-                for from definition(mut em, method_name, method_parts, receiver_name) let line {
+                for from definition(mut em, method_name, method_parts, receiver_name, class_const_keys) let line {
                     out.append(line)
                 }
 
@@ -734,13 +967,9 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
         let _ fn_name ← em.name(item[2])
 
-        for from definition(mut em, fn_name, fnparts, "") let line {
+        for from definition(mut em, fn_name, fnparts, "", class_const_keys) let line {
             out.append(line)
         }
-    }
-
-    for from class_consts let line {
-        out.append(line)
     }
 
     if prefix ≢ "" {
@@ -763,7 +992,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     em.async_context ← asynchronous
     out.append(when asynchronous then "async def main():" else "def main():")
 
-    for from stmt.emit_block(mut em, mks[2], "    ") let line {
+    for from stmt.emit_entry_block(mut em, mks[2], "    ") let line {
         out.append(line)
     }
 
