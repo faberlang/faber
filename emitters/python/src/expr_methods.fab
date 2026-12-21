@@ -572,7 +572,7 @@ fn complex_method(string operation, string base, list<string> args, string el) �
 
         if ["abs", "magnitudo"].contains(operation) then return expr_values.wrap_element_expr(el, "abs(§)"(base))
 
-        if ["norm", "norma"].contains(operation) then return expr_values.wrap_element_expr(el, "(lambda _z: _z.real * _z.real + _z.imag * _z.imag)(§)"(base))
+        if ["norm", "norma"].contains(operation) then return expr_values.wrap_element_expr(el, "abs(§)"(base))
 
         if ["arg", "phase"].contains(operation) then return expr_values.wrap_element_expr(el, "__import__('cmath').phase(§)"(base))
 
@@ -603,7 +603,7 @@ fn range_method(string operation, string base, list<string> args) → string ⇥
     if args.length() ≡ 1 {
         if ["continet", "contains"].contains(operation) then return "(lambda _r, _v: _v in _r)(§, §)"(base, args[0])
 
-        if operation ≡ "clamp" then return "(lambda _r, _v: ((lambda _lo, _hi: range(_lo, _hi + 1) if _lo <= _hi else _trap('interval clamp produced an empty interval', 70))(max(min(_r[0], _r[-1]), min(_v[0], _v[-1])), min(max(_r[0], _r[-1]), max(_v[0], _v[-1]))) if _r and _v else _trap('interval clamp produced an empty interval', 70)) if isinstance(_v, range) else (_v if not _r else min(max(_v, min(_r[0], _r[-1])), max(_r[0], _r[-1]))))(§, §)"(base, args[0])
+        if operation ≡ "clamp" then return "(lambda _r, _v: ((lambda _lo, _hi: range(_lo, _hi + 1) if _lo <= _hi else _trap('interval clamp produced an empty interval', 70))(max(min(_r[0], _r[-1]), min(_v[0], _v[-1])), min(max(_r[0], _r[-1]), max(_v[0], _v[-1]))) if _r and _v else _trap('interval clamp produced an empty interval', 70)) if (isinstance(_v, range) or type(_v).__name__ == '_Range') else (_v if not _r else min(max(_v, min(_r[0], _r[-1])), max(_r[0], _r[-1]))))(§, §)"(base, args[0])
 
         if operation ≡ "subset" then return range_bin_expr("lt", base, args[0])
 

@@ -98,25 +98,77 @@ fn emit_shift(list<string> dims, string element, string base, string offsets_exp
 fn emit_expanded(list<string> src_dims, list<string> dst_dims, string base) → string {
     let _ src_py ← "[§]"(src_dims.join(", "))
     let _ dst_py ← "[§]"(dst_dims.join(", "))
-    return "(lambda _t, _ss, _os: (lambda _ps, _n, _r: [_t[sum((0 if _ps[_d] == 1 else (_i // math.prod(_os[_d + 1:]) % _os[_d])) * math.prod(_ps[_d + 1:]) for _d in range(_r))] for _i in range(_n)])([1] * (len(_os) - len(_ss)) + _ss, math.prod(_os), len(_os)))(§, §, §)"(base, src_py, dst_py)
+    return "(lambda _t, _ss, _os: (lambda _n, _r: (lambda _map: [_t[sum((0 if _map[_d] < 0 else (_i // math.prod(_os[_d + 1:]) % _os[_d])) * (0 if _map[_d] < 0 else math.prod(_ss[_map[_d] + 1:])) for _d in range(_r))] for _i in range(_n)])((lambda _ra: _ra if _ra is not None else (lambda _p: [(_p.pop(0) if _p and (_os[_d] == _ss[_p[0]] or _ss[_p[0]] == 1) else -1) for _d in range(_r)])(list(range(len(_ss)))))([(-1 if _d < _r - len(_ss) else _d - (_r - len(_ss))) for _d in range(_r)] if all(_ss[_k] == 1 or _ss[_k] == _os[_r - len(_ss) + _k] for _k in range(len(_ss))) else None)))(math.prod(_os), len(_os)))(§, §, §)"(base, src_py, dst_py)
 }
 
 @ public
-fn emit_tensor_slice(string base, string shape, list<string> args) → string ⇥ string {
+fn emit_tensor_slice(string base, string shape, list<string> args, bool has_axis_arg) → string ⇥ string {
     if args.length() ≡ 2 {
-        return "(lambda _t, _s, _a, _b: (lambda _st: _t[int(_a) * _st:int(_b) * _st])(math.prod(_s[1:])))(§, §, §, §)"(base, shape, args[0], args[1])
+        return "(lambda _t, _s, _a, _b: (lambda _ai, _bi, _d: (lambda _st: _t[_ai * _st:_bi * _st])(math.prod(_s[1:])) if 0 <= _ai <= _bi <= _d else (_ for _ in ()).throw(_Failure(f'slice_out_of_range {_ai} {_bi} {_d}')))(int(_a), int(_b), _s[0]))(§, §, §, §)"(base, shape, args[0], args[1])
+    }
+
+    if args.length() ≡ 3 and has_axis_arg {
+        return "(lambda _t, _s, _ax, _a, _b: (lambda _xi, _ai, _bi: (lambda _o, _m, _in: [_t[(_i * _m + _p) * _in + _j] for _i in range(_o) for _p in range(_ai, _bi) for _j in range(_in)])(math.prod(_s[:_xi]), _s[_xi], math.prod(_s[_xi + 1:])) if 0 <= _xi < len(_s) and 0 <= _ai <= _bi <= _s[_xi] else (_ for _ in ()).throw(_Failure(f'slice_out_of_range {_ai} {_bi} {_s[_xi] if 0 <= _xi < len(_s) else 0}')))(int(_ax), int(_a), int(_b)))(§, §, §, §, §)"(base, shape, args[0], args[1], args[2])
     }
 
     if args.length() ≡ 3 {
-        return "(lambda _t, _s, _ax, _a, _b: (lambda _o, _m, _in: [_t[(_i * _m + _p) * _in + _j] for _i in range(_o) for _p in range(int(_a), int(_b)) for _j in range(_in)])(math.prod(_s[:_ax]), _s[_ax], math.prod(_s[_ax + 1:])))(§, §, §, §, §)"(base, shape, args[0], args[1], args[2])
+        return "(lambda _t, _s, _a, _b, _step: (lambda _ai, _bi, _si, _d: _trap('range step must be positive') if _si <= 0 else ((lambda _st: [_t[_p * _st + _j] for _p in range(_ai, _bi, _si) for _j in range(_st)])(math.prod(_s[1:])) if 0 <= _ai <= _bi <= _d else (_ for _ in ()).throw(_Failure(f'slice_out_of_range {_ai} {_bi} {_d}'))))(int(_a), int(_b), int(_step), _s[0]))(§, §, §, §, §)"(base, shape, args[0], args[1], args[2])
+    }
+
+    if args.length() ≡ 4 and has_axis_arg {
+        return "(lambda _t, _s, _ax, _a, _b, _step: (lambda _xi, _ai, _bi, _si: _trap('range step must be positive') if _si <= 0 else ((lambda _o, _m, _in: [_t[(_i * _m + _p) * _in + _j] for _i in range(_o) for _p in range(_ai, _bi, _si) for _j in range(_in)])(math.prod(_s[:_xi]), _s[_xi], math.prod(_s[_xi + 1:])) if 0 <= _xi < len(_s) and 0 <= _ai <= _bi <= _s[_xi] else (_ for _ in ()).throw(_Failure(f'slice_out_of_range {_ai} {_bi} {_s[_xi] if 0 <= _xi < len(_s) else 0}'))))(int(_ax), int(_a), int(_b), int(_step)))(§, §, §, §, §, §)"(base, shape, args[0], args[1], args[2], args[3])
     }
 
     throw "unsupported tensor method"
 }
 
 @ public
+fn emit_gather(string base, string shape, list<string> args, bool has_axis_arg) → string ⇥ string {
+    if args.length() ≡ 1 {
+        return "(lambda _t, _s, _ids: (lambda _rows, _rs: [] if not _ids or _rs == 0 else [_t[_r * _rs + _j] for _raw in _ids for _r in [(int(_raw) if 0 <= int(_raw) < _rows else _trap(f'tensor gather id {int(_raw)} is out of range for table rows {_rows}', 70))] for _j in range(_rs)])(_s[0] if _s else 0, math.prod(_s[1:])))(§, §, §)"(base, shape, args[0])
+    }
+
+    if args.length() ≡ 2 and has_axis_arg {
+        return "(lambda _t, _s, _ax, _ids: (lambda _xi: (lambda _o, _m, _in: [] if not _ids or _o == 0 or _in == 0 else [_t[(_i * _m + _r) * _in + _j] for _i in range(_o) for _raw in _ids for _r in [(int(_raw) if 0 <= int(_raw) < _m else _trap(f'tensor gather id {int(_raw)} is out of range for table rows {_m}', 70))] for _j in range(_in)])(math.prod(_s[:_xi]), _s[_xi], math.prod(_s[_xi + 1:])))(int(_ax)))(§, §, §, §)"(base, shape, args[0], args[1])
+    }
+
+    throw "unsupported tensor method"
+}
+
+@ public
+fn emit_scatter(string base, string shape, list<string> args, bool has_axis_arg) → string ⇥ string {
+    if args.length() ≡ 3 and has_axis_arg {
+        return "(lambda _t, _s, _ax, _ids, _upd: (lambda _out, _xi: (lambda _o, _m, _in, _k: ([_out.__setitem__((_i * _m + _r) * _in + _j, _upd[(_i * _k + _p) * _in + _j]) for _i in range(_o) for _p, _raw in enumerate(_ids) for _r in [(int(_raw) if 0 <= int(_raw) < _m else _trap(f'tensor scatter id {int(_raw)} is out of range for axis size {_m}', 70))] for _j in range(_in)], _out)[1])(math.prod(_s[:_xi]), _s[_xi], math.prod(_s[_xi + 1:]), len(_ids)))(list(_t), int(_ax)))(§, §, §, §, §)"(base, shape, args[0], args[1], args[2])
+    }
+
+    if args.length() ≡ 2 {
+        return "(lambda _t, _s, _ids, _upd: (lambda _out: (lambda _m, _in, _k: ([_out.__setitem__(_r * _in + _j, _upd[_p * _in + _j]) for _p, _raw in enumerate(_ids) for _r in [(int(_raw) if 0 <= int(_raw) < _m else _trap(f'tensor scatter id {int(_raw)} is out of range for axis size {_m}', 70))] for _j in range(_in)], _out)[1])(_s[0] if _s else 0, math.prod(_s[1:]), len(_ids)))(list(_t)))(§, §, §, §)"(base, shape, args[0], args[1])
+    }
+
+    throw "unsupported tensor method"
+}
+
+@ public
+fn emit_cross_entropy_int(string element, string base, string shape, string ids_expr, string weights_expr) → string ⇥ string {
+    mut string tw_check ← "not math.isfinite(_tw)"
+
+    if element ≡ "f32" then tw_check ← "not math.isfinite(_f32(_tw))"
+    elif element ≡ "f16" then tw_check ← "not math.isfinite(_f16(_tw))"
+    elif element ≡ "bf16" then tw_check ← "not math.isfinite(_bf16(_tw))"
+
+    let _ calc ← "(lambda _p, _s, _ids, _w: (lambda _rows, _cols: _trap('integer cross-entropy has zero total weight', 70) if _rows == 0 else (lambda _ws: _trap('E_DEVICE_KERNEL_FAULT: non-finite cross-entropy weight', 70) if any(not math.isfinite(float(_x)) for _x in _ws) else (_trap('E_DEVICE_KERNEL_FAULT: negative cross-entropy weight', 70) if any(float(_x) < 0.0 for _x in _ws) else (lambda _tw: _trap('E_DEVICE_KERNEL_FAULT: non-finite cross-entropy total weight', 70) if § else (_trap('integer cross-entropy has zero total weight', 70) if _tw == 0.0 else (_trap('E_DEVICE_KERNEL_FAULT: cross-entropy target index out of range', 70) if _cols == 0 else (lambda _loss: _loss / _tw)(sum((0.0 if float(_ws[_r]) == 0.0 else (lambda _id: _trap('E_DEVICE_KERNEL_FAULT: cross-entropy target index out of range', 70) if not (0 <= _id < _cols) else (lambda _row: (lambda _m: float(_ws[_r]) * ((_m + math.log(sum(math.exp(_x - _m) for _x in _row))) - _row[_id]))(max(_row)))(_p[_r * _cols:(_r + 1) * _cols]))(int(_ids[_r]))) for _r in range(_rows))))))(sum(float(_x) for _x in _ws))))([float(_x) for _x in _w] if _w is not None else [1.0] * _rows))(_s[0] if len(_s) >= 2 else 1, _s[-1] if _s else 0))"(tw_check)
+    return expr_values.wrap_element_expr(element, "§(§, §, §, §)"(calc, base, shape, ids_expr, weights_expr))
+}
+
+@ public
 fn emit_tensor_method(state.Emitter em, string operation, string shape, list<string> dims, string element, list<int> type_args, string base, list<string> args, list<string> arg_types) → string ⇥ string {
+    return emit_tensor_method_ex(em, operation, shape, dims, element, type_args, base, args, arg_types, [], [])
+}
+
+@ public
+fn emit_tensor_method_ex(state.Emitter em, string operation, string shape, list<string> dims, string element, list<int> type_args, string base, list<string> args, list<string> arg_types, list<string> arg_markers, list<string> arg_elems) → string ⇥ string {
     let _ is_float ← ["f16", "bf16", "f32", "f64"].contains(element)
+    let _ has_axis_arg ← arg_markers.length() ≽ 1 and arg_markers[0] ≡ "axis"
 
     if args.length() ≡ 0 {
         if operation ≡ "detach" then return base
@@ -168,15 +220,15 @@ fn emit_tensor_method(state.Emitter em, string operation, string shape, list<str
             let _ cols ← dims[dims.length() - 1]
 
             if causal {
-                return "(lambda _t, _c: [§ for _r in range(len(_t) // _c) for _row in [[_t[_r * _c + _j] for _j in range(_c)]] for _m in [max([_row[_j] for _j in range(min(_r % _c + 1, _c))])] for _ex in [[math.exp(_row[_j] - _m) if _j <= (_r % _c) else 0.0 for _j in range(_c)]] for _s in [sum(_ex)] for _e in _ex])(§, §)"(expr_values.wrap_element_expr(element, "_e / _s"), base, cols)
+                return "(lambda _t, _c: _trap('softmax requires positive dimensions', 70) if _c == 0 else [§ for _r in range(len(_t) // _c) for _row in [[_t[_r * _c + _j] for _j in range(_c)]] for _m in [max([_row[_j] for _j in range(min(_r % _c + 1, _c))])] for _ex in [[math.exp(_row[_j] - _m) if _j <= (_r % _c) else 0.0 for _j in range(_c)]] for _s in [sum(_ex)] for _e in _ex])(§, §)"(expr_values.wrap_element_expr(element, "_e / _s"), base, cols)
             }
 
-            return "(lambda _t, _c: [§ for _r in range(len(_t) // _c) for _row in [_t[_r * _c:(_r + 1) * _c]] for _m in [max(_row)] for _ex in [[math.exp(_x - _m) for _x in _row]] for _s in [sum(_ex)] for _e in _ex])(§, §)"(expr_values.wrap_element_expr(element, "_e / _s"), base, cols)
+            return "(lambda _t, _c: _trap('softmax requires positive dimensions', 70) if _c == 0 else [§ for _r in range(len(_t) // _c) for _row in [_t[_r * _c:(_r + 1) * _c]] for _m in [max(_row)] for _ex in [[math.exp(_x - _m) for _x in _row]] for _s in [sum(_ex)] for _e in _ex])(§, §)"(expr_values.wrap_element_expr(element, "_e / _s"), base, cols)
         }
 
         if operation ≡ "log_softmax" {
             let _ cols ← dims[dims.length() - 1]
-            return "(lambda _t, _c: [§ for _r in range(len(_t) // _c) for _row in [_t[_r * _c:(_r + 1) * _c]] for _m in [max(_row)] for _lse in [math.log(sum(math.exp(_x - _m) for _x in _row))] for _x in _row])(§, §)"(expr_values.wrap_element_expr(element, "(_x - _m) - _lse"), base, cols)
+            return "(lambda _t, _c: _trap('softmax requires positive dimensions', 70) if _c == 0 else [§ for _r in range(len(_t) // _c) for _row in [_t[_r * _c:(_r + 1) * _c]] for _m in [max(_row)] for _lse in [math.log(sum(math.exp(_x - _m) for _x in _row))] for _x in _row])(§, §)"(expr_values.wrap_element_expr(element, "(_x - _m) - _lse"), base, cols)
         }
 
         if ¬ is_float and operation ≡ "abs" then return "[abs(_x) for _x in (§)]"(base)
@@ -217,7 +269,13 @@ fn emit_tensor_method(state.Emitter em, string operation, string shape, list<str
             return "(lambda _t, _b: [§ for _i, _x in enumerate(_t)])(§, §)"(expr_values.wrap_reg_elem(element, "_x + _b[_i % len(_b)]"), base, args[0])
         }
 
+        if operation ≡ "gather" then return emit_gather(base, shape, args, false)
+
         if operation ≡ "cross_entropy" {
+            let _ is_int_ids ← arg_elems.length() ≽ 1 and ["int", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(arg_elems[0])
+
+            if is_int_ids then return emit_cross_entropy_int(element, base, shape, args[0], "None")
+
             return "(lambda _p, _tg: §)(§, §)"(expr_values.wrap_element_expr(element, "(lambda _m: (lambda _lse: -sum(_y * ((_x - _m) - _lse) for _x, _y in zip(_p, _tg)))(math.log(sum(math.exp(_x - _m) for _x in _p))))(max(_p))"), base, args[0])
         }
 
@@ -257,8 +315,14 @@ fn emit_tensor_method(state.Emitter em, string operation, string shape, list<str
         }
     }
 
-    if ["sectio", "slice"].contains(operation) and (args.length() ≡ 2 or args.length() ≡ 3) {
-        return emit_tensor_slice(base, shape, args)
+    if operation ≡ "gather" and args.length() ≡ 2 and has_axis_arg then return emit_gather(base, shape, args, true)
+
+    if operation ≡ "scatter" and (args.length() ≡ 2 or args.length() ≡ 3) then return emit_scatter(base, shape, args, has_axis_arg)
+
+    if operation ≡ "cross_entropy" and args.length() ≡ 2 then return emit_cross_entropy_int(element, base, shape, args[0], args[1])
+
+    if ["sectio", "slice"].contains(operation) and (args.length() ≡ 2 or args.length() ≡ 3 or args.length() ≡ 4) {
+        return emit_tensor_slice(base, shape, args, has_axis_arg)
     }
 
     if args.length() ≡ 2 and operation ≡ "clamp" {
