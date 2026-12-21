@@ -294,6 +294,7 @@ enum DataKind {
     Ascii,
     Bytes,
     RawUtf8,
+    RawBytes,
 }
 
 /// Deduplicated program-level read-only data table (`Program.data`).
@@ -324,6 +325,7 @@ impl DataTable {
             DataKind::Ascii => "ascii",
             DataKind::Bytes => "bytes",
             DataKind::RawUtf8 => "trap_suffix",
+            DataKind::RawBytes => "raw",
         };
         self.objects.push(DataObject {
             id,
@@ -359,6 +361,11 @@ impl DataTable {
     /// for `(ptr, len)` diagnostic suffixes passed to `faber-rt-v1` store traps.
     pub(crate) fn intern_raw_utf8(&mut self, text: &str) -> DataId {
         self.intern(DataKind::RawUtf8, 1, text.as_bytes().to_vec())
+    }
+
+    /// Intern raw unprefixed bytes (1-byte aligned) such as record field-order tables.
+    pub(crate) fn intern_raw_bytes(&mut self, raw: &[u8]) -> DataId {
+        self.intern(DataKind::RawBytes, 1, raw.to_vec())
     }
 
     fn intern_length_prefixed(&mut self, kind: DataKind, payload: &[u8]) -> DataId {
@@ -2137,7 +2144,7 @@ fn classify_record<S>(
         });
     }
 
-    let (size, align) = if let Some(sl) = use_shared {
+    let (mut size, mut align) = if let Some(sl) = use_shared {
         (sl.size, sl.align.max(1))
     } else {
         let padded = align_up(cursor, max_align)
@@ -2147,6 +2154,17 @@ fn classify_record<S>(
         }
         (padded, max_align)
     };
+    if let Some(order_off) = record_order_offset(&field_layouts) {
+        let end = order_off
+            .checked_add(8)
+            .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+        align = align.max(8);
+        size = align_up(size.max(end), align)
+            .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+        if size > MAX_PHYSICAL_LAYOUT_BYTES {
+            return Err(refuse("aggregate-layout-overflow", context));
+        }
+    }
 
     let repr = ValueRepr::Physical(PhysicalLayout {
         size,
@@ -2155,6 +2173,20 @@ fn classify_record<S>(
     });
     memo.records.insert(ty_id, repr.clone());
     Ok(repr)
+}
+
+/// Byte offset of the hidden trailing `order_ptr: Ty::Ptr` slot on multi-field
+/// anonymous `Record` layouts so display preserves written field order.
+pub(crate) fn record_order_offset(fields: &[FieldLayout]) -> Option<u32> {
+    if fields.len() <= 1 || fields.len() > 256 {
+        return None;
+    }
+    let end = fields
+        .iter()
+        .map(|f| f.offset.saturating_add(f.repr.storage_size()))
+        .max()
+        .unwrap_or(0);
+    align_up(end, 8)
 }
 
 fn classify_struct(

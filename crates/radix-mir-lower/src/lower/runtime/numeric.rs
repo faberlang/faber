@@ -728,9 +728,16 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(check_nonzero);
+        let limit_ty = if wide.is_some() {
+            ty
+        } else if signed {
+            MirType::semantic(self.types.primitive(Primitive::Int))
+        } else {
+            MirType::semantic(self.types.primitive(Primitive::Unsigned))
+        };
         match signed {
             false => {
-                let limit = self.binary_temp(MirBinOp::Div, max_op, b.clone(), ty, span);
+                let limit = self.binary_temp(MirBinOp::Div, max_op, b.clone(), limit_ty, span);
                 let too_big = self.binary_temp(MirBinOp::Gt, a.clone(), limit, bool_ty, span);
                 self.terminate_current(
                     MirTerminatorKind::Branch { condition: too_big, then_block: err_block, else_block: ok_block },
@@ -790,15 +797,15 @@ impl FunctionBuilder<'_> {
                     span,
                 );
                 self.switch_to(pp);
-                let lim_pp = self.binary_temp(MirBinOp::Div, max_op.clone(), b.clone(), ty, span);
+                let lim_pp = self.binary_temp(MirBinOp::Div, max_op.clone(), b.clone(), limit_ty, span);
                 let over_pp = self.binary_temp(MirBinOp::Gt, a.clone(), lim_pp, bool_ty, span);
                 self.terminate_current(
                     MirTerminatorKind::Branch { condition: over_pp, then_block: err_block, else_block: ok_block },
                     span,
                 );
                 self.switch_to(pn);
-                let lim_pn = self.binary_temp(MirBinOp::Div, min_op.clone(), a.clone(), ty, span);
-                let rem_pn = self.binary_temp(MirBinOp::Mod, min_op.clone(), a.clone(), ty, span);
+                let lim_pn = self.binary_temp(MirBinOp::Div, min_op.clone(), a.clone(), limit_ty, span);
+                let rem_pn = self.binary_temp(MirBinOp::Mod, min_op.clone(), a.clone(), limit_ty, span);
                 let rem_zero_pn = self.binary_temp(MirBinOp::Eq, rem_pn, zero.clone(), bool_ty, span);
                 let exact_over_pn = self.binary_temp(MirBinOp::Lt, b.clone(), lim_pn.clone(), bool_ty, span);
                 let inexact_over_pn = self.binary_temp(MirBinOp::LtEq, b.clone(), lim_pn, bool_ty, span);
@@ -827,8 +834,8 @@ impl FunctionBuilder<'_> {
                     span,
                 );
                 self.switch_to(np);
-                let lim_np = self.binary_temp(MirBinOp::Div, min_op.clone(), b.clone(), ty, span);
-                let rem_np = self.binary_temp(MirBinOp::Mod, min_op, b.clone(), ty, span);
+                let lim_np = self.binary_temp(MirBinOp::Div, min_op.clone(), b.clone(), limit_ty, span);
+                let rem_np = self.binary_temp(MirBinOp::Mod, min_op, b.clone(), limit_ty, span);
                 let rem_zero_np = self.binary_temp(MirBinOp::Eq, rem_np, zero, bool_ty, span);
                 let exact_over_np = self.binary_temp(MirBinOp::Lt, a.clone(), lim_np.clone(), bool_ty, span);
                 let inexact_over_np = self.binary_temp(MirBinOp::LtEq, a.clone(), lim_np, bool_ty, span);
@@ -849,15 +856,15 @@ impl FunctionBuilder<'_> {
                 self.switch_to(nn);
                 let neg_a = MirOperand::Temp(self.assign_new_temp(
                     MirValueKind::Unary { op: MirUnOp::Neg, operand: a.clone() },
-                    ty,
+                    limit_ty,
                     span,
                 ));
                 let neg_b = MirOperand::Temp(self.assign_new_temp(
                     MirValueKind::Unary { op: MirUnOp::Neg, operand: b.clone() },
-                    ty,
+                    limit_ty,
                     span,
                 ));
-                let lim_nn = self.binary_temp(MirBinOp::Div, max_op, neg_b, ty, span);
+                let lim_nn = self.binary_temp(MirBinOp::Div, max_op, neg_b, limit_ty, span);
                 let over_nn = self.binary_temp(MirBinOp::Gt, neg_a, lim_nn, bool_ty, span);
                 self.terminate_current(
                     MirTerminatorKind::Branch { condition: over_nn, then_block: err_block, else_block: ok_block },

@@ -1556,6 +1556,15 @@ impl FnLowerer<'_> {
                     | AggregateLayoutKind::Struct { fields, .. } => fields.clone(),
                     _ => return Err(refuse("aggregate-construct-kind-mismatch", &self.name)),
                 };
+                let (order_off, mut order) = if matches!(aggregate.kind, MirAggregateKind::Record) {
+                    let off = crate::layout::record_order_offset(&fields);
+                    (
+                        off,
+                        Vec::with_capacity(if off.is_some() { named.len() } else { 0 }),
+                    )
+                } else {
+                    (None, Vec::new())
+                };
                 let needs_staging = fields_use_base(&aggregate.fields, &dst_base);
                 let target_addr = if needs_staging && layout.size > 0 {
                     let slot = self.alloc_layout_slot(layout.size, layout.align);
@@ -1565,9 +1574,15 @@ impl FnLowerer<'_> {
                 };
                 // Evaluate fields strictly in MIR written order and store at resolved offsets.
                 for item in named {
-                    let Some(field) = fields.iter().find(|f| f.name == item.name) else {
+                    let Some(idx) = fields.iter().position(|f| f.name == item.name) else {
                         return Err(refuse("aggregate-construct-unknown-field", &self.name));
                     };
+                    let field = &fields[idx];
+                    if order_off.is_some()
+                        && let Ok(b) = u8::try_from(idx)
+                    {
+                        order.push(b);
+                    }
                     let val = self.lower_typed_operand(
                         &item.value,
                         cursor,
@@ -1582,6 +1597,13 @@ impl FnLowerer<'_> {
                         cursor,
                         completed,
                     )?;
+                }
+                if let Some(off) = order_off
+                    && order.len() == fields.len()
+                {
+                    let id = self.data.intern_raw_bytes(&order);
+                    let ptr = self.emit_data_addr(&mut cursor.insts, id);
+                    self.emit_store_at(&mut cursor.insts, target_addr, off, ptr);
                 }
                 if needs_staging && layout.size > 0 {
                     self.emit_mem_copy(&mut cursor.insts, dst_addr, target_addr, layout.size);
@@ -1832,6 +1854,29 @@ impl FnLowerer<'_> {
         }
     }
 
+    pub(crate) fn emit_store_at(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        base_addr: ValId,
+        offset: u32,
+        val: ValId,
+    ) {
+        let (addr, off) = match i32::try_from(offset) {
+            Ok(o) => (base_addr, o),
+            Err(_) => (self.emit_ptr_offset(insts, base_addr, offset), 0),
+        };
+        insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr,
+                offset: off,
+                val,
+                flags: MemFlags::natural(),
+            },
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn store_into_offset(
         &mut self,
         base_addr: ValId,
@@ -1845,22 +1890,7 @@ impl FnLowerer<'_> {
             (ValueRepr::Void, LoweredValue::Void) | (ValueRepr::Nil, LoweredValue::Nil) => Ok(()),
             (ValueRepr::Scalar(info), LoweredValue::Scalar(v, v_info)) => {
                 let v = self.finish_scalar_to_dst(cursor, completed, v, v_info, *info);
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val: v,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, v);
                 Ok(())
             }
             (
@@ -1872,22 +1902,7 @@ impl FnLowerer<'_> {
                 },
             ) if crate::wide::wide_spec(&layout).is_some() && !dst_info.ty.is_float() => {
                 let v = self.narrow_wide_to_scalar(src_ptr, *dst_info, None, cursor, completed)?;
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val: v,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, v);
                 Ok(())
             }
             (ValueRepr::Physical(layout), val)
@@ -1947,22 +1962,7 @@ impl FnLowerer<'_> {
                 Ok(())
             }
             (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle, .. }) => {
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val: handle,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, handle);
                 Ok(())
             }
             (ValueRepr::Physical(layout), LoweredValue::Handle { ptr, kind })
@@ -1981,22 +1981,7 @@ impl FnLowerer<'_> {
                 },
             ) if Self::boxed_kind_matches_layout(*kind, &src_layout) => {
                 let box_ptr = self.box_physical_to_arena(src_addr, &src_layout, &mut cursor.insts);
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val: box_ptr,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, box_ptr);
                 Ok(())
             }
             (
@@ -2014,22 +1999,7 @@ impl FnLowerer<'_> {
                 } else {
                     ptr
                 };
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, val);
                 Ok(())
             }
             (ValueRepr::Handle(dst_kind), other)

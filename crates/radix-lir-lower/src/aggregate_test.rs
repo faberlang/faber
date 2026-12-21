@@ -430,8 +430,8 @@ fn aggregate_mixed_width_record() {
         &mut NoopHost,
         Scalar::I64(1357),
     );
-    // Slot 0 holds { a: i8 (off 0), b: i64 (off 8), c: i16 (off 16), d: bool (off 18) } -> size 24, align 8.
-    assert_eq!(decoded.functions[0].slots[0].size, 24);
+    // Slot 0 holds { a: i8 (off 0), b: i64 (off 8), c: i16 (off 16), d: bool (off 18), order_ptr: ptr (off 24) } -> size 32, align 8.
+    assert_eq!(decoded.functions[0].slots[0].size, 32);
     assert_eq!(decoded.functions[0].slots[0].align, 8);
 }
 
