@@ -96,6 +96,7 @@ pub(crate) enum ResolvedPlace {
         offset: i32,
         kind: HandleKind,
     },
+    Computed(LoweredValue),
 }
 
 /// Collect every `MirValueId` referenced via `MirOperand::Value` inside `block`.
@@ -578,6 +579,14 @@ impl FnLowerer<'_> {
                                 }
                                 _ => None,
                             },
+                            radix_types::Type::Primitive(radix_types::Primitive::String)
+                            | radix_types::Type::BoundedString { .. } => {
+                                Some(self.types.primitive(radix_types::Primitive::String))
+                            }
+                            radix_types::Type::Primitive(radix_types::Primitive::Ascii)
+                            | radix_types::Type::BoundedAscii { .. } => {
+                                Some(self.types.primitive(radix_types::Primitive::Ascii))
+                            }
                             _ => None,
                         }
                     }
@@ -686,74 +695,48 @@ impl FnLowerer<'_> {
                             current_repr = *elem;
                         }
                         ValueRepr::RuntimeArray(info) => {
-                            let load_off = i32::try_from(static_offset).unwrap_or(0);
-                            if i32::try_from(static_offset).is_err() {
-                                addr = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
-                            }
-                            let handle = self.alloc_val();
-                            cursor.insts.push(Inst {
-                                results: vec![(handle, Ty::Ptr)],
-                                op: Op::Load {
-                                    addr,
-                                    offset: load_off,
-                                    ty: Ty::Ptr,
-                                    flags: MemFlags::natural(),
-                                },
-                            });
-                            let idx_i64 =
-                                self.lower_runtime_index(handle, idx_op, cursor, completed)?;
-                            if is_last {
-                                return Ok(ResolvedPlace::RuntimeArrayElem {
-                                    handle,
-                                    index: idx_i64,
-                                    info,
-                                });
-                            }
-                            // Chained projection through a runtime array element (e.g.
-                            // `xs[i].field`, `xs[i][j]`): load the raw word, bitcast to
-                            // pointer when it carries a boxed physical aggregate or
-                            // nested handle, and keep walking projections.
-                            let raw = self.emit_array_get(&mut cursor.insts, handle, idx_i64);
-                            match *info.elem {
-                                ValueRepr::Physical(layout) => {
-                                    addr = self.emit_convert(
-                                        &mut cursor.insts,
-                                        ConvertOp::Bitcast,
-                                        raw,
-                                        Ty::Ptr,
-                                    );
-                                    static_offset = 0;
-                                    current_repr = ValueRepr::Physical(layout);
+                            match self.resolve_runtime_array_index(
+                                addr,
+                                static_offset,
+                                info,
+                                idx_op,
+                                is_last,
+                                cursor,
+                                completed,
+                            )? {
+                                crate::text_windowing::ProjectedStep::Done(resolved) => {
+                                    return Ok(resolved);
                                 }
-                                ValueRepr::RuntimeArray(inner_info) => {
-                                    // Store handle in a temp slot so subsequent `Index`
-                                    // loads a `Ty::Ptr` from `addr + 0` uniformly.
-                                    let ptr = self.emit_convert(
-                                        &mut cursor.insts,
-                                        ConvertOp::Bitcast,
-                                        raw,
-                                        Ty::Ptr,
-                                    );
-                                    let slot = self.alloc_layout_slot(8, 8);
-                                    let slot_addr = self.emit_stack_addr(&mut cursor.insts, slot);
-                                    cursor.insts.push(Inst {
-                                        results: vec![],
-                                        op: Op::Store {
-                                            addr: slot_addr,
-                                            offset: 0,
-                                            val: ptr,
-                                            flags: MemFlags::natural(),
-                                        },
-                                    });
-                                    addr = slot_addr;
+                                crate::text_windowing::ProjectedStep::Next {
+                                    addr: next_addr,
+                                    repr,
+                                } => {
+                                    addr = next_addr;
                                     static_offset = 0;
-                                    current_repr = ValueRepr::RuntimeArray(inner_info);
+                                    current_repr = repr;
                                 }
-                                _ => {
-                                    return Err(refuse(
-                                        "place-projection-runtime-array-nested",
-                                        &self.name,
-                                    ));
+                            }
+                        }
+                        ValueRepr::Handle(kind @ (HandleKind::Text | HandleKind::Ascii)) => {
+                            match self.resolve_text_index(
+                                addr,
+                                static_offset,
+                                kind,
+                                idx_op,
+                                is_last,
+                                cursor,
+                                completed,
+                            )? {
+                                crate::text_windowing::ProjectedStep::Done(resolved) => {
+                                    return Ok(resolved);
+                                }
+                                crate::text_windowing::ProjectedStep::Next {
+                                    addr: next_addr,
+                                    repr,
+                                } => {
+                                    addr = next_addr;
+                                    static_offset = 0;
+                                    current_repr = repr;
                                 }
                             }
                         }
@@ -980,42 +963,6 @@ impl FnLowerer<'_> {
         Ok(idx_i64)
     }
 
-    /// Check a runtime-array index against its live length before accessing an element.
-    fn lower_runtime_index(
-        &mut self,
-        handle: ValId,
-        idx_op: &MirOperand,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<ValId, LowerError> {
-        let (idx_val, idx_info) = self.lower_scalar_operand(idx_op, cursor, completed, None)?;
-        if !idx_info.ty.is_int() {
-            return Err(refuse("non-int-array-index", &self.name));
-        }
-        let idx_i64 = self.fit_extend(&mut cursor.insts, idx_val, idx_info, Ty::I64);
-        let import = self.imports.array_length();
-        let mut args = Vec::with_capacity(2);
-        if let Some(arena) = self.arena_val {
-            args.push(arena);
-        }
-        args.push(handle);
-        let live_len = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(live_len, Ty::I64)],
-            op: Op::CallImport { import, args },
-        });
-        let oob = if idx_info.is_signed_int() {
-            let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-            let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
-            let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
-            self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi)
-        } else {
-            self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len)
-        };
-        self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
-        Ok(idx_i64)
-    }
-
     /// Read a [`ResolvedPlace`] into a [`LoweredValue`].
     pub(crate) fn read_resolved_place(
         &mut self,
@@ -1091,6 +1038,7 @@ impl FnLowerer<'_> {
                 });
                 LoweredValue::Handle { ptr, kind }
             }
+            ResolvedPlace::Computed(val) => val,
         }
     }
 
@@ -1190,6 +1138,9 @@ impl FnLowerer<'_> {
                     ResolvedPlace::RuntimeArrayElem { info, .. } => (*info.elem).clone(),
                     ResolvedPlace::MapEntry { val_repr, .. } => (**val_repr).clone(),
                     ResolvedPlace::HandleSlot { kind, .. } => ValueRepr::Handle(*kind),
+                    ResolvedPlace::Computed(_) => {
+                        return Err(refuse("place-write-repr-mismatch", &self.name));
+                    }
                 };
                 let narrowed = self.extract_union_member(
                     src_addr,
@@ -1832,6 +1783,14 @@ impl FnLowerer<'_> {
                     cursor,
                     completed,
                 ),
+            (
+                MirAggregateKind::Array,
+                MirAggregateFields::Ordered(items),
+                ValueRepr::Handle(HandleKind::Value),
+            ) => self.lower_value_array_construct(destination, items, cursor, completed),
+            (MirAggregateKind::Map, fields, ValueRepr::Handle(HandleKind::Value)) => {
+                self.lower_value_map_construct(destination, fields, cursor, completed)
+            }
             (MirAggregateKind::Map, _, ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger)) => {
                 self.lower_map_construct(destination, aggregate, cursor, completed)
             }
@@ -2025,7 +1984,15 @@ impl FnLowerer<'_> {
                     ptr,
                     kind: val_kind,
                 },
-            ) if *kind == val_kind => {
+            ) if *kind == val_kind
+                || (*kind == HandleKind::Text && val_kind == HandleKind::Ascii) =>
+            {
+                let val = if *kind == HandleKind::Text && val_kind == HandleKind::Ascii {
+                    let imp = self.imports.text_from_ascii();
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr)
+                } else {
+                    ptr
+                };
                 let (addr, off) = match i32::try_from(offset) {
                     Ok(o) => (base_addr, o),
                     Err(_) => (
@@ -2038,7 +2005,7 @@ impl FnLowerer<'_> {
                     op: Op::Store {
                         addr,
                         offset: off,
-                        val: ptr,
+                        val,
                         flags: MemFlags::natural(),
                     },
                 });
