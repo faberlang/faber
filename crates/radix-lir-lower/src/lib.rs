@@ -1845,100 +1845,94 @@ impl FnLowerer<'_> {
                         };
                         let src = self.widen_scalar(&mut cursor.insts, src, src_info, op_info.ty);
                         let op_ty = op_info.ty;
-                        let zero = self.emit_const(&mut cursor.insts, zero_constant(op_ty));
-                        match op_info.policy {
-                            ScalarPolicy::Float => {
-                                let out = self.alloc_val();
-                                cursor.insts.push(Inst {
-                                    results: vec![(out, op_ty)],
-                                    op: Op::FloatBin {
-                                        op: FloatBinOp::Sub,
-                                        lhs: zero,
-                                        rhs: src,
-                                    },
-                                });
-                                let out = self.finish_scalar_to_dst(
-                                    cursor,
-                                    completed_blocks,
-                                    out,
-                                    op_info,
-                                    dst_info,
-                                );
-                                Ok((out, dst_info))
-                            }
-                            ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned => {
-                                let ovf_op = if op_info.is_unsigned() {
-                                    IntOvfOp::USubOvf
-                                } else {
-                                    IntOvfOp::SSubOvf
-                                };
-                                let out = self.alloc_val();
-                                let ovf = self.alloc_val();
-                                cursor.insts.push(Inst {
-                                    results: vec![(out, op_ty), (ovf, Ty::I8)],
-                                    op: Op::IntBinOvf {
-                                        op: ovf_op,
-                                        lhs: zero,
-                                        rhs: src,
-                                    },
-                                });
-                                self.emit_trap_branch(
-                                    cursor,
-                                    completed_blocks,
-                                    ovf,
-                                    TrapKind::StoreOverflow,
-                                );
-                                let out = self.finish_scalar_to_dst(
-                                    cursor,
-                                    completed_blocks,
-                                    out,
-                                    op_info,
-                                    dst_info,
-                                );
-                                Ok((out, dst_info))
-                            }
-                            ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned => {
-                                let sat_op = if op_info.is_unsigned() {
-                                    IntSatOp::USubSat
-                                } else {
-                                    IntSatOp::SSubSat
-                                };
-                                let out = self.alloc_val();
-                                cursor.insts.push(Inst {
-                                    results: vec![(out, op_ty)],
-                                    op: Op::IntBinSat {
-                                        op: sat_op,
-                                        lhs: zero,
-                                        rhs: src,
-                                    },
-                                });
-                                let out = self.finish_scalar_to_dst(
-                                    cursor,
-                                    completed_blocks,
-                                    out,
-                                    op_info,
-                                    dst_info,
-                                );
-                                Ok((out, dst_info))
-                            }
-                            _ => {
-                                let out = self.alloc_val();
-                                cursor.insts.push(Inst {
-                                    results: vec![(out, op_ty)],
-                                    op: Op::IntBin {
-                                        op: IntBinOp::Sub,
-                                        lhs: zero,
-                                        rhs: src,
-                                    },
-                                });
-                                let out = self.finish_scalar_to_dst(
-                                    cursor,
-                                    completed_blocks,
-                                    out,
-                                    op_info,
-                                    dst_info,
-                                );
-                                Ok((out, dst_info))
+                        if op_info.policy == ScalarPolicy::Float {
+                            let out = self.emit_float_neg(&mut cursor.insts, src, op_ty);
+                            let out = self.finish_scalar_to_dst(
+                                cursor,
+                                completed_blocks,
+                                out,
+                                op_info,
+                                dst_info,
+                            );
+                            Ok((out, dst_info))
+                        } else {
+                            let zero = self.emit_const(&mut cursor.insts, zero_constant(op_ty));
+                            match op_info.policy {
+                                ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned => {
+                                    let ovf_op = if op_info.is_unsigned() {
+                                        IntOvfOp::USubOvf
+                                    } else {
+                                        IntOvfOp::SSubOvf
+                                    };
+                                    let out = self.alloc_val();
+                                    let ovf = self.alloc_val();
+                                    cursor.insts.push(Inst {
+                                        results: vec![(out, op_ty), (ovf, Ty::I8)],
+                                        op: Op::IntBinOvf {
+                                            op: ovf_op,
+                                            lhs: zero,
+                                            rhs: src,
+                                        },
+                                    });
+                                    self.emit_trap_branch(
+                                        cursor,
+                                        completed_blocks,
+                                        ovf,
+                                        TrapKind::StoreOverflow,
+                                    );
+                                    let out = self.finish_scalar_to_dst(
+                                        cursor,
+                                        completed_blocks,
+                                        out,
+                                        op_info,
+                                        dst_info,
+                                    );
+                                    Ok((out, dst_info))
+                                }
+                                ScalarPolicy::SaturatingSigned
+                                | ScalarPolicy::SaturatingUnsigned => {
+                                    let sat_op = if op_info.is_unsigned() {
+                                        IntSatOp::USubSat
+                                    } else {
+                                        IntSatOp::SSubSat
+                                    };
+                                    let out = self.alloc_val();
+                                    cursor.insts.push(Inst {
+                                        results: vec![(out, op_ty)],
+                                        op: Op::IntBinSat {
+                                            op: sat_op,
+                                            lhs: zero,
+                                            rhs: src,
+                                        },
+                                    });
+                                    let out = self.finish_scalar_to_dst(
+                                        cursor,
+                                        completed_blocks,
+                                        out,
+                                        op_info,
+                                        dst_info,
+                                    );
+                                    Ok((out, dst_info))
+                                }
+                                _ => {
+                                    let out = self.alloc_val();
+                                    cursor.insts.push(Inst {
+                                        results: vec![(out, op_ty)],
+                                        op: Op::IntBin {
+                                            op: IntBinOp::Sub,
+                                            lhs: zero,
+                                            rhs: src,
+                                        },
+                                    });
+                                    let out = self.finish_scalar_to_dst(
+                                        cursor,
+                                        completed_blocks,
+                                        out,
+                                        op_info,
+                                        dst_info,
+                                    );
+                                    Ok((out, dst_info))
+                                }
                             }
                         }
                     }

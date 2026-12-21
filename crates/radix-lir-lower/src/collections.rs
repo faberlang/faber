@@ -2724,11 +2724,55 @@ impl FnLowerer<'_> {
                 flags: MemFlags::natural(),
             },
         });
-        // Check target integer bounds inside `range_bb` before entering `ok_bb` so
-        // out-of-range narrow parses (e.g. `"300"` -> `u8 ⊥ 0`) take the recovery edge
-        // instead of trapping inside `finish_scalar_to_dst`.
-        let in_range = if !dst_info.ty.is_float()
-            && dst_info.bit_width < 64
+        let has_recovery = conv.recovery.is_some() || conv.recovery_block.is_some();
+        let target_ty = conv.target_ty.semantic_id();
+        let rounded_float = if dst_info.ty.is_float() {
+            let dst_fmt = crate::numerics::any_float_format(self.types, target_ty);
+            let is_non_native = dst_fmt.is_some_and(|f| {
+                f != radix_types::FloatFormat::F32 && f != radix_types::FloatFormat::F64
+            });
+            let f64_val = if is_non_native {
+                let fmt = dst_fmt.unwrap_or(radix_types::FloatFormat::F64);
+                let pf = self.emit_const(
+                    &mut cursor.insts,
+                    Constant::I32(crate::numerics::pack_float_format(fmt)),
+                );
+                let policy = crate::numerics::float_policy_of_type(self.types, target_ty);
+                let imp = if matches!(policy, Some(radix_types::FloatPolicy::Saturating)) {
+                    self.imports.param_float_saturating_round()
+                } else {
+                    self.imports.param_float_round()
+                };
+                self.call_rt_import_val(&mut cursor.insts, imp, &[parsed, pf], Ty::F64)
+            } else if dst_info.ty == Ty::F32 {
+                let narrowed =
+                    self.emit_convert(&mut cursor.insts, ConvertOp::FloatDemote, parsed, Ty::F32);
+                self.emit_convert(
+                    &mut cursor.insts,
+                    ConvertOp::FloatPromote,
+                    narrowed,
+                    Ty::F64,
+                )
+            } else {
+                parsed
+            };
+            Some(f64_val)
+        } else {
+            None
+        };
+        // Check target integer (or recovery float policy/range) bounds inside `range_bb` before
+        // entering `ok_bb` so out-of-range parses take the recovery edge instead of trapping.
+        let in_range = if let Some(f64_val) = rounded_float {
+            if has_recovery
+                && let Some(failed) =
+                    self.float_policy_or_range_failure(&mut cursor.insts, f64_val, target_ty)
+            {
+                let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, failed, one)
+            } else {
+                self.emit_const(&mut cursor.insts, Constant::I8(1))
+            }
+        } else if dst_info.bit_width < 64
             && let Some((lo, hi)) = dst_info.int_range()
         {
             if parsed_info.is_unsigned() {
@@ -2769,17 +2813,33 @@ impl FnLowerer<'_> {
                 else_args: vec![],
             },
         });
-        let val = if !dst_info.ty.is_float() {
+        let val = if let Some(f64_val) = rounded_float {
+            let checked = if has_recovery {
+                self.emit_float_policy_clamp(&mut cursor.insts, f64_val, target_ty)
+            } else {
+                self.apply_float_policy_or_range(
+                    cursor,
+                    completed,
+                    f64_val,
+                    f64_info(),
+                    f64_val,
+                    f64_info(),
+                    target_ty,
+                    conv,
+                )?
+            };
+            if dst_info.ty == Ty::F32 {
+                self.emit_convert(&mut cursor.insts, ConvertOp::FloatDemote, checked, Ty::F32)
+            } else {
+                checked
+            }
+        } else {
             let narrowed = if dst_info.ty == Ty::I64 {
                 parsed
             } else {
                 self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, parsed, dst_info.ty)
             };
             self.canonicalize(&mut cursor.insts, narrowed, dst_info)
-        } else if dst_info.ty == Ty::F32 {
-            self.emit_convert(&mut cursor.insts, ConvertOp::FloatDemote, parsed, Ty::F32)
-        } else {
-            parsed
         };
         self.write_opt_dest(
             destination,
@@ -2806,7 +2866,6 @@ impl FnLowerer<'_> {
                 args: vec![],
             },
         });
-        let has_recovery = conv.recovery.is_some() || conv.recovery_block.is_some();
         let parse_fail_term = if has_recovery {
             self.emit_text_parse_recovery(destination, conv, dst_info, done_bb, cursor, completed)?
         } else {
