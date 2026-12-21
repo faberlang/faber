@@ -240,6 +240,7 @@ class Emitter {
     mut map<string, string> methods
     mut map<string, string> cells
     mut bool async_context
+    mut string return_type
     mut string entry_plan
     mut int loop_depth
     let string words
@@ -416,6 +417,10 @@ class Emitter {
 
         if ["saturating-word", "modular-word"].contains(self.tag(ty)) and ks.length() ≡ 2 then return "int"
 
+        if self.tag(ty) ≡ "bounded-string" then return "string"
+
+        if self.tag(ty) ≡ "bounded-ascii" then return "ascii"
+
         if self.tag(ty) ≡ "sized-numeric" and ks.length() ≡ 3 {
             let _ width ← self.atom(ks[2])
 
@@ -426,23 +431,16 @@ class Emitter {
             if self.atom(ks[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(self.tag(ks[2])) {
                 let _ bits ← self.kids(ks[2])
 
-                if bits.length() ≡ 2 and ["128", "256", "512"].contains(self.atom(bits[1])) then return "int"
+                if bits.length() ≡ 2 and hir.parse_int_atom(self.tree, bits[1]) ≻ 0 then return "int"
             }
 
             if self.atom(ks[1]) ≡ "int" and width ≡ "d64" then return width
         }
 
         if self.tag(ty) ≡ "option" and ks.length() ≡ 2 {
-            let _ inner ← hir.resolve_alias_node(self.tree, types, hir.parse_int_atom(self.tree, ks[1]))
-            let _ fields ← self.kids(inner)
+            let _ inner_id ← hir.parse_int_atom(self.tree, ks[1])
 
-            if self.tag(inner) ≡ "primitive" and fields.length() ≡ 2 {
-                if self.atom(fields[1]) ≡ "string" then return "optional-string"
-
-                if self.atom(fields[1]) ≡ "int" then return "optional-int"
-
-                if self.atom(fields[1]) ≡ "char" then return "optional-char"
-            }
+            if inner_id ≽ 0 and inner_id ≢ id and self.type_name(inner_id) ≢ "" then return "option"
         }
 
         if self.tag(ty) ≡ "primitive" and ks.length() ≽ 2 then return self.atom(ks[1])
@@ -497,24 +495,108 @@ class Emitter {
         return "_parse_decimal_int(§)"(self.expr(source))
     }
 
-    fn integer_store(list<int> parts) → string ⇥ string {
-        let _ site ← self.kids(parts[6])
-        mut string context ← ""
+    fn store_context(int site_node) → string {
+        let _ site ← self.kids(site_node)
 
-        if self.tag(parts[6]) ≡ "store" and site.length() ≽ 3 {
+        if self.tag(site_node) ≡ "store" and site.length() ≽ 3 {
             let _ kind ← self.atom(site[1])
             let _ name ← self.atom(site[2])
 
-            if kind ≡ "declaration" then context ← " (declaration of `§`)"(name)
-            elif kind ≡ "assignment" then context ← " (assignment to `§`)"(name)
-            elif kind ≡ "return" then context ← " (return)"
+            if kind ≡ "declaration" then return " (declaration of `§`)"(name)
+            elif kind ≡ "assignment" then return " (assignment to `§`)"(name)
+            elif kind ≡ "return" then return " (return)"
         }
+
+        return ""
+    }
+
+    fn integer_store(list<int> parts) → string ⇥ string {
+        let _ context ← self.store_context(parts[6])
 
         if self.operand_type(parts[1]) ≡ "string" then return self.parse_text(parts[1], parts[2])
 
         if self.operand_type(parts[1]) ≢ "int" then throw "unsupported integer source"
 
         return self.word(parts[2], self.expr(parts[1]), context)
+    }
+
+    fn nonzero_float_literal(int node) → bool {
+        let _ ks ← self.kids(node)
+
+        if self.tag(node) ≢ "expression" or ks.length() ≺ 5 then return false
+
+        let _ parts ← self.kids(ks[4])
+
+        if self.tag(ks[4]) ≢ "literal" or parts.length() ≺ 2 then return false
+
+        let _ lit ← self.kids(parts[1])
+
+        if self.tag(parts[1]) ≢ "float-text" or lit.length() ≢ 3 then return false
+
+        for from self.atom(lit[2]) let c {
+            let _ ch ← c ↦ string
+
+            if "123456789".contains(ch) then return true
+
+            if ch ≡ "e" or ch ≡ "E" then return false
+        }
+
+        return false
+    }
+
+    fn exact_float_expr(int node) → string ⇥ string {
+        let _ ks ← self.kids(node)
+
+        if self.tag(node) ≢ "expression" or ks.length() ≺ 5 then return ""
+
+        let _ tag ← self.tag(ks[4])
+        let _ parts ← self.kids(ks[4])
+
+        if tag ≡ "literal" and parts.length() ≽ 2 {
+            let _ lit ← self.kids(parts[1])
+
+            if self.tag(parts[1]) ≡ "float-text" and lit.length() ≡ 3 {
+                return "Fraction(§)"(literal(self.atom(lit[2])))
+            }
+
+            return ""
+        }
+
+        if tag ≡ "unary" and parts.length() ≡ 3 and self.atom(parts[1]) ≡ "neg" {
+            if ¬ self.nonzero_float_literal(parts[2]) and self.tag(self.kids(parts[2])[4]) ≡ "literal" then return ""
+
+            let _ inner ← self.exact_float_expr(parts[2])
+
+            if inner ≡ "" then return ""
+
+            return "(-§)"(inner)
+        }
+
+        if tag ≡ "binary" and parts.length() ≽ 4 {
+            let _ op ← self.atom(parts[1])
+
+            if ¬ ["add", "sub", "mul", "div", "true-div"].contains(op) then return ""
+
+            if (op ≡ "div" or op ≡ "true-div") and ¬ self.nonzero_float_literal(parts[3]) then return ""
+
+            let _ lhs ← self.exact_float_expr(parts[2])
+
+            if lhs ≡ "" then return ""
+
+            let _ rhs ← self.exact_float_expr(parts[3])
+
+            if rhs ≡ "" then return ""
+
+            if op ≡ "add" then return "(§ + §)"(lhs, rhs)
+
+            if op ≡ "sub" then return "(§ - §)"(lhs, rhs)
+
+            if op ≡ "mul" then return "(§ * §)"(lhs, rhs)
+
+            return "(§ / §)"(lhs, rhs)
+        }
+
+        return ""
     }
 
     fn integer_op(int result, string op, string left, string right) → string ⇥ string {
@@ -689,7 +771,13 @@ class Emitter {
         if parts.length() ≢ 4 then throw "malformed ascription"
 
         if hir.is_nil(self.tree, parts[3]) {
-            if self.type_name(hir.parse_int_atom(self.tree, parts[2])) ≡ "f32" then return "_f32(§)"(self.expr(parts[1]))
+            if self.type_name(hir.parse_int_atom(self.tree, parts[2])) ≡ "f32" {
+                let _ exact ← self.exact_float_expr(parts[1])
+
+                if exact ≢ "" then return "_frac_to_f32(§)"(exact)
+
+                return "_f32(§)"(self.expr(parts[1]))
+            }
 
             return self.expr(parts[1])
         }
@@ -922,7 +1010,7 @@ class Emitter {
         let _ bounds ← self.kids(node)
         let _ kind ← self.operand_type(receiver)
 
-        if ¬ ["string", "array"].contains(kind) or bounds.length() ≢ 8 or self.atom(bounds[5]) ≢ "#false" then throw "unsupported window"
+        if ¬ ["string", "ascii", "array"].contains(kind) or bounds.length() ≢ 8 or self.atom(bounds[5]) ≢ "#false" then throw "unsupported window"
 
         if ¬ ["#false", "#true"].contains(self.atom(bounds[4])) or ¬ ["exclusive", "inclusive"].contains(self.atom(bounds[6])) then throw "invalid window mode"
 
@@ -1014,7 +1102,11 @@ class Emitter {
         if tag ≡ "unary" and parts.length() ≡ 3 and self.atom(parts[1]) ≡ "neg" {
             if ¬ ["int", "float", "f32", "f64", "d64"].contains(self.operand_type(parts[2])) then throw "unsupported negation"
 
-            return "(-§)"(self.expr(parts[2]))
+            let _ code ← "(-§)"(self.expr(parts[2]))
+
+            if self.tag(self.type_node(ks[3])) ≡ "modular-word" then return self.word(ks[3], code, "")
+
+            return code
         }
 
         if tag ≡ "literal" and parts.length() ≽ 2 {
@@ -1041,7 +1133,7 @@ class Emitter {
 
                 if width ≡ "d64" then return "Decimal(§)"(number)
 
-                if width ≡ "f32" then return "_f32(float(§))"(number)
+                if width ≡ "f32" then return "_frac_to_f32(Fraction(§))"(number)
 
                 if width ≡ "f64" or width ≡ "float" then return "float(§)"(number)
 
@@ -1091,7 +1183,7 @@ class Emitter {
 
             if self.operand_type(parts[1]) ≡ "array" then return "_index(§, §)"(self.expr(parts[1]), self.expr(parts[2]))
 
-            if self.expr_type(parts[1]) ≢ "string" then throw "unsupported indexed type"
+            if ¬ ["string", "ascii"].contains(self.operand_type(parts[1])) then throw "unsupported indexed type"
 
             return "_faber_char(§, §)"(self.expr(parts[1]), self.expr(parts[2]))
         }
@@ -1118,7 +1210,7 @@ class Emitter {
                 let _ ty ← self.operand_type(args[i])
                 let _ rendered ← self.expr(args[i])
 
-                if ¬ ["int", "char", "string", "bool", "array", "bounded-array", "tuple", "record", "optional-char", "f32", "f64", "float", "struct", "enum"].contains(ty) then throw "unsupported formatted value"
+                if ¬ ["int", "char", "string", "ascii", "bool", "b8", "array", "bounded-array", "tuple", "record", "option", "f32", "f64", "float", "d64", "tensor", "struct", "enum", "union"].contains(ty) then throw "unsupported formatted value"
 
                 if ty ≡ "f32" then terms.append("_float_text(§, True)"(rendered))
                 elif ty ≡ "float" or ty ≡ "f64" then terms.append("_float_text(§, False)"(rendered))
@@ -1139,11 +1231,17 @@ class Emitter {
 
             let int target ← hir.parse_int_atom(self.tree, parts[2])
 
-            if self.type_name(target) ≡ "string" and self.operand_type(parts[1]) ≡ "char" then return self.expr(parts[1])
+            if self.type_name(target) ≡ "string" and ["char", "ascii"].contains(self.operand_type(parts[1])) then return self.expr(parts[1])
+
+            if self.type_name(target) ≡ "f32" and self.operand_type(parts[1]) ≡ "int" then return "_frac_to_f32(Fraction(§))"(self.expr(parts[1]))
+
+            if self.type_name(target) ≡ "f32" and ["f32", "f64", "float"].contains(self.operand_type(parts[1])) then return "_f32(float(§))"(self.expr(parts[1]))
+
+            if ["f64", "float"].contains(self.type_name(target)) and ["f32", "f64", "float", "int"].contains(self.operand_type(parts[1])) then return "float(§)"(self.expr(parts[1]))
 
             if ["tensor", "sparse"].contains(self.type_name(target)) then return self.convert_tensor(parts[1], parts[2])
 
-            if self.type_name(target) ≡ "d64" and self.expr_type(parts[1]) ≡ "d64" then return "_decimal_store(§)"(self.expr(parts[1]))
+            if self.type_name(target) ≡ "d64" and self.expr_type(parts[1]) ≡ "d64" then return "_decimal_store(§, §)"(self.expr(parts[1]), literal(self.store_context(parts[6])))
 
             return self.integer_store(parts)
         }
@@ -1158,16 +1256,27 @@ class Emitter {
             let _ left_type ← self.operand_type(parts[2])
             let _ right_type ← self.operand_type(parts[3])
 
-            if op ≡ "coalesce" and ["optional-int", "optional-string", "optional-char"].contains(left_type) {
+            if op ≡ "coalesce" and left_type ≡ "option" {
                 return "(lambda _item: _item if _item is not None else §)(§)"(self.expr(parts[3]), self.expr(parts[2]))
             }
 
-            if left_type ≡ "string" and right_type ≡ "string" {
-                if op ≡ "add" then return "(§ + §)"(self.expr(parts[2]), self.expr(parts[3]))
+            if ["string", "ascii"].contains(left_type) and ["string", "ascii"].contains(right_type) {
+                let _ lhs ← self.expr(parts[2])
+                let _ rhs ← self.expr(parts[3])
 
-                if op ≡ "eq" then return "(§ == §)"(self.expr(parts[2]), self.expr(parts[3]))
+                if op ≡ "add" then return "(§ + §)"(lhs, rhs)
 
-                if op ≡ "ne" then return "(§ != §)"(self.expr(parts[2]), self.expr(parts[3]))
+                if op ≡ "eq" then return "(§ == §)"(lhs, rhs)
+
+                if op ≡ "ne" then return "(§ != §)"(lhs, rhs)
+
+                if op ≡ "lt" then return "(§ < §)"(lhs, rhs)
+
+                if op ≡ "le" then return "(§ <= §)"(lhs, rhs)
+
+                if op ≡ "gt" then return "(§ > §)"(lhs, rhs)
+
+                if op ≡ "ge" then return "(§ >= §)"(lhs, rhs)
             }
 
             if ["approx-eq", "approx-not-eq", "fuzzy-eq", "fuzzy-not-eq"].contains(op) {
@@ -1189,10 +1298,48 @@ class Emitter {
 
             if left_type ≡ "tensor" and right_type ≡ "tensor" then return self.elementwise(ks[3], parts)
 
-            if ["optional-string", "optional-int", "optional-char"].contains(left_type) and right_type ≡ "none" {
+            if (left_type ≡ "option" and right_type ≡ "none") or (left_type ≡ "none" and right_type ≡ "option") {
                 if op ≡ "eq" then return "(§ is §)"(self.expr(parts[2]), self.expr(parts[3]))
 
                 if op ≡ "ne" then return "(§ is not §)"(self.expr(parts[2]), self.expr(parts[3]))
+            }
+
+            if left_type ≡ "option" and right_type ≡ "option" {
+                if op ≡ "eq" then return "((§) == (§))"(self.expr(parts[2]), self.expr(parts[3]))
+
+                if op ≡ "ne" then return "((§) != (§))"(self.expr(parts[2]), self.expr(parts[3]))
+            }
+
+            let _ floats ← ["float", "f32", "f64"]
+
+            if floats.contains(left_type) and floats.contains(right_type) {
+                if ["add", "sub", "mul", "div", "true-div"].contains(op) {
+                    let _ exact ← self.exact_float_expr(node)
+
+                    if exact ≢ "" {
+                        if self.expr_type(node) ≡ "f32" then return "_frac_to_f32(§)"(exact)
+
+                        return "_frac_to_f64(§)"(exact)
+                    }
+                }
+
+                let _ lhs ← self.expr(parts[2])
+                let _ rhs ← self.expr(parts[3])
+
+                if op ≡ "add" then return "((§) + (§))"(lhs, rhs)
+                elif op ≡ "sub" then return "((§) - (§))"(lhs, rhs)
+                elif op ≡ "mul" then return "((§) * (§))"(lhs, rhs)
+                elif op ≡ "div" or op ≡ "true-div" then return "_fdiv(§, §)"(lhs, rhs)
+                elif op ≡ "mod" then return "_fmod(§, §)"(lhs, rhs)
+                elif op ≡ "eq" then return "((§) == (§))"(lhs, rhs)
+                elif op ≡ "ne" then return "((§) != (§))"(lhs, rhs)
+                elif op ≡ "lt" then return "((§) < (§))"(lhs, rhs)
+                elif op ≡ "le" then return "((§) <= (§))"(lhs, rhs)
+                elif op ≡ "gt" then return "((§) > (§))"(lhs, rhs)
+                elif op ≡ "ge" then return "((§) >= (§))"(lhs, rhs)
+                else {
+                    throw "unsupported float operator " + op
+                }
             }
 
             if left_type ≡ "d64" and right_type ≡ "d64" {
@@ -1203,9 +1350,19 @@ class Emitter {
 
                 if op ≡ "sub" then return "(§ - §)"(lhs, rhs)
 
+                if op ≡ "mul" then return "(§ * §)"(lhs, rhs)
+
+                if op ≡ "eq" then return "((§) == (§))"(lhs, rhs)
+
+                if op ≡ "ne" then return "((§) != (§))"(lhs, rhs)
+
                 if op ≡ "gt" then return "(§ > §)"(lhs, rhs)
 
+                if op ≡ "ge" then return "(§ >= §)"(lhs, rhs)
+
                 if op ≡ "lt" then return "(§ < §)"(lhs, rhs)
+
+                if op ≡ "le" then return "(§ <= §)"(lhs, rhs)
 
                 throw "unsupported decimal operation"
             }
@@ -1429,7 +1586,7 @@ class Emitter {
                 names.append(self.cell(param[1]))
             }
             elif self.atom(param[4]) ≡ "owned" {
-                if ¬ ["int", "bool", "string", "optional-string", "param", "d64", "array", "struct", "record", "enum", "union", "func"].contains(self.type_name(hir.parse_int_atom(self.tree, param[3]))) then throw "unsupported parameter type"
+                if ¬ ["int", "bool", "b8", "char", "string", "ascii", "option", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func"].contains(self.type_name(hir.parse_int_atom(self.tree, param[3]))) then throw "unsupported parameter type"
 
                 names.append(self.bind(param[1]))
             }
@@ -1464,7 +1621,7 @@ class Emitter {
 
         self.check_generics(fnparts[2])
 
-        if ¬ ["int", "bool", "string", "optional-string", "void", "param", "d64", "array", "struct", "record", "enum", "union"].contains(self.type_name(hir.parse_int_atom(self.tree, fnparts[5]))) then throw "unsupported return type"
+        if ¬ ["int", "bool", "b8", "char", "string", "ascii", "option", "void", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func"].contains(self.type_name(hir.parse_int_atom(self.tree, fnparts[5]))) then throw "unsupported return type"
 
         mut list<string> names ← []
 
@@ -1483,6 +1640,8 @@ class Emitter {
         }
 
         self.async_context ← self.atom(fnparts[8]) ≡ "async-finite"
+        let _ prev_return ← self.return_type
+        self.return_type ← self.type_name(hir.parse_int_atom(self.tree, fnparts[5]))
         let _ qualifier ← when self.async_context then "async " else ""
         mut list<string> lines ← ["§def §(§):"(qualifier, name, names.join(", "))]
 
@@ -1490,6 +1649,7 @@ class Emitter {
             lines.append(line)
         }
 
+        self.return_type ← prev_return
         lines.append("")
         return lines
     }
@@ -1651,7 +1811,7 @@ class Emitter {
 
         if kind ≡ "tensor" then return self.tensor_call(underlying, parts)
 
-        if kind ≡ "string" {
+        if ["string", "ascii"].contains(kind) {
             let _ args ← self.arguments(parts[4])
             let _ base ← self.expr(parts[1])
 
@@ -1770,7 +1930,7 @@ class Emitter {
             return [line]
         }
 
-        if ¬ ["int", "bool", "string", "optional-string", "optional-int", "optional-char", "char", "array", "bounded-array", "tuple", "promise", "float", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor", "sparse"].contains(self.type_name(hir.parse_int_atom(self.tree, local[3]))) then throw "unsupported local type"
+        if ¬ ["int", "bool", "b8", "string", "ascii", "option", "char", "array", "bounded-array", "tuple", "promise", "float", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor", "sparse"].contains(self.type_name(hir.parse_int_atom(self.tree, local[3]))) then throw "unsupported local type"
 
         let _ expr ← self.kids(local[4])
 
@@ -1783,12 +1943,15 @@ class Emitter {
 
             let _ name ← self.bind(local[1])
             let _ args ← self.parameters(closure[1])
+            let _ prev_return ← self.return_type
+            self.return_type ← ""
             mut list<string> lines ← ["§def §(§):"(indent, name, args.join(", "))]
 
             for from self.block(self.block_expr(closure[4]), indent + "    ") let line {
                 lines.append(line)
             }
 
+            self.return_type ← prev_return
             return lines
         }
 
@@ -1819,6 +1982,10 @@ class Emitter {
             if ¬ self.async_context then throw "await outside async body"
 
             val ← "(await §)"(val)
+        }
+
+        if self.type_name(hir.parse_int_atom(self.tree, local[3])) ≡ "f32" {
+            val ← "_f32(§)"(val)
         }
 
         if self.type_name(hir.parse_int_atom(self.tree, local[3])) ≡ "promise" {
@@ -1904,7 +2071,7 @@ class Emitter {
             if parts.length() ≢ 13 or ¬ hir.is_nil(self.tree, parts[3]) or self.atom(parts[8]) ≢ "0" or ¬ ["#false", "#true"].contains(self.atom(parts[12])) then throw "unsupported iteration policy"
 
             if self.atom(parts[1]) ≡ "range" then source ← self.range_source(parts[7], false)
-            elif self.atom(parts[1]) ≡ "from" and ["string", "array", "bounded-array", "tensor"].contains(self.operand_type(parts[7])) then source ← self.expr(parts[7])
+            elif self.atom(parts[1]) ≡ "from" and ["string", "ascii", "array", "bounded-array", "tensor"].contains(self.operand_type(parts[7])) then source ← self.expr(parts[7])
             else {
                 throw "unsupported loop source"
             }
@@ -2051,7 +2218,13 @@ class Emitter {
             if tag ≡ "return" and parts.length() ≽ 2 {
                 if hir.is_nil(self.tree, parts[1]) then out.append(indent + "return")
                 else {
-                    out.append("§return §"(indent, self.expr(parts[1])))
+                    mut string ret_val ← self.expr(parts[1])
+
+                    if self.return_type ≡ "f32" {
+                        ret_val ← "_f32(§)"(ret_val)
+                    }
+
+                    out.append("§return §"(indent, ret_val))
                 }
             }
             elif tag ≡ "continue" and self.loop_depth ≻ 0 then out.append(indent + "continue")
@@ -2142,7 +2315,13 @@ class Emitter {
 
                     if ¬ ["path", "field"].contains(self.tag(lhs[4])) then throw "unsupported assignment"
 
-                    out.append("§§ = §"(indent, self.expr(assign[1]), self.expr(assign[2])))
+                    mut string rhs ← self.expr(assign[2])
+
+                    if self.operand_type(assign[1]) ≡ "f32" {
+                        rhs ← "_f32(§)"(rhs)
+                    }
+
+                    out.append("§§ = §"(indent, self.expr(assign[1]), rhs))
                     continue
                 }
 
@@ -2186,7 +2365,7 @@ class Emitter {
 
                 if ¬ ["out", "err"].contains(channel) then throw "unsupported console channel"
 
-                if self.expr_type(sink[2]) ≢ "string" then throw "unsupported sink value type"
+                if ¬ ["string", "ascii"].contains(self.expr_type(sink[2])) then throw "unsupported sink value type"
 
                 let _ stream ← when channel ≡ "out" then "stdout" else "stderr"
                 out.append("§sys.§.write(§)"(indent, stream, self.expr(sink[2])))
@@ -2259,7 +2438,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         words.append(literal(hir.atom_text(tree, tokens[i])))
     }
 
-    mut Emitter em ← Emitter { words ← "(§)"(words.join(", ")), text_def ← -1, tree ← tree, types ← hir.extract_type_nodes(tree, root), names ← {}, prefix ← prefix, exports ← exports, namespaces ← {}, variants ← {}, cells ← {}, methods ← {}, classes ← {}, entry_plan ← "", async_context ← false, loop_depth ← 0, console_def ← -1 }
+    mut Emitter em ← Emitter { words ← "(§)"(words.join(", ")), text_def ← -1, tree ← tree, types ← hir.extract_type_nodes(tree, root), names ← {}, prefix ← prefix, exports ← exports, namespaces ← {}, variants ← {}, cells ← {}, methods ← {}, classes ← {}, entry_plan ← "", async_context ← false, return_type ← "", loop_depth ← 0, console_def ← -1 }
     let _ resolver ← hir.find_child_by_tag(tree, root, "resolver")
     let _ bindings_node ← hir.find_child_by_tag(tree, resolver, "module-bindings")
     let _ resolved ← em.kids(bindings_node)
@@ -2326,6 +2505,20 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         if em.tag(item[4]) ≡ "constant" {
             let _ constant ← em.kids(item[4])
             out.append("§ = §"(em.name(item[2]), em.expr(constant[3])))
+        }
+
+        if em.tag(item[4]) ≡ "enum" {
+            let _ decl ← em.kids(item[4])
+            let _ variants ← em.kids(decl[4])
+
+            for range 1 ‥ variants.length() let j {
+                let _ row ← em.kids(variants[j])
+                let _ name ← em.name(row[1])
+
+                if em.variants[name].length() ≡ 0 {
+                    out.append("§ = _Object(§, {}, §, True)"(name, literal(name), literal(em.classes[name])))
+                }
+            }
         }
 
         if em.tag(item[4]) ≡ "struct" {
