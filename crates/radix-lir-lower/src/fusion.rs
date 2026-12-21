@@ -452,6 +452,14 @@ fn try_match_pair(
     if dst_info.ty.int_bits().is_none_or(|b| b > 64) {
         return None;
     }
+    if conv.store.is_none()
+        && matches!(
+            dst_info.policy,
+            ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned
+        )
+    {
+        return None;
+    }
 
     let is_wide = is_wide_exact_int(types, value.ty);
     let is_same_width_trapping = conv.store.is_some()

@@ -4338,6 +4338,7 @@ mod bounded_ops;
 mod closures;
 mod collections;
 mod containers;
+mod conversion_errors;
 mod deep_copy;
 mod emit;
 mod fusion;

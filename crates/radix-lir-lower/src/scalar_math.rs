@@ -1065,7 +1065,17 @@ impl FnLowerer<'_> {
                     )?;
                     return Ok(true);
                 }
-                self.emit_dec_store_trap_branch(cursor, completed, failed, ptr, conv, fmt);
+                if conv.store.is_some() {
+                    self.emit_dec_store_trap_branch(cursor, completed, failed, ptr, conv, fmt);
+                } else {
+                    let s4 = self.emit_const(&mut cursor.insts, Constant::I32(4));
+                    self.emit_conversion_failure(
+                        failed,
+                        crate::conversion_errors::ConversionFailureSource::Status(s4),
+                        cursor,
+                        completed,
+                    )?;
+                }
                 LoweredValue::Handle {
                     ptr: checked,
                     kind: HandleKind::Decimal,
@@ -1215,7 +1225,7 @@ impl FnLowerer<'_> {
                         )?;
                         return Ok(true);
                     }
-                    self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
+                    self.emit_decimal_status_failure(conv, cursor, completed)?;
                 }
                 LoweredValue::Handle {
                     ptr,
@@ -1269,7 +1279,7 @@ impl FnLowerer<'_> {
                     )?;
                     return Ok(true);
                 }
-                self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
+                self.emit_decimal_status_failure(conv, cursor, completed)?;
                 LoweredValue::Handle {
                     ptr: inf,
                     kind: HandleKind::Inf,
@@ -1351,53 +1361,136 @@ impl FnLowerer<'_> {
                     );
                     LoweredValue::Scalar(out, *dst_info)
                 } else {
-                    let (lo_i, hi_i) =
-                        dst_info.int_range().map_or((i64::MIN, i64::MAX), |(l, h)| {
-                            (
-                                i64::try_from(l).unwrap_or(i64::MIN),
-                                i64::try_from(h).unwrap_or(i64::MAX),
-                            )
-                        });
-                    let mode = self.emit_const(
-                        &mut cursor.insts,
-                        Constant::I32(self.conversion_rounding_mode(conv, 2)),
-                    );
-                    let lo = self.emit_const(&mut cursor.insts, Constant::I64(lo_i));
-                    let hi = self.emit_const(&mut cursor.insts, Constant::I64(hi_i));
-                    let imp = self.imports.dec_to_int();
-                    let raw = self.call_rt_import_val(
-                        &mut cursor.insts,
-                        imp,
-                        &[ptr, mode, lo, hi],
-                        Ty::I64,
-                    );
-                    if has_recovery {
-                        let failed = self.emit_parse_status_failed(&mut cursor.insts);
-                        let dst_info = *dst_info;
-                        self.emit_decimal_convert_with_recovery(
-                            failed,
-                            destination,
-                            conv,
-                            dst_repr,
-                            cursor,
-                            completed,
-                            |this, cur, comp| {
-                                let out =
-                                    this.finish_scalar_to_dst(cur, comp, raw, i64_info(), dst_info);
-                                Ok(LoweredValue::Scalar(out, dst_info))
-                            },
-                        )?;
-                        return Ok(true);
+                    match self.lower_decimal_to_int_convert(
+                        ptr,
+                        conv,
+                        *dst_info,
+                        has_recovery,
+                        destination,
+                        dst_repr,
+                        cursor,
+                        completed,
+                    )? {
+                        Some(val) => val,
+                        None => return Ok(true),
                     }
-                    self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                    let out =
-                        self.finish_scalar_to_dst(cursor, completed, raw, i64_info(), *dst_info);
-                    LoweredValue::Scalar(out, *dst_info)
                 }
             }
             _ => return Err(refuse("decimal-convert", &self.name)),
         };
         self.write_optional_dest(destination, out, cursor, completed)?;
         Ok(true)
+    }
+
+    /// Mirror CLIF `convert.rs:4897-4965` (`convert_dec_int`) for `d64 -> int`:
+    /// - `Wrapping*`: pass `(i64::MIN, i64::MAX)` and truncate/canonicalize to `dst_info`.
+    /// - `Saturating*`: pass `(lo, hi)`, clamp status-4 (`out of range`) via `dec_compare`,
+    ///   and suppress the status-4 failure.
+    /// - `Trapping*`: pass `(lo, hi)` and route nonzero status through recovery / error channel / exit 65.
+    #[allow(clippy::too_many_arguments)]
+    fn lower_decimal_to_int_convert(
+        &mut self,
+        ptr: ValId,
+        conv: &MirConversion,
+        dst_info: ScalarInfo,
+        has_recovery: bool,
+        destination: &Option<MirPlace>,
+        dst_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<Option<LoweredValue>, LowerError> {
+        let is_wrap = matches!(
+            dst_info.policy,
+            ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned
+        );
+        let is_sat = matches!(
+            dst_info.policy,
+            ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned
+        );
+        let (lo_i, hi_i) = if is_wrap {
+            (i64::MIN, i64::MAX)
+        } else {
+            dst_info.int_range().map_or((i64::MIN, i64::MAX), |(l, h)| {
+                (
+                    i64::try_from(l).unwrap_or(i64::MIN),
+                    i64::try_from(h).unwrap_or(i64::MAX),
+                )
+            })
+        };
+        let mode = self.emit_const(
+            &mut cursor.insts,
+            Constant::I32(self.conversion_rounding_mode(conv, 2)),
+        );
+        let lo = self.emit_const(&mut cursor.insts, Constant::I64(lo_i));
+        let hi = self.emit_const(&mut cursor.insts, Constant::I64(hi_i));
+        let imp = self.imports.dec_to_int();
+        let raw = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, mode, lo, hi], Ty::I64);
+        let status_imp = self.imports.numeric_parse_status();
+        let status = self.call_rt_import_val(&mut cursor.insts, status_imp, &[], Ty::I32);
+        let zero = self.emit_const(&mut cursor.insts, Constant::I32(0));
+        let not_zero = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, status, zero);
+
+        let (result_i64, failed) = if is_sat {
+            let status_4 = self.emit_const(&mut cursor.insts, Constant::I32(4));
+            let out_of_range = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, status, status_4);
+            let low_dec_imp = self.imports.dec_int();
+            let low_dec = self.call_rt_import_val(&mut cursor.insts, low_dec_imp, &[lo], Ty::Ptr);
+            let cmp_imp = self.imports.dec_compare();
+            let order =
+                self.call_rt_import_val(&mut cursor.insts, cmp_imp, &[ptr, low_dec], Ty::I32);
+            let negative = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, order, zero);
+            let bound = self.emit_select(&mut cursor.insts, Ty::I64, negative, lo, hi);
+            let saturated = self.emit_select(&mut cursor.insts, Ty::I64, out_of_range, bound, raw);
+            let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+            let not_oor = self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, out_of_range, one);
+            let real_fail = self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, not_zero, not_oor);
+            (saturated, real_fail)
+        } else {
+            (raw, not_zero)
+        };
+
+        let finish_policy = |this: &mut Self, cur: &mut BlockCursor, comp: &mut Vec<Block>| {
+            if is_wrap {
+                let narrowed = if dst_info.ty == Ty::I64 {
+                    result_i64
+                } else {
+                    this.emit_convert(&mut cur.insts, ConvertOp::Trunc, result_i64, dst_info.ty)
+                };
+                this.canonicalize(&mut cur.insts, narrowed, dst_info)
+            } else {
+                this.finish_scalar_to_dst(cur, comp, result_i64, i64_info(), dst_info)
+            }
+        };
+
+        if has_recovery {
+            self.emit_branch_with_recovery(
+                failed,
+                destination,
+                conv,
+                dst_repr,
+                cursor,
+                completed,
+                |this, cur, comp| {
+                    Ok((
+                        LoweredValue::Scalar(finish_policy(this, cur, comp), dst_info),
+                        None,
+                    ))
+                },
+            )?;
+            return Ok(None);
+        }
+
+        if conv.store.is_none() && self.is_conversion_error_channel() {
+            self.emit_conversion_failure(
+                failed,
+                crate::conversion_errors::ConversionFailureSource::Status(status),
+                cursor,
+                completed,
+            )?;
+        } else {
+            self.emit_conversion_status_trap_branch(cursor, completed, failed, status);
+        }
+        let out = finish_policy(self, cursor, completed);
+        Ok(Some(LoweredValue::Scalar(out, dst_info)))
     }
 }

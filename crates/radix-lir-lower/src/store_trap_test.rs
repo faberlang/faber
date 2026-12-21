@@ -171,6 +171,22 @@ impl RuntimeHost for TrapCaptureHost {
                 });
                 Ok(None)
             }
+            radix_abi::SYMBOL_MATH_F64 => {
+                let (op, x) = match args {
+                    [Scalar::I32(op), Scalar::F64(x)] | [_, Scalar::I32(op), Scalar::F64(x)] => {
+                        (*op, *x)
+                    }
+                    _ => panic!("unexpected args for math_f64: {args:?}"),
+                };
+                let r = match op {
+                    23 => x.floor(),
+                    24 => x.ceil(),
+                    25 => x.round_ties_even(),
+                    26 => x.trunc(),
+                    _ => panic!("unexpected math_f64 op {op}"),
+                };
+                Ok(Some(Scalar::F64(r)))
+            }
             SYMBOL_TRAP => {
                 let [Scalar::Ptr(ptr), Scalar::I32(kind)] = args else {
                     panic!("unexpected args for {SYMBOL_TRAP}: {args:?}");

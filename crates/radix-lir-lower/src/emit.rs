@@ -304,7 +304,11 @@ impl FnLowerer<'_> {
         store_trap: ScalarOverflowTrap<'_>,
     ) -> ValId {
         if op_info.ty == dst_info.ty {
-            if op_info.is_signed_int() != dst_info.is_signed_int() && op_info.ty.is_int() {
+            if op_info.is_signed_int() != dst_info.is_signed_int()
+                && op_info.ty.is_int()
+                && op_info.policy != ScalarPolicy::Bits
+                && dst_info.policy != ScalarPolicy::Bits
+            {
                 let zero = self.emit_const(&mut cursor.insts, zero_constant(op_info.ty));
                 let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, val, zero);
                 match dst_info.policy {
@@ -1119,6 +1123,19 @@ impl FnLowerer<'_> {
             Some(info) => ScalarOverflowTrap::Store(info),
             None => ScalarOverflowTrap::ConversionOutOfRange,
         };
+        if self.try_lower_scalar_convert_checked(
+            destination,
+            conv,
+            src,
+            src_info,
+            dst_info,
+            resolved_target,
+            overflow_trap,
+            cursor,
+            completed,
+        )? {
+            return Ok(());
+        }
         let val = if !src_info.ty.is_float() && !dst_info.ty.is_float() {
             if let Type::RangedInt { policy, lo, hi, .. } = *self.types.get(resolved_target) {
                 self.finish_ranged_int_store(
@@ -1692,6 +1709,15 @@ impl FnLowerer<'_> {
         dst_info: ScalarInfo,
         conv: &radix_mir::MirConversion,
     ) -> Result<ValId, LowerError> {
+        if (src_info.is_raw_bits() && dst_info.ty.is_float()
+            || src_info.ty.is_float() && dst_info.is_raw_bits())
+            && matches!(
+                (src_info.ty, dst_info.ty),
+                (Ty::I32, Ty::F32) | (Ty::F32, Ty::I32) | (Ty::I64, Ty::F64) | (Ty::F64, Ty::I64)
+            )
+        {
+            return Ok(self.emit_convert(insts, ConvertOp::Bitcast, src, dst_info.ty));
+        }
         if src_info.ty.is_float() && dst_info.ty.is_float() {
             let op = if src_info.ty == Ty::F32 && dst_info.ty == Ty::F64 {
                 ConvertOp::FloatPromote
