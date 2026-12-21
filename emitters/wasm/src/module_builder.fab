@@ -349,6 +349,9 @@ class WasmModule {
     mut int imp_d64_binop
     mut int imp_d64_cmp
     mut int imp_d64_unary
+    mut int imp_d64_store_site
+    mut int imp_ranged_store
+    mut int imp_array_sum_checked
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -710,6 +713,9 @@ class WasmModule {
         self.imp_d64_binop ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_binop", [i32, i32, i32], [i32])
         self.imp_d64_cmp ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_cmp", [i32, i32, i32], [i32])
         self.imp_d64_unary ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_unary", [i32, i32], [i32])
+        self.imp_d64_store_site ← self.add_import("faber_rt_v1", "__faber_rt_v1_d64_store_site", [i32, i32, i32], [i32])
+        self.imp_ranged_store ← self.add_import("faber_rt_v1", "__faber_rt_v1_ranged_store", [i64, i32, i32, i32, i32, i32], [i64])
+        self.imp_array_sum_checked ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sum_checked", [i32, i32, i32], [i64])
     }
 
     fn register_console_imports() → void {
@@ -1178,6 +1184,9 @@ fn new_module() → WasmModule {
         imp_d64_binop ← -1,
         imp_d64_cmp ← -1,
         imp_d64_unary ← -1,
+        imp_d64_store_site ← -1,
+        imp_ranged_store ← -1,
+        imp_array_sum_checked ← -1,
         imp_genus_id ← -1,
         imp_field_get_i64 ← -1,
         imp_field_get_f64 ← -1,

@@ -57,8 +57,9 @@ fn d64_binop_code(string op) → int {
         case "add" { return 0 }
         case "sub" { return 1 }
         case "mul" { return 2 }
-        case "div", "true-div", "floor-div" { return 3 }
+        case "div", "true-div" { return 3 }
         case "mod", "rem" { return 4 }
+        case "floor-div" { return 5 }
         default { return -1 }
     }
 }
@@ -217,7 +218,7 @@ fn emit_d64_binary_tail(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err
         st.local_get(b_loc)
         st.call(mod.imp_d64_binop)
 
-        if bop ≡ 3 or bop ≡ 4 {
+        if bop ≡ 3 or bop ≡ 4 or bop ≡ 5 {
             es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
         }
 
@@ -302,10 +303,87 @@ fn emit_d64_store_if_needed(
     es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
 }
 
+@ public
+fn store_site_label(sexp.Tree htree, int conv_node) → string {
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 then return ""
+
+    let int sn ← hir.kid_at(htree, conv_node, 6)
+
+    if hir.is_nil(htree, sn) or hir.head_sym(htree, sn) ≢ "store" or hir.kid_count(htree, sn) ≺ 2 then return ""
+
+    let string kind ← hir.atom_text(htree, hir.kid_at(htree, sn, 1))
+    mut string slot ← ""
+
+    if hir.kid_count(htree, sn) ≽ 3 and ¬hir.is_nil(htree, hir.kid_at(htree, sn, 2)) {
+        slot ← hir.string_atom_text(htree, hir.kid_at(htree, sn, 2))
+    }
+
+    if slot.length() ≻ 0 {
+        switch kind {
+            case "declaration" { return « (declaration of `§`)»(slot) }
+            case "assignment" { return « (assignment to `§`)»(slot) }
+            case "argument" { return « (argument `§`)»(slot) }
+            case "field" { return « (field `§`)»(slot) }
+            case "await-binding" { return « (await-binding `§`)»(slot) }
+            default { return « (§)»(kind) }
+        }
+    }
+
+    return ""
+}
+
+fn has_store_site(sexp.Tree htree, int conv_node) → bool {
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 then return false
+
+    let int sn ← hir.kid_at(htree, conv_node, 6)
+    return ¬hir.is_nil(htree, sn) and hir.head_sym(htree, sn) ≡ "store"
+}
+
+fn emit_d64_store_site_call(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int mode,
+    int conv_node,
+    bool is_conv_default
+) → void {
+    st.i32_const(mode)
+    mut string label ← ""
+
+    if has_store_site(htree, conv_node) {
+        label ← store_site_label(htree, conv_node)
+    }
+    elif is_conv_default {
+        label ← "__conv__"
+    }
+
+    es.emit_text_const(mut st, mut mod, label)
+    st.call(mod.imp_d64_store_site)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+}
+
 fn d64_round_mode(sexp.Tree htree, int conv_or_params) → int {
     if conv_or_params ≺ 0 or hir.is_nil(htree, conv_or_params) then return 0
 
     if hir.head_sym(htree, conv_or_params) ≡ "parameters" then return eso.conv_params_round_mode(htree, conv_or_params)
+
+    return et.conv_round_mode(htree, conv_or_params)
+}
+
+fn d64_store_round_mode(sexp.Tree htree, int conv_or_params) → int {
+    if conv_or_params ≺ 0 or hir.is_nil(htree, conv_or_params) then return 3
+
+    if hir.head_sym(htree, conv_or_params) ≡ "parameters" {
+        if hir.kid_count(htree, conv_or_params) ≺ 2 then return 3
+
+        return eso.conv_params_round_mode(htree, conv_or_params)
+    }
+
+    if hir.kid_count(htree, conv_or_params) ≺ 4 then return 3
+
+    let int params ← hir.kid_at(htree, conv_or_params, 3)
+
+    if hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 then return 3
 
     return et.conv_round_mode(htree, conv_or_params)
 }
@@ -316,7 +394,7 @@ fn try_emit_d64_conversion(
     list<int> type_nodes,
     mut list<int> resolved_types,
     mut es.FnState st,
-    mb.WasmModule mod,
+    mut mb.WasmModule mod,
     mut es.EmitErr err,
     int src_ty,
     int target_ty,
@@ -330,9 +408,8 @@ fn try_emit_d64_conversion(
 
     if tk ≡ "d64" {
         if sk ≡ "d64" {
-            st.i32_const(mode)
-            st.call(mod.imp_d64_store)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+            let int smode ← d64_store_round_mode(htree, conv_node)
+            emit_d64_store_site_call(htree, mut st, mut mod, smode, conv_node, false)
             return true
         }
 
@@ -340,9 +417,7 @@ fn try_emit_d64_conversion(
             let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_ty)
             st.i32_const(ws[1])
             st.call(mod.imp_d64_from_i64)
-            st.i32_const(3)
-            st.call(mod.imp_d64_store)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+            emit_d64_store_site_call(htree, mut st, mut mod, 3, conv_node, true)
             return true
         }
 
@@ -354,27 +429,21 @@ fn try_emit_d64_conversion(
 
         if sk ≡ "inf" {
             st.call(mod.imp_d64_from_inf)
-            st.i32_const(3)
-            st.call(mod.imp_d64_store)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+            emit_d64_store_site_call(htree, mut st, mut mod, 3, conv_node, true)
             return true
         }
 
         if sk ≡ "wide" {
             st.call(mod.imp_inf_from_wide)
             st.call(mod.imp_d64_from_inf)
-            st.i32_const(3)
-            st.call(mod.imp_d64_store)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+            emit_d64_store_site_call(htree, mut st, mut mod, 3, conv_node, true)
             return true
         }
 
         if sk ≡ "string" {
             st.call(mod.imp_d64_from_str)
             es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
-            st.i32_const(3)
-            st.call(mod.imp_d64_store)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+            emit_d64_store_site_call(htree, mut st, mut mod, 3, conv_node, true)
             return true
         }
     }
@@ -447,8 +516,23 @@ fn emit_wide_join_tail(
 
     let string ek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, expected_ty)
 
+    if ek ≡ "option" {
+        let string pk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, produced_ty)
+
+        if pk ≢ "option" and pk ≢ "void" and pk ≢ "unsupported" {
+            emit_wrap_if_option_in(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, expected_ty, pk)
+        }
+
+        return
+    }
+
     if ek ≡ "d64" {
-        emit_d64_store_if_needed(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, expected_ty)
+        let string pk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, produced_ty)
+
+        if pk ≢ "d64" {
+            emit_d64_operand_tail(htree, type_nodes, mut resolved_types, mut st, mod, pk, produced_ty)
+        }
+
         return
     }
 
@@ -582,6 +666,83 @@ fn emit_nil_literal_in(
     st.i32_const(0)
 }
 
+fn ranged_elem_desc(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    list<ug.UnitInfo> units,
+    mb.WasmModule mod,
+    int cur_unit,
+    int ty_id
+) → string {
+    let list<string> rs ← et.ranged_int_spec(htree, type_nodes, mut resolved_types, ty_id)
+
+    if rs.length() ≽ 4 then return rs[1]
+
+    return ej.type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, cur_unit, ty_id)
+}
+
+fn try_emit_ranged_container_display(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int ty_id,
+    string akind
+) → bool {
+    if akind ≡ "array" {
+        let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
+
+        if aet ≺ 0 then return false
+
+        let list<string> rs ← et.ranged_int_spec(htree, type_nodes, mut resolved_types, aet)
+
+        if rs.length() ≺ 4 then return false
+
+        ej.emit_pack_raw_i64(mut st, akind)
+        es.emit_text_const(mut st, mut mod, «arr:§»(rs[1]))
+        st.call(mod.imp_display_desc)
+        return true
+    }
+
+    if akind ≡ "tuple" {
+        let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+        let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+        if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "tuple" then return false
+
+        let int kn ← hir.kid_count(htree, nid)
+        mut bool has_ranged ← false
+        mut string desc ← "tup["
+
+        for range 1 ‥ kn let i {
+            let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
+            let list<string> mrs ← et.ranged_int_spec(htree, type_nodes, mut resolved_types, mty)
+
+            if mrs.length() ≽ 4 then has_ranged ← true
+
+            if i ≻ 1 then desc ← desc + ","
+
+            desc ← desc + ranged_elem_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, cur_unit, mty)
+        }
+
+        if ¬has_ranged then return false
+
+        desc ← desc + "]"
+        ej.emit_pack_raw_i64(mut st, akind)
+        es.emit_text_const(mut st, mut mod, desc)
+        st.call(mod.imp_display_desc)
+        return true
+    }
+
+    return false
+}
+
 @ public
 fn emit_console_value_tail_in(
     sexp.Tree htree,
@@ -602,10 +763,15 @@ fn emit_console_value_tail_in(
     }
 
     if akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" or akind ≡ "tuple" or akind ≡ "complex" or akind ≡ "queue" or akind ≡ "stack" or akind ≡ "heap" or akind ≡ "range" or akind ≡ "array" {
-        ej.emit_display_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind)
+        if ¬try_emit_ranged_container_display(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind) {
+            ej.emit_display_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind)
+        }
+
         st.call(mod.imp_diagnostic_nota_ptr)
         return
     }
+
+    if try_emit_ranged_container_display(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind) then return
 
     if akind ≡ "option" {
         let int code ← er.display_elem_code(ea.option_elem_kind_in(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id))
@@ -644,6 +810,8 @@ fn emit_format_arg_text_tail_in(
     }
 
     mut int elem_code ← -1
+
+    if try_emit_ranged_container_display(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind) then return
 
     if akind ≡ "option" {
         elem_code ← er.display_elem_code(ea.option_elem_kind_in(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id))
@@ -772,7 +940,16 @@ fn emit_type_check_tail_in(
     if sk ≡ "value" or sk ≡ "json" {
         if sk ≡ "json" then st.call(mod.imp_json_to_val)
 
-        let string desc ← ej.val_test_desc(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
+        mut string desc ← ej.val_test_desc(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
+
+        if tk ≡ "struct" {
+            let int sidx ← ea.resolve_struct_idx(mod, units, cur_unit, et.struct_def_of_type(htree, type_nodes, mut resolved_types, target_ty))
+
+            if sidx ≽ 0 {
+                desc ← «rec:§»(mod.structs[sidx].genus_id)
+            }
+        }
+
         es.emit_text_const(mut st, mut mod, desc)
         st.call(mod.imp_val_is)
 
@@ -888,6 +1065,249 @@ fn emit_option_elem_ty(
 }
 
 @ public
+fn try_emit_ranged_int_store(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int src_ty,
+    int target_ty,
+    int conv_node,
+    string sk,
+    string tk
+) → bool {
+    if tk ≢ "int" then return false
+
+    let list<string> rs ← et.ranged_int_spec(htree, type_nodes, mut resolved_types, target_ty)
+
+    if rs.length() ≺ 4 then return false
+
+    let int policy ← et.ranged_int_policy(rs)
+
+    if policy ≺ 0 then return false
+
+    mut int src_kind ← 0
+
+    if sk ≡ "int" {
+        src_kind ← when et.word_width(htree, type_nodes, mut resolved_types, src_ty) ≡ 64 then 1 else 0
+    }
+    elif sk ≡ "wide" {
+        src_kind ← 2
+    }
+    elif sk ≡ "inf" {
+        src_kind ← 3
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+    elif sk ≡ "d64" {
+        src_kind ← 4
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+    else {
+        return false
+    }
+
+    st.i32_const(src_kind)
+    st.i32_const(policy)
+    es.emit_text_const(mut st, mut mod, rs[2])
+    es.emit_text_const(mut st, mut mod, rs[3])
+    es.emit_text_const(mut st, mut mod, store_site_label(htree, conv_node))
+    st.call(mod.imp_ranged_store)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+    return true
+}
+
+fn is_checked_wide_binop_source(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int conv_node
+) → bool {
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 2 then return false
+
+    let int src_expr ← hir.kid_at(htree, conv_node, 1)
+
+    if hir.kid_count(htree, src_expr) ≺ 5 then return false
+
+    let int body ← hir.kid_at(htree, src_expr, 4)
+
+    if hir.head_sym(htree, body) ≢ "binary" or hir.kid_count(htree, body) ≺ 4 then return false
+
+    let int lhs ← hir.kid_at(htree, body, 2)
+    let int rhs ← hir.kid_at(htree, body, 3)
+
+    if hir.kid_count(htree, lhs) ≺ 4 or hir.kid_count(htree, rhs) ≺ 4 then return false
+
+    let int lty ← hir.parse_int_atom(htree, hir.kid_at(htree, lhs, 3))
+    let int rty ← hir.parse_int_atom(htree, hir.kid_at(htree, rhs, 3))
+    let string lk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, lty)
+    let string rk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, rty)
+    return lk ≢ "wide" and rk ≢ "wide"
+}
+
+@ public
+fn try_emit_wide_int_conv_ctx(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int src_ty,
+    int target_ty,
+    int conv_node,
+    string sk,
+    string tk
+) → bool {
+    if try_emit_ranged_int_store(htree, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty, conv_node, sk, tk) then return true
+
+    if sk ≡ "wide" and tk ≡ "int" {
+        let list<int> mw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, target_ty)
+
+        if mw[0] ≻ 0 {
+            let int flags ← when is_checked_wide_binop_source(htree, type_nodes, mut resolved_types, mut type_kinds, conv_node) then mw[1] else (mw[1] ∨ 4)
+            st.i32_const(mw[0])
+            st.i32_const(flags)
+            st.call(mod.imp_wide_narrow_store)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+            return true
+        }
+    }
+
+    return try_emit_wide_int_conv(htree, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk)
+}
+
+@ public
+fn emit_array_push_d64_pack(mut es.FnState st, string ekind) → void {
+    if ekind ≡ "d64" then st.op(binary.OP_I64_EXTEND_I32_S)
+}
+
+@ public
+fn emit_index_d64_unwrap(mut es.FnState st, string rk) → void {
+    if rk ≡ "d64" then st.op(binary.OP_I32_WRAP_I64)
+}
+
+@ public
+fn emit_inf_float_cmp_operand(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    string k,
+    int expr_node
+) → void {
+    if k ≡ "float" {
+        if hir.kid_count(htree, expr_node) ≽ 5 {
+            let int body ← hir.kid_at(htree, expr_node, 4)
+
+            if hir.head_sym(htree, body) ≡ "literal" and hir.kid_count(htree, body) ≽ 2 {
+                let int inner ← hir.kid_at(htree, body, 1)
+
+                if hir.head_sym(htree, inner) ≡ "float-text" and hir.kid_count(htree, inner) ≽ 3 {
+                    es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, hir.kid_at(htree, inner, 2)))
+                    st.call(mod.imp_d64_from_str)
+                    es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+                    return
+                }
+            }
+        }
+    }
+
+    emit_d64_operand_tail(htree, type_nodes, mut resolved_types, mut st, mod, k, when hir.kid_count(htree, expr_node) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, expr_node, 3)) else -1)
+}
+
+@ public
+fn is_direct_range_expr(sexp.Tree htree, int idx_expr) → bool {
+    if hir.kid_count(htree, idx_expr) ≺ 5 then return false
+
+    let int rn ← hir.kid_at(htree, idx_expr, 4)
+
+    if hir.head_sym(htree, rn) ≢ "range" then return false
+
+    return hir.kid_count(htree, rn) ≺ 4 or hir.is_nil(htree, hir.kid_at(htree, rn, 3))
+}
+
+@ public
+fn emit_direct_string_slice_tail(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int recv_loc,
+    int start_loc,
+    int end_loc,
+    int range_node
+) → void {
+    let bool inclusive ← hir.kid_count(htree, range_node) ≽ 7 and hir.atom_text(htree, hir.kid_at(htree, range_node, 6)) ≡ "inclusive"
+    st.local_get(recv_loc)
+    st.local_get(start_loc)
+    st.local_get(end_loc)
+
+    if inclusive {
+        st.i64_const(1)
+        st.op(binary.OP_I64_ADD)
+    }
+
+    st.call(mod.imp_text_slice)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+}
+
+@ public
+fn emit_array_sum_checked_call(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int elem_ty,
+    int conv_node
+) → void {
+    let bool is_uns ← et.word_width(htree, type_nodes, mut resolved_types, elem_ty) ≡ 64
+    st.i32_const(when is_uns then 1 else 0)
+    es.emit_text_const(mut st, mut mod, store_site_label(htree, conv_node))
+    st.call(mod.imp_array_sum_checked)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+}
+
+@ public
+fn is_int_sum_method_call(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int expr_node
+) → bool {
+    if hir.kid_count(htree, expr_node) ≺ 5 then return false
+
+    let int body ← hir.kid_at(htree, expr_node, 4)
+
+    if hir.head_sym(htree, body) ≢ "method-call" or hir.kid_count(htree, body) ≺ 3 then return false
+
+    let string mname ← hir.atom_text(htree, hir.kid_at(htree, body, 2))
+
+    if mname ≢ "sum" and mname ≢ "summa" then return false
+
+    let int recv ← hir.kid_at(htree, body, 1)
+
+    if hir.kid_count(htree, recv) ≺ 4 then return false
+
+    let int rty ← hir.parse_int_atom(htree, hir.kid_at(htree, recv, 3))
+
+    if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, rty) ≢ "array" then return false
+
+    let int ety ← et.array_elem_type(htree, type_nodes, mut resolved_types, rty)
+    return ety ≽ 0 and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ety) ≡ "int"
+}
+
+@ public
+fn emit_float_to_complex_tail(mut es.FnState st, mb.WasmModule mod, bool is_f32) → void {
+    eo.emit_f64_const(mut st, 0)
+    st.i32_const(when is_f32 then 1 else 0)
+    st.call(mod.imp_complex_new)
+}
+
+@ public
 fn try_emit_wide_int_conv(
     sexp.Tree htree,
     list<int> type_nodes,
@@ -901,12 +1321,21 @@ fn try_emit_wide_int_conv(
 ) → bool {
     if sk ≡ "int" and tk ≡ "wide" {
         emit_wide_promote_i64(htree, type_nodes, mut resolved_types, mut st, mod, src_ty)
+
+        if et.wide_is_unsigned(htree, type_nodes, mut resolved_types, target_ty) and et.word_width(htree, type_nodes, mut resolved_types, src_ty) ≢ 64 {
+            st.i32_const(et.wide_width(htree, type_nodes, mut resolved_types, target_ty))
+            st.i32_const(1)
+            st.call(mod.imp_wide_narrow_store)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        }
+
         return true
     }
 
     if sk ≡ "wide" and tk ≡ "wide" {
-        st.i32_const(et.wide_width_signed(htree, type_nodes, mut resolved_types, target_ty))
-        st.call(mod.imp_wide_narrow)
+        st.i32_const(et.wide_width(htree, type_nodes, mut resolved_types, target_ty))
+        st.i32_const(when et.wide_is_unsigned(htree, type_nodes, mut resolved_types, target_ty) then 1 else 0)
+        st.call(mod.imp_wide_narrow_store)
         es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
         return true
     }
@@ -1142,9 +1571,9 @@ fn emit_conv_assign_tail(
     let string sk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, s_ty)
     let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, t_ty)
 
-    if try_emit_d64_conversion(htree, type_nodes, mut resolved_types, mut st, mod, mut err, s_ty, t_ty, params, sk, tk) then return
+    if try_emit_d64_conversion(htree, type_nodes, mut resolved_types, mut st, mut mod, mut err, s_ty, t_ty, params, sk, tk) then return
 
-    if try_emit_wide_int_conv(htree, type_nodes, mut resolved_types, mut st, mod, s_ty, t_ty, sk, tk) then return
+    if try_emit_wide_int_conv_ctx(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, s_ty, t_ty, params, sk, tk) then return
 
     ecol.emit_conv_assign_dispatch(htree, units, cur_unit, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, s_ty, t_ty, params, sk, tk, d_opt)
 }

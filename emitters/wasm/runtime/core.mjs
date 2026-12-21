@@ -1482,7 +1482,7 @@ function descHostKindCode(desc) {
   if (desc === "f64" || desc === "f32") return 2;
   if (desc === "bool" || desc === "str") return 4;
   if (
-    desc === "inf" || desc === "ins" || desc.startsWith("ins:") ||
+    desc === "inf" || desc === "d64" || desc === "ins" || desc.startsWith("ins:") ||
     desc === "json" || desc === "val" ||
     desc.startsWith("opt:") || desc.startsWith("arr:") ||
     desc.startsWith("map:") || desc.startsWith("set:") || desc.startsWith("rec:")
@@ -1611,6 +1611,7 @@ export function buildFaberHost({
     if (desc === "str") return { tag: "string", v: texts.read(Number(raw)) };
     if (desc === "f64" || desc === "f32") return { tag: "float", v: i64BitsToF64(raw) };
     if (desc === "inf") return valFromBigInt(handles.get(Number(raw)).value);
+    if (desc === "d64") return { tag: "string", v: d64FormatPlain(handles.get(Number(raw))) };
     if (desc === "ins" || desc.startsWith("ins:")) {
       const ins = handles.get(Number(raw));
       return { tag: "instant", v: ins.nanos, precision: ins.precision };
@@ -1706,10 +1707,25 @@ export function buildFaberHost({
       if (defSpec.startsWith("i:")) {
         const bi = BigInt(defSpec.slice(2));
         if (desc === "inf") return { ok: true, raw: BigInt(handles.alloc({ kind: "inf", value: bi })) };
+        if (desc === "d64") {
+          const stored = d64Store(d64Canonical(bi, 0), 3);
+          return stored ? { ok: true, raw: BigInt(handles.alloc(stored)) } : { ok: false, raw: 0n };
+        }
         const range = intRangeOfDesc(desc);
         if (range && bi >= range[0] && bi <= range[1]) {
           return { ok: true, raw: desc === "u64" ? BigInt.asIntN(64, bi) : bi };
         }
+      }
+      if ((defSpec.startsWith("d:") || defSpec.startsWith("s:")) && desc === "d64") {
+        const d = d64ParseText(unescapeSchemaField(defSpec.slice(2)));
+        const stored = d ? d64Store(d, 3) : null;
+        return stored ? { ok: true, raw: BigInt(handles.alloc(stored)) } : { ok: false, raw: 0n };
+      }
+      if (defSpec.startsWith("f:") && desc === "d64") {
+        const fv = i64BitsToF64(BigInt(defSpec.slice(2)));
+        const d = Number.isFinite(fv) ? d64ParseText(Object.is(fv, -0) ? "0" : String(fv)) : null;
+        const stored = d ? d64Store(d, 3) : null;
+        return stored ? { ok: true, raw: BigInt(handles.alloc(stored)) } : { ok: false, raw: 0n };
       }
       if (defSpec.startsWith("f:") && (desc === "f64" || desc === "f32")) {
         return { ok: true, raw: BigInt.asIntN(64, BigInt(defSpec.slice(2))) };
@@ -1724,6 +1740,7 @@ export function buildFaberHost({
     if (desc === "f64" || desc === "f32") return { ok: true, raw: f64ToI64Bits(0.0) };
     if (intRangeOfDesc(desc)) return { ok: true, raw: 0n };
     if (desc === "inf") return { ok: true, raw: BigInt(handles.alloc({ kind: "inf", value: 0n })) };
+    if (desc === "d64") return { ok: true, raw: BigInt(handles.alloc({ kind: "d64", num: 0n, scale: D64_STORED_SCALE })) };
     if (desc.startsWith("opt:")) {
       const inner = desc.slice(4);
       return { ok: true, raw: BigInt(handles.alloc({ kind: "option", elemKind: descHostKindCode(inner), present: false, value: 0n })) };
@@ -1787,6 +1804,18 @@ export function buildFaberHost({
         return { ok: true, raw: BigInt(handles.alloc({ kind: "inf", value: v.v })) };
       }
       return { ok: false, raw: 0n };
+    }
+    if (desc === "d64") {
+      let d = null;
+      if (v.tag === "int" || v.tag === "inf") {
+        d = d64Canonical(v.v, 0);
+      } else if (v.tag === "float") {
+        if (Number.isFinite(v.v)) d = d64ParseText(Object.is(v.v, -0) ? "0" : String(v.v));
+      } else if (v.tag === "string") {
+        d = d64ParseText(v.v);
+      }
+      const stored = d ? d64Store(d, 3) : null;
+      return stored ? { ok: true, raw: BigInt(handles.alloc(stored)) } : { ok: false, raw: 0n };
     }
     const range = intRangeOfDesc(desc);
     if (range) {
@@ -3359,6 +3388,28 @@ export function buildFaberHost({
     __faber_rt_v1_array_sum_i64(h) {
       return handles.get(h).items.reduce((a, b) => a + b, 0n);
     },
+    __faber_rt_v1_array_sum_checked(h, isUnsigned, sitePtr) {
+      const items = handles.get(h).items;
+      let sum = 0n;
+      if (isUnsigned !== 0) {
+        for (const x of items) sum += BigInt.asUintN(64, x);
+        if (sum < 0n || sum > 18446744073709551615n) {
+          const site = texts.read(sitePtr);
+          const msg = `${sum} does not fit in \`u64\`${site || " (integer overflow)"}`;
+          if (raiseHostError(msg)) return 0n;
+          throw faberRangeError(msg, `error: ${msg}`, 70);
+        }
+        return BigInt.asIntN(64, sum);
+      }
+      for (const x of items) sum += x;
+      if (sum < D64_I64_MIN || sum > D64_I64_MAX) {
+        const site = texts.read(sitePtr);
+        const msg = `${sum} does not fit in \`i64\`${site || " (integer overflow)"}`;
+        if (raiseHostError(msg)) return 0n;
+        throw faberRangeError(msg, `error: ${msg}`, 70);
+      }
+      return sum;
+    },
     __faber_rt_v1_array_sum_f64(h) {
       let s = 0.0;
       for (const x of handles.get(h).items) s += Number(x);
@@ -4111,18 +4162,18 @@ export function buildFaberHost({
     },
     __faber_rt_v1_d64_from_f64(v) {
       if (!Number.isFinite(v)) {
-        if (raiseHostError("float out of range")) return 0;
-        throw faberRangeError("float out of range", "error[ERR017]: float to decimal conversion out of range", 65);
+        if (raiseHostError("[ERR016] text to integer conversion failed")) return 0;
+        throw faberRangeError("text to integer conversion failed", "error[ERR016]: text to integer conversion failed", 65);
       }
       const d = d64ParseText(Object.is(v, -0) ? "0" : String(v));
       if (!d) {
-        if (raiseHostError("float out of range")) return 0;
-        throw faberRangeError("float out of range", "error[ERR017]: float to decimal conversion out of range", 65);
+        if (raiseHostError("[ERR016] text to integer conversion failed")) return 0;
+        throw faberRangeError("text to integer conversion failed", "error[ERR016]: text to integer conversion failed", 65);
       }
       const stored = d64Store(d, 3);
       if (!stored) {
-        if (raiseHostError("numerus overflow")) return 0;
-        throw faberRangeError("numerus overflow", "error: numerus overflow", 70);
+        if (raiseHostError("[ERR017] text to integer conversion out of range")) return 0;
+        throw faberRangeError("text to integer conversion out of range", "error[ERR017]: text to integer conversion out of range", 65);
       }
       return handles.alloc(stored);
     },
@@ -4145,7 +4196,7 @@ export function buildFaberHost({
       } else if (policy === 2) {
         res = isUnsigned ? BigInt.asUintN(effW, res) : BigInt.asIntN(effW, res);
       } else if (res < minV || res > maxV) {
-        const msg = `${res} does not fit in \`${isUnsigned ? "u" : "i"}${effW}\``;
+        const msg = "[ERR017] decimal to integer conversion out of range";
         if (raiseHostError(msg)) return 0n;
         throw faberRangeError(msg, "error[ERR017]: decimal to integer conversion out of range", 65);
       }
@@ -4173,6 +4224,46 @@ export function buildFaberHost({
       }
       return handles.alloc(stored);
     },
+    __faber_rt_v1_d64_store_site(h, mode, sitePtr) {
+      const d = handles.get(h);
+      const stored = d64Store(d, mode);
+      if (!stored) {
+        const site = texts.read(sitePtr);
+        if (site === "__conv__") {
+          const msg = "[ERR017] text to integer conversion out of range";
+          if (raiseHostError(msg)) return 0;
+          throw faberRangeError(msg, "error[ERR017]: text to integer conversion out of range", 65);
+        }
+        const msg = `${d64FormatPlain(d)} does not fit in \`d64\`${site}`;
+        if (raiseHostError(msg)) return 0;
+        throw faberRangeError(msg, `error: ${msg}`, 70);
+      }
+      return handles.alloc(stored);
+    },
+    __faber_rt_v1_ranged_store(val, srcKind, policy, loPtr, hiPtr, sitePtr) {
+      let v;
+      if (srcKind === 1) v = BigInt.asUintN(64, val);
+      else if (srcKind === 2) v = unpackWide(val);
+      else if (srcKind === 3) v = handles.get(Number(val)).value;
+      else if (srcKind === 4) v = d64QuantizeScale(handles.get(Number(val)), 0, 3);
+      else v = BigInt(val);
+      const lo = BigInt(texts.read(loPtr));
+      const hi = BigInt(texts.read(hiPtr));
+      let res = v;
+      if (policy === 1) {
+        if (res < lo) res = lo;
+        else if (res > hi) res = hi;
+      } else if (policy === 2) {
+        const span = hi - lo + 1n;
+        res = lo + (((res - lo) % span) + span) % span;
+      } else if (res < lo || res > hi) {
+        const site = texts.read(sitePtr);
+        const msg = `${v} does not fit in range ${lo}…${hi}${site}`;
+        if (raiseHostError(msg)) return 0n;
+        throw faberRangeError(msg, `error: ${msg}`, 70);
+      }
+      return BigInt.asIntN(64, res);
+    },
     __faber_rt_v1_d64_binop(op, aH, bH) {
       const a = handles.get(aH);
       const b = handles.get(bH);
@@ -4197,10 +4288,10 @@ export function buildFaberHost({
           break;
         case 3: {
           if (b.num === 0n) {
-            if (raiseHostError("decimal division failed")) return 0;
-            throw faberRangeError("decimal division failed", "error[ERR032]: decimal division failed", 70);
+            if (raiseHostError("integer division failed")) return 0;
+            throw faberRangeError("integer division failed", "error[ERR032]: integer division failed", 70);
           }
-          scale = a.scale >= b.scale ? a.scale : b.scale;
+          scale = Math.max(D64_STORED_SCALE, a.scale, b.scale);
           const shift = scale + b.scale - a.scale;
           const numerator = a.num === 0n ? 0n : a.num * d64Pow10(shift);
           num = d64RoundSignedDiv(numerator, b.num, 3);
@@ -4208,13 +4299,23 @@ export function buildFaberHost({
         }
         case 4: {
           if (b.num === 0n) {
-            if (raiseHostError("decimal division failed")) return 0;
-            throw faberRangeError("decimal division failed", "error[ERR032]: decimal division failed", 70);
+            if (raiseHostError("integer division failed")) return 0;
+            throw faberRangeError("integer division failed", "error[ERR032]: integer division failed", 70);
           }
           const [x, y, s] = d64Align(a, b);
           const r = x % y;
           num = r !== 0n && (r < 0n) !== (y < 0n) ? r + y : r;
           scale = s;
+          break;
+        }
+        case 5: {
+          if (b.num === 0n) {
+            if (raiseHostError("integer division failed")) return 0;
+            throw faberRangeError("integer division failed", "error[ERR032]: integer division failed", 70);
+          }
+          const [x, y] = d64Align(a, b);
+          num = d64RoundSignedDiv(x, y, 1);
+          scale = 0;
           break;
         }
         default:
@@ -4703,21 +4804,27 @@ export function buildFaberHost({
     },
     __faber_rt_v1_val_is(valH, descH) {
       const v = getValueObj(valH);
-      const desc = texts.read(descH);
-      switch (desc) {
-        case "none": return v.tag === "null" ? 1 : 0;
-        case "bool": return v.tag === "bool" ? 1 : 0;
-        case "int": return v.tag === "int" ? 1 : 0;
-        case "inf": return v.tag === "int" || v.tag === "inf" ? 1 : 0;
-        case "float": return v.tag === "float" ? 1 : 0;
-        case "string": return v.tag === "string" ? 1 : 0;
-        case "instant": return v.tag === "instant" ? 1 : 0;
-        case "array": return v.tag === "array" ? 1 : 0;
-        case "map": return v.tag === "map" ? 1 : 0;
-        case "json": return jsonValidateValue(v) ? 1 : 0;
-        case "value": return 1;
-        default: return 0;
-      }
+      const match = (desc) => {
+        if (desc.includes("|")) return desc.split("|").some(match);
+        if (desc.startsWith("rec:")) {
+          return v.tag === "map" && v.genusId === Number(desc.slice(4));
+        }
+        switch (desc) {
+          case "none": return v.tag === "null";
+          case "bool": return v.tag === "bool";
+          case "int": return v.tag === "int";
+          case "inf": return v.tag === "int" || v.tag === "inf";
+          case "float": return v.tag === "float";
+          case "string": return v.tag === "string";
+          case "instant": return v.tag === "instant";
+          case "array": return v.tag === "array";
+          case "map": return v.tag === "map";
+          case "json": return jsonValidateValue(v);
+          case "value": return true;
+          default: return false;
+        }
+      };
+      return match(texts.read(descH)) ? 1 : 0;
     },
     __faber_rt_v1_val_from_desc(raw, descH) {
       return handles.alloc({ kind: "value", v: valFromDescRaw(raw, texts.read(descH)) });
