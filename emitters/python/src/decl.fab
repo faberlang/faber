@@ -99,6 +99,8 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
                 continue
             }
 
+            if em.exports.has("erased:" + key) then continue
+
             if ¬ em.exports.has(key) then throw "missing selective export"
 
             em.names[local] ← em.exports[key]
@@ -360,7 +362,23 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
         let _ kind ← em.tag(item[4])
 
-        if ["type-alias", "interface"].contains(kind) then continue
+        if ["type-alias", "interface"].contains(kind) {
+            let _ is_public ← check_item_annotations(em, item[3])
+
+            if is_public {
+                let _ decl ← em.kids(item[4])
+
+                if decl.length() ≺ 2 then throw "malformed " + kind
+
+                let _ key ← "erased:§§"(prefix, em.atom(decl[1]))
+
+                if exports.has(key) then throw "duplicate export"
+
+                exports[key] ← "1"
+            }
+
+            continue
+        }
 
         if kind ≡ "function" {
             let _ ? ← function_annotations(em, item[3], cli)
