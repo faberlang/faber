@@ -23,7 +23,10 @@
 //! `[arena: Ptr?], env: Ptr, user_params..., [ret_out: Ptr?], [err_out: Ptr?] -> rets`.
 
 use crate::aggregate::{LocalStorage, LoweredValue};
-use crate::layout::{HandleKind, ValueRepr, align_up, classify_repr_with_channels, peel_aliases};
+use crate::layout::{
+    HandleKind, ValueRepr, align_up, classify_repr_with_channels, peel_aliases,
+    resolve_nominal_field_ty, resolve_variant_field_ty,
+};
 use crate::{
     BlockCursor, FnLowerer, FnSigInfo, LowerConfig, LowerError, alloc_storage, refuse,
     zero_constant,
@@ -967,18 +970,23 @@ impl FnLowerer<'_> {
                     Type::Record(fields) => {
                         cur = *fields.get(sym)?;
                     }
-                    Type::Struct(def) => {
-                        cur = self.mir_ctx.struct_fields.get(def)?.get(sym)?.semantic_id();
+                    Type::Struct(_) | Type::Enum(_) | Type::Applied(..) => {
+                        cur = resolve_nominal_field_ty(self.mir_ctx, peeled, *sym, &self.name)
+                            .ok()
+                            .flatten()?;
                     }
                     _ => return None,
                 },
                 MirProjection::VariantField { variant, field } => {
-                    cur = self
-                        .mir_ctx
-                        .variant_fields
-                        .get(variant)?
-                        .get(field)?
-                        .semantic_id();
+                    cur = resolve_variant_field_ty(
+                        self.mir_ctx,
+                        peeled,
+                        *variant,
+                        *field,
+                        &self.name,
+                    )
+                    .ok()
+                    .flatten()?;
                 }
                 MirProjection::Index(idx_op) | MirProjection::ProvenIndex(idx_op) => {
                     match types.get(peeled) {

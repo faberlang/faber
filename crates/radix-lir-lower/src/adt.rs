@@ -4,6 +4,7 @@
 use crate::aggregate::{LocalStorage, LoweredValue, ResolvedPlace, fields_use_base};
 use crate::layout::{
     AggregateLayoutKind, PhysicalLayout, UnionMemberLayout, ValueRepr, VariantLayout, peel_aliases,
+    resolve_nominal_field_ty, resolve_variant_field_ty,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
 use radix_hir::DefId;
@@ -16,7 +17,7 @@ use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirConstant, MirOperand,
     MirPlace, MirPlaceBase, MirProjection, MirTypeCheckOp,
 };
-use radix_types::{Primitive, Type, TypeId};
+use radix_types::{AppliedArg, Primitive, Type, TypeId};
 
 impl FnLowerer<'_> {
     pub(crate) fn load_i32_tag(
@@ -898,6 +899,14 @@ impl FnLowerer<'_> {
         }
         let arg = &args[0];
         let val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        let source_ty = match arg {
+            MirOperand::Place(place) => self
+                .resolve_place_semantic_ty(place)
+                .ok()
+                .or_else(|| self.operand_type_id(arg)),
+            _ => self.operand_type_id(arg),
+        }
+        .and_then(|t| peel_aliases(self.mir_ctx, t));
         let raw_hit = match &val {
             LoweredValue::Physical {
                 addr,
@@ -910,6 +919,7 @@ impl FnLowerer<'_> {
             } => self.emit_enum_type_check(
                 *addr,
                 *def,
+                source_ty,
                 variants,
                 op.ty.semantic_id(),
                 &mut cursor.insts,
@@ -1038,10 +1048,95 @@ impl FnLowerer<'_> {
         Ok(())
     }
 
+    fn enum_source_applied_args(
+        &self,
+        source_ty: Option<TypeId>,
+        enum_def: DefId,
+    ) -> Option<&[AppliedArg]> {
+        let peeled = peel_aliases(self.mir_ctx, source_ty?)?;
+        let Type::Applied(base, args) = self.types.get(peeled) else {
+            return None;
+        };
+        let base_id = peel_aliases(self.mir_ctx, *base).unwrap_or(*base);
+        matches!(self.types.get(base_id), Type::Enum(d) if *d == enum_def)
+            .then_some(args.as_slice())
+    }
+
+    fn applied_args_match(&self, aa: &[AppliedArg], ab: &[AppliedArg]) -> bool {
+        aa.len() == ab.len()
+            && aa.iter().zip(ab.iter()).all(|(xa, xb)| match (xa, xb) {
+                (AppliedArg::Type(ta), AppliedArg::Type(tb)) => self.types_match_erased(
+                    peel_aliases(self.mir_ctx, *ta).unwrap_or(*ta),
+                    peel_aliases(self.mir_ctx, *tb).unwrap_or(*tb),
+                ),
+                (AppliedArg::Size(sa), AppliedArg::Size(sb)) => sa == sb,
+                (AppliedArg::Policy(pa), AppliedArg::Policy(pb)) => pa == pb,
+                _ => false,
+            })
+    }
+
+    fn match_enum_target_atom(
+        &self,
+        source_ty: Option<TypeId>,
+        enum_def: DefId,
+        variants: &[VariantLayout],
+        target: TypeId,
+    ) -> EnumAtomMatch {
+        let (t_base, t_args) = match self.types.get(target) {
+            Type::Applied(base, args) => (
+                peel_aliases(self.mir_ctx, *base).unwrap_or(*base),
+                Some(args.as_slice()),
+            ),
+            _ => (target, None),
+        };
+        let s_args = self.enum_source_applied_args(source_ty, enum_def);
+        match self.types.get(t_base) {
+            Type::Enum(target_enum) if *target_enum == enum_def => match (s_args, t_args) {
+                (Some(sa), Some(ta)) if self.applied_args_match(sa, ta) => EnumAtomMatch::Full,
+                (None, None) => EnumAtomMatch::Full,
+                _ => EnumAtomMatch::None,
+            },
+            Type::Struct(variant_def) => {
+                let Some(v) = variants.iter().find(|v| v.def == *variant_def) else {
+                    return EnumAtomMatch::None;
+                };
+                match (s_args, t_args) {
+                    (Some(sa), Some(ta)) if self.applied_args_match(sa, ta) => {
+                        EnumAtomMatch::VariantTag(v.tag)
+                    }
+                    // Bare variant target (e.g. `case Some` / `is Some`) carries no applied args.
+                    (_, None) => EnumAtomMatch::VariantTag(v.tag),
+                    _ => EnumAtomMatch::None,
+                }
+            }
+            _ => EnumAtomMatch::None,
+        }
+    }
+
+    fn enum_has_matching_variant(
+        &self,
+        source_ty: Option<TypeId>,
+        enum_def: DefId,
+        variants: &[VariantLayout],
+        targets: &[TargetAtom],
+    ) -> bool {
+        targets.iter().any(|atom| {
+            matches!(
+                atom,
+                TargetAtom::Ty(t)
+                    if matches!(
+                        self.match_enum_target_atom(source_ty, enum_def, variants, *t),
+                        EnumAtomMatch::VariantTag(_)
+                    )
+            )
+        })
+    }
+
     fn emit_enum_type_check(
         &mut self,
         addr: ValId,
         enum_def: DefId,
+        source_ty: Option<TypeId>,
         variants: &[VariantLayout],
         target_ty: TypeId,
         insts: &mut Vec<Inst>,
@@ -1052,18 +1147,16 @@ impl FnLowerer<'_> {
             let TargetAtom::Ty(t) = atom else {
                 continue;
             };
-            match self.types.get(t) {
-                Type::Enum(target_enum) if *target_enum == enum_def => {
+            match self.match_enum_target_atom(source_ty, enum_def, variants, t) {
+                EnumAtomMatch::Full => {
                     return Ok(self.emit_const(insts, Constant::I8(1)));
                 }
-                Type::Struct(variant_def) => {
-                    if let Some(v) = variants.iter().find(|v| v.def == *variant_def)
-                        && !matched_tags.contains(&v.tag)
-                    {
-                        matched_tags.push(v.tag);
+                EnumAtomMatch::VariantTag(tag) => {
+                    if !matched_tags.contains(&tag) {
+                        matched_tags.push(tag);
                     }
                 }
-                _ => {}
+                EnumAtomMatch::None => {}
             }
         }
         if matched_tags.is_empty() {
@@ -1112,9 +1205,8 @@ impl FnLowerer<'_> {
                 ..
             }) = &m.repr
             {
-                let has_variant_match = targets.iter().any(|atom| {
-                    matches!(atom, TargetAtom::Ty(t) if matches!(self.types.get(*t), Type::Struct(v_def) if variants.iter().any(|v| v.def == *v_def)))
-                });
+                let has_variant_match =
+                    self.enum_has_matching_variant(m.ty, *def, variants, &targets);
                 if has_variant_match {
                     let expected = self.emit_const(&mut cursor.insts, Constant::I32(m.tag));
                     let is_member = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, expected);
@@ -1145,6 +1237,7 @@ impl FnLowerer<'_> {
                     let inner_hit = self.emit_enum_type_check(
                         payload_addr,
                         *def,
+                        m.ty,
                         variants,
                         target_ty,
                         &mut inner_insts,
@@ -1222,9 +1315,8 @@ impl FnLowerer<'_> {
                 ..
             }) = payload
             {
-                let has_variant_match = targets.iter().any(|atom| {
-                    matches!(atom, TargetAtom::Ty(t) if matches!(self.types.get(*t), Type::Struct(v_def) if variants.iter().any(|v| v.def == *v_def)))
-                });
+                let has_variant_match =
+                    self.enum_has_matching_variant(Some(payload_ty), *def, variants, &targets);
                 if has_variant_match {
                     let is_some = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, zero);
                     let some_bb = self.alloc_block();
@@ -1252,6 +1344,7 @@ impl FnLowerer<'_> {
                     let inner_hit = self.emit_enum_type_check(
                         payload_addr,
                         *def,
+                        Some(payload_ty),
                         variants,
                         target_ty,
                         &mut some_insts,
@@ -1295,9 +1388,8 @@ impl FnLowerer<'_> {
             ..
         }) = payload
         {
-            let has_variant_match = targets.iter().any(|atom| {
-                matches!(atom, TargetAtom::Ty(t) if matches!(self.types.get(*t), Type::Struct(v_def) if variants.iter().any(|v| v.def == *v_def)))
-            });
+            let has_variant_match =
+                self.enum_has_matching_variant(Some(payload_ty), *def, variants, &targets);
             if has_variant_match {
                 let is_some = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, zero);
                 let some_bb = self.alloc_block();
@@ -1325,6 +1417,7 @@ impl FnLowerer<'_> {
                 let inner_hit = self.emit_enum_type_check(
                     payload_addr,
                     *def,
+                    Some(payload_ty),
                     variants,
                     target_ty,
                     &mut some_insts,
@@ -1388,6 +1481,12 @@ impl FnLowerer<'_> {
         match (self.types.get(a), self.types.get(b)) {
             (Type::Struct(da), Type::Struct(db)) => da == db,
             (Type::Enum(da), Type::Enum(db)) => da == db,
+            (Type::Applied(ba, aa), Type::Applied(bb, ab)) => {
+                self.types_match_erased(
+                    peel_aliases(self.mir_ctx, *ba).unwrap_or(*ba),
+                    peel_aliases(self.mir_ctx, *bb).unwrap_or(*bb),
+                ) && self.applied_args_match(aa, ab)
+            }
             (Type::Record(_), Type::Record(_)) => a == b,
             (Type::Primitive(pa), Type::Primitive(pb)) => pa == pb,
             (Type::SizedNumeric(ka, wa), Type::SizedNumeric(kb, wb)) => ka == kb && wa == wb,
@@ -1416,6 +1515,14 @@ impl FnLowerer<'_> {
             MirOperand::Temp(id) => {
                 let ty = self
                     .temp_tys
+                    .get(id)
+                    .copied()
+                    .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?;
+                self.type_id_to_atom(ty)
+            }
+            MirOperand::Value(id) => {
+                let ty = self
+                    .block_val_tys
                     .get(id)
                     .copied()
                     .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?;
@@ -1474,33 +1581,15 @@ impl FnLowerer<'_> {
                 (MirProjection::Field(sym), Type::Record(fields)) => *fields
                     .get(sym)
                     .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?,
-                (MirProjection::Field(sym), Type::Struct(def)) => self
-                    .mir_ctx
-                    .struct_fields
-                    .get(def)
-                    .and_then(|m| m.get(sym))
-                    .map(|mt| mt.semantic_id())
+                (
+                    MirProjection::Field(sym),
+                    Type::Struct(_) | Type::Enum(_) | Type::Applied(..),
+                ) => resolve_nominal_field_ty(self.mir_ctx, peeled, *sym, &self.name)?
                     .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?,
-                (MirProjection::Field(sym), Type::Enum(def)) => {
-                    let first_variant = self
-                        .mir_ctx
-                        .enum_variants
-                        .get(def)
-                        .and_then(|vs| vs.first())
-                        .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?;
-                    self.mir_ctx
-                        .variant_fields
-                        .get(first_variant)
-                        .and_then(|m| m.get(sym))
-                        .map(|mt| mt.semantic_id())
-                        .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?
-                }
-                (MirProjection::VariantField { variant, field }, Type::Enum(_)) => self
-                    .mir_ctx
-                    .variant_fields
-                    .get(variant)
-                    .and_then(|m| m.get(field))
-                    .map(|mt| mt.semantic_id())
+                (
+                    MirProjection::VariantField { variant, field },
+                    Type::Enum(_) | Type::Applied(..),
+                ) => resolve_variant_field_ty(self.mir_ctx, peeled, *variant, *field, &self.name)?
                     .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?,
                 (
                     MirProjection::Index(MirOperand::Constant(MirConstant::Int(i)))
@@ -1519,6 +1608,12 @@ impl FnLowerer<'_> {
         }
         Ok(ty)
     }
+}
+
+enum EnumAtomMatch {
+    None,
+    VariantTag(i32),
+    Full,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

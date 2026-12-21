@@ -1160,3 +1160,446 @@ fn enum_classified_refusals_empty_and_recursive() {
     let lir = lower_program(&validated2).expect("recursive enum lowers via arena boxing");
     validate(&lir).expect("recursive enum LIR validates");
 }
+
+#[test]
+fn applied_enum_construct_match_payload_and_display() {
+    use radix_types::AppliedArg;
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_t = interner.intern("T");
+    let sym_v = interner.intern("v");
+    let sym_tmpl = interner.intern("§");
+
+    let i64_t = i64_ty(&mut types);
+    let b_ty = bool_ty(&mut types);
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let t_param = MirType::semantic(types.intern(Type::Param(sym_t)));
+
+    let opt_def = DefId(1300);
+    let some_def = DefId(1301);
+    let nada_def = DefId(1302);
+    let opt_base = types.intern(Type::Enum(opt_def));
+    let opt_i64 = MirType::semantic(types.intern(Type::Applied(
+        opt_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    let some_base = types.intern(Type::Struct(some_def));
+    let some_i64 = MirType::semantic(types.intern(Type::Applied(
+        some_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.enum_type_params.insert(opt_def, vec![sym_t]);
+    ctx.enum_variants.insert(opt_def, vec![some_def, nada_def]);
+    ctx.variant_parents.insert(some_def, opt_def);
+    ctx.variant_parents.insert(nada_def, opt_def);
+    ctx.variant_field_order.insert(some_def, vec![sym_v]);
+    ctx.variant_field_order.insert(nada_def, vec![]);
+    ctx.variant_fields
+        .insert(some_def, [(sym_v, t_param)].into_iter().collect());
+    ctx.variant_fields.insert(nada_def, Default::default());
+    ctx.display_names.insert(opt_def, "Opt".to_owned());
+    ctx.display_names.insert(some_def, "Some".to_owned());
+    ctx.display_names.insert(nada_def, "Nada".to_owned());
+
+    // Construct Some { v = 42 } as Opt<i64>, check TypeCheck against Applied(Some, [i64])
+    // and Applied(Opt, [i64]), and project VariantField(Some, v) -> 42.
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                local(0, opt_i64),
+                local(1, i64_t),
+                local(2, b_ty),
+                local(3, b_ty),
+            ],
+            temps: vec![],
+            blocks: vec![
+                block(
+                    0,
+                    vec![
+                        MirStatement {
+                            kind: MirStatementKind::Construct {
+                                destination: place(0),
+                                aggregate: MirAggregate {
+                                    kind: MirAggregateKind::EnumVariant(some_def),
+                                    ty: opt_i64,
+                                    fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                                        name: sym_v,
+                                        value: MirOperand::Constant(MirConstant::Int(42)),
+                                    }]),
+                                },
+                            },
+                            span: span(),
+                        },
+                        type_check_stmt(
+                            place(2),
+                            MirOperand::Place(place(0)),
+                            some_i64,
+                            true,
+                            b_ty,
+                        ),
+                        type_check_stmt(place(3), MirOperand::Place(place(0)), opt_i64, true, b_ty),
+                        assign(
+                            place(1),
+                            val_op(
+                                0,
+                                MirValueKind::Operand(MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(MirLocalId(0)),
+                                    projections: vec![MirProjection::VariantField {
+                                        variant: some_def,
+                                        field: sym_v,
+                                    }],
+                                })),
+                                i64_t,
+                            ),
+                        ),
+                    ],
+                    MirTerminator {
+                        kind: MirTerminatorKind::Branch {
+                            condition: MirOperand::Place(place(2)),
+                            then_block: MirBlockId(1),
+                            else_block: MirBlockId(2),
+                        },
+                        span: span(),
+                    },
+                ),
+                block(
+                    1,
+                    vec![],
+                    MirTerminator {
+                        kind: MirTerminatorKind::Branch {
+                            condition: MirOperand::Place(place(3)),
+                            then_block: MirBlockId(3),
+                            else_block: MirBlockId(2),
+                        },
+                        span: span(),
+                    },
+                ),
+                block(
+                    2,
+                    vec![assign(
+                        place(1),
+                        val_op(
+                            1,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-1))),
+                            i64_t,
+                        ),
+                    )],
+                    ret(1),
+                ),
+                block(3, vec![], ret(1)),
+            ],
+            return_ty: i64_t,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+    let validated = ValidatedMir::new(program, ctx.clone()).expect("valid MIR");
+    let lir = decode_lowered(&validated);
+    let checked = validate(&lir).expect("validate lir");
+    let mut host = NoopHost;
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(42)]));
+
+    // Format display of applied enum lowers cleanly and references variant name.
+    let fmt_program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![local(0, opt_i64), local(1, text_t)],
+            temps: vec![],
+            blocks: vec![block(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: place(0),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::EnumVariant(some_def),
+                                ty: opt_i64,
+                                fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                                    name: sym_v,
+                                    value: MirOperand::Constant(MirConstant::Int(42)),
+                                }]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(place(1)),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::FormatString { template: sym_tmpl },
+                                args: vec![MirOperand::Place(place(0))],
+                                return_ty: text_t,
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                ret(1),
+            )],
+            return_ty: text_t,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+    let fmt_validated = ValidatedMir::new(fmt_program, ctx).expect("valid format MIR");
+    let fmt_lir = decode_lowered(&fmt_validated);
+    assert!(
+        fmt_lir
+            .data
+            .iter()
+            .any(|d| String::from_utf8_lossy(&d.bytes).contains("Some")),
+        "expected formatted enum variant name in data"
+    );
+}
+
+#[test]
+fn applied_enum_recursive_lowers_and_refuses_invalid() {
+    use radix_types::AppliedArg;
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_t = interner.intern("T");
+    let sym_v = interner.intern("v");
+    let sym_inner = interner.intern("inner");
+
+    let i64_t = i64_ty(&mut types);
+    let t_param = MirType::semantic(types.intern(Type::Param(sym_t)));
+    let expr_def = DefId(1310);
+    let lit_def = DefId(1311);
+    let wrap_def = DefId(1312);
+    let expr_base = types.intern(Type::Enum(expr_def));
+    let expr_t = MirType::semantic(types.intern(Type::Applied(
+        expr_base,
+        vec![AppliedArg::Type(t_param.semantic_id())],
+    )));
+    let expr_i64 = MirType::semantic(types.intern(Type::Applied(
+        expr_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    let bad_expr = MirType::semantic(types.intern(Type::Applied(
+        expr_base,
+        vec![
+            AppliedArg::Type(i64_t.semantic_id()),
+            AppliedArg::Type(i64_t.semantic_id()),
+        ],
+    )));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.enum_type_params.insert(expr_def, vec![sym_t]);
+    ctx.enum_variants.insert(expr_def, vec![lit_def, wrap_def]);
+    ctx.variant_parents.insert(lit_def, expr_def);
+    ctx.variant_parents.insert(wrap_def, expr_def);
+    ctx.variant_field_order.insert(lit_def, vec![sym_v]);
+    ctx.variant_field_order.insert(wrap_def, vec![sym_inner]);
+    ctx.variant_fields
+        .insert(lit_def, [(sym_v, t_param)].into_iter().collect());
+    ctx.variant_fields
+        .insert(wrap_def, [(sym_inner, expr_t)].into_iter().collect());
+
+    let repr = crate::layout::classify_repr(&ctx, expr_i64, "test").expect("classify Expr<i64>");
+    assert!(matches!(
+        repr,
+        crate::layout::ValueRepr::Physical(crate::layout::PhysicalLayout {
+            kind: crate::layout::AggregateLayoutKind::Enum { def, ref variants, .. },
+            ..
+        }) if def == expr_def
+            && variants.len() == 2
+            && matches!(
+                variants[1].fields.as_slice(),
+                [crate::layout::FieldLayout {
+                    repr: crate::layout::ValueRepr::Handle(crate::layout::HandleKind::BoxedEnum(d)),
+                    ..
+                }] if *d == expr_def
+            )
+    ));
+
+    // Arity mismatch refused cleanly.
+    let err = crate::layout::classify_repr(&ctx, bad_expr, "test")
+        .expect_err("enum arity mismatch refused");
+    assert!(
+        matches!(
+            err,
+            LowerError::Unsupported {
+                feature: "applied-type",
+                ..
+            }
+        ),
+        "expected applied-type refusal, got {err:?}"
+    );
+}
+
+#[test]
+fn applied_enum_and_variant_type_check_compares_applied_args() {
+    use radix_types::AppliedArg;
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_t = interner.intern("T");
+    let sym_v = interner.intern("v");
+
+    let i64_t = i64_ty(&mut types);
+    let b_ty = bool_ty(&mut types);
+    let t_param = MirType::semantic(types.intern(Type::Param(sym_t)));
+
+    let maybe_def = DefId(1400);
+    let some_def = DefId(1401);
+    let nada_def = DefId(1402);
+    let maybe_base = types.intern(Type::Enum(maybe_def));
+    let some_base = types.intern(Type::Struct(some_def));
+
+    let maybe_i64 = MirType::semantic(types.intern(Type::Applied(
+        maybe_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    let maybe_bool = MirType::semantic(types.intern(Type::Applied(
+        maybe_base,
+        vec![AppliedArg::Type(b_ty.semantic_id())],
+    )));
+    let some_i64 = MirType::semantic(types.intern(Type::Applied(
+        some_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    let some_bool = MirType::semantic(types.intern(Type::Applied(
+        some_base,
+        vec![AppliedArg::Type(b_ty.semantic_id())],
+    )));
+    let some_bare = MirType::semantic(some_base);
+    let opt_maybe_i64 = MirType::semantic(types.intern(Type::Option(maybe_i64.semantic_id())));
+    let opt_maybe_bool = MirType::semantic(types.intern(Type::Option(maybe_bool.semantic_id())));
+    let opt_some_i64 = MirType::semantic(types.intern(Type::Option(some_i64.semantic_id())));
+    let opt_some_bool = MirType::semantic(types.intern(Type::Option(some_bool.semantic_id())));
+    let union_maybe_i64_or_bool = MirType::semantic(types.intern(Type::Union(vec![
+        maybe_i64.semantic_id(),
+        b_ty.semantic_id(),
+    ])));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.enum_type_params.insert(maybe_def, vec![sym_t]);
+    ctx.enum_variants
+        .insert(maybe_def, vec![some_def, nada_def]);
+    ctx.variant_parents.insert(some_def, maybe_def);
+    ctx.variant_parents.insert(nada_def, maybe_def);
+    ctx.variant_field_order.insert(some_def, vec![sym_v]);
+    ctx.variant_field_order.insert(nada_def, vec![]);
+    ctx.variant_fields
+        .insert(some_def, [(sym_v, t_param)].into_iter().collect());
+    ctx.variant_fields.insert(nada_def, Default::default());
+
+    let run_check =
+        |src_ty: MirType, construct_in_opt_or_union: bool, target_ty: MirType| -> bool {
+            let mut stmts = vec![MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: place(0),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::EnumVariant(some_def),
+                        ty: maybe_i64,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: sym_v,
+                            value: MirOperand::Constant(MirConstant::Int(7)),
+                        }]),
+                    },
+                },
+                span: span(),
+            }];
+            let (check_local, locals) = if construct_in_opt_or_union {
+                stmts.push(assign(
+                    place(1),
+                    val_op(
+                        0,
+                        MirValueKind::Operand(MirOperand::Place(place(0))),
+                        src_ty,
+                    ),
+                ));
+                (
+                    2,
+                    vec![local(0, maybe_i64), local(1, src_ty), local(2, b_ty)],
+                )
+            } else {
+                (1, vec![local(0, maybe_i64), local(1, b_ty)])
+            };
+            let operand_local = if construct_in_opt_or_union { 1 } else { 0 };
+            stmts.push(type_check_stmt(
+                place(check_local),
+                MirOperand::Place(place(operand_local)),
+                target_ty,
+                true,
+                b_ty,
+            ));
+            let prog = MirProgram {
+                functions: vec![MirFunction {
+                    id: MirFunctionId(0),
+                    source: None,
+                    name: None,
+                    params: vec![],
+                    locals,
+                    temps: vec![],
+                    blocks: vec![block(0, stmts, ret(check_local))],
+                    return_ty: b_ty,
+                    error_ty: None,
+                    is_async: false,
+                    is_generator: false,
+                    is_arena: false,
+                    shader_stage: None,
+                    span: span(),
+                }],
+            };
+            let validated = ValidatedMir::new(prog, ctx.clone()).expect("valid MIR");
+            let lir = decode_lowered(&validated);
+            let checked = validate(&lir).expect("validate lir");
+            let mut host = NoopHost;
+            match run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle") {
+                Outcome::Returned(vals) => match vals.as_slice() {
+                    [Scalar::I8(v)] => *v != 0,
+                    other => panic!("unexpected return {other:?}"),
+                },
+                other => panic!("unexpected outcome {other:?}"),
+            }
+        };
+
+    // Direct Maybe<i64> checks.
+    assert!(run_check(maybe_i64, false, maybe_i64));
+    assert!(!run_check(maybe_i64, false, maybe_bool));
+    assert!(run_check(maybe_i64, false, some_i64));
+    assert!(!run_check(maybe_i64, false, some_bool));
+    assert!(run_check(maybe_i64, false, some_bare));
+
+    // Option<Maybe<i64>> checks (holding Some(7)).
+    assert!(run_check(opt_maybe_i64, true, maybe_i64));
+    assert!(!run_check(opt_maybe_i64, true, maybe_bool));
+    assert!(run_check(opt_maybe_i64, true, some_i64));
+    assert!(!run_check(opt_maybe_i64, true, some_bool));
+    assert!(run_check(opt_maybe_i64, true, some_bare));
+    assert!(run_check(opt_maybe_i64, true, opt_maybe_i64));
+    assert!(!run_check(opt_maybe_i64, true, opt_maybe_bool));
+    assert!(run_check(opt_maybe_i64, true, opt_some_i64));
+    assert!(!run_check(opt_maybe_i64, true, opt_some_bool));
+
+    // Union<Maybe<i64>, bool> checks (holding Maybe<i64>::Some(7)).
+    assert!(run_check(union_maybe_i64_or_bool, true, maybe_i64));
+    assert!(!run_check(union_maybe_i64_or_bool, true, maybe_bool));
+    assert!(run_check(union_maybe_i64_or_bool, true, some_i64));
+    assert!(!run_check(union_maybe_i64_or_bool, true, some_bool));
+    assert!(run_check(union_maybe_i64_or_bool, true, some_bare));
+}

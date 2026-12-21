@@ -4,7 +4,7 @@
 use crate::aggregate::LoweredValue;
 use crate::layout::{
     AggregateLayoutKind, FieldLayout, HandleKind, PhysicalLayout, ValueRepr,
-    classify_repr_with_channels, peel_aliases, repr_abi_value_kind,
+    classify_repr_with_channels, peel_aliases, peel_applied_nominal, repr_abi_value_kind,
 };
 use crate::{
     BlockCursor, FnLowerer, FnSigInfo, LowerError, ScalarInfo, ScalarPolicy, func_name, refuse,
@@ -2497,6 +2497,10 @@ impl FnLowerer<'_> {
                 Some(VALOR_CLASS_INSTANS)
             }
             Type::Struct(_) | Type::Record(_) => Some(VALOR_CLASS_GENUS),
+            Type::Applied(..) => {
+                let base = peel_applied_nominal(self.mir_ctx, peeled);
+                matches!(self.types.get(base), Type::Struct(_)).then_some(VALOR_CLASS_GENUS)
+            }
             _ => None,
         }
     }

@@ -1,7 +1,11 @@
 //! Physical aggregate construction, typed place projections, overlap-safe copies,
 //! and neutral `faber-rt-v1` runtime-backed array operations.
 
-use crate::layout::{AggregateLayoutKind, HandleKind, PhysicalLayout, RuntimeArrayInfo, ValueRepr};
+use crate::layout::{
+    AggregateLayoutKind, HandleKind, PhysicalLayout, RuntimeArrayInfo, ValueRepr,
+    classify_enum_unboxed_applied, classify_struct_unboxed_applied, peel_aliases,
+    resolve_nominal_field_ty, resolve_variant_field_ty,
+};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
 use radix_lir::{
     BitOp, Block, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, TrapKind, Ty,
@@ -381,12 +385,14 @@ impl FnLowerer<'_> {
                 break;
             };
             cur = match (proj, self.types.get(ty_id)) {
-                (MirProjection::Field(sym), radix_types::Type::Struct(def)) => self
-                    .mir_ctx
-                    .struct_fields
-                    .get(def)
-                    .and_then(|m| m.get(sym))
-                    .map(|t| t.semantic_id()),
+                (
+                    MirProjection::Field(sym),
+                    radix_types::Type::Struct(_)
+                    | radix_types::Type::Enum(_)
+                    | radix_types::Type::Applied(..),
+                ) => resolve_nominal_field_ty(self.mir_ctx, ty_id, *sym, &self.name)
+                    .ok()
+                    .flatten(),
                 (MirProjection::Field(sym), radix_types::Type::Record(fields)) => {
                     fields.get(sym).copied()
                 }
@@ -403,13 +409,12 @@ impl FnLowerer<'_> {
                     MirProjection::Index(_) | MirProjection::ProvenIndex(_),
                     radix_types::Type::Map(_, val_ty) | radix_types::Type::Ledger(_, val_ty),
                 ) => Some(*val_ty),
-                (MirProjection::VariantField { variant, field }, radix_types::Type::Enum(_)) => {
-                    self.mir_ctx
-                        .variant_fields
-                        .get(variant)
-                        .and_then(|m| m.get(field))
-                        .map(|t| t.semantic_id())
-                }
+                (
+                    MirProjection::VariantField { variant, field },
+                    radix_types::Type::Enum(_) | radix_types::Type::Applied(..),
+                ) => resolve_variant_field_ty(self.mir_ctx, ty_id, *variant, *field, &self.name)
+                    .ok()
+                    .flatten(),
                 _ => None,
             };
         }
@@ -470,6 +475,10 @@ impl FnLowerer<'_> {
 
         let mut static_offset: u32 = 0;
         let mut capture_content_ty: Option<radix_types::TypeId> = None;
+        let mut current_ty: Option<radix_types::TypeId> = match place.base {
+            MirPlaceBase::Local(id) => self.local_tys.get(&id).copied(),
+            MirPlaceBase::Temp(id) => self.temp_tys.get(&id).copied(),
+        };
 
         for (proj_idx, proj) in place.projections.iter().enumerate() {
             let is_last = proj_idx + 1 == place.projections.len();
@@ -477,12 +486,114 @@ impl FnLowerer<'_> {
                 kind @ (HandleKind::BoxedStruct(_) | HandleKind::BoxedEnum(_)),
             ) = current_repr
             {
-                let (box_ptr, unboxed) =
-                    self.deref_boxed_nominal(addr, static_offset, kind, &mut cursor.insts)?;
+                let applied_unboxed = if let Some(raw_ty) = current_ty
+                    && let Some(peeled) = peel_aliases(self.mir_ctx, raw_ty)
+                    && let radix_types::Type::Applied(_, args) = self.types.get(peeled)
+                {
+                    let (ptr_addr, load_off) = match i32::try_from(static_offset) {
+                        Ok(off) => (addr, off),
+                        Err(_) => (
+                            self.emit_ptr_offset(&mut cursor.insts, addr, static_offset),
+                            0,
+                        ),
+                    };
+                    let box_ptr = self.alloc_val();
+                    cursor.insts.push(Inst {
+                        results: vec![(box_ptr, Ty::Ptr)],
+                        op: Op::Load {
+                            addr: ptr_addr,
+                            offset: load_off,
+                            ty: Ty::Ptr,
+                            flags: MemFlags::natural(),
+                        },
+                    });
+                    let unboxed = match kind {
+                        HandleKind::BoxedStruct(def) => classify_struct_unboxed_applied(
+                            self.mir_ctx,
+                            peeled,
+                            def,
+                            args,
+                            &self.name,
+                            self.channel_handles,
+                        )?,
+                        HandleKind::BoxedEnum(def) => classify_enum_unboxed_applied(
+                            self.mir_ctx,
+                            peeled,
+                            def,
+                            args,
+                            &self.name,
+                            self.channel_handles,
+                        )?,
+                        _ => return Err(refuse("place-projection-non-boxed", &self.name)),
+                    };
+                    Some((box_ptr, unboxed))
+                } else {
+                    None
+                };
+                let (box_ptr, unboxed) = match applied_unboxed {
+                    Some(pair) => pair,
+                    None => {
+                        self.deref_boxed_nominal(addr, static_offset, kind, &mut cursor.insts)?
+                    }
+                };
                 addr = box_ptr;
                 static_offset = 0;
                 current_repr = unboxed;
             }
+            let next_ty = current_ty
+                .and_then(|raw| peel_aliases(self.mir_ctx, raw))
+                .and_then(|peeled| match proj {
+                    MirProjection::Field(sym) => match self.types.get(peeled) {
+                        radix_types::Type::Record(fields) => fields.get(sym).copied(),
+                        radix_types::Type::Struct(_)
+                        | radix_types::Type::Enum(_)
+                        | radix_types::Type::Applied(..) => {
+                            resolve_nominal_field_ty(self.mir_ctx, peeled, *sym, &self.name)
+                                .ok()
+                                .flatten()
+                        }
+                        _ => None,
+                    },
+                    MirProjection::VariantField { variant, field } => {
+                        resolve_variant_field_ty(self.mir_ctx, peeled, *variant, *field, &self.name)
+                            .ok()
+                            .flatten()
+                    }
+                    MirProjection::Index(idx_op) | MirProjection::ProvenIndex(idx_op) => {
+                        match self.types.get(peeled) {
+                            radix_types::Type::Array(elem)
+                            | radix_types::Type::RangedArray { element: elem, .. }
+                            | radix_types::Type::BoundedArray { element: elem, .. }
+                            | radix_types::Type::Cursor(elem)
+                            | radix_types::Type::AsyncCursor(elem, _) => Some(*elem),
+                            radix_types::Type::Map(_, val) | radix_types::Type::Ledger(_, val) => {
+                                Some(*val)
+                            }
+                            radix_types::Type::Tuple(elems) => match idx_op {
+                                MirOperand::Constant(MirConstant::Int(n)) => {
+                                    usize::try_from(*n).ok().and_then(|i| elems.get(i).copied())
+                                }
+                                MirOperand::Constant(MirConstant::UInt(n)) => {
+                                    usize::try_from(*n).ok().and_then(|i| elems.get(i).copied())
+                                }
+                                _ => None,
+                            },
+                            _ => None,
+                        }
+                    }
+                    MirProjection::ClosureCapture {
+                        environment,
+                        source,
+                    } => self
+                        .closure_envs
+                        .get(environment)
+                        .and_then(|e| e.captures.iter().find(|c| c.source == *source))
+                        .map(|c| c.ty.semantic_id()),
+                    MirProjection::SharedCell => capture_content_ty.or(Some(peeled)),
+                    MirProjection::VectorLane(_)
+                    | MirProjection::MatrixCell { .. }
+                    | MirProjection::ComplexPart(_) => None,
+                });
             match proj {
                 MirProjection::Field(sym) => {
                     let ValueRepr::Physical(layout) = current_repr else {
@@ -785,6 +896,7 @@ impl FnLowerer<'_> {
                     return Err(refuse("place-projection-complex-part", &self.name));
                 }
             }
+            current_ty = next_ty;
         }
 
         match current_repr {
