@@ -656,6 +656,41 @@ fn range_source(mut state.Emitter em, int node, bool finite) → string ⇥ stri
     return "_walk(§, §, §, §, §, §)"(start, end_val, step, inclusive, implied, descending)
 }
 
+fn range_source_factory(mut state.Emitter em, int node) → string ⇥ string {
+    let _ source ← em.kids(node)
+
+    if source.length() ≢ 5 or em.tag(source[4]) ≢ "range" then throw "unsupported iteration source"
+
+    let _ bounds ← em.kids(source[4])
+
+    if bounds.length() ≢ 8 or ¬ ["#true", "#false"].contains(em.atom(bounds[4])) or ¬ ["#true", "#false"].contains(em.atom(bounds[5])) or ¬ ["exclusive", "inclusive"].contains(em.atom(bounds[6])) then throw "unsupported range"
+
+    if ¬ ["absent", "known-positive", "known-nonpositive", "unknown"].contains(em.atom(bounds[7])) then throw "invalid range step fact"
+
+    let _ limit ← em.kids(bounds[2])
+
+    if limit.length() ≢ 5 then throw "invalid range limit"
+
+    let _ lit ← em.kids(limit[4])
+    let _ start_raw ← expr.emit_expr(mut em, bounds[1])
+    let _ start ← check_range_bound(em, bounds[1], start_raw)
+    let _ step ← when hir.is_nil(em.tree, bounds[3]) then "1" else expr.emit_expr(mut em, bounds[3])
+
+    if em.tag(limit[4]) ≡ "literal" and lit.length() ≡ 2 and em.tag(lit[1]) ≡ "infinity" {
+        if em.atom(bounds[5]) ≡ "#true" or em.kids(lit[1]).length() ≢ 1 then throw "unsupported infinite bound"
+
+        let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
+        return "(lambda _s, _st: _trap('range step must be positive') if _st <= 0 else (lambda: _walk(_s, None, _st, False, §, False)))(§, §)"(implied, start, step)
+    }
+
+    let _ end_raw ← expr.emit_expr(mut em, bounds[2])
+    let _ end_val ← check_range_bound(em, bounds[2], end_raw)
+    let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
+    let _ inclusive ← when em.atom(bounds[6]) ≡ "inclusive" then "True" else "False"
+    let _ descending ← when em.atom(bounds[5]) ≡ "#true" then "True" else "False"
+    return "(lambda _s, _e, _st: _trap('range step must be positive') if _st <= 0 else (lambda: _walk(_s, _e, _st, §, §, §)))(§, §, §)"(inclusive, implied, descending, start, end_val, step)
+}
+
 fn product_chain(state.Emitter em, int outer_expr) → list<int> {
     mut list<int> chain ← [outer_expr]
     mut int current ← outer_expr
@@ -723,7 +758,8 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
     mut string source ← ""
     mut string binding ← ""
     mut string is_async ← "0"
-    mut string is_range ← "0"
+    mut string is_factory ← "0"
+    mut string has_coord ← "0"
     mut int body ← -1
     mut int guard_node ← -1
     mut int filter ← -1
@@ -736,8 +772,13 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
         let _ src_tag ← expr_type_tag(em, parts[7])
 
         if mode ≡ "range" {
-            source ← range_source(mut em, parts[7], false)
-            is_range ← "1"
+            if materialize_reusable {
+                source ← range_source_factory(mut em, parts[7])
+                is_factory ← "1"
+            }
+            else {
+                source ← range_source(mut em, parts[7], false)
+            }
         }
         elif ["from", "ref"].contains(mode) and ["string", "ascii", "array", "bounded-array", "tensor"].contains(em.operand_type(parts[7])) {
             source ← expr.emit_expr(mut em, parts[7])
@@ -751,7 +792,13 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
             if ¬ em.async_context then throw "async cursor outside async body"
 
             source ← expr.emit_expr(mut em, parts[7])
-            is_async ← "1"
+
+            if materialize_reusable {
+                source ← "[_item async for _item in §]"(source)
+            }
+            else {
+                is_async ← "1"
+            }
         }
         else {
             throw "unsupported loop source"
@@ -778,7 +825,7 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
             if coord.length() ≢ 3 then throw "unsupported coordinate binding"
 
             binding ← "§, §"(em.bind(coord[1]), binding)
-            source ← "enumerate(§)"(source)
+            has_coord ← "1"
         }
         elif coords.length() ≢ 1 then throw "unsupported loop coordinates"
 
@@ -831,7 +878,7 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
             if coord.length() ≢ 3 or em.tag(coords[1]) ≢ "binding" then throw "invalid lockstep coordinate"
 
             binding ← "§, (§)"(em.bind(coord[1]), binding)
-            source ← "enumerate(§)"(source)
+            has_coord ← "1"
         }
         elif coords.length() ≢ 1 then throw "unsupported lockstep coordinates"
 
@@ -840,7 +887,7 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
         body ← parts[7]
     }
 
-    mut list<string> result ← [source, binding, is_async, is_range, "§"(body), "§"(guard_node), "§"(filter)]
+    mut list<string> result ← [source, binding, is_async, is_factory, "§"(body), "§"(guard_node), "§"(filter), has_coord]
 
     for from mutable_names let name {
         result.append(name)
@@ -878,10 +925,16 @@ fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<strin
     for range 0 ‥ specs.length() let k {
         let _ spec ← specs[k]
         let _ kw ← when spec[2] ≡ "1" then "async for" else "for"
-        lines.append("§§ § in §:"(cur_indent, kw, spec[1], sources[k]))
+        mut string iter_expr ← sources[k]
+
+        if spec[3] ≡ "1" then iter_expr ← "§()"(iter_expr)
+
+        if spec[7] ≡ "1" then iter_expr ← "enumerate(§)"(iter_expr)
+
+        lines.append("§§ § in §:"(cur_indent, kw, spec[1], iter_expr))
         cur_indent ← cur_indent + "    "
 
-        for range 7 ‥ spec.length() let m {
+        for range 8 ‥ spec.length() let m {
             let _ name ← spec[m]
             em.cells[name] ← name
             lines.append("§§ = [§]"(cur_indent, name, name))
