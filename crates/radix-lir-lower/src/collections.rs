@@ -693,42 +693,6 @@ impl FnLowerer<'_> {
         )
     }
 
-    fn emit_array_slot_addr(
-        &mut self,
-        insts: &mut Vec<Inst>,
-        base: ValId,
-        idx_i64: ValId,
-        stride_val: ValId,
-        data_off_val: ValId,
-    ) -> ValId {
-        let scaled = self.emit_tagged(
-            insts,
-            Ty::I64,
-            Op::IntBin {
-                op: IntBinOp::Mul,
-                lhs: idx_i64,
-                rhs: stride_val,
-            },
-        );
-        let total = self.emit_tagged(
-            insts,
-            Ty::I64,
-            Op::IntBin {
-                op: IntBinOp::Add,
-                lhs: scaled,
-                rhs: data_off_val,
-            },
-        );
-        self.emit_tagged(
-            insts,
-            Ty::Ptr,
-            Op::PtrAdd {
-                base,
-                offset: total,
-            },
-        )
-    }
-
     // -----------------------------------------------------------------------
     // Full `MirCollectionOp` dispatcher
     // -----------------------------------------------------------------------
@@ -742,6 +706,9 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        if self.try_lower_array_lift(destination, op, args, return_ty, cursor, completed)? {
+            return Ok(());
+        }
         if self.try_lower_numeric_collection_op(
             destination,
             op,
@@ -1788,71 +1755,15 @@ impl FnLowerer<'_> {
             MirCollectionOp::TextEscape => {
                 self.lower_text_escape_op(destination, text_ptr, cursor, completed)
             }
-            _ => Err(refuse("runtime-call-collection", &self.name)),
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn lower_bounded_collection_op(
-        &mut self,
-        destination: &Option<MirPlace>,
-        op: &MirCollectionOp,
-        addr: ValId,
-        layout: &PhysicalLayout,
-        args: &[MirOperand],
-        _return_ty: MirType,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
-        let AggregateLayoutKind::BoundedArray {
-            elem,
-            elem_stride,
-            data_offset,
-            ..
-        } = &layout.kind
-        else {
-            return Err(refuse("runtime-call-collection", &self.name));
-        };
-        match op {
-            MirCollectionOp::Length => {
-                let len = self.load_i64(&mut cursor.insts, addr);
+            MirCollectionOp::CordCursor => {
+                let imp = self.imports.text_chars();
+                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr], Ty::Ptr);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::Scalar(len, i64_info()),
+                    LoweredValue::RuntimeArray { handle: out },
                     cursor,
                     completed,
                 )
-            }
-            MirCollectionOp::IsEmpty => {
-                let len = self.load_i64(&mut cursor.insts, addr);
-                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-                let empty = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, len, zero);
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Scalar(empty, bool_info()),
-                    cursor,
-                    completed,
-                )
-            }
-            MirCollectionOp::Index => {
-                let [_, idx_op] = args else {
-                    return Err(refuse("runtime-call-collection", &self.name));
-                };
-                let idx = self.lower_i64_arg(idx_op, cursor, completed)?;
-                let len = self.load_i64(&mut cursor.insts, addr);
-                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-                let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx, zero);
-                let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx, len);
-                let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
-                self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
-                let stride_v =
-                    self.emit_const(&mut cursor.insts, Constant::I64(i64::from(*elem_stride)));
-                let doff_v =
-                    self.emit_const(&mut cursor.insts, Constant::I64(i64::from(*data_offset)));
-                let elem_addr =
-                    self.emit_array_slot_addr(&mut cursor.insts, addr, idx, stride_v, doff_v);
-                let val = self.load_from_addr(&mut cursor.insts, elem_addr, elem);
-                self.write_opt_dest(destination, val, cursor, completed)
             }
             _ => Err(refuse("runtime-call-collection", &self.name)),
         }
@@ -3527,7 +3438,12 @@ impl FnLowerer<'_> {
                 self.load_i64(&mut cursor.insts, acc_addr)
             }
         };
-        let out_val = self.finish_scalar_to_dst(cursor, completed, res64, i64_info(), dst_info);
+        let narrowed = if dst_info.ty == Ty::I64 {
+            res64
+        } else {
+            self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, res64, dst_info.ty)
+        };
+        let out_val = self.canonicalize(&mut cursor.insts, narrowed, dst_info);
         self.write_opt_dest(
             destination,
             LoweredValue::Scalar(out_val, dst_info),

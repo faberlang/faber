@@ -282,23 +282,52 @@ impl FnLowerer<'_> {
                 let [_, rhs_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let (rhs, _) = self.lower_scalar_operand(rhs_op, cursor, completed, Some(info))?;
-                let cmp_op = match (op, info.ty.is_float(), info.is_signed_int()) {
-                    (MirCollectionOp::Minimum, true, _) => CmpOp::FLt,
-                    (MirCollectionOp::Maximum, true, _) => CmpOp::FGt,
-                    (MirCollectionOp::Minimum, false, true) => CmpOp::SLt,
-                    (MirCollectionOp::Maximum, false, true) => CmpOp::SGt,
-                    (MirCollectionOp::Minimum, false, false) => CmpOp::ULt,
-                    _ => CmpOp::UGt,
+                let (rhs, rhs_info) =
+                    self.lower_scalar_operand(rhs_op, cursor, completed, Some(info))?;
+                let (out, out_info) = if info.ty.is_float() || rhs_info.ty.is_float() {
+                    let (a, b, op_info) = if info.ty == Ty::F32 && rhs_info.ty == Ty::F32 {
+                        (val, rhs, info)
+                    } else {
+                        (
+                            self.emit_lift_to_f64(&mut cursor.insts, val, info),
+                            self.emit_lift_to_f64(&mut cursor.insts, rhs, rhs_info),
+                            ScalarInfo {
+                                ty: Ty::F64,
+                                policy: ScalarPolicy::Float,
+                                bit_width: 64,
+                            },
+                        )
+                    };
+                    let res = self.lower_scalar_float_minmax(
+                        &mut cursor.insts,
+                        matches!(op, MirCollectionOp::Minimum),
+                        a,
+                        b,
+                        op_info,
+                    );
+                    (res, op_info)
+                } else {
+                    let cmp_op = match (op, info.is_signed_int()) {
+                        (MirCollectionOp::Minimum, true) => CmpOp::SLt,
+                        (MirCollectionOp::Maximum, true) => CmpOp::SGt,
+                        (MirCollectionOp::Minimum, false) => CmpOp::ULt,
+                        _ => CmpOp::UGt,
+                    };
+                    let take_lhs = self.emit_cmp(&mut cursor.insts, cmp_op, val, rhs);
+                    (
+                        self.emit_select(&mut cursor.insts, info.ty, take_lhs, val, rhs),
+                        info,
+                    )
                 };
-                let take_lhs = self.emit_cmp(&mut cursor.insts, cmp_op, val, rhs);
-                let out = self.emit_select(&mut cursor.insts, info.ty, take_lhs, val, rhs);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::Scalar(out, info),
+                    LoweredValue::Scalar(out, out_info),
                     cursor,
                     completed,
                 )
+            }
+            MirCollectionOp::Compare => {
+                self.lower_scalar_compare(destination, val, info, args, cursor, completed)
             }
             MirCollectionOp::Signum if !info.ty.is_float() => {
                 let zero = self.emit_const(&mut cursor.insts, crate::zero_constant(info.ty));

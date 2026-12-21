@@ -541,6 +541,45 @@ fn rt_v1_provider_unknown_route_traps_nonzero() {
 }
 
 #[test]
+fn rt_v1_cli_nested_bytes_rest_wraps_inner_rt_arrays() {
+    run_isolated(
+        "rt_v1_provider::rt_v1_provider_test::rt_v1_cli_nested_bytes_rest_wraps_inner_rt_arrays",
+        || {
+            let fields = [Field {
+                name: "data",
+                kind: Kind::Bytes,
+                source: Source::Operand { rest: true },
+                default: None,
+            }];
+            let desc = encode_fields(&fields);
+            unsafe {
+                with_run_arena(vec!["Az".to_owned(), "Q".to_owned()], |raw_arena| {
+                    let arena = raw_arena.cast::<Arena>();
+                    let rec = __faber_rt_v1_cli_entry_record(
+                        arena,
+                        desc.as_ptr(),
+                        i64::try_from(desc.len()).expect("len fits i64"),
+                    );
+                    assert!(!rec.is_null());
+                    let outer = __faber_rt_v1_cli_record_field_array(arena, rec, 0, 7);
+                    assert!(!outer.is_null());
+                    assert_eq!(__faber_rt_v1_array_length(arena, outer), 2);
+                    let row0 =
+                        __faber_rt_v1_array_get(arena, outer, 0) as *const crate::rt_v1::RtArray;
+                    let row1 =
+                        __faber_rt_v1_array_get(arena, outer, 1) as *const crate::rt_v1::RtArray;
+                    assert_eq!(__faber_rt_v1_array_length(arena, row0), 2);
+                    assert_eq!(__faber_rt_v1_array_length(arena, row1), 1);
+                    assert_eq!(__faber_rt_v1_array_get(arena, row0, 0), i64::from(b'A'));
+                    assert_eq!(__faber_rt_v1_array_get(arena, row0, 1), i64::from(b'z'));
+                    assert_eq!(__faber_rt_v1_array_get(arena, row1, 0), i64::from(b'Q'));
+                });
+            }
+        },
+    );
+}
+
+#[test]
 fn rt_v1_provider_missing_file_traps_nonzero() {
     run_isolated_expect_trap(
         "rt_v1_provider::rt_v1_provider_test::rt_v1_provider_missing_file_traps_nonzero",
