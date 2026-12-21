@@ -2807,8 +2807,9 @@ fn wave_8d_ranged_float_recovery_returns_fallback() {
 #[test]
 fn wave_9d_list_value_get_narrowed_option_and_ranged_remove() {
     use radix_abi::{
-        ARRAY_OPTION_INDEX, ARRAY_OPTION_REMOVE_LAST, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW,
-        SYMBOL_ARRAY_OPT_OUT, SYMBOL_ARRAY_PUSH, SYMBOL_TEXT_LENGTH, SYMBOL_VALOR_NIHIL,
+        ARRAY_OPTION_INDEX, ARRAY_OPTION_REMOVE_LAST, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH,
+        SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_OPT_OUT, SYMBOL_ARRAY_PUSH, SYMBOL_TEXT_LENGTH, SYMBOL_TRAP,
+        SYMBOL_VALOR_NIHIL,
     };
     use radix_lir::TrapKind;
     use radix_lir::semantics::Scalar;
@@ -2819,6 +2820,7 @@ fn wave_9d_list_value_get_narrowed_option_and_ranged_remove() {
         next_id: u64,
         arrays: HashMap<u64, Vec<i64>>,
         nil_ptr: u64,
+        traps: Vec<(String, i32)>,
     }
     impl W9Host {
         fn new_arr(&mut self, items: Vec<i64>) -> u64 {
@@ -2848,11 +2850,28 @@ fn wave_9d_list_value_get_narrowed_option_and_ranged_remove() {
                     let Scalar::Ptr(id) = args[1] else { panic!() };
                     Ok(Some(Scalar::I64(self.arrays[&id].len() as i64)))
                 }
+                SYMBOL_ARRAY_GET => {
+                    let (Scalar::Ptr(id), Scalar::I64(idx)) = (args[1], args[2]) else {
+                        panic!()
+                    };
+                    Ok(Some(Scalar::I64(self.arrays[&id][idx as usize])))
+                }
                 SYMBOL_TEXT_LENGTH => {
                     let Scalar::Ptr(ptr) = args[1] else { panic!() };
                     let bytes = mem.read(ptr, 8).expect("text len");
                     let len = i64::from_le_bytes(bytes.try_into().unwrap());
                     Ok(Some(Scalar::I64(len)))
+                }
+                SYMBOL_TRAP => {
+                    let (Scalar::Ptr(msg_ptr), Scalar::I32(kind)) = (args[1], args[2]) else {
+                        panic!()
+                    };
+                    let bytes = mem.read(msg_ptr, 8).expect("trap msg len");
+                    let len = i64::from_le_bytes(bytes.try_into().unwrap()) as usize;
+                    let msg = String::from_utf8(mem.read(msg_ptr + 8, len).unwrap().to_vec())
+                        .expect("utf8");
+                    self.traps.push((msg, kind));
+                    Ok(None)
                 }
                 SYMBOL_VALOR_NIHIL => Ok(Some(Scalar::Ptr(self.nil_ptr))),
                 SYMBOL_ARRAY_OPT_OUT => {
@@ -3015,7 +3034,11 @@ fn wave_9d_list_value_get_narrowed_option_and_ranged_remove() {
         Outcome::Returned(vec![Scalar::Ptr(0x8888)])
     );
 
-    // 2. Narrowed Option<string>.length() unwraps payload and returns text length.
+    // 2. Narrowed Option<string>.length() unwraps `Some("hi") -> 2` and traps on `None`.
+    let mut opt_interner = Interner::new();
+    let hi_sym = opt_interner.intern("hi");
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let str_ty = MirType::semantic(str_id);
     let opt_len_fn = MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -3024,26 +3047,183 @@ fn wave_9d_list_value_get_narrowed_option_and_ranged_remove() {
             local: MirLocalId(0),
             name: None,
             mode: radix_mir::MirParamMode::Owned,
-            ty: opt_str_ty,
+            ty: bool_ty,
             span: Span::default(),
         }],
-        locals: vec![local(0, opt_str_ty, false), local(1, int_ty, false)],
+        locals: vec![
+            local(0, bool_ty, false),
+            local(1, opt_str_ty, true),
+            local(2, int_ty, false),
+        ],
         temps: vec![],
         return_ty: int_ty,
+        error_ty: None,
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(2),
+                    },
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: radix_mir::MirValueKind::Operand(MirOperand::Constant(
+                            MirConstant::String(hi_sym),
+                        )),
+                        ty: str_ty,
+                        span: Span::default(),
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(3)),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(1),
+                        kind: radix_mir::MirValueKind::Operand(MirOperand::Constant(
+                            MirConstant::Nil,
+                        )),
+                        ty: opt_str_ty,
+                        span: Span::default(),
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(3)),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(2))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                        return_ty: int_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(2),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+        ],
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let (lir_opt, _) = make_program(
+        types.clone(),
+        opt_interner,
+        HashMap::new(),
+        HashMap::new(),
+        opt_len_fn,
+    );
+    let dec_opt = radix_lir::sexp::decode(&radix_lir::sexp::encode(&lir_opt).to_string_pretty())
+        .expect("decode");
+    let chk_opt = validate(&dec_opt).expect("validate");
+    assert_eq!(
+        run(
+            &chk_opt,
+            dec_opt.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::I8(1)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I64(2)])
+    );
+    assert!(matches!(
+        run(
+            &chk_opt,
+            dec_opt.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::I8(0)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            ..
+        }
+    ));
+    assert_eq!(
+        host.traps.pop(),
+        Some((
+            radix_runtime_contract::trap::text::UNWRAP_OF_NIHIL.to_owned(),
+            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+        ))
+    );
+
+    // 2b. `list<unknown>` Index must still trap `IndexOutOfBounds` on OOB (not return `nil`).
+    let unk_id = types.primitive(Primitive::Unknown);
+    let unk_ty = MirType::semantic(unk_id);
+    let list_unk_ty = MirType::semantic(types.array(unk_id));
+    let unk_get_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            radix_mir::MirParam {
+                local: MirLocalId(0),
+                name: None,
+                mode: radix_mir::MirParamMode::Owned,
+                ty: list_unk_ty,
+                span: Span::default(),
+            },
+            radix_mir::MirParam {
+                local: MirLocalId(1),
+                name: None,
+                mode: radix_mir::MirParamMode::Owned,
+                ty: int_ty,
+                span: Span::default(),
+            },
+        ],
+        locals: vec![
+            local(0, list_unk_ty, false),
+            local(1, int_ty, false),
+            local(2, unk_ty, false),
+        ],
+        temps: vec![],
+        return_ty: unk_ty,
         error_ty: None,
         blocks: vec![MirBlock {
             id: MirBlockId(0),
             statements: vec![stmt(MirStatementKind::RuntimeCall {
-                destination: Some(MirPlace::local(MirLocalId(1))),
+                destination: Some(MirPlace::local(MirLocalId(2))),
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
-                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
-                    return_ty: int_ty,
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Index),
+                    args: vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    return_ty: unk_ty,
                 },
             })],
             terminator: MirTerminator {
                 kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
-                    MirLocalId(1),
+                    MirLocalId(2),
                 )))),
                 span: Span::default(),
             },
@@ -3055,17 +3235,29 @@ fn wave_9d_list_value_get_narrowed_option_and_ranged_remove() {
         shader_stage: None,
         span: Span::default(),
     };
-    let (lir_opt, _) = make_program(
+    let (lir_unk, _) = make_program(
         types.clone(),
         Interner::new(),
         HashMap::new(),
         HashMap::new(),
-        opt_len_fn,
+        unk_get_fn,
     );
-    let dec_opt = radix_lir::sexp::decode(&radix_lir::sexp::encode(&lir_opt).to_string_pretty())
+    let dec_unk = radix_lir::sexp::decode(&radix_lir::sexp::encode(&lir_unk).to_string_pretty())
         .expect("decode");
-    let chk_opt = validate(&dec_opt).expect("validate");
-    assert!(dec_opt.imports.iter().any(|i| i.name == SYMBOL_TEXT_LENGTH));
+    let chk_unk = validate(&dec_unk).expect("validate");
+    assert!(matches!(
+        run(
+            &chk_unk,
+            dec_unk.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(empty), Scalar::I64(0)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Trapped {
+            kind: TrapKind::IndexOutOfBounds,
+            ..
+        }
+    ));
 
     // 3. Guarded RangedArray remove_last returning `int` directly (non-Option).
     let rem_fn = MirFunction {
@@ -3142,5 +3334,4 @@ fn wave_9d_list_value_get_narrowed_option_and_ranged_remove() {
             ..
         }
     ));
-    let _ = chk_opt;
 }
