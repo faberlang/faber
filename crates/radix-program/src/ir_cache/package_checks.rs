@@ -1024,11 +1024,17 @@ fn has_hir_test_functions(hir: &HirModule) -> bool {
     })
 }
 
+#[cfg(feature = "hir-fhir")]
 fn module_has_nucleum_metadata(analysis: &AnalyzedModule, relative_path: &str) -> bool {
     match radix_module::hir::package::collect_nucleum_metadata(analysis, relative_path) {
         Ok(metadata) => !metadata.items.is_empty(),
         Err(_) => true,
     }
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+const fn module_has_nucleum_metadata(_analysis: &AnalyzedModule, _relative_path: &str) -> bool {
+    true
 }
 
 const fn is_kernel_or_device_requirement(requirement: &LiveProviderRequirement) -> bool {
