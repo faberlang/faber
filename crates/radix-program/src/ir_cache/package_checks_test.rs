@@ -219,7 +219,10 @@ fn assert_diagnostics_match_exactly(actual: &Diagnostic, expected: &Diagnostic) 
     assert_eq!(actual.code, expected.code);
     assert_eq!(actual.phase, expected.phase);
     assert_eq!(actual.semantic_kind(), expected.semantic_kind());
-    assert_eq!(actual.message, expected.message);
+    assert_eq!(
+        radix_module::diagnostics::render_plain(actual),
+        radix_module::diagnostics::render_plain(expected)
+    );
     assert_eq!(actual.file, expected.file);
     assert_eq!(actual.span, expected.span);
     assert_eq!(actual.line, expected.line);

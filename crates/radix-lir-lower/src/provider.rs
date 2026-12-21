@@ -28,8 +28,33 @@ use radix_runtime_contract::clif_cli::{
 
 /// Resolved direct `faber-leaf` route mapping for a `MirIntrinsic::Provider` call.
 struct LeafRoute {
-    route: &'static str,
+    route: String,
     append_newline: bool,
+}
+
+#[derive(Clone, Copy)]
+enum LeafFamily {
+    Console,
+    Fs,
+    Process,
+    Time,
+    Random,
+    Net,
+    Db,
+}
+
+impl LeafFamily {
+    const fn route_prefix(self) -> &'static str {
+        match self {
+            Self::Console => "consolum",
+            Self::Fs => radix_lexer::KeywordId::Solum.canonical_key(),
+            Self::Process => "processus",
+            Self::Time => "tempus",
+            Self::Random => "aleator",
+            Self::Net => "caelum",
+            Self::Db => "db",
+        }
+    }
 }
 
 /// Map a `MirProvider` (module path + operation name) to its canonical `faber-leaf` route.
@@ -43,109 +68,115 @@ fn resolve_leaf_route(
         .first()
         .map(|sym| interner.resolve(*sym))
         .unwrap_or("");
+    let fs_latin = radix_lexer::KeywordId::Solum.canonical_key();
     let family = match (provider.kind, mod_head) {
         (MirProviderKind::Kernel(KernelModule::Console), _)
-        | (MirProviderKind::Package, "norma:console" | "console" | "consolum") => "console",
+        | (MirProviderKind::Package, "norma:console" | "console" | "consolum") => {
+            LeafFamily::Console
+        }
         (MirProviderKind::Kernel(KernelModule::Filesystem), _)
-        | (MirProviderKind::Package, "norma:fs" | "fs" | "solum") => "fs",
+        | (MirProviderKind::Package, "norma:fs" | "fs") => LeafFamily::Fs,
+        (MirProviderKind::Package, head) if head == fs_latin => LeafFamily::Fs,
         (MirProviderKind::Kernel(KernelModule::Process), _)
-        | (MirProviderKind::Package, "norma:process" | "process" | "processus") => "process",
+        | (MirProviderKind::Package, "norma:process" | "process" | "processus") => {
+            LeafFamily::Process
+        }
         (MirProviderKind::Kernel(KernelModule::Random), _)
-        | (MirProviderKind::Package, "norma:random" | "random" | "aleator") => "random",
-        (MirProviderKind::Package, "norma:time" | "time" | "tempus") => "time",
-        (MirProviderKind::Package, "norma:net" | "net" | "caelum") => "net",
-        (MirProviderKind::Package, "norma:db" | "db") => "db",
+        | (MirProviderKind::Package, "norma:random" | "random" | "aleator") => LeafFamily::Random,
+        (MirProviderKind::Package, "norma:time" | "time" | "tempus") => LeafFamily::Time,
+        (MirProviderKind::Package, "norma:net" | "net" | "caelum") => LeafFamily::Net,
+        (MirProviderKind::Package, "norma:db" | "db") => LeafFamily::Db,
         _ => return None,
     };
-    let (route, append_newline) = match (family, op) {
+    let (verb, append_newline) = match (family, op) {
         // Console (`lib/norma/src/console.fab`)
-        ("console", "print" | "write_line") => ("consolum:dic", true),
-        ("console", "write_line_async") => ("consolum:dicet", true),
-        ("console", "write_partial") => ("consolum:dic", false),
-        ("console", "write_partial_async") => ("consolum:dicet", false),
-        ("console", "warn_line" | "debug_line") => ("consolum:mone", true),
-        ("console", "warn_line_async" | "debug_line_async") => ("consolum:monet", true),
-        ("console", "read_line") => ("consolum:lege", false),
-        ("console", "read_line_async") => ("consolum:leget", false),
-        ("console", "read_bytes") => ("consolum:hauri", false),
-        ("console", "read_bytes_async") => ("consolum:hauriet", false),
-        ("console", "write_bytes" | "write_bytes_async") => ("consolum:funde", false),
-        ("console", "input_ended") => ("consolum:desinit", false),
-        ("console", "stdin_is_tty") => ("consolum:audit", false),
-        ("console", "stdout_is_tty") => ("consolum:loquitur", false),
-        ("console", "stderr_is_tty") => ("consolum:admonet", false),
-        ("console", "tty_size") => ("consolum:metire", false),
-        ("console", "tty_raw") => ("consolum:raw", false),
-        ("console", "tty_key") => ("consolum:key", false),
+        (LeafFamily::Console, "print" | "write_line") => ("dic", true),
+        (LeafFamily::Console, "write_line_async") => ("dicet", true),
+        (LeafFamily::Console, "write_partial") => ("dic", false),
+        (LeafFamily::Console, "write_partial_async") => ("dicet", false),
+        (LeafFamily::Console, "warn_line" | "debug_line") => ("mone", true),
+        (LeafFamily::Console, "warn_line_async" | "debug_line_async") => ("monet", true),
+        (LeafFamily::Console, "read_line") => ("lege", false),
+        (LeafFamily::Console, "read_line_async") => ("leget", false),
+        (LeafFamily::Console, "read_bytes") => ("hauri", false),
+        (LeafFamily::Console, "read_bytes_async") => ("hauriet", false),
+        (LeafFamily::Console, "write_bytes" | "write_bytes_async") => ("funde", false),
+        (LeafFamily::Console, "input_ended") => ("desinit", false),
+        (LeafFamily::Console, "stdin_is_tty") => ("audit", false),
+        (LeafFamily::Console, "stdout_is_tty") => ("loquitur", false),
+        (LeafFamily::Console, "stderr_is_tty") => ("admonet", false),
+        (LeafFamily::Console, "tty_size") => ("metire", false),
+        (LeafFamily::Console, "tty_raw") => ("raw", false),
+        (LeafFamily::Console, "tty_key") => ("key", false),
         // Filesystem (`lib/norma/src/fs.fab`)
-        ("fs", "read_file" | "read_file_async") => ("solum:lege", false),
-        ("fs", "read_bytes" | "read_bytes_async") => ("solum:hauri", false),
-        ("fs", "read_range") => ("solum:partem", false),
-        ("fs", "find") => ("solum:inveni", false),
-        ("fs", "read_lines" | "read_lines_async") => ("solum:carpe", false),
-        ("fs", "write_file" | "write_file_async") => ("solum:scribe", false),
-        ("fs", "write_bytes" | "write_bytes_async") => ("solum:funde", false),
-        ("fs", "write_file_durably" | "write_bytes_durably") => ("solum:conde", false),
-        ("fs", "append") => ("solum:appone", false),
-        ("fs", "append_bytes" | "append_async") => ("solum:apponet", false),
-        ("fs", "exists") => ("solum:exstat", false),
-        ("fs", "exists_async") => ("solum:exstabit", false),
-        ("fs", "is_directory") => ("solum:directoriumne", false),
-        ("fs", "is_regular") => ("solum:regularene", false),
-        ("fs", "create_dir") => ("solum:crea", false),
-        ("fs", "create_dir_async") => ("solum:creabit", false),
-        ("fs", "list_dir") => ("solum:enumera", false),
-        ("fs", "list_dir_async") => ("solum:enumerabit", false),
-        ("fs", "remove_tree") => ("solum:amputa", false),
-        ("fs", "remove_tree_async") => ("solum:amputabit", false),
-        ("fs", "join") => ("solum:iunge", false),
-        ("fs", "parent") => ("solum:parens", false),
-        ("fs", "file_name") => ("solum:nomen", false),
-        ("fs", "extension") => ("solum:suffixum", false),
-        ("fs", "resolve") => ("solum:absolve", false),
-        ("fs", "home") => ("solum:domus", false),
-        ("fs", "temp_dir") => ("solum:temporarium", false),
-        ("fs", "digest_file") => ("solum:digere", false),
+        (LeafFamily::Fs, "read_file" | "read_file_async") => ("lege", false),
+        (LeafFamily::Fs, "read_bytes" | "read_bytes_async") => ("hauri", false),
+        (LeafFamily::Fs, "read_range") => ("partem", false),
+        (LeafFamily::Fs, "find") => ("inveni", false),
+        (LeafFamily::Fs, "read_lines" | "read_lines_async") => ("carpe", false),
+        (LeafFamily::Fs, "write_file" | "write_file_async") => ("scribe", false),
+        (LeafFamily::Fs, "write_bytes" | "write_bytes_async") => ("funde", false),
+        (LeafFamily::Fs, "write_file_durably" | "write_bytes_durably") => ("conde", false),
+        (LeafFamily::Fs, "append") => ("appone", false),
+        (LeafFamily::Fs, "append_bytes" | "append_async") => ("apponet", false),
+        (LeafFamily::Fs, "exists") => ("exstat", false),
+        (LeafFamily::Fs, "exists_async") => ("exstabit", false),
+        (LeafFamily::Fs, "is_directory") => ("directoriumne", false),
+        (LeafFamily::Fs, "is_regular") => ("regularene", false),
+        (LeafFamily::Fs, "create_dir") => ("crea", false),
+        (LeafFamily::Fs, "create_dir_async") => ("creabit", false),
+        (LeafFamily::Fs, "list_dir") => ("enumera", false),
+        (LeafFamily::Fs, "list_dir_async") => ("enumerabit", false),
+        (LeafFamily::Fs, "remove_tree") => ("amputa", false),
+        (LeafFamily::Fs, "remove_tree_async") => ("amputabit", false),
+        (LeafFamily::Fs, "join") => ("iunge", false),
+        (LeafFamily::Fs, "parent") => ("parens", false),
+        (LeafFamily::Fs, "file_name") => ("nomen", false),
+        (LeafFamily::Fs, "extension") => ("suffixum", false),
+        (LeafFamily::Fs, "resolve") => ("absolve", false),
+        (LeafFamily::Fs, "home") => ("domus", false),
+        (LeafFamily::Fs, "temp_dir") => ("temporarium", false),
+        (LeafFamily::Fs, "digest_file") => ("digere", false),
         // Process (`lib/norma/src/process.fab`)
-        ("process", "argv") => ("processus:argumenta", false),
-        ("process", "exec") => ("processus:exsequi", false),
-        ("process", "exec_async") => ("processus:exsequetur", false),
-        ("process", "read_env") => ("processus:lege", false),
-        ("process", "cwd") => ("processus:sedes", false),
-        ("process", "chdir") => ("processus:muta", false),
-        ("process", "pid") => ("processus:identitas", false),
-        ("process", "wait") => ("processus:exspecta", false),
-        ("process", "kill") => ("processus:neca", false),
-        ("process", "detach") => ("processus:dimitte", false),
-        ("process", "capture") => ("processus:captura", false),
-        ("process", "exit_process") => ("processus:exi", false),
+        (LeafFamily::Process, "argv") => ("argumenta", false),
+        (LeafFamily::Process, "exec") => ("exsequi", false),
+        (LeafFamily::Process, "exec_async") => ("exsequetur", false),
+        (LeafFamily::Process, "read_env") => ("lege", false),
+        (LeafFamily::Process, "cwd") => ("sedes", false),
+        (LeafFamily::Process, "chdir") => ("muta", false),
+        (LeafFamily::Process, "pid") => ("identitas", false),
+        (LeafFamily::Process, "wait") => ("exspecta", false),
+        (LeafFamily::Process, "kill") => ("neca", false),
+        (LeafFamily::Process, "detach") => ("dimitte", false),
+        (LeafFamily::Process, "capture") => ("captura", false),
+        (LeafFamily::Process, "exit_process") => ("exi", false),
         // Time (`lib/norma/src/time.fab`)
-        ("time", "now") => ("tempus:nunc", false),
-        ("time", "monotonic") => ("tempus:monotonicum", false),
-        ("time", "active") => ("tempus:activum", false),
-        ("time", "sleep" | "sleep_async") => ("tempus:dormiet", false),
+        (LeafFamily::Time, "now") => ("nunc", false),
+        (LeafFamily::Time, "monotonic") => ("monotonicum", false),
+        (LeafFamily::Time, "active") => ("activum", false),
+        (LeafFamily::Time, "sleep" | "sleep_async") => ("dormiet", false),
         // Random (`lib/norma/src/random.fab`)
-        ("random", "random_float") => ("aleator:fractum", false),
-        ("random", "random_int") => ("aleator:sortire", false),
-        ("random", "random_bytes") => ("aleator:octetos", false),
-        ("random", "uuid") => ("aleator:uuid", false),
-        ("random", "seed") => ("aleator:semina", false),
+        (LeafFamily::Random, "random_float") => ("fractum", false),
+        (LeafFamily::Random, "random_int") => ("sortire", false),
+        (LeafFamily::Random, "random_bytes") => ("octetos", false),
+        (LeafFamily::Random, "uuid") => ("uuid", false),
+        (LeafFamily::Random, "seed") => ("semina", false),
         // Net (`lib/norma/src/net.fab`)
-        ("net", "listen") => ("caelum:ausculta", false),
-        ("net", "listen_async") => ("caelum:auscultabit", false),
-        ("net", "connect") => ("caelum:necte", false),
-        ("net", "connect_async") => ("caelum:nectet", false),
+        (LeafFamily::Net, "listen") => ("ausculta", false),
+        (LeafFamily::Net, "listen_async") => ("auscultabit", false),
+        (LeafFamily::Net, "connect") => ("necte", false),
+        (LeafFamily::Net, "connect_async") => ("nectet", false),
         // Database (`lib/norma/src/db.fab`)
-        ("db", "execute") => ("db:execute", false),
-        ("db", "next") => ("db:next", false),
-        ("db", "commit") => ("db:commit", false),
-        ("db", "rollback") => ("db:rollback", false),
-        ("db", "prepared_execute") => ("db:prepared_execute", false),
-        ("db", "prepared_returning_id") => ("db:prepared_returning_id", false),
+        (LeafFamily::Db, "execute") => ("execute", false),
+        (LeafFamily::Db, "next") => ("next", false),
+        (LeafFamily::Db, "commit") => ("commit", false),
+        (LeafFamily::Db, "rollback") => ("rollback", false),
+        (LeafFamily::Db, "prepared_execute") => ("prepared_execute", false),
+        (LeafFamily::Db, "prepared_returning_id") => ("prepared_returning_id", false),
         _ => return None,
     };
     Some(LeafRoute {
-        route,
+        route: format!("{}:{verb}", family.route_prefix()),
         append_newline,
     })
 }
@@ -620,7 +651,7 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
-        let route_data = self.data.intern_text(leaf.route);
+        let route_data = self.data.intern_text(&leaf.route);
         let route_ptr = self.emit_data_addr(&mut cursor.insts, route_data);
 
         let mut args_arr = self.emit_array_new(&mut cursor.insts, radix_abi::VALUE_KIND_VALOR);

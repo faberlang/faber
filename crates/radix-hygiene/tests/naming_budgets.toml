@@ -40,9 +40,10 @@ en_explain_strings = 0
 # Updated public baseline to match workspace count after bringing device/cluster runtime crates in-tree.
 # Lowered by 2 when MIR text slice_from/slice_bytes family messages were updated to English.
 # Lowered by 5 when `"littera"` literals were retired in Phase 4A.
-zone_latin_string_literals = 576
+# Lowered by 2 when doc.rs, shell_interactive.rs, and unit_step_loop.rs switched raw keyword literals to KeywordId.
+zone_latin_string_literals = 574
 # Exact count on the exported tree, measured with the same test.
-zone_latin_string_literals_public = 576
+zone_latin_string_literals_public = 574
 # Seam 2: Latin words embedded inside otherwise-English string literals in
 # English Zone production Rust. Stems are canonical Latin spellings that are a
 # single word of at least five characters, excluding the product name `proba`.

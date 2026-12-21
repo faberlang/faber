@@ -292,6 +292,7 @@ fn manifest_target_command_probe() {
                 locale: None,
                 diagnostics_locale: None,
                 diagnostic_mode: radix::services::DiagnosticMode::Normal,
+                linker: None,
             },
             false,
             false,

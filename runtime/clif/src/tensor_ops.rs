@@ -33,15 +33,6 @@ impl OpOperand {
         }
     }
 
-    fn is_unsigned_int(&self) -> bool {
-        match self {
-            Self::Tensor { kind, .. } => {
-                matches!(kind, DenseKind::U8 | DenseKind::U32 | DenseKind::U64)
-            }
-            Self::Scalar { tag, .. } => *tag == TAG_U64 || crate::values::is_bits_tag(*tag),
-        }
-    }
-
     fn cell_as_f64(&self, index: usize) -> f64 {
         match self {
             Self::Tensor { kind, cells, .. } => {
@@ -246,7 +237,7 @@ fn rank_extend_pair(left: OpOperand, right: OpOperand) -> (OpOperand, OpOperand)
             cells,
         } = narrow
         else {
-            unreachable!()
+            return narrow;
         };
         let extra = wide_shape.len() - narrow_shape.len();
         if wide_shape[extra..] != narrow_shape[..] {
@@ -344,7 +335,7 @@ fn compare_operands_at(
             14 => a > b,
             15 => a <= b,
             16 => a >= b,
-            _ => unreachable!(),
+            _ => exit_trap(trap_text::TENSOR_LIFT_OPERATOR, TrapKind::ProgramLogic),
         };
     }
     if matches!(op, 11 | 12) {
@@ -376,7 +367,7 @@ fn compare_operands_at(
         14 => a > b,
         15 => a <= b,
         16 => a >= b,
-        _ => unreachable!(),
+        _ => exit_trap(trap_text::TENSOR_LIFT_OPERATOR, TrapKind::ProgramLogic),
     }
 }
 
@@ -545,7 +536,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_arithmetic(
                     Tensor::store_cell(target_kind, (chosen.0, cell_bits))
                         .unwrap_or_else(|message| exit_trap(&message, TrapKind::ProgramLogic))
                 }
-                _ => unreachable!(),
+                _ => exit_trap(trap_text::TENSOR_LIFT_OPERATOR, TrapKind::ProgramLogic),
             };
             out.push(raw);
         }
@@ -602,7 +593,6 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_arithmetic(
         }
     } else {
         let overflow = || exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic);
-        let _ = left.is_unsigned_int();
         for index in 0..count {
             let a = left.cell_as_i128(index);
             let b = right.cell_as_i128(index);

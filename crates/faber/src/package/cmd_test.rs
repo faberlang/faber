@@ -112,6 +112,7 @@ fn build_command_for(
         locale: None,
         diagnostics_locale: None,
         diagnostic_mode: radix::services::DiagnosticMode::Normal,
+        linker: None,
     }
 }
 
@@ -333,6 +334,7 @@ fn clif_package_build_from_parent_directory_writes_inside_the_package() {
             locale: None,
             diagnostics_locale: None,
             diagnostic_mode: radix::services::DiagnosticMode::Normal,
+            linker: None,
         },
         false,
         false,

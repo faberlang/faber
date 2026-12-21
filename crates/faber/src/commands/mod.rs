@@ -66,6 +66,7 @@ mod emitter_files;
 #[cfg(any(feature = "hir-fhir", feature = "run"))]
 mod emitter_package;
 pub(crate) mod emitter_plugin;
+mod experimental_bfab;
 mod explain;
 pub(crate) mod format;
 #[cfg(all(test, feature = "hir-faber"))]
@@ -658,10 +659,7 @@ fn dispatch(command: Command) {
             };
             reject_in_memory_engine(target);
             reject_emit_only_target(target);
-            if args.with_tests {
-                eprintln!("error: `--with-tests` is not supported for this target");
-                exit_status::exit_usage();
-            }
+            experimental_bfab::reject_builtin_build_flags(&args, target);
             reject_reader_locale_without_package(
                 args.source.locale.as_deref(),
                 std::slice::from_ref(&args.input),
@@ -724,6 +722,7 @@ fn dispatch(command: Command) {
                     locale: args.source.locale.as_deref(),
                     diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
                     library_home: args.library.library_home.as_deref(),
+                    linker: args.linker.as_deref(),
                 };
                 match ir_cache_clif::try_hit_clif_build_l1(&req) {
                     ir_cache_clif::ClifL1LookupOutcome::Hit {
@@ -766,6 +765,7 @@ fn dispatch(command: Command) {
                     locale: args.source.locale,
                     diagnostics_locale: args.diagnostics.diagnostics_locale,
                     diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
+                    linker: args.linker,
                 },
                 args.format,
                 args.linter,
@@ -903,10 +903,7 @@ fn dispatch(command: Command) {
                 eprintln!("error: `--out-dir` is not supported for this target");
                 exit_status::exit_usage();
             }
-            if args.with_tests {
-                eprintln!("error: `--with-tests` is not supported for this target");
-                exit_status::exit_usage();
-            }
+            experimental_bfab::reject_builtin_emit_flags(&args);
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
             if args.emit_library && !args.internal_standalone_air {
                 eprintln!("error: `--library` is not supported for this target");

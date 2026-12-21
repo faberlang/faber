@@ -521,7 +521,12 @@ fn check_carried_provider_completeness(
         }
         let import_path = interner.resolve(import.path);
         if providers.get(import_path).is_none() {
-            return Err(invalid(name, format!("missing carried provider for import `{import_path}`")));
+            let mut diags = invalid(name, format!("missing carried provider for import `{import_path}`"));
+            diags[0] = diags[0]
+                .clone()
+                .with_arg("reason", "missing_carried_provider")
+                .with_arg("import", import_path);
+            return Err(diags);
         }
     }
     for (import_path, carried) in &providers.units {

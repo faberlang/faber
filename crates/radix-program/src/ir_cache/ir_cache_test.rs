@@ -123,7 +123,7 @@ fn sample_manifest_inputs() -> (
         1,
         ProviderCarriageMode::OmitCarried,
         false,
-        HirInitMode::DeferredImportedPraefixum,
+        HirInitMode::DeferredImportedPrefix,
     );
     let util_a_key = DerivationKey::derive(&DerivationInputs {
         store_schema_version: STORE_SCHEMA_VERSION,
@@ -400,7 +400,7 @@ fn changing_profile_with_constant_content_changes_derivation_key() {
         1,
         ProviderCarriageMode::IncludeCarried,
         false,
-        HirInitMode::DeferredImportedPraefixum,
+        HirInitMode::DeferredImportedPrefix,
     ));
     let hir_keep_const = derive(hir_profile(
         1,

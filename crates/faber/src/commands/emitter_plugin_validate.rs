@@ -97,11 +97,13 @@ pub(super) fn validate_build_args<'a>(args: &'a crate::cli::BuildArgs) -> &'a st
         .target
         .as_deref()
         .is_some_and(|name| canonical_external_target(name) == "isa");
-    if (!is_isa_build && (args.release || args.source.locale.is_some()))
+    if (!is_isa_build && (args.release || args.source.locale.is_some() || args.linker.is_some()))
         || args.format
         || args.linter
     {
-        refuse("external build cannot honor release, formatting, linting or locale options");
+        refuse(
+            "external build cannot honor release, linker, formatting, linting or locale options",
+        );
     }
     let diagnostics = &args.diagnostics;
     if diagnostics.no_diagnostics
