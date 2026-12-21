@@ -1354,3 +1354,240 @@ fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     files
 }
+
+fn lir_test_config_with_norma() -> radix::module::driver::Config {
+    let mut config = package::product_locale_base().with_target(super::imp::default_lir_target());
+    config.norma_fallback_home = Some(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("lib")
+            .join("norma")
+            .join("src"),
+    );
+    config
+}
+
+#[test]
+fn emit_linked_lir_retains_warnings_and_renders_locale_pack_prose() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = dir.path().join("unit_step.fab");
+    fs::write(
+        &src,
+        concat!(
+            "+++ toml\n",
+            "locale = \"en\"\n\n",
+            "+++ faber\n",
+            "fn sum_from(int i, int end) → int {\n",
+            "    mut int total ← 0\n",
+            "    mut int j ← i\n",
+            "    for ∞ while j ≺ end {\n",
+            "        total ← total + j\n",
+            "        j ↑\n",
+            "    }\n",
+            "    return total\n",
+            "}\n",
+            "main {\n",
+            "    let int _x ← sum_from(1, 4)\n",
+            "}\n",
+        ),
+    )
+    .expect("write unit_step fixture");
+
+    let emitted =
+        super::imp::emit_linked_lir_document(&src, lir_test_config_with_norma(), false, None)
+            .expect("emit linked LIR should succeed with warnings");
+    assert!(
+        emitted.text.starts_with("+++ sexp lir\n"),
+        "{}",
+        emitted.text
+    );
+    let combined = emitted.warnings.join("\n");
+    assert!(
+        combined.contains("W0072"),
+        "expected W0072 warning in stderr diagnostics: {combined}"
+    );
+    assert!(
+        combined.contains("for range i ‥ end let j"),
+        "expected localized help prose in W0072 warning: {combined}"
+    );
+
+    // Error diagnostics must also render locale-pack prose rather than bare code + source.
+    let err_src = dir.path().join("runtime_shape.fab");
+    fs::write(
+        &err_src,
+        concat!(
+            "+++ toml\n",
+            "locale = \"en\"\n\n",
+            "+++ faber\n",
+            "import from \"norma:console\"\n",
+            "fn conv<size N, size K>(list<b8> raw) → tensor<f32, [N, K]> ⇥ string {\n",
+            "    do {\n",
+            "        return raw ↦ tensor<f32, [N, K]> via le\n",
+            "    }\n",
+            "    catch err {\n",
+            "        throw \"bad: §\"(err)\n",
+            "    }\n",
+            "}\n",
+            "main {\n",
+            "    let list<b8> raw ← |00 00 80 3f|\n",
+            "    let size A ← 1\n",
+            "    let size B ← 1\n",
+            "    do {\n",
+            "        let tensor<f32, [size A, size B]> t ← conv(raw)\n",
+            "        console.out ⇇ \"§\\n\"(t[[0, 0]])\n",
+            "    }\n",
+            "    catch err {\n",
+            "        console.out ⇇ \"§\\n\"(err)\n",
+            "    }\n",
+            "}\n",
+        ),
+    )
+    .expect("write runtime_shape fixture");
+    let errors =
+        super::imp::emit_linked_lir_document(&err_src, lir_test_config_with_norma(), false, None)
+            .expect_err("return-only runtime shape must fail with E0499");
+    let err_combined = errors.join("\n");
+    assert!(
+        err_combined.contains("E0499"),
+        "expected E0499 in error diagnostics: {err_combined}"
+    );
+    assert!(
+        err_combined.contains("runtime generic shape has no stable formal carrier witness"),
+        "expected localized message prose in E0499 error: {err_combined}"
+    );
+}
+
+#[test]
+fn emit_lir_host_cache_does_not_drop_warnings_on_repeated_runs() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use radix::program::ir_cache::{CacheControlMode, HostLirWireFamily};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = dir.path().join("warn.fab");
+    fs::write(&src, LIR_FIXTURE).expect("write fixture");
+    let store_dir = dir.path().join("store");
+    let config = package::product_locale_base().with_target(super::imp::default_lir_target());
+    let target = radix_lir::Target::clif_host();
+    let build_id = Some("git:test-n1a".to_owned());
+    let fresh =
+        radix::services::emit_portable_lir_document("warn.fab", LIR_FIXTURE, config.clone())
+            .expect("fresh emit")
+            .text;
+    let calls = AtomicUsize::new(0);
+    let expected_warning = "warning[W0072]: warn.fab:1: counter loop".to_owned();
+
+    let first = super::imp::emit_lir_with_host_cache_family(
+        Some(CacheControlMode::Enabled),
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        HostLirWireFamily::Legacy,
+        &target,
+        None,
+        build_id.clone(),
+        Some(&store_dir),
+        || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(super::imp::EmittedLirDocument {
+                text: fresh.clone(),
+                warnings: vec![expected_warning.clone()],
+            })
+        },
+    )
+    .expect("first warned emit");
+    assert_eq!(first.text, fresh);
+    assert_eq!(first.warnings, vec![expected_warning.clone()]);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    let second = super::imp::emit_lir_with_host_cache_family(
+        Some(CacheControlMode::Enabled),
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        HostLirWireFamily::Legacy,
+        &target,
+        None,
+        build_id,
+        Some(&store_dir),
+        || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(super::imp::EmittedLirDocument {
+                text: fresh.clone(),
+                warnings: vec![expected_warning.clone()],
+            })
+        },
+    )
+    .expect("second warned emit");
+    assert_eq!(second.text, fresh);
+    assert_eq!(second.warnings, vec![expected_warning]);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn emit_linked_lir_rejects_evm_contract_target_mismatch() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = dir.path().join("contract.fab");
+    fs::write(
+        &src,
+        concat!(
+            "+++ toml\n",
+            "locale = \"en\"\n\n",
+            "+++ faber\n",
+            "@ contract { target = \"evm\" }\n",
+            "class Arithmetic {\n",
+            "    @ public\n",
+            "    fn add(int a, int b) → int { return a + b }\n",
+            "}\n",
+            "main {}\n",
+        ),
+    )
+    .expect("write contract fixture");
+
+    let errors =
+        super::imp::emit_linked_lir_document(&src, lir_test_config_with_norma(), false, None)
+            .expect_err("EVM contract must be refused by emit_lir");
+    let combined = errors.join("\n");
+    assert!(
+        combined.contains("E0489"),
+        "expected E0489 contract target mismatch: {combined}"
+    );
+}
+
+#[test]
+fn emit_linked_lir_uses_mir_clif_and_admits_dynamic_range_lockstep() {
+    assert_eq!(
+        super::imp::default_lir_target(),
+        radix::module::codegen::Target::MirClif
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = dir.path().join("lockstep.fab");
+    fs::write(
+        &src,
+        concat!(
+            "+++ toml\n",
+            "locale = \"en\"\n\n",
+            "+++ faber\n",
+            "import from \"norma:console\"\n",
+            "fn bound(int n) → int { return n }\n",
+            "main {\n",
+            "    for exclusive bound(3) step 2 with exclusive bound(2) let i with j {\n",
+            "        console.out ⇇ \"§ §\\n\"(\"§\"(i), \"§\"(j))\n",
+            "    }\n",
+            "}\n",
+        ),
+    )
+    .expect("write lockstep fixture");
+
+    let emitted =
+        super::imp::emit_linked_lir_document(&src, lir_test_config_with_norma(), false, None)
+            .expect("MirClif emit_lir must admit dynamic range lockstep");
+    assert!(
+        emitted.text.starts_with("+++ sexp lir\n"),
+        "{}",
+        emitted.text
+    );
+}
