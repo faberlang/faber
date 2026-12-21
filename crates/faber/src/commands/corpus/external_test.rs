@@ -2568,3 +2568,132 @@ fn implicit_library_accepts_no_entry_runtime_exit_on_external_targets() {
         "fail"
     );
 }
+
+#[test]
+fn emit_stderr_satisfies_stderr_contains_without_polluting_exact_golden() {
+    let mut warning_only = case(Outcome::Pass, None);
+    warning_only.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("sink\nprint\n")),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: vec!["W0066".to_owned()],
+        check_only: false,
+    });
+    assert_eq!(
+        super::judge_run_output_with_emit_stderr(
+            &warning_only,
+            &run_output(0, "sink\nprint\n", ""),
+            b"warning[W0066]: main.fab:5: this statement has no effect; its value is discarded\n",
+        ),
+        ("pass", None)
+    );
+    assert_eq!(
+        super::judge_run_output_with_emit_stderr(
+            &warning_only,
+            &run_output(0, "sink\nprint\n", ""),
+            b"",
+        ),
+        ("fail", Some("stderr diagnostic mismatch".to_owned()))
+    );
+
+    let mut split = case(Outcome::Pass, None);
+    split.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("")),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: vec!["W0064".to_owned(), "62 91\n".to_owned()],
+        check_only: false,
+    });
+    assert_eq!(
+        super::judge_run_output_with_emit_stderr(
+            &split,
+            &run_output(0, "", "62 91\n"),
+            b"warning[W0064]: main.fab:2: this I/O form is deprecated\n",
+        ),
+        ("pass", None)
+    );
+    assert_eq!(
+        super::judge_run_output_with_emit_stderr(
+            &split,
+            &run_output(0, "", "wrong\n"),
+            b"warning[W0064]: main.fab:2: this I/O form is deprecated\n",
+        ),
+        ("fail", Some("stderr diagnostic mismatch".to_owned()))
+    );
+
+    // Exact stderr goldens continue to match only the program's runtime stderr.
+    let mut golden = case(Outcome::Pass, None);
+    golden.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("answer 42\n")),
+        stderr: Some(Fixture::text("careful\n")),
+        stdout_contains: None,
+        stderr_contains: vec!["W0064".to_owned()],
+        check_only: false,
+    });
+    assert_eq!(
+        super::judge_run_output_with_emit_stderr(
+            &golden,
+            &run_output(0, "answer 42\n", "careful\n"),
+            b"warning[W0064]: main.fab:2: this I/O form is deprecated\n",
+        ),
+        ("pass", None)
+    );
+    assert_eq!(
+        super::judge_run_output_with_emit_stderr(
+            &golden,
+            &run_output(0, "answer 42\n", "other\n"),
+            b"warning[W0064]: main.fab:2: this I/O form is deprecated\n",
+        ),
+        ("fail", Some("stderr mismatch".to_owned()))
+    );
+
+    // Fragments must match within a single stream rather than across the seam.
+    let mut seam = case(Outcome::Pass, None);
+    seam.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: vec!["warn-end\nrun-start".to_owned()],
+        check_only: false,
+    });
+    assert_eq!(
+        super::judge_run_output_with_emit_stderr(
+            &seam,
+            &run_output(0, "", "run-start\n"),
+            b"warn-end\n",
+        ),
+        ("fail", Some("stderr diagnostic mismatch".to_owned()))
+    );
+}
+
+#[test]
+fn format_api_emit_stderr_renders_warning_code_and_localized_help() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let input = dir.path().join("main.fab");
+    fs::write(&input, "main {}\n").expect("write source");
+    let mut warning_case = case(Outcome::Pass, None);
+    warning_case.input = input;
+
+    let diagnostic = radix::Diagnostic::from_id(
+        radix::module::diagnostics::DiagnosticId::UnitStepUnboundedLoop,
+        "unit-step loop warning",
+    )
+    .with_arg("counter", "j")
+    .with_arg("suggestion", "for range i ‥ end let j");
+
+    let rendered = String::from_utf8(super::format_api_emit_stderr(&warning_case, &[diagnostic]))
+        .expect("utf-8 diagnostic stderr");
+    assert!(rendered.contains("W0072"), "missing code in {rendered:?}");
+    assert!(
+        rendered.contains("for range i ‥ end let j"),
+        "missing localized suggestion in {rendered:?}"
+    );
+}
