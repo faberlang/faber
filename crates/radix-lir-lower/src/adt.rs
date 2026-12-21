@@ -526,7 +526,14 @@ impl FnLowerer<'_> {
                                 kind: AggregateLayoutKind::Enum { variants, .. },
                                 ..
                             }),
-                        ) => self.resolve_enum_shared_field(&variants, *sym).ok()?.1,
+                        ) => self
+                            .resolve_enum_shared_field(&variants, *sym)
+                            .ok()
+                            .map(|(_, r)| r)
+                            .or_else(|| {
+                                self.is_fault_enum_message_sym(&variants, *sym)
+                                    .then_some(ValueRepr::Handle(crate::layout::HandleKind::Text))
+                            })?,
                         (
                             MirProjection::VariantField { variant, field },
                             ValueRepr::Physical(PhysicalLayout {
@@ -1079,7 +1086,13 @@ impl FnLowerer<'_> {
             LoweredValue::Handle {
                 ptr,
                 kind: crate::layout::HandleKind::Value,
-            } => self.emit_value_type_check(*ptr, op.ty.semantic_id(), &mut cursor.insts)?,
+            } => self.emit_value_type_check_structural(
+                *ptr,
+                op.ty.semantic_id(),
+                cursor,
+                completed,
+                0,
+            )?,
 
             _ => {
                 let operand_atom = self.resolve_operand_atom(arg, &val)?;
@@ -1429,6 +1442,76 @@ impl FnLowerer<'_> {
 
         let tag = self.load_option_tag(&mut cursor.insts, addr);
         let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
+
+        if let ValueRepr::Physical(PhysicalLayout {
+            kind:
+                AggregateLayoutKind::Option {
+                    payload_ty: inner_pty,
+                    payload: inner_payload,
+                    payload_offset: inner_off,
+                },
+            ..
+        }) = payload
+        {
+            let is_some = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, zero);
+            let some_bb = self.alloc_block();
+            let none_bb = self.alloc_block();
+            let join_bb = self.alloc_block();
+            let join_val = self.alloc_val();
+            let saved = cursor.block_vals.clone();
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                params: std::mem::take(&mut cursor.cur_bb_params),
+                insts: std::mem::take(&mut cursor.insts),
+                term: Term::Branch {
+                    cond: is_some,
+                    then_bb: some_bb,
+                    then_args: vec![],
+                    else_bb: none_bb,
+                    else_args: vec![],
+                },
+                hint: BlockHint::Normal,
+            });
+            cursor.cur_bb_id = some_bb;
+            cursor.block_vals = saved.clone();
+            let p_addr = self.emit_ptr_offset(&mut cursor.insts, addr, payload_offset);
+            let inner_hit = self.emit_option_type_check(
+                p_addr,
+                *inner_pty,
+                inner_payload,
+                *inner_off,
+                target_ty,
+                cursor,
+                completed,
+            )?;
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                params: std::mem::take(&mut cursor.cur_bb_params),
+                insts: std::mem::take(&mut cursor.insts),
+                term: Term::Jump {
+                    target: join_bb,
+                    args: vec![inner_hit],
+                },
+                hint: BlockHint::Normal,
+            });
+            let mut none_insts = Vec::new();
+            let none_hit = self.emit_const(&mut none_insts, Constant::I8(i8::from(matches_none)));
+            completed.push(Block {
+                id: none_bb,
+                params: vec![],
+                insts: none_insts,
+                term: Term::Jump {
+                    target: join_bb,
+                    args: vec![none_hit],
+                },
+                hint: BlockHint::Normal,
+            });
+            cursor.cur_bb_id = join_bb;
+            cursor.cur_bb_params = vec![(join_val, Ty::I8)];
+            cursor.insts = vec![];
+            cursor.block_vals = saved;
+            return Ok(join_val);
+        }
 
         if matches_none && !matches_payload_full {
             if let ValueRepr::Physical(PhysicalLayout {

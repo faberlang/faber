@@ -213,26 +213,129 @@ impl FnLowerer<'_> {
                 cursor.block_vals = saved_vals;
                 Ok(())
             }
+            LoweredValue::Physical {
+                addr: src_addr,
+                layout: src_layout,
+                base_place: src_base,
+            } if matches!(src_layout.kind, AggregateLayoutKind::Union { .. })
+                && Self::union_nil_tag(&src_layout).is_some() =>
+            {
+                let nil_tag = Self::union_nil_tag(&src_layout).unwrap_or(0);
+                let tag = self.load_i32_tag(&mut cursor.insts, src_addr, 0);
+                let expected = self.emit_const(&mut cursor.insts, Constant::I32(nil_tag));
+                let is_nil = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, expected);
+
+                let absent_bb = self.alloc_block();
+                let present_bb = self.alloc_block();
+                let done_bb = self.alloc_block();
+                let saved_vals = cursor.block_vals.clone();
+
+                let cur_bb = cursor.cur_bb_id;
+                let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+                let cur_insts = std::mem::take(&mut cursor.insts);
+                completed.push(Block {
+                    id: cur_bb,
+                    hint: BlockHint::Normal,
+                    params: cur_params,
+                    insts: cur_insts,
+                    term: Term::Branch {
+                        cond: is_nil,
+                        then_bb: absent_bb,
+                        then_args: vec![],
+                        else_bb: present_bb,
+                        else_args: vec![],
+                    },
+                });
+
+                let mut absent_insts = Vec::new();
+                self.emit_mem_zero(&mut absent_insts, dst_addr, layout.size);
+                completed.push(Block {
+                    id: absent_bb,
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: absent_insts,
+                    term: Term::Jump {
+                        target: done_bb,
+                        args: vec![],
+                    },
+                });
+
+                let mut present_cursor = BlockCursor {
+                    cur_bb_id: present_bb,
+                    cur_bb_params: vec![],
+                    insts: vec![],
+                    block_vals: saved_vals.clone(),
+                };
+                let src_val = LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    base_place: src_base,
+                };
+                let coerced =
+                    self.coerce_to_repr(src_val, &payload, &mut present_cursor, completed)?;
+                let staged = match coerced {
+                    LoweredValue::Physical {
+                        addr: s_addr,
+                        layout: s_layout,
+                        base_place: s_base,
+                    } if !matches!((&dst_base, &s_base), (Some(d), Some(s)) if d != s) => {
+                        let snap =
+                            self.snapshot_physical(&mut present_cursor.insts, s_addr, &s_layout);
+                        LoweredValue::Physical {
+                            addr: snap,
+                            layout: s_layout,
+                            base_place: None,
+                        }
+                    }
+                    val => val,
+                };
+                self.store_into_offset(
+                    dst_addr,
+                    payload_offset,
+                    &payload,
+                    staged,
+                    &mut present_cursor,
+                    completed,
+                )?;
+                let one = self.emit_const(&mut present_cursor.insts, Constant::I8(1));
+                present_cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: dst_addr,
+                        offset: 0,
+                        val: one,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                completed.push(Block {
+                    id: present_cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: present_cursor.cur_bb_params,
+                    insts: present_cursor.insts,
+                    term: Term::Jump {
+                        target: done_bb,
+                        args: vec![],
+                    },
+                });
+
+                cursor.cur_bb_id = done_bb;
+                cursor.cur_bb_params = vec![];
+                cursor.insts = vec![];
+                cursor.block_vals = saved_vals;
+                Ok(())
+            }
             LoweredValue::Nil => {
                 self.emit_mem_zero(&mut cursor.insts, dst_addr, layout.size);
                 Ok(())
             }
             other => {
-                // Convert NUL-terminated ASCII to length-prefixed Text before storing into an
-                // `Option<Text>` slot (`store_into_offset` requires exact handle kinds).
-                let coerced = if matches!(
-                    (&*payload, &other),
-                    (
-                        ValueRepr::Handle(HandleKind::Text),
-                        LoweredValue::Handle {
-                            kind: HandleKind::Ascii,
-                            ..
-                        },
-                    )
-                ) {
-                    self.coerce_to_repr(other, &payload, cursor, completed)?
-                } else {
+                // Coerce mismatched payloads (e.g., ASCII -> Text, scalar width widening,
+                // boxed <-> unboxed struct/enum, union widening, or value boxing) before
+                // storing into the `Option<T>` payload slot.
+                let coerced = if Self::value_matches_repr(&other, &payload) {
                     other
+                } else {
+                    self.coerce_to_repr(other, &payload, cursor, completed)?
                 };
                 // Stage payload before writing tag if source and destination may share a base slot.
                 let staged = match coerced {
@@ -346,20 +449,6 @@ impl FnLowerer<'_> {
                     base_place: None,
                 })
             }
-            (ValueRepr::Handle(dst_kind), other)
-                if crate::numerics::is_numeric_handle(*dst_kind) =>
-            {
-                if let Some(ptr) =
-                    self.try_coerce_to_numeric_handle(&other, *dst_kind, &mut cursor.insts)?
-                {
-                    Ok(LoweredValue::Handle {
-                        ptr,
-                        kind: *dst_kind,
-                    })
-                } else {
-                    Err(refuse("value-repr-mismatch", &self.name))
-                }
-            }
             (ValueRepr::Physical(dst_layout), val)
                 if matches!(dst_layout.kind, AggregateLayoutKind::Option { .. }) =>
             {
@@ -410,6 +499,13 @@ impl FnLowerer<'_> {
                     base_place: None,
                 })
             }
+            (ValueRepr::Handle(HandleKind::Value), other) => {
+                let ptr = self.box_any_to_value(other, cursor, completed)?;
+                Ok(LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Value,
+                })
+            }
             (
                 dst_repr,
                 LoweredValue::Physical {
@@ -428,14 +524,51 @@ impl FnLowerer<'_> {
                 )?;
                 self.coerce_to_repr(narrowed, dst_repr, cursor, completed)
             }
-            (ValueRepr::Handle(HandleKind::Value), other) => {
-                let Ok(ptr) = self.box_to_value(other, &mut cursor.insts) else {
-                    return Err(refuse("value-repr-mismatch", &self.name));
-                };
-                Ok(LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Value,
-                })
+            (
+                dst_repr,
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout:
+                        PhysicalLayout {
+                            kind:
+                                AggregateLayoutKind::Option {
+                                    payload,
+                                    payload_offset,
+                                    ..
+                                },
+                            ..
+                        },
+                    base_place: src_base,
+                },
+            ) => {
+                let tag = self.load_option_tag(&mut cursor.insts, src_addr);
+                let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                let is_nil = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, zero);
+                self.emit_message_trap_branch(
+                    cursor,
+                    completed,
+                    is_nil,
+                    radix_runtime_contract::trap::text::UNWRAP_OF_NIHIL,
+                    radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+                    TrapKind::ProgramLogic,
+                );
+                let inner =
+                    self.read_option_payload(src_addr, src_base, &payload, payload_offset, cursor)?;
+                self.coerce_to_repr(inner, dst_repr, cursor, completed)
+            }
+            (ValueRepr::Handle(dst_kind), other)
+                if crate::numerics::is_numeric_handle(*dst_kind) =>
+            {
+                if let Some(ptr) =
+                    self.try_coerce_to_numeric_handle(&other, *dst_kind, &mut cursor.insts)?
+                {
+                    Ok(LoweredValue::Handle {
+                        ptr,
+                        kind: *dst_kind,
+                    })
+                } else {
+                    Err(refuse("value-repr-mismatch", &self.name))
+                }
             }
             (
                 ValueRepr::Physical(dst_layout),
@@ -1067,11 +1200,12 @@ impl FnLowerer<'_> {
                     *out_addr, None, dst_layout, arm_val, arm_cursor, completed,
                 )?;
             } else {
+                let coerced = self.coerce_to_repr(arm_val, dst_repr, arm_cursor, completed)?;
                 let LoweredValue::Physical {
                     addr: src_addr,
                     layout: src_layout,
                     base_place: src_base,
-                } = arm_val
+                } = coerced
                 else {
                     return Err(refuse("option-coalesce-dest-mismatch", &self.name));
                 };
@@ -1100,6 +1234,124 @@ impl FnLowerer<'_> {
                 Err(refuse("option-coalesce-dest-mismatch", &self.name))
             }
         }
+    }
+
+    fn value_matches_repr(val: &LoweredValue, repr: &ValueRepr) -> bool {
+        match (val, repr) {
+            (LoweredValue::Void, ValueRepr::Void)
+            | (LoweredValue::Nil, ValueRepr::Nil)
+            | (LoweredValue::RuntimeArray { .. }, ValueRepr::RuntimeArray(_)) => true,
+            (LoweredValue::Scalar(_, s), ValueRepr::Scalar(d)) => *s == *d,
+            (LoweredValue::Handle { kind: s, .. }, ValueRepr::Handle(d)) => s == d,
+            (LoweredValue::Physical { layout: s, .. }, ValueRepr::Physical(d)) => s == d,
+            _ => false,
+        }
+    }
+
+    fn box_any_to_value(
+        &mut self,
+        other: LoweredValue,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        if let LoweredValue::Physical {
+            addr,
+            ref layout,
+            ref base_place,
+        } = other
+            && let AggregateLayoutKind::Union {
+                payload_offset,
+                ref members,
+            } = layout.kind
+        {
+            let tag = self.load_i32_tag(&mut cursor.insts, addr, 0);
+            let done_bb = self.alloc_block();
+            let join_val = self.alloc_val();
+            let saved_vals = cursor.block_vals.clone();
+            let members = members.clone();
+            for member in &members {
+                cursor.block_vals = saved_vals.clone();
+                let expected = self.emit_const(&mut cursor.insts, Constant::I32(member.tag));
+                let is_hit = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, expected);
+                let hit_bb = self.alloc_block();
+                let next_bb = self.alloc_block();
+                let cur_bb = cursor.cur_bb_id;
+                let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+                let cur_insts = std::mem::take(&mut cursor.insts);
+                completed.push(Block {
+                    id: cur_bb,
+                    hint: BlockHint::Normal,
+                    params: cur_params,
+                    insts: cur_insts,
+                    term: Term::Branch {
+                        cond: is_hit,
+                        then_bb: hit_bb,
+                        then_args: vec![],
+                        else_bb: next_bb,
+                        else_args: vec![],
+                    },
+                });
+                let mut hit_cursor = BlockCursor {
+                    cur_bb_id: hit_bb,
+                    cur_bb_params: vec![],
+                    insts: vec![],
+                    block_vals: saved_vals.clone(),
+                };
+                let inner = self.read_option_payload(
+                    addr,
+                    base_place.clone(),
+                    &member.repr,
+                    payload_offset,
+                    &mut hit_cursor,
+                )?;
+                let boxed = self
+                    .box_to_value_typed(inner, member.ty, &mut hit_cursor, completed, 0)
+                    .map_err(|_| refuse("value-repr-mismatch", &self.name))?;
+                completed.push(Block {
+                    id: hit_cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: hit_cursor.cur_bb_params,
+                    insts: hit_cursor.insts,
+                    term: Term::Jump {
+                        target: done_bb,
+                        args: vec![boxed],
+                    },
+                });
+                cursor.cur_bb_id = next_bb;
+                cursor.cur_bb_params = vec![];
+                cursor.insts = vec![];
+            }
+            let never = self.emit_const(&mut cursor.insts, Constant::I8(1));
+            self.emit_message_trap_branch(
+                cursor,
+                completed,
+                never,
+                radix_runtime_contract::trap::text::MUT_UNION_MEMBER_CHANGED,
+                radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+                TrapKind::ProgramLogic,
+            );
+            let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+            let cur_bb = cursor.cur_bb_id;
+            let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+            let cur_insts = std::mem::take(&mut cursor.insts);
+            completed.push(Block {
+                id: cur_bb,
+                hint: BlockHint::Normal,
+                params: cur_params,
+                insts: cur_insts,
+                term: Term::Jump {
+                    target: done_bb,
+                    args: vec![null_ptr],
+                },
+            });
+            cursor.cur_bb_id = done_bb;
+            cursor.cur_bb_params = vec![(join_val, Ty::Ptr)];
+            cursor.insts = vec![];
+            cursor.block_vals = saved_vals;
+            return Ok(join_val);
+        }
+        self.box_to_value_typed(other, None, cursor, completed, 0)
+            .map_err(|_| refuse("value-repr-mismatch", &self.name))
     }
 
     fn dummy_value_for_repr(

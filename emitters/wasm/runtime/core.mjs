@@ -899,6 +899,165 @@ function formatSpecText(str, specText) {
   return formatSpecFinish("", body, spec, "<", false);
 }
 
+// --- Exact decimal (d64) helpers: value = num * 10^(-scale), min scale 8 on stored d64 ---
+const D64_STORED_SCALE = 8;
+const D64_I64_MIN = -(1n << 63n);
+const D64_I64_MAX = (1n << 63n) - 1n;
+
+function d64Pow10(n) {
+  return n <= 0 ? 1n : 10n ** BigInt(n);
+}
+
+function d64Canonical(num, scale) {
+  if (num === 0n) return { kind: "d64", num: 0n, scale: D64_STORED_SCALE };
+  let n = num;
+  let s = scale;
+  while (s > D64_STORED_SCALE && n % 10n === 0n) {
+    n /= 10n;
+    s -= 1;
+  }
+  return { kind: "d64", num: n, scale: s };
+}
+
+// mode: 0 = trunc, 1 = floor, 2 = ceil, 3 = half_even
+function d64RoundDiv(num, den, mode) {
+  if (den <= 0n) throw new Error("decimal scale error");
+  const q = num / den;
+  const r = num % den;
+  if (r === 0n) return q;
+  const neg = num < 0n;
+  const absR = neg ? -r : r;
+  if (mode === 1) return neg ? q - 1n : q;
+  if (mode === 2) return neg ? q : q + 1n;
+  if (mode === 3) {
+    const twice = absR * 2n;
+    if (twice > den || (twice === den && (q & 1n) !== 0n)) return neg ? q - 1n : q + 1n;
+    return q;
+  }
+  return q;
+}
+
+function d64RoundSignedDiv(num, den, mode) {
+  if (den < 0n) return d64RoundDiv(-num, -den, mode);
+  return d64RoundDiv(num, den, mode);
+}
+
+function d64ParseText(raw) {
+  const s = String(raw).trim();
+  const m = s.match(/^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/);
+  if (!m) return null;
+  const neg = m[1] === "-";
+  const intPart = m[2];
+  const fracPart = m[3] ?? "";
+  const expPart = m[4] ? Number(m[4]) : 0;
+  let digits = intPart + fracPart;
+  let scale = fracPart.length - expPart;
+  let num = BigInt(digits);
+  if (neg && num !== 0n) num = -num;
+  if (scale < 0) {
+    num *= d64Pow10(-scale);
+    scale = 0;
+  }
+  return d64Canonical(num, scale);
+}
+
+function d64Align(a, b) {
+  const scale = a.scale >= b.scale ? a.scale : b.scale;
+  const x = a.num === 0n || a.scale === scale ? a.num : a.num * d64Pow10(scale - a.scale);
+  const y = b.num === 0n || b.scale === scale ? b.num : b.num * d64Pow10(scale - b.scale);
+  return [x, y, scale];
+}
+
+function d64QuantizeScale(d, targetScale, mode) {
+  if (d.scale === targetScale) return d.num;
+  if (d.scale < targetScale) return d.num * d64Pow10(targetScale - d.scale);
+  const shift = d.scale - targetScale;
+  if (d.num === 0n) return 0n;
+  return d64RoundDiv(d.num, d64Pow10(shift), mode);
+}
+
+function d64Store(d, mode) {
+  const m = mode === 0 || mode === 1 || mode === 2 || mode === 3 ? mode : 3;
+  const q = d64QuantizeScale(d, D64_STORED_SCALE, m);
+  if (q < D64_I64_MIN || q > D64_I64_MAX) return null;
+  return { kind: "d64", num: q, scale: D64_STORED_SCALE };
+}
+
+function d64FormatPlain(d) {
+  const neg = d.num < 0n;
+  const mag = (neg ? -d.num : d.num).toString(10);
+  if (d.num === 0n) return "0";
+  const digits = d.scale;
+  if (digits === 0) return (neg ? "-" : "") + mag;
+  const padded = mag.length <= digits ? "0".repeat(digits + 1 - mag.length) + mag : mag;
+  const intPart = padded.slice(0, padded.length - digits);
+  const fracPart = padded.slice(padded.length - digits).replace(/0+$/, "");
+  const sign = neg ? "-" : "";
+  return fracPart.length === 0 ? sign + intPart : sign + intPart + "." + fracPart;
+}
+
+function d64FormatScientific(d, precision) {
+  if (d.num === 0n) {
+    if (precision !== null && precision > 0) return "0." + "0".repeat(precision) + "e0";
+    return "0e0";
+  }
+  const absNum = d.num < 0n ? -d.num : d.num;
+  let digits = absNum.toString(10);
+  let exp = digits.length - 1 - d.scale;
+  if (precision === null) {
+    const trimmed = digits.replace(/0+$/, "");
+    const coeff = trimmed.length > 1 ? trimmed[0] + "." + trimmed.slice(1) : trimmed;
+    return coeff + "e" + exp;
+  }
+  const keep = precision + 1;
+  let coeffDigits;
+  if (digits.length <= keep) {
+    coeffDigits = digits + "0".repeat(keep - digits.length);
+  } else {
+    const drop = digits.length - keep;
+    let rounded = d64RoundDiv(absNum, d64Pow10(drop), 3);
+    coeffDigits = rounded.toString(10);
+    if (coeffDigits.length > keep) {
+      exp += 1;
+      coeffDigits = coeffDigits.slice(0, keep);
+    }
+  }
+  const coeff = precision > 0 ? coeffDigits[0] + "." + coeffDigits.slice(1) : coeffDigits;
+  return coeff + "e" + exp;
+}
+
+function d64FormatSpec(d, specText) {
+  const spec = parseLayoutSpec(specText);
+  const neg = d.num < 0n;
+  const sign = formatSpecSign(neg, spec.plus);
+  let body;
+  if (spec.kind === "e") {
+    body = d64FormatScientific(d, spec.precision);
+  } else if (spec.precision !== null) {
+    const p = spec.precision;
+    const absD = { num: neg ? -d.num : d.num, scale: d.scale };
+    const scaled = d64QuantizeScale(absD, p, 3);
+    const digits = scaled.toString(10).padStart(p + 1, "0");
+    body = p === 0 ? digits : digits.slice(0, digits.length - p) + "." + digits.slice(digits.length - p);
+  } else {
+    const absD = { num: neg ? -d.num : d.num, scale: d.scale };
+    body = d64FormatPlain(absD);
+  }
+  return formatSpecFinish(sign, body, spec, ">", true);
+}
+
+function d64IsqrtRounded(n) {
+  if (n <= 0n) return 0n;
+  let x = 1n << BigInt((n.toString(2).length + 1) >> 1);
+  while (true) {
+    const y = (x + n / x) >> 1n;
+    if (y >= x) break;
+    x = y;
+  }
+  const rem = n - x * x;
+  return rem > x ? x + 1n : x;
+}
+
 function f64BitsToNumber(bits) {
   const buf = new ArrayBuffer(8);
   const view = new DataView(buf);
@@ -1742,7 +1901,14 @@ export function buildFaberHost({
   }
 
   function formatDisplayDesc(raw, desc, quoteStrings) {
-    if (desc === "none") return displayTokens.none;
+    if (desc === "d64") return d64FormatPlain(handles.get(Number(raw)));
+    if (desc === "none") {
+      if (raw !== 0n && raw !== 0) {
+        const h = handles.tryGet(Number(raw));
+        if (h?.kind === "d64") return d64FormatPlain(h);
+      }
+      return displayTokens.none;
+    }
     if (desc === "bool") return Number(raw) !== 0 ? displayTokens.true : displayTokens.false;
     if (desc === "str") {
       const s = texts.read(Number(raw));
@@ -1932,6 +2098,10 @@ export function buildFaberHost({
       return elemEq(a.elemKind, a.value, b.value) ? 1 : 0;
     }
     if (a?.kind === "inf" && b?.kind === "inf") return a.value === b.value ? 1 : 0;
+    if (a?.kind === "d64" && b?.kind === "d64") {
+      const [x, y] = d64Align(a, b);
+      return x === y ? 1 : 0;
+    }
     if (a?.kind === "range" && b?.kind === "range") {
       return a.start === b.start && a.end === b.end && a.step === b.step && a.inclusive === b.inclusive ? 1 : 0;
     }
@@ -2421,9 +2591,9 @@ export function buildFaberHost({
   }
 
   // Keep common widened intermediates inline. Odd i64 values are handles,
-  // even ones carry a signed 63-bit integer. No Number conversion of payloads.
+  // even ones carry a signed 63-bit integer. Negative width encodes unsigned-bits(-width).
   function packWide(value, width) {
-    const v = BigInt.asIntN(width, value);
+    const v = width < 0 ? BigInt.asUintN(-width, value) : BigInt.asIntN(width, value);
     if (BigInt.asIntN(63, v) === v) return v << 1n;
     return (BigInt(handles.alloc({ kind: "wide", value: v })) << 1n) | 1n;
   }
@@ -3687,25 +3857,40 @@ export function buildFaberHost({
     },
     __faber_rt_v1_wide_narrow(bits, width) {
       const v = unpackWide(bits);
-      if (BigInt.asIntN(width, v) !== v) {
+      const isUnsigned = width < 0;
+      const w = isUnsigned ? -width : width;
+      const ok = isUnsigned ? BigInt.asUintN(w, v) === v : BigInt.asIntN(w, v) === v;
+      if (!ok) {
         if (raiseHostError("integer out of range")) return 0n;
         throw faberRangeError("integer out of range", "error[ERR017]: integer conversion out of range", 65);
       }
-      return width > 64 ? bits : v;
+      return w > 64 ? bits : BigInt.asIntN(64, v);
     },
-    __faber_rt_v1_wide_narrow_store(bits, width, isUnsigned) {
+    __faber_rt_v1_wide_narrow_store(bits, width, flags) {
       const v = unpackWide(bits);
       const effW = width > 0 ? width : 64;
-      const ok = isUnsigned !== 0
+      const isUnsigned = (flags & 1) !== 0;
+      const policy = flags >> 1; // 0 = checked, 1 = saturating, 2 = wrapping
+      if (policy === 1) {
+        const minV = isUnsigned ? 0n : -(1n << BigInt(effW - 1));
+        const maxV = isUnsigned ? (1n << BigInt(effW)) - 1n : (1n << BigInt(effW - 1)) - 1n;
+        const clamped = v < minV ? minV : v > maxV ? maxV : v;
+        return width > 64 ? packWide(clamped, isUnsigned ? -effW : effW) : BigInt.asIntN(64, clamped);
+      }
+      if (policy === 2) {
+        const wrapped = isUnsigned ? BigInt.asUintN(effW, v) : BigInt.asIntN(effW, v);
+        return width > 64 ? packWide(wrapped, isUnsigned ? -effW : effW) : BigInt.asIntN(64, wrapped);
+      }
+      const ok = isUnsigned
         ? BigInt.asUintN(effW, v) === v
         : BigInt.asIntN(effW, v) === v;
       if (!ok) {
-        const tyName = isUnsigned !== 0 ? `u${effW}` : `i${effW}`;
+        const tyName = isUnsigned ? `u${effW}` : `i${effW}`;
         const msg = `${v} does not fit in \`${tyName}\``;
         if (raiseHostError(msg)) return 0n;
         throw faberRangeError(msg, `error: ${msg} (integer overflow)`, 70);
       }
-      return width > 64 ? bits : (isUnsigned !== 0 ? BigInt.asIntN(64, v) : v);
+      return width > 64 ? bits : (isUnsigned ? BigInt.asIntN(64, v) : v);
     },
     __faber_rt_v1_wide_op(lhs, rhs, op, width) {
       const a = unpackWide(lhs);
@@ -3746,7 +3931,8 @@ export function buildFaberHost({
             if (a === 0n) return 0n;
             return finishWide(a << (b >= 64n ? 64n : b), 0);
           }
-          return packWide(b >= BigInt(width) ? 0n : a << b, width);
+          const w = width < 0 ? -width : width;
+          return packWide(b >= BigInt(w) ? 0n : a << b, width);
         }
         case 0x87: {
           if (b < 0n) {
@@ -3757,7 +3943,8 @@ export function buildFaberHost({
             if (b > 4096n) return a < 0n ? -1n : 0n;
             return finishWide(a >> b, 0);
           }
-          if (b >= BigInt(width)) return packWide(a < 0n ? -1n : 0n, width);
+          const w = width < 0 ? -width : width;
+          if (b >= BigInt(w)) return packWide(a < 0n ? -1n : 0n, width);
           return packWide(a >> b, width);
         }
         default: throw new Error("unknown wide integer operation");
@@ -3805,9 +3992,22 @@ export function buildFaberHost({
     __faber_rt_v1_inf_to_f64(h) {
       return Number(handles.get(h).value);
     },
-    __faber_rt_v1_inf_to_int(h, width, isUnsigned) {
+    __faber_rt_v1_inf_to_int(h, width, flags) {
       const v = handles.get(h).value;
-      const ok = isUnsigned ? BigInt.asUintN(width, v) === v : BigInt.asIntN(width, v) === v;
+      const isUnsigned = (flags & 1) !== 0;
+      const policy = flags >> 1; // 0 = checked, 1 = saturating, 2 = wrapping
+      const effW = width > 0 ? width : 64;
+      if (policy === 1) {
+        const minV = isUnsigned ? 0n : -(1n << BigInt(effW - 1));
+        const maxV = isUnsigned ? (1n << BigInt(effW)) - 1n : (1n << BigInt(effW - 1)) - 1n;
+        const clamped = v < minV ? minV : v > maxV ? maxV : v;
+        return BigInt.asIntN(64, clamped);
+      }
+      if (policy === 2) {
+        const wrapped = isUnsigned ? BigInt.asUintN(effW, v) : BigInt.asIntN(effW, v);
+        return BigInt.asIntN(64, wrapped);
+      }
+      const ok = isUnsigned ? BigInt.asUintN(effW, v) === v : BigInt.asIntN(effW, v) === v;
       if (!ok) {
         if (raiseHostError("integer out of range")) return 0n;
         throw faberRangeError("integer out of range", "error[ERR017]: integer conversion out of range", 65);
@@ -3816,7 +4016,10 @@ export function buildFaberHost({
     },
     __faber_rt_v1_inf_to_wide(h, width) {
       const v = handles.get(h).value;
-      if (BigInt.asIntN(width, v) !== v) {
+      const isUnsigned = width < 0;
+      const w = isUnsigned ? -width : width;
+      const ok = isUnsigned ? BigInt.asUintN(w, v) === v : BigInt.asIntN(w, v) === v;
+      if (!ok) {
         if (raiseHostError("integer out of range")) return 0n;
         throw faberRangeError("integer out of range", "error[ERR017]: integer conversion out of range", 65);
       }
@@ -3890,6 +4093,181 @@ export function buildFaberHost({
     },
     __faber_rt_v1_inf_text(h) {
       return texts.intern(handles.get(h).value.toString());
+    },
+
+    // --- Exact decimals (d64) ---
+    __faber_rt_v1_d64_from_str(ptr) {
+      const s = texts.read(ptr);
+      const d = d64ParseText(s);
+      if (!d) {
+        if (raiseHostError(`invalid decimal: ${s}`)) return 0;
+        throw faberRangeError(`invalid decimal: ${s}`, "error[ERR016]: text to decimal conversion failed", 65);
+      }
+      return handles.alloc(d);
+    },
+    __faber_rt_v1_d64_from_i64(v, isUnsigned) {
+      const bi = isUnsigned !== 0 ? BigInt.asUintN(64, v) : BigInt(v);
+      return handles.alloc(d64Canonical(bi, 0));
+    },
+    __faber_rt_v1_d64_from_f64(v) {
+      if (!Number.isFinite(v)) {
+        if (raiseHostError("float out of range")) return 0;
+        throw faberRangeError("float out of range", "error[ERR017]: float to decimal conversion out of range", 65);
+      }
+      const d = d64ParseText(Object.is(v, -0) ? "0" : String(v));
+      if (!d) {
+        if (raiseHostError("float out of range")) return 0;
+        throw faberRangeError("float out of range", "error[ERR017]: float to decimal conversion out of range", 65);
+      }
+      const stored = d64Store(d, 3);
+      if (!stored) {
+        if (raiseHostError("numerus overflow")) return 0;
+        throw faberRangeError("numerus overflow", "error: numerus overflow", 70);
+      }
+      return handles.alloc(stored);
+    },
+    __faber_rt_v1_d64_from_inf(h) {
+      const bi = handles.get(h).value;
+      return handles.alloc(d64Canonical(bi, 0));
+    },
+    __faber_rt_v1_d64_to_i64(h, mode, width, flags) {
+      const d = handles.get(h);
+      const rounded = d64QuantizeScale(d, 0, mode);
+      const isUnsigned = (flags & 1) !== 0;
+      const policy = flags >> 1; // 0 = checked, 1 = saturating, 2 = wrapping
+      const effW = width > 0 ? width : 64;
+      const minV = isUnsigned ? 0n : -(1n << BigInt(effW - 1));
+      const maxV = isUnsigned ? (1n << BigInt(effW)) - 1n : (1n << BigInt(effW - 1)) - 1n;
+      let res = rounded;
+      if (policy === 1) {
+        if (res < minV) res = minV;
+        else if (res > maxV) res = maxV;
+      } else if (policy === 2) {
+        res = isUnsigned ? BigInt.asUintN(effW, res) : BigInt.asIntN(effW, res);
+      } else if (res < minV || res > maxV) {
+        const msg = `${res} does not fit in \`${isUnsigned ? "u" : "i"}${effW}\``;
+        if (raiseHostError(msg)) return 0n;
+        throw faberRangeError(msg, "error[ERR017]: decimal to integer conversion out of range", 65);
+      }
+      return BigInt.asIntN(64, res);
+    },
+    __faber_rt_v1_d64_to_f64(h) {
+      return Number(d64FormatPlain(handles.get(h)));
+    },
+    __faber_rt_v1_d64_to_inf(h, mode) {
+      const d = handles.get(h);
+      return handles.alloc({ kind: "inf", value: d64QuantizeScale(d, 0, mode) });
+    },
+    __faber_rt_v1_d64_to_string(h) {
+      return texts.intern(d64FormatPlain(handles.get(h)));
+    },
+    __faber_rt_v1_d64_format_spec(h, specPtr) {
+      return texts.intern(d64FormatSpec(handles.get(h), texts.read(specPtr)));
+    },
+    __faber_rt_v1_d64_store(h, mode) {
+      const d = handles.get(h);
+      const stored = d64Store(d, mode);
+      if (!stored) {
+        if (raiseHostError("numerus overflow")) return 0;
+        throw faberRangeError("numerus overflow", "error: numerus overflow", 70);
+      }
+      return handles.alloc(stored);
+    },
+    __faber_rt_v1_d64_binop(op, aH, bH) {
+      const a = handles.get(aH);
+      const b = handles.get(bH);
+      let num;
+      let scale;
+      switch (op) {
+        case 0: {
+          const [x, y, s] = d64Align(a, b);
+          num = x + y;
+          scale = s;
+          break;
+        }
+        case 1: {
+          const [x, y, s] = d64Align(a, b);
+          num = x - y;
+          scale = s;
+          break;
+        }
+        case 2:
+          num = a.num * b.num;
+          scale = a.scale + b.scale;
+          break;
+        case 3: {
+          if (b.num === 0n) {
+            if (raiseHostError("decimal division failed")) return 0;
+            throw faberRangeError("decimal division failed", "error[ERR032]: decimal division failed", 70);
+          }
+          scale = a.scale >= b.scale ? a.scale : b.scale;
+          const shift = scale + b.scale - a.scale;
+          const numerator = a.num === 0n ? 0n : a.num * d64Pow10(shift);
+          num = d64RoundSignedDiv(numerator, b.num, 3);
+          break;
+        }
+        case 4: {
+          if (b.num === 0n) {
+            if (raiseHostError("decimal division failed")) return 0;
+            throw faberRangeError("decimal division failed", "error[ERR032]: decimal division failed", 70);
+          }
+          const [x, y, s] = d64Align(a, b);
+          const r = x % y;
+          num = r !== 0n && (r < 0n) !== (y < 0n) ? r + y : r;
+          scale = s;
+          break;
+        }
+        default:
+          throw new Error(`unknown d64 binary op: ${op}`);
+      }
+      return handles.alloc(d64Canonical(num, scale));
+    },
+    __faber_rt_v1_d64_cmp(op, aH, bH) {
+      const a = handles.get(aH);
+      const b = handles.get(bH);
+      const [x, y] = d64Align(a, b);
+      switch (op) {
+        case 0: return x === y ? 1 : 0;
+        case 1: return x !== y ? 1 : 0;
+        case 2: return x < y ? 1 : 0;
+        case 3: return x <= y ? 1 : 0;
+        case 4: return x > y ? 1 : 0;
+        case 5: return x >= y ? 1 : 0;
+        case 6:
+        case 7: {
+          const diff = x >= y ? x - y : y - x;
+          const absX = x < 0n ? -x : x;
+          const absY = y < 0n ? -y : y;
+          const larger = absX >= absY ? absX : absY;
+          const eq = diff * 1000000000n <= larger;
+          return (op === 6 ? eq : !eq) ? 1 : 0;
+        }
+        default:
+          throw new Error(`unknown d64 cmp op: ${op}`);
+      }
+    },
+    __faber_rt_v1_d64_unary(op, aH) {
+      const a = handles.get(aH);
+      switch (op) {
+        case 0: return handles.alloc(d64Canonical(-a.num, a.scale));
+        case 1: return handles.alloc(d64Canonical(a.num < 0n ? -a.num : a.num, a.scale));
+        case 2: return handles.alloc(d64Canonical(a.num < 0n ? -1n : a.num > 0n ? 1n : 0n, 0));
+        case 3: return handles.alloc(d64Canonical(d64QuantizeScale(a, 0, 1), 0));
+        case 4: return handles.alloc(d64Canonical(d64QuantizeScale(a, 0, 2), 0));
+        case 5: return handles.alloc(d64Canonical(d64QuantizeScale(a, 0, 3), 0));
+        case 6: return handles.alloc(d64Canonical(d64QuantizeScale(a, 0, 0), 0));
+        case 7: {
+          if (a.num < 0n) {
+            if (raiseHostError("sqrt of negative decimal")) return 0;
+            throw faberRangeError("sqrt of negative decimal", "error: sqrt of negative decimal", 70);
+          }
+          if (a.num === 0n) return handles.alloc(d64Canonical(0n, a.scale));
+          const root = d64IsqrtRounded(a.num * d64Pow10(a.scale));
+          return handles.alloc(d64Canonical(root, a.scale));
+        }
+        default:
+          throw new Error(`unknown d64 unary op: ${op}`);
+      }
     },
 
     // --- Call / Answer host routes ---
