@@ -132,11 +132,25 @@ class Emitter {
         let _ ty ← hir.resolve_alias_node(self.tree, types, id)
         let _ ks ← self.kids(ty)
 
-        if self.tag(ty) ≡ "bits" and ks.length() ≡ 2 and self.atom(ks[1]) ≡ "b8" then return "b8"
+        if self.tag(ty) ≡ "bits" and ks.length() ≡ 2 {
+            let _ width ← self.atom(ks[1])
+
+            if width ≡ "b8" then return "b8"
+
+            if ["b16", "b32", "b64"].contains(width) then return "bits"
+        }
 
         if self.tag(ty) ≡ "promise" and ks.length() ≡ 2 then return "promise"
 
-        if self.tag(ty) ≡ "bounded-array" then return "bounded-array"
+        if self.tag(ty) ≡ "promise-failable" and ks.length() ≡ 3 then return "promise"
+
+        if ["bounded-array", "bounded-bytes"].contains(self.tag(ty)) then return "bounded-array"
+
+        if self.tag(ty) ≡ "interface" then return "struct"
+
+        if self.tag(ty) ≡ "map" and ks.length() ≡ 3 then return "map"
+
+        if self.tag(ty) ≡ "set" and ks.length() ≡ 2 then return "set"
 
         if self.tag(ty) ≡ "applied" and ks.length() ≽ 3 {
             let _ base ← self.type_node(ks[1])
@@ -314,10 +328,29 @@ class Emitter {
     fn element_kind(int atom_id) → string ⇥ string {
         let _ node ← self.type_node(atom_id)
         let _ fields ← self.kids(node)
+        let _ tag ← self.tag(node)
 
-        if self.tag(node) ≡ "primitive" and fields.length() ≡ 2 and ["bool", "int"].contains(self.atom(fields[1])) then return self.atom(fields[1])
+        if tag ≡ "primitive" and fields.length() ≡ 2 {
+            let _ name ← self.atom(fields[1])
 
-        if self.tag(node) ≡ "sized-numeric" and fields.length() ≡ 3 and ["f32", "f64", "i32"].contains(self.atom(fields[2])) then return self.atom(fields[2])
+            if ["bool", "int", "string", "ascii", "char"].contains(name) then return name
+
+            if name ≡ "decimal" then return "d64"
+        }
+
+        if tag ≡ "sized-numeric" and fields.length() ≡ 3 {
+            let _ width ← self.atom(fields[2])
+
+            if ["f32", "f64", "d64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return width
+        }
+
+        if tag ≡ "bits" and fields.length() ≡ 2 and self.atom(fields[1]) ≡ "b8" then return "b8"
+
+        if ["modular-word", "saturating-word"].contains(tag) and fields.length() ≡ 2 {
+            let _ width ← self.atom(fields[1])
+
+            if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return "§:§"(tag, width)
+        }
 
         throw "unsupported tensor element"
     }
