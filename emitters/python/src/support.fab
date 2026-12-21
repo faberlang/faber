@@ -395,6 +395,8 @@ fn prelude() → string {
                         detail += ' (a negative value cannot be stored in an unsigned slot)'
                     _trap(detail)
                 value = value._materialize()
+            if isinstance(value, _Byte):
+                value = int(value)
             if lower <= value <= upper:
                 return value
             if policy == 'modular-word':
@@ -750,6 +752,7 @@ fn prelude() → string {
                     'bool': False,
                     'f32': _f32(0),
                     'f64': 0.0,
+                    'float': 0.0,
                     'd64': Decimal(0),
                     'string': '',
                     'ascii': '',
@@ -946,6 +949,11 @@ fn prelude() → string {
                 return words[2]
             if isinstance(value, float):
                 return _float_text(value, isinstance(value, (_F32, _F16, _BF16)))
+            if isinstance(value, complex):
+                re = _float_text(value.real, False)
+                im = _float_text(abs(value.imag), False)
+                sign = ' - ' if math.copysign(1.0, value.imag) < 0 else ' + '
+                return f'{re}{sign}{im}i'
             if isinstance(value, Decimal):
                 return _decimal_text(value)
             if isinstance(value, _Object):
@@ -1016,8 +1024,9 @@ fn prelude() → string {
                         print('  ' + label.ljust(24) + (flag[3] or ''))
                 if args:
                     print('\nOperands:')
-                    for key, description, *_ in args:
-                        print('  ' + key.ljust(24) + (description or ''))
+                    for key, description, _, is_rest, *_ in args:
+                        label = f'{key}...' if is_rest else key
+                        print('  ' + label.ljust(24) + (description or ''))
                 if root and commands:
                     print('\nCommands:')
                     for route, aliases, description, *_ in commands:
@@ -1099,8 +1108,8 @@ fn prelude() → string {
                         positional.append(item)
                 pos = 0
                 for key, _, kind, is_rest, has_default, default_val in args:
-                    if is_rest or kind == 'int-list':
-                        item_kind = 'int' if kind == 'int-list' else kind
+                    if is_rest or kind in ('int-list', 'text-list'):
+                        item_kind = 'int' if kind == 'int-list' else ('text' if kind == 'text-list' else kind)
                         values[key] = [convert_value(tok, item_kind, key, 'operand', reject) for tok in positional[pos:]]
                         pos = len(positional)
                     elif pos < len(positional):

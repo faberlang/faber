@@ -482,6 +482,71 @@ assert "does not fit in `trapping<u64, 0‥18446744073709551616>` (declaration o
 '''
     run("python3", "-c", wave7_check, scalar_script)
 
+    wave9_check = r'''
+import io, runpy, sys
+from contextlib import redirect_stderr, redirect_stdout
+m = runpy.run_path(sys.argv[1])
+_store, _show, _Byte, _expand, _cli_ext = m["_store"], m["_show"], m["_Byte"], m["_expand"], m["_cli_ext"]
+words = ("true", "false", "none", "tuple")
+
+# _store coerces _Byte to plain int so integer slots format in decimal.
+stored = _store(_Byte(65), "u8", "checked", "")
+assert type(stored) is int and stored == 65
+assert _show(stored, words) == "65"
+assert _show(_Byte(65), words) == "0x41"
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(_Byte(200), "i8", "checked", " (declaration of `x`)")
+    raise AssertionError("expected _Byte overflow trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: 200 does not fit in `i8` (declaration of `x`)\n", buf.getvalue()
+
+# _expand default for generic float tensor elements.
+assert _expand({}, [2], "float") == [0.0, 0.0]
+
+# _show formatting for Python complex numbers.
+assert _show(complex(0.0, 2.0), words) == "0.0 + 2.0i"
+assert _show(complex(1.5, -2.5), words) == "1.5 - 2.5i"
+assert _show(complex(-2.0, 1.0), words) == "-2.0 + 1.0i"
+assert _show(complex(0.0, 0.0), words) == "0.0 + 0.0i"
+assert _show(complex(0.0, -0.0), words) == "0.0 - 0.0i"
+
+# _cli_ext text-list rest operand parsing and help output.
+orig_argv = sys.argv
+try:
+    sys.argv = ["tool", "--payload", "hé", "raw", "x", "y"]
+    parsed = _cli_ext(
+        "tool", None, None, [],
+        [("payload", None, "payload", None, "bytes", False, None)],
+        [("data", None, "bytes", False, False, None),
+         ("names", "Who to greet", "text-list", True, False, None)],
+        [],
+    )
+    assert [int(b) for b in parsed["payload"]] == list("hé".encode("utf-8"))
+    assert [int(b) for b in parsed["data"]] == list(b"raw")
+    assert parsed["names"] == ["x", "y"]
+
+    sys.argv = ["tool", "-h"]
+    out = io.StringIO()
+    try:
+        with redirect_stdout(out):
+            _cli_ext(
+                "tool", None, "Demo", [], [],
+                [("names", "Who to greet", "text-list", True, False, None)],
+                [],
+            )
+        raise AssertionError("expected help SystemExit(0)")
+    except SystemExit as exc:
+        assert exc.code == 0, exc.code
+    assert "Usage: tool [names...]\n" in out.getvalue(), out.getvalue()
+    assert "  names...                Who to greet\n" in out.getvalue(), out.getvalue()
+finally:
+    sys.argv = orig_argv
+'''
+    run("python3", "-c", wave9_check, scalar_script)
+
     assert execute("escapes", r'''
 main {
     let ascii a ← 'a\n\'\\'
