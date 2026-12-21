@@ -25,7 +25,7 @@ fn external_inf_refuses_before_plugin_or_output() {
                 .map(|plugin| plugin.strip_prefix("faber-emit-").unwrap().to_owned())
         })
         .collect();
-    routes.retain(|target| !matches!(target.as_str(), "rust" | "wasm"));
+    routes.retain(|target| !matches!(target.as_str(), "rust" | "wasm" | "python"));
     routes.extend(["haskell".to_owned(), "future-plugin".to_owned()]);
     for target in routes {
         use clap::ValueEnum;
@@ -133,5 +133,32 @@ fn external_inf_refuses_before_plugin_or_output() {
     assert!(
         wasm_artifact.exists(),
         "wasm emit should reach faber-emit-wasm plugin: {wasm_stderr}"
+    );
+
+    // The admitted python plugin bypasses the inf preflight refusal and is invoked.
+    let python_artifact = dir.path().join("python-plugin-artifact");
+    let python_plugin = emitters.join("faber-emit-python");
+    std::fs::write(
+        &python_plugin,
+        "#!/bin/sh\necho invoked > python-plugin-artifact\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&python_plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let python_result = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .args(["emit", "--target", "python", "-o"])
+        .arg(&output)
+        .arg(&source)
+        .output()
+        .unwrap();
+    let python_stderr = String::from_utf8_lossy(&python_result.stderr);
+    assert!(
+        !python_stderr.contains("inf_target_unsupported"),
+        "python emit should not refuse inf in preflight: {python_stderr}"
+    );
+    assert!(
+        python_artifact.exists(),
+        "python emit should reach faber-emit-python plugin: {python_stderr}"
     );
 }

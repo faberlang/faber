@@ -389,10 +389,9 @@ fn prelude() → string {
                     top_s, top_c = value.terms[-1]
                     display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
                     detail = f'{display} does not fit in `{width}`{rendered}'
-                    if not context.startswith(' (declaration of '):
-                        detail += ' (integer overflow)'
                     if top_c < 0 and not signed:
                         detail += ' (a negative value cannot be stored in an unsigned slot)'
+                    detail += ' (integer overflow)'
                     _trap(detail)
                 value = value._materialize()
             if isinstance(value, _Byte):
@@ -407,11 +406,17 @@ fn prelude() → string {
                 raise _Failure('integer conversion out of range', 65, 'ERR017')
             rendered = context.replace(' was inferred from ', f' was inferred as `{width}` from ', 1)
             detail = f'{value} does not fit in `{width}`{rendered}'
-            if not context.startswith(' (declaration of '):
-                detail += ' (integer overflow)'
             if value < 0 and width[0] == 'u':
                 detail += ' (a negative value cannot be stored in an unsigned slot)'
+            detail += ' (integer overflow)'
             _trap(detail)
+
+        def _store_inf(value):
+            if isinstance(value, _Shifted):
+                return value._materialize()
+            if isinstance(value, _Byte):
+                return int(value)
+            return value
 
         def _store_ranged(value, width, policy, lo, hi, context):
             if isinstance(value, _Shifted):
@@ -440,6 +445,8 @@ fn prelude() → string {
                     top_s, top_c = value.terms[-1]
                     display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
                     _trap(f'{display} does not fit in `trapping<{width}, {lo}‥{hi + 1}>`{rendered} (integer overflow)')
+            if isinstance(value, _Byte):
+                value = int(value)
             if lo <= value <= hi:
                 return value
             if policy == 'saturating':
@@ -506,7 +513,7 @@ fn prelude() → string {
 
         def _shift(value, count, left):
             if count < 0:
-                _trap('negative shift count')
+                _trap('negative shift count', 70, 'ERR035')
             if isinstance(value, _Shifted):
                 if left:
                     return _shifted_from_terms([(s + count, c) for s, c in value.terms])
@@ -796,7 +803,10 @@ fn prelude() → string {
         def _filled(value, supplied, shape, element):
             if supplied != shape:
                 _trap('tensor create invalid shape')
-            return [_cell(value, element)] * math.prod(shape)
+            cell = _cell(value, element)
+            if isinstance(cell, list):
+                return [copy.deepcopy(cell) for _ in range(math.prod(shape))]
+            return [cell] * math.prod(shape)
 
         def _offset(shape, coords, message='tensor get invalid index'):
             if isinstance(coords, int) and not isinstance(coords, bool):
@@ -814,7 +824,10 @@ fn prelude() → string {
             return values[_offset(shape, coords, 'tensor get invalid index')]
 
         def _put(values, shape, coords, value, element):
-            values[_offset(shape, coords, 'tensor set invalid index')] = _cell(value, element)
+            cell = _cell(value, element)
+            if isinstance(cell, list):
+                cell = copy.deepcopy(cell)
+            values[_offset(shape, coords, 'tensor set invalid index')] = cell
 
         def _matmul(a, left_shape, b, right_shape):
             rows, k = left_shape
