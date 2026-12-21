@@ -2126,8 +2126,8 @@ enum PackageProduct {
 ///
 /// The caller obtains `path` from `printed_artifact`, which checks existence. A directory supplies
 /// only immediate files with the exact extension, sorted by path; traversal is not recursive.
-/// An unreadable/empty directory becomes `Missing`. A matching nondirectory path is source; every
-/// other nondirectory path is treated as linked, without proving that it can execute.
+/// An unreadable/empty directory becomes `Missing`. A matching non-`.wasm` nondirectory path is
+/// source; every other nondirectory path is treated as linked, without proving that it can execute.
 fn classify_package_product(path: PathBuf, extension: &str) -> PackageProduct {
     let has_extension = |path: &Path| path.extension().is_some_and(|ext| ext == extension);
     if path.is_dir() {
@@ -2147,7 +2147,7 @@ fn classify_package_product(path: PathBuf, extension: &str) -> PackageProduct {
             PackageProduct::Modules(modules)
         };
     }
-    if has_extension(&path) {
+    if has_extension(&path) && !path.extension().is_some_and(|ext| ext == "wasm") {
         PackageProduct::Source(path)
     } else {
         PackageProduct::Linked(path)

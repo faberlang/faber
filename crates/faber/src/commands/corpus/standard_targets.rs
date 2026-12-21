@@ -197,24 +197,35 @@ pub(super) fn default_recipe_in_profile_with_clif(
         },
         "isa" => Ok(Some(plugin_product_recipe("isa", "o", release))),
         "python" => Ok(Some(python_recipe())),
-        // Browser packages use the linked glue; standalone WAT has no in-tree host.
+        // Execute emitted `.wasm` binaries and `browser.mjs` package glue via
+        // the checkout's Node host. Away from a checkout, keep the inline
+        // `browser.mjs` fallback (with `--` so case flags never hit Node).
         "wasm" => {
             let mut recipe = shell(None).with_mode("external");
             recipe.emit = Some("wasm".to_owned());
-            recipe.extension = Some("wat".to_owned());
+            recipe.extension = Some("wasm".to_owned());
+            recipe.product = true;
             recipe.runtime_tool = Some("node".to_owned());
-            recipe.run = args(&[
-                "node",
-                "-e",
-                "throw new Error('single-file wasm requires an external host')",
-            ]);
-            recipe.package_run = args(&[
-                "node",
-                "--input-type=module",
-                "-e",
-                "import {basename} from 'node:path'; import {pathToFileURL} from 'node:url'; import {readFile} from 'node:fs/promises'; if (basename(process.argv[1]) !== 'browser.mjs') throw new Error('non-browser wasm packages require an external host'); const m = await import(pathToFileURL(process.argv[1])); const x = m.instantiateFaber(await readFile(m.WASM_MODULE_URL), {seams: m.browserSeams(), onDiagnostic: text => process.stdout.write(text.endsWith('\\n') ? text : text + '\\n')}); x.exports.main();",
-                "{artifact}",
-            ]);
+            let run = match checkout {
+                Some(checkout) => args(&[
+                    "node",
+                    &checkout
+                        .join("emitters/wasm/runtime/host.mjs")
+                        .display()
+                        .to_string(),
+                    "{artifact}",
+                ]),
+                None => args(&[
+                    "node",
+                    "--input-type=module",
+                    "-e",
+                    "import {basename} from 'node:path'; import {pathToFileURL} from 'node:url'; import {readFile} from 'node:fs/promises'; if (basename(process.argv[1]) !== 'browser.mjs') throw new Error('standalone wasm requires the build checkout (emitters/wasm/runtime/host.mjs)'); const m = await import(pathToFileURL(process.argv[1])); const x = m.instantiateFaber(await readFile(m.WASM_MODULE_URL), {seams: m.browserSeams(), onDiagnostic: text => process.stdout.write(text.endsWith('\\n') ? text : text + '\\n')}); (x.exports.incipit ?? x.exports.main)();",
+                    "--",
+                    "{artifact}",
+                ]),
+            };
+            recipe.run = run.clone();
+            recipe.package_run = run;
             Ok(Some(recipe))
         }
         "sexp" => Ok(Some(sexp_recipe())),
