@@ -602,3 +602,591 @@ fn ranged_float_checked_error_channel_uses_float_store_message() {
         " does not fit in `trapping<f32, 0.0 … 1.0>`"
     );
 }
+
+#[test]
+fn extend_wide_exact_slots_skips_loop_index_compared_against_i64() {
+    // Mirrors `corpus/behavior/device-programs/a-wrapping-u64-hash-runs-the-same-on-the-jit/main.fab`:
+    // `tick` has a self-cycle (`tick = tick + 1`) and feeds `tick ↦ wrapping<u64>`,
+    // AND is compared in `tick < limit` (`MirBinOp::Lt`). It must NOT be promoted to `i128`
+    // (which previously failed LIR validation with `cmp 'slt' invalid for i128 and i64`).
+    let mut types = TypeTable::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let wrap_u64 = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::U64)));
+
+    let tick = MirLocalId(0);
+    let acc = MirLocalId(1);
+    let cond_tmp = MirTempId(0);
+    let conv_tmp = MirTempId(1);
+    let next_tmp = MirTempId(2);
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        name: None,
+        source: None,
+        params: vec![],
+        locals: vec![
+            MirLocal {
+                id: tick,
+                name: None,
+                ty: int_ty,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: acc,
+                name: None,
+                ty: wrap_u64,
+                mutable: true,
+                span: span(),
+            },
+        ],
+        temps: vec![
+            MirTemp {
+                id: cond_tmp,
+                ty: bool_ty,
+                span: span(),
+            },
+            MirTemp {
+                id: conv_tmp,
+                ty: wrap_u64,
+                span: span(),
+            },
+            MirTemp {
+                id: next_tmp,
+                ty: int_ty,
+                span: span(),
+            },
+        ],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(tick),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                            ty: int_ty,
+                            span: span(),
+                        },
+                    }),
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(acc),
+                        value: MirValue {
+                            id: MirValueId(1),
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(0))),
+                            ty: wrap_u64,
+                            span: span(),
+                        },
+                    }),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![stmt(MirStatementKind::Assign {
+                    place: MirPlace::temp(cond_tmp),
+                    value: MirValue {
+                        id: MirValueId(2),
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Lt,
+                            lhs: MirOperand::Place(MirPlace::local(tick)),
+                            rhs: MirOperand::Constant(MirConstant::Int(4)),
+                        },
+                        ty: bool_ty,
+                        span: span(),
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(cond_tmp),
+                        then_block: MirBlockId(2),
+                        else_block: MirBlockId(3),
+                    },
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![
+                    stmt(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(conv_tmp)),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: int_ty,
+                                target_ty: wrap_u64,
+                                params: vec![],
+                                recovery: None,
+                                recovery_block: None,
+                                struct_defaults: vec![],
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(tick))],
+                            return_ty: wrap_u64,
+                        },
+                    }),
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(acc),
+                        value: MirValue {
+                            id: MirValueId(3),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(MirPlace::local(acc)),
+                                rhs: MirOperand::Temp(conv_tmp),
+                            },
+                            ty: wrap_u64,
+                            span: span(),
+                        },
+                    }),
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::temp(next_tmp),
+                        value: MirValue {
+                            id: MirValueId(4),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(MirPlace::local(tick)),
+                                rhs: MirOperand::Constant(MirConstant::Int(1)),
+                            },
+                            ty: int_ty,
+                            span: span(),
+                        },
+                    }),
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(tick),
+                        value: MirValue {
+                            id: MirValueId(5),
+                            kind: MirValueKind::Operand(MirOperand::Temp(next_tmp)),
+                            ty: int_ty,
+                            span: span(),
+                        },
+                    }),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(acc)))),
+                    span: span(),
+                },
+                span: span(),
+            },
+        ],
+        return_ty: wrap_u64,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+
+    let ctx = MirValidationContext::new(&types);
+    let mut wide = std::collections::HashSet::new();
+    super::extend_wide_exact_slots(
+        &func,
+        &ctx,
+        &crate::closures::SpecialSlots::default(),
+        &std::collections::HashSet::new(),
+        &mut wide,
+    );
+    assert!(
+        !wide.contains(&crate::closures::SlotKey::Local(tick)),
+        "loop index compared against i64 must not be promoted: {wide:?}"
+    );
+
+    let decoded = decode_and_validate(&types, func);
+    let checked = validate(&decoded).expect("LIR valid");
+    let mut host = RangedHost::default();
+    let out = run(
+        &checked,
+        decoded.functions[0].id,
+        &[Scalar::Ptr(0)],
+        &mut host,
+    )
+    .expect("run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(6)]));
+}
+
+#[derive(Default)]
+struct InfFloatPolicyHost {
+    inf_val: f64,
+    sat_round_calls: usize,
+    round_calls: usize,
+    infs: Vec<i128>,
+    lists: Vec<Vec<i64>>,
+}
+
+impl RuntimeHost for InfFloatPolicyHost {
+    fn call_import(
+        &mut self,
+        import: &radix_lir::Import,
+        args: &[Scalar],
+        mem: &mut OracleMemory,
+    ) -> Result<Option<Scalar>, TrapKind> {
+        match import.name.as_str() {
+            "__faber_rt_v1_inf_to_float" | "__faber_rt_v1_inf_float" => {
+                Ok(Some(Scalar::F64(self.inf_val)))
+            }
+            "__faber_rt_v1_param_float_saturating_round" => {
+                self.sat_round_calls += 1;
+                let [Scalar::Ptr(_), Scalar::F64(v), Scalar::I32(pf)] = args else {
+                    panic!("bad param_float_saturating_round args: {args:?}");
+                };
+                let fmt = radix_types::FloatFormat::new(
+                    (*pf >> 16) != 0,
+                    ((*pf >> 8) & 0xff) as u8,
+                    (*pf & 0xff) as u8,
+                )
+                .unwrap();
+                Ok(Some(Scalar::F64(fmt.saturating_round_f64(*v))))
+            }
+            "__faber_rt_v1_param_float_round" => {
+                self.round_calls += 1;
+                Ok(Some(args[1]))
+            }
+            "__faber_rt_v1_inf_digits" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(txt)] = args else {
+                    panic!("bad inf_digits args: {args:?}");
+                };
+                let v: i128 = read_len_prefixed(mem, *txt).parse().expect("digits");
+                let id = self.infs.len() as u64 + 0x1000;
+                self.infs.push(v);
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            "__faber_rt_v1_inf_int" => {
+                let [Scalar::Ptr(_), Scalar::I64(v)] = args else {
+                    panic!("bad inf_int args: {args:?}");
+                };
+                let id = self.infs.len() as u64 + 0x1000;
+                self.infs.push(i128::from(*v));
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            "__faber_rt_v1_inf_binary" => {
+                let [
+                    Scalar::Ptr(_),
+                    Scalar::Ptr(a),
+                    Scalar::Ptr(b),
+                    Scalar::I32(0),
+                ] = args
+                else {
+                    panic!("bad inf_binary args: {args:?}");
+                };
+                let av = self.infs[(*a - 0x1000) as usize];
+                let bv = self.infs[(*b - 0x1000) as usize];
+                let id = self.infs.len() as u64 + 0x1000;
+                self.infs.push(av + bv);
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            "__faber_rt_v1_array_new" => {
+                let id = self.lists.len() as u64 + 0x7000;
+                self.lists.push(Vec::new());
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            "__faber_rt_v1_array_push" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(arr), Scalar::I64(elem)] = args else {
+                    panic!("bad array_push args: {args:?}");
+                };
+                self.lists[(*arr - 0x7000) as usize].push(*elem);
+                Ok(Some(Scalar::Ptr(*arr)))
+            }
+            "__faber_rt_v1_array_length" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(arr)] = args else {
+                    panic!("bad array_length args: {args:?}");
+                };
+                Ok(Some(Scalar::I64(
+                    self.lists[(*arr - 0x7000) as usize].len() as i64,
+                )))
+            }
+            "__faber_rt_v1_array_get" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(arr), Scalar::I64(idx)] = args else {
+                    panic!("bad array_get args: {args:?}");
+                };
+                Ok(Some(Scalar::I64(
+                    self.lists[(*arr - 0x7000) as usize][*idx as usize],
+                )))
+            }
+            other => panic!("unexpected import `{other}` in InfFloatPolicyHost"),
+        }
+    }
+}
+
+#[test]
+fn inf_to_policy_float_clamps_saturating_and_traps_trapping() {
+    let run_case = |inf_val: f64,
+                    make_dst: fn(&mut TypeTable) -> radix_types::TypeId,
+                    recovery: Option<f64>| {
+        let mut types = TypeTable::new();
+        let inf_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::Inf));
+        let dst_id = make_dst(&mut types);
+        let dst_ty = MirType::semantic(dst_id);
+        let out_tmp = MirTempId(0);
+        let func = MirFunction {
+            id: MirFunctionId(0),
+            name: None,
+            source: None,
+            params: vec![param(0, inf_ty)],
+            locals: vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: inf_ty,
+                mutable: false,
+                span: span(),
+            }],
+            temps: vec![MirTemp {
+                id: out_tmp,
+                ty: dst_ty,
+                span: span(),
+            }],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(out_tmp)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(MirConversion {
+                            store: None,
+                            flavor: MirConversionFlavor::Runtime,
+                            source_ty: inf_ty,
+                            target_ty: dst_ty,
+                            params: vec![],
+                            recovery: recovery.map(|f| MirOperand::Constant(MirConstant::Float(f))),
+                            recovery_block: None,
+                            struct_defaults: vec![],
+                        }),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: dst_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(out_tmp))),
+                    span: span(),
+                },
+                span: span(),
+            }],
+            return_ty: dst_ty,
+            error_ty: None,
+            is_async: false,
+            is_arena: false,
+            shader_stage: None,
+            is_generator: false,
+            span: span(),
+        };
+        let decoded = decode_and_validate(&types, func);
+        let checked = validate(&decoded).expect("LIR valid");
+        let mut host = InfFloatPolicyHost {
+            inf_val,
+            ..Default::default()
+        };
+        let out = run(
+            &checked,
+            decoded.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(0x1000)],
+            &mut host,
+        )
+        .expect("run");
+        (out, host)
+    };
+
+    let (sat_f64_pos, _) = run_case(
+        f64::INFINITY,
+        |t| {
+            t.intern(Type::PolicyFloat(
+                FloatPolicy::Saturating,
+                NumericWidth::F64,
+            ))
+        },
+        None,
+    );
+    assert_eq!(sat_f64_pos, Outcome::Returned(vec![Scalar::F64(f64::MAX)]));
+
+    let (sat_f64_neg, _) = run_case(
+        f64::NEG_INFINITY,
+        |t| {
+            t.intern(Type::PolicyFloat(
+                FloatPolicy::Saturating,
+                NumericWidth::F64,
+            ))
+        },
+        None,
+    );
+    assert_eq!(sat_f64_neg, Outcome::Returned(vec![Scalar::F64(f64::MIN)]));
+
+    let (sat_f32_pos, _) = run_case(
+        f64::INFINITY,
+        |t| {
+            t.intern(Type::PolicyFloat(
+                FloatPolicy::Saturating,
+                NumericWidth::F32,
+            ))
+        },
+        None,
+    );
+    assert_eq!(sat_f32_pos, Outcome::Returned(vec![Scalar::F32(f32::MAX)]));
+
+    let (sat_f32_neg, _) = run_case(
+        f64::NEG_INFINITY,
+        |t| {
+            t.intern(Type::PolicyFloat(
+                FloatPolicy::Saturating,
+                NumericWidth::F32,
+            ))
+        },
+        None,
+    );
+    assert_eq!(sat_f32_neg, Outcome::Returned(vec![Scalar::F32(f32::MIN)]));
+
+    let (trap_f64, _) = run_case(
+        f64::INFINITY,
+        |t| t.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F64)),
+        None,
+    );
+    assert!(matches!(
+        trap_f64,
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+
+    let (rec_f64, _) = run_case(
+        f64::INFINITY,
+        |t| t.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F64)),
+        Some(42.0),
+    );
+    assert_eq!(rec_f64, Outcome::Returned(vec![Scalar::F64(42.0)]));
+
+    let (sat_e4m3, host_e4m3) = run_case(
+        1000.0,
+        |t| {
+            let fmt = radix_types::FloatFormat::new(true, 4, 3).expect("e4m3");
+            t.intern(Type::PolicyFloat(
+                FloatPolicy::Saturating,
+                NumericWidth::FloatBits(fmt),
+            ))
+        },
+        None,
+    );
+    assert_eq!(sat_e4m3, Outcome::Returned(vec![Scalar::F64(240.0)]));
+    assert_eq!(host_e4m3.sat_round_calls, 1);
+    assert_eq!(host_e4m3.round_calls, 0);
+}
+
+#[test]
+fn list_inf_sum_reads_element_pointers_without_relying_on_tag_inf() {
+    let mut types = TypeTable::new();
+    let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let inf_ty = MirType::semantic(inf_id);
+    let list_inf_ty = MirType::semantic(types.intern(Type::Array(inf_id)));
+    let arr_tmp = MirTempId(0);
+    let sum_tmp = MirTempId(1);
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        name: None,
+        source: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![
+            MirTemp {
+                id: arr_tmp,
+                ty: list_inf_ty,
+                span: span(),
+            },
+            MirTemp {
+                id: sum_tmp,
+                ty: inf_ty,
+                span: span(),
+            },
+        ],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                stmt(MirStatementKind::Construct {
+                    destination: MirPlace::temp(arr_tmp),
+                    aggregate: radix_mir::MirAggregate {
+                        kind: radix_mir::MirAggregateKind::Array,
+                        ty: list_inf_ty,
+                        fields: radix_mir::MirAggregateFields::Ordered(vec![
+                            radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                MirConstant::Magnus("1267650600228229401496703205376".to_owned()),
+                            )),
+                            radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                MirConstant::Magnus("1267650600228229401496703205376".to_owned()),
+                            )),
+                            radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                MirConstant::Int(1),
+                            )),
+                        ]),
+                    },
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(sum_tmp)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(radix_types::MirCollectionOp::Sum),
+                        args: vec![MirOperand::Temp(arr_tmp)],
+                        return_ty: inf_ty,
+                    },
+                }),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(sum_tmp))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: inf_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let decoded = decode_and_validate(&types, func);
+    assert!(
+        !decoded
+            .imports
+            .iter()
+            .any(|i| i.name == "__faber_rt_v1_inf_list_sum"),
+        "list<inf>.sum() must not rely on TAG_INF in rt_v1_inf_list_sum"
+    );
+    assert!(
+        decoded
+            .imports
+            .iter()
+            .any(|i| i.name == "__faber_rt_v1_array_get")
+    );
+    assert!(
+        decoded
+            .imports
+            .iter()
+            .any(|i| i.name == "__faber_rt_v1_inf_binary")
+    );
+
+    let checked = validate(&decoded).expect("LIR valid");
+    let mut host = InfFloatPolicyHost::default();
+    let Outcome::Returned(vals) = run(
+        &checked,
+        decoded.functions[0].id,
+        &[Scalar::Ptr(0)],
+        &mut host,
+    )
+    .expect("run") else {
+        panic!("expected Returned");
+    };
+    let [Scalar::Ptr(ptr)] = vals.as_slice() else {
+        panic!("expected ptr, got {vals:?}");
+    };
+    assert_eq!(host.infs[(*ptr - 0x1000) as usize], 2 * (1_i128 << 100) + 1);
+}

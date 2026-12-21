@@ -18,16 +18,16 @@ use radix_abi::{
     SYMBOL_INF_APPROX_EQ, SYMBOL_INF_BINARY, SYMBOL_INF_BOX, SYMBOL_INF_COMPARE,
     SYMBOL_INF_DEC_COMPARE, SYMBOL_INF_DIGITS, SYMBOL_INF_FLOAT, SYMBOL_INF_FLOAT_COMPARE,
     SYMBOL_INF_FROM_BYTES, SYMBOL_INF_FROM_DEC, SYMBOL_INF_FROM_FLOAT, SYMBOL_INF_INT,
-    SYMBOL_INF_LIST_SUM, SYMBOL_INF_NEG, SYMBOL_INF_NEGATIVE, SYMBOL_INF_PARSE, SYMBOL_INF_SHIFT,
-    SYMBOL_INF_TEXT, SYMBOL_INF_TO_BYTES, SYMBOL_INF_TO_FLOAT, SYMBOL_INF_TO_INT,
-    SYMBOL_INF_TO_U64, SYMBOL_INF_TRAP_STORE, SYMBOL_INF_UNBOX, SYMBOL_INF_WIDE,
-    SYMBOL_INT_FLOAT_COMPARE, SYMBOL_INTERVAL_COMBINE, SYMBOL_INTERVAL_MATERIALIZE_ARRAY,
-    SYMBOL_INTERVAL_NEW, SYMBOL_INTERVAL_NEW_STEPPED, SYMBOL_INTERVAL_QUERY,
-    SYMBOL_INTERVAL_RELATION, SYMBOL_INTERVAL_TEXT, SYMBOL_NUMERIC_PARSE_STATUS,
-    SYMBOL_PARAM_FLOAT_FROM_BITS, SYMBOL_PARAM_FLOAT_ROUND, SYMBOL_PARAM_FLOAT_SATURATING_ROUND,
-    SYMBOL_PARAM_FLOAT_TO_BITS, SYMBOL_RATIONAL_BINARY, SYMBOL_RATIONAL_COMPARE,
-    SYMBOL_RATIONAL_FROM_INF, SYMBOL_RATIONAL_FROM_TEXTS, SYMBOL_RATIONAL_PARSE,
-    SYMBOL_RATIONAL_TEXT, SYMBOL_RATIONAL_TO_FLOAT, SYMBOL_RATIONAL_UNARY,
+    SYMBOL_INF_NEG, SYMBOL_INF_NEGATIVE, SYMBOL_INF_PARSE, SYMBOL_INF_SHIFT, SYMBOL_INF_TEXT,
+    SYMBOL_INF_TO_BYTES, SYMBOL_INF_TO_FLOAT, SYMBOL_INF_TO_INT, SYMBOL_INF_TO_U64,
+    SYMBOL_INF_TRAP_STORE, SYMBOL_INF_UNBOX, SYMBOL_INF_WIDE, SYMBOL_INT_FLOAT_COMPARE,
+    SYMBOL_INTERVAL_COMBINE, SYMBOL_INTERVAL_MATERIALIZE_ARRAY, SYMBOL_INTERVAL_NEW,
+    SYMBOL_INTERVAL_NEW_STEPPED, SYMBOL_INTERVAL_QUERY, SYMBOL_INTERVAL_RELATION,
+    SYMBOL_INTERVAL_TEXT, SYMBOL_NUMERIC_PARSE_STATUS, SYMBOL_PARAM_FLOAT_FROM_BITS,
+    SYMBOL_PARAM_FLOAT_ROUND, SYMBOL_PARAM_FLOAT_SATURATING_ROUND, SYMBOL_PARAM_FLOAT_TO_BITS,
+    SYMBOL_RATIONAL_BINARY, SYMBOL_RATIONAL_COMPARE, SYMBOL_RATIONAL_FROM_INF,
+    SYMBOL_RATIONAL_FROM_TEXTS, SYMBOL_RATIONAL_PARSE, SYMBOL_RATIONAL_TEXT,
+    SYMBOL_RATIONAL_TO_FLOAT, SYMBOL_RATIONAL_UNARY,
 };
 use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, IntBinOp,
@@ -158,9 +158,6 @@ impl ImportTable {
             vec![Ty::Ptr, Ty::Ptr, Ty::I64, Ty::I8],
             vec![],
         )
-    }
-    pub(crate) fn inf_list_sum(&mut self) -> ImportId {
-        self.intern(SYMBOL_INF_LIST_SUM, vec![Ty::Ptr], vec![Ty::Ptr])
     }
 
     pub(crate) fn dec_int(&mut self) -> ImportId {
@@ -1829,12 +1826,114 @@ impl FnLowerer<'_> {
                     else {
                         return Ok(false);
                     };
-                    let imp = self.imports.inf_list_sum();
-                    let out = self.call_rt_import_val(&mut cursor.insts, imp, &[arr], Ty::Ptr);
+                    // `layout.rs` currently lowers `list<inf>` elements with `VALUE_KIND_PTR`
+                    // (`TAG_INT` in `rt_v1`), so `__faber_rt_v1_inf_list_sum` would interpret the
+                    // pointer words as integers. Sum element pointers directly as `inf` handles.
+                    let len_imp = self.imports.array_length();
+                    let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[arr], Ty::I64);
+                    let zero_i64 = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                    let inf_int_imp = self.imports.inf_int();
+                    let init_acc = self.call_rt_import_val(
+                        &mut cursor.insts,
+                        inf_int_imp,
+                        &[zero_i64],
+                        Ty::Ptr,
+                    );
+                    let hdr_bb = self.alloc_block();
+                    let body_bb = self.alloc_block();
+                    let exit_bb = self.alloc_block();
+                    let saved_vals = cursor.block_vals.clone();
+                    let pre = std::mem::replace(
+                        cursor,
+                        BlockCursor {
+                            cur_bb_id: hdr_bb,
+                            cur_bb_params: vec![],
+                            insts: Vec::new(),
+                            block_vals: saved_vals.clone(),
+                        },
+                    );
+                    completed.push(Block {
+                        id: pre.cur_bb_id,
+                        hint: BlockHint::Normal,
+                        params: pre.cur_bb_params,
+                        insts: pre.insts,
+                        term: Term::Jump {
+                            target: hdr_bb,
+                            args: vec![zero_i64, init_acc],
+                        },
+                    });
+                    let idx = self.alloc_val();
+                    let acc = self.alloc_val();
+                    cursor.cur_bb_params = vec![(idx, Ty::I64), (acc, Ty::Ptr)];
+                    let cond = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx, len);
+                    let hdr = std::mem::replace(
+                        cursor,
+                        BlockCursor {
+                            cur_bb_id: body_bb,
+                            cur_bb_params: vec![],
+                            insts: Vec::new(),
+                            block_vals: saved_vals.clone(),
+                        },
+                    );
+                    completed.push(Block {
+                        id: hdr.cur_bb_id,
+                        hint: BlockHint::Normal,
+                        params: hdr.cur_bb_params,
+                        insts: hdr.insts,
+                        term: Term::Branch {
+                            cond,
+                            then_bb: body_bb,
+                            then_args: vec![],
+                            else_bb: exit_bb,
+                            else_args: vec![],
+                        },
+                    });
+                    let get_imp = self.imports.array_get();
+                    let elem_raw =
+                        self.call_rt_import_val(&mut cursor.insts, get_imp, &[arr, idx], Ty::I64);
+                    let elem_ptr =
+                        self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, elem_raw, Ty::Ptr);
+                    let add_code = self.emit_const(&mut cursor.insts, Constant::I32(0));
+                    let bin_imp = self.imports.inf_binary();
+                    let next_acc = self.call_rt_import_val(
+                        &mut cursor.insts,
+                        bin_imp,
+                        &[acc, elem_ptr, add_code],
+                        Ty::Ptr,
+                    );
+                    let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+                    let next_idx = self.emit_tagged(
+                        &mut cursor.insts,
+                        Ty::I64,
+                        Op::IntBin {
+                            op: IntBinOp::Add,
+                            lhs: idx,
+                            rhs: one,
+                        },
+                    );
+                    let body = std::mem::replace(
+                        cursor,
+                        BlockCursor {
+                            cur_bb_id: exit_bb,
+                            cur_bb_params: vec![],
+                            insts: Vec::new(),
+                            block_vals: saved_vals,
+                        },
+                    );
+                    completed.push(Block {
+                        id: body.cur_bb_id,
+                        hint: BlockHint::Normal,
+                        params: body.cur_bb_params,
+                        insts: body.insts,
+                        term: Term::Jump {
+                            target: hdr_bb,
+                            args: vec![next_idx, next_acc],
+                        },
+                    });
                     self.write_optional_dest(
                         destination,
                         LoweredValue::Handle {
-                            ptr: out,
+                            ptr: acc,
                             kind: HandleKind::Inf,
                         },
                         cursor,
