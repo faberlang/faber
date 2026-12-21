@@ -69,13 +69,17 @@ use radix_abi::{
     VALUE_KIND_U64, VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
-use radix_lexer::Symbol;
+use radix_lexer::{Span, Symbol};
 use radix_lir::{CallConv, DataId, DataObject, Import, ImportId, Sig, Ty};
+use radix_mir::generic::{
+    ExistingTypeIndex, MirGenericBindings, MirShapeBindings,
+    instantiate_existing_generic_type_with_index,
+};
 use radix_mir::{
     MirIntrinsic, MirProgram, MirStatementKind, MirStructLayout, MirType, MirValidationContext,
     resolve_struct_layout,
 };
-use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId};
+use radix_types::{AppliedArg, IndexExpr, NumericWidth, Primitive, Type, TypeId};
 use std::collections::{HashMap, HashSet};
 
 /// Safety ceiling for a single inline physical stack layout (1 MiB).
@@ -1531,6 +1535,194 @@ pub(crate) fn classify_repr_with_channels(
     )
 }
 
+/// Peel `Type::Alias` chains and one `Type::Applied(base, _)` wrapper over a nominal base.
+pub(crate) fn peel_applied_nominal(ctx: &MirValidationContext<'_>, raw_ty: TypeId) -> TypeId {
+    let Some(peeled) = peel_aliases(ctx, raw_ty) else {
+        return raw_ty;
+    };
+    if let Type::Applied(base, _) = ctx.types.as_table().get(peeled) {
+        peel_aliases(ctx, *base).unwrap_or(*base)
+    } else {
+        peeled
+    }
+}
+
+/// Build generic type and shape binding maps for a nominal `Type::Applied` argument list.
+fn build_applied_bindings(
+    params: &[Symbol],
+    args: &[AppliedArg],
+    context: &str,
+) -> Result<(MirGenericBindings, MirShapeBindings), LowerError> {
+    if params.len() != args.len() {
+        return Err(refuse("applied-type", context));
+    }
+    let mut bindings = MirGenericBindings::default();
+    let mut shapes = MirShapeBindings::default();
+    for (param, arg) in params.iter().zip(args) {
+        match arg {
+            AppliedArg::Type(id) => {
+                bindings.insert(*param, MirType::semantic(*id));
+            }
+            AppliedArg::Size(index) => {
+                shapes.insert(*param, *index);
+            }
+            AppliedArg::Policy(_) => {}
+        }
+    }
+    Ok((bindings, shapes))
+}
+
+/// Substitute a single declared field type under a nominal `Type::Applied` argument list.
+pub(crate) fn instantiate_applied_field(
+    ctx: &MirValidationContext<'_>,
+    params: &[Symbol],
+    args: &[AppliedArg],
+    field_ty: MirType,
+    context: &str,
+) -> Result<TypeId, LowerError> {
+    let (bindings, shapes) = build_applied_bindings(params, args, context)?;
+    let index = ExistingTypeIndex::build(ctx.types.as_table());
+    instantiate_applied_field_with_index(ctx, &bindings, &shapes, &index, field_ty, context)
+}
+
+fn instantiate_applied_field_with_index(
+    ctx: &MirValidationContext<'_>,
+    bindings: &MirGenericBindings,
+    shapes: &MirShapeBindings,
+    index: &ExistingTypeIndex,
+    field_ty: MirType,
+    context: &str,
+) -> Result<TypeId, LowerError> {
+    instantiate_existing_generic_type_with_index(
+        ctx.types.as_table(),
+        field_ty,
+        bindings,
+        shapes,
+        Span::default(),
+        index,
+    )
+    .map(|mt| mt.semantic_id())
+    .map_err(|_| refuse("applied-type", context))
+}
+
+/// Resolve a field's semantic `TypeId` on a `Struct`, `Enum`, or `Applied` nominal type.
+pub(crate) fn resolve_nominal_field_ty(
+    ctx: &MirValidationContext<'_>,
+    ty_id: TypeId,
+    field: Symbol,
+    context: &str,
+) -> Result<Option<TypeId>, LowerError> {
+    let Some(peeled) = peel_aliases(ctx, ty_id) else {
+        return Err(refuse("recursive-type-alias", context));
+    };
+    let types = ctx.types.as_table();
+    let (base_id, applied_args) = match types.get(peeled) {
+        Type::Applied(base, args) => {
+            let Some(b) = peel_aliases(ctx, *base) else {
+                return Err(refuse("recursive-type-alias", context));
+            };
+            (b, Some(args.as_slice()))
+        }
+        _ => (peeled, None),
+    };
+    match types.get(base_id) {
+        Type::Struct(def) => {
+            let Some(&field_ty) = ctx.struct_fields.get(def).and_then(|m| m.get(&field)) else {
+                return Ok(None);
+            };
+            if let Some(args) = applied_args {
+                let Some(params) = ctx.struct_type_params.get(def) else {
+                    return if args.is_empty() {
+                        Ok(Some(field_ty.semantic_id()))
+                    } else {
+                        Err(refuse("applied-type", context))
+                    };
+                };
+                instantiate_applied_field(ctx, params, args, field_ty, context).map(Some)
+            } else {
+                Ok(Some(field_ty.semantic_id()))
+            }
+        }
+        Type::Enum(def) => {
+            let Some(first_variant) = ctx.enum_variants.get(def).and_then(|vs| vs.first()) else {
+                return Ok(None);
+            };
+            let Some(&field_ty) = ctx
+                .variant_fields
+                .get(first_variant)
+                .and_then(|m| m.get(&field))
+            else {
+                return Ok(None);
+            };
+            if let Some(args) = applied_args {
+                let Some(params) = ctx.enum_type_params.get(def) else {
+                    return if args.is_empty() {
+                        Ok(Some(field_ty.semantic_id()))
+                    } else {
+                        Err(refuse("applied-type", context))
+                    };
+                };
+                instantiate_applied_field(ctx, params, args, field_ty, context).map(Some)
+            } else {
+                Ok(Some(field_ty.semantic_id()))
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Resolve a variant field's semantic `TypeId` on an `Enum` or `Applied(Enum, args)`.
+pub(crate) fn resolve_variant_field_ty(
+    ctx: &MirValidationContext<'_>,
+    ty_id: TypeId,
+    variant: DefId,
+    field: Symbol,
+    context: &str,
+) -> Result<Option<TypeId>, LowerError> {
+    let Some(peeled) = peel_aliases(ctx, ty_id) else {
+        return Err(refuse("recursive-type-alias", context));
+    };
+    let types = ctx.types.as_table();
+    let (base_id, applied_args) = match types.get(peeled) {
+        Type::Applied(base, args) => {
+            let Some(b) = peel_aliases(ctx, *base) else {
+                return Err(refuse("recursive-type-alias", context));
+            };
+            (b, Some(args.as_slice()))
+        }
+        _ => (peeled, None),
+    };
+    let Type::Enum(def) = types.get(base_id) else {
+        return Ok(None);
+    };
+    let Some(&field_ty) = ctx.variant_fields.get(&variant).and_then(|m| m.get(&field)) else {
+        return Ok(None);
+    };
+    if let Some(args) = applied_args {
+        let belongs = ctx
+            .enum_variants
+            .get(def)
+            .is_some_and(|variants| variants.contains(&variant));
+        if !belongs {
+            return if matches!(types.get(field_ty.semantic_id()), Type::Param(_)) {
+                Err(refuse("applied-type", context))
+            } else {
+                Ok(Some(field_ty.semantic_id()))
+            };
+        }
+        let Some(params) = ctx.enum_type_params.get(def) else {
+            return if args.is_empty() {
+                Ok(Some(field_ty.semantic_id()))
+            } else {
+                Err(refuse("applied-type", context))
+            };
+        };
+        instantiate_applied_field(ctx, params, args, field_ty, context).map(Some)
+    } else {
+        Ok(Some(field_ty.semantic_id()))
+    }
+}
+
 /// Classify a nominal `struct` into its unboxed inline [`ValueRepr::Physical`] layout.
 pub(crate) fn classify_struct_unboxed(
     ctx: &MirValidationContext<'_>,
@@ -1546,6 +1738,29 @@ pub(crate) fn classify_struct_unboxed(
         ctx,
         ty_id,
         def,
+        None,
+        context,
+        &mut visiting,
+        channel_handles,
+        false,
+    )
+}
+
+/// Classify an applied generic `struct` into its unboxed inline [`ValueRepr::Physical`] layout.
+pub(crate) fn classify_struct_unboxed_applied(
+    ctx: &MirValidationContext<'_>,
+    ty_id: TypeId,
+    def: DefId,
+    applied_args: &[AppliedArg],
+    context: &str,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    let mut visiting = Vec::new();
+    classify_struct(
+        ctx,
+        ty_id,
+        def,
+        Some(applied_args),
         context,
         &mut visiting,
         channel_handles,
@@ -1561,7 +1776,38 @@ pub(crate) fn classify_enum_unboxed(
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let mut visiting = Vec::new();
-    classify_enum(ctx, def, context, &mut visiting, channel_handles, false)
+    classify_enum(
+        ctx,
+        None,
+        def,
+        None,
+        context,
+        &mut visiting,
+        channel_handles,
+        false,
+    )
+}
+
+/// Classify an applied generic `enum` into its unboxed inline [`ValueRepr::Physical`] layout.
+pub(crate) fn classify_enum_unboxed_applied(
+    ctx: &MirValidationContext<'_>,
+    ty_id: TypeId,
+    def: DefId,
+    applied_args: &[AppliedArg],
+    context: &str,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    let mut visiting = Vec::new();
+    classify_enum(
+        ctx,
+        Some(ty_id),
+        def,
+        Some(applied_args),
+        context,
+        &mut visiting,
+        channel_handles,
+        false,
+    )
 }
 
 /// Return `true` when nominal `struct`/`enum` `target` participates in a recursive type cycle
@@ -1581,6 +1827,14 @@ fn is_nominal_in_cycle(ctx: &MirValidationContext<'_>, target: DefId) -> bool {
             Type::Struct(def) if *def == target => return true,
             Type::Enum(def) if *def == target => return true,
             Type::Struct(def) | Type::Enum(def) => push_nominal_deps(ctx, *def, &mut stack),
+            Type::Applied(base, args) => {
+                stack.push(*base);
+                for arg in args {
+                    if let AppliedArg::Type(t) = arg {
+                        stack.push(*t);
+                    }
+                }
+            }
             Type::Record(fields) => {
                 for &f in fields.values() {
                     stack.push(f);
@@ -1639,7 +1893,7 @@ fn classify_type_id(
     ctx: &MirValidationContext<'_>,
     raw_ty: TypeId,
     context: &str,
-    visiting: &mut Vec<DefId>,
+    visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
     in_aggregate: bool,
 ) -> Result<ValueRepr, LowerError> {
@@ -1694,6 +1948,7 @@ fn classify_type_id(
             ctx,
             ty_id,
             *def,
+            None,
             context,
             visiting,
             channel_handles,
@@ -1731,16 +1986,50 @@ fn classify_type_id(
         }
         Type::Option(inner) => classify_option(ctx, *inner, context, visiting, channel_handles),
         Type::Union(members) => classify_union(ctx, members, context, visiting, channel_handles),
-        Type::Enum(def) => {
-            classify_enum(ctx, *def, context, visiting, channel_handles, in_aggregate)
-        }
+        Type::Enum(def) => classify_enum(
+            ctx,
+            Some(ty_id),
+            *def,
+            None,
+            context,
+            visiting,
+            channel_handles,
+            in_aggregate,
+        ),
         Type::Map(_, _) => Ok(ValueRepr::Handle(HandleKind::Map)),
         Type::Ledger(_, _) => Ok(ValueRepr::Handle(HandleKind::Ledger)),
         Type::Set(_) => Ok(ValueRepr::Handle(HandleKind::Set)),
         Type::BoundedString { .. } => Ok(ValueRepr::Handle(HandleKind::Text)),
         Type::BoundedAscii { .. } => Ok(ValueRepr::Handle(HandleKind::Ascii)),
         Type::Func(sig) if !sig.is_generator => Ok(ValueRepr::Handle(HandleKind::Closure)),
-        Type::Applied(_, _) => Err(refuse("applied-type", context)),
+        Type::Applied(base, args) => {
+            let Some(base_id) = peel_aliases(ctx, *base) else {
+                return Err(refuse("recursive-type-alias", context));
+            };
+            match types.get(base_id) {
+                Type::Struct(def) => classify_struct(
+                    ctx,
+                    ty_id,
+                    *def,
+                    Some(args),
+                    context,
+                    visiting,
+                    channel_handles,
+                    in_aggregate,
+                ),
+                Type::Enum(def) => classify_enum(
+                    ctx,
+                    Some(ty_id),
+                    *def,
+                    Some(args),
+                    context,
+                    visiting,
+                    channel_handles,
+                    in_aggregate,
+                ),
+                _ => Err(refuse("applied-type", context)),
+            }
+        }
         _ => Err(refuse("non-scalar-type", context)),
     }
 }
@@ -1750,7 +2039,7 @@ fn classify_record<S>(
     ty_id: TypeId,
     fields: &HashMap<Symbol, TypeId, S>,
     context: &str,
-    visiting: &mut Vec<DefId>,
+    visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let Some(interner) = ctx.interner.as_interner() else {
@@ -1826,19 +2115,23 @@ fn classify_struct(
     ctx: &MirValidationContext<'_>,
     ty_id: TypeId,
     def: DefId,
+    applied_args: Option<&[AppliedArg]>,
     context: &str,
-    visiting: &mut Vec<DefId>,
+    visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
     in_aggregate: bool,
 ) -> Result<ValueRepr, LowerError> {
     if ctx.opaque_structs.contains(&def) {
         return Ok(ValueRepr::Handle(HandleKind::Channel));
     }
-    if in_aggregate && (visiting.contains(&def) || is_nominal_in_cycle(ctx, def)) {
+    if in_aggregate && (visiting.contains(&ty_id) || is_nominal_in_cycle(ctx, def)) {
         return Ok(ValueRepr::Handle(HandleKind::BoxedStruct(def)));
     }
-    if visiting.contains(&def) {
+    if visiting.contains(&ty_id) {
         return Ok(ValueRepr::Handle(HandleKind::BoxedStruct(def)));
+    }
+    if visiting.len() >= MAX_ALIAS_DEPTH {
+        return Err(refuse("applied-type", context));
     }
     let Some(order) = ctx.struct_field_order.get(&def) else {
         return Err(refuse("unknown-struct-fields", context));
@@ -1846,9 +2139,21 @@ fn classify_struct(
     let Some(field_map) = ctx.struct_fields.get(&def) else {
         return Err(refuse("unknown-struct-fields", context));
     };
+    let applied_env = match applied_args {
+        Some(args) => match ctx.struct_type_params.get(&def) {
+            Some(params) => {
+                let (bindings, shapes) = build_applied_bindings(params, args, context)?;
+                let index = ExistingTypeIndex::build(ctx.types.as_table());
+                Some((bindings, shapes, index))
+            }
+            None if args.is_empty() => None,
+            None => return Err(refuse("applied-type", context)),
+        },
+        None => None,
+    };
 
     let shared = resolve_struct_layout(MirType::semantic(ty_id), ctx).ok();
-    visiting.push(def);
+    visiting.push(ty_id);
 
     let mut resolved_fields = Vec::with_capacity(order.len());
     for &sym in order {
@@ -1856,20 +2161,26 @@ fn classify_struct(
             visiting.pop();
             return Err(refuse("unknown-struct-fields", context));
         };
-        let repr = match classify_type_id(
-            ctx,
-            field_ty.semantic_id(),
-            context,
-            visiting,
-            channel_handles,
-            true,
-        ) {
-            Ok(r) => r,
-            Err(err) => {
-                visiting.pop();
-                return Err(err);
-            }
+        let resolved_ty = match &applied_env {
+            Some((bindings, shapes, index)) => match instantiate_applied_field_with_index(
+                ctx, bindings, shapes, index, field_ty, context,
+            ) {
+                Ok(id) => id,
+                Err(err) => {
+                    visiting.pop();
+                    return Err(err);
+                }
+            },
+            None => field_ty.semantic_id(),
         };
+        let repr =
+            match classify_type_id(ctx, resolved_ty, context, visiting, channel_handles, true) {
+                Ok(r) => r,
+                Err(err) => {
+                    visiting.pop();
+                    return Err(err);
+                }
+            };
         if matches!(repr, ValueRepr::Never) {
             visiting.pop();
             return Err(refuse("never-field", context));
@@ -1951,7 +2262,7 @@ fn classify_tuple(
     ctx: &MirValidationContext<'_>,
     elems: &[TypeId],
     context: &str,
-    visiting: &mut Vec<DefId>,
+    visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let mut members = Vec::with_capacity(elems.len());
@@ -1996,7 +2307,7 @@ fn classify_bounded_array(
     element: TypeId,
     capacity: radix_types::IndexId,
     context: &str,
-    visiting: &mut Vec<DefId>,
+    visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let IndexExpr::Literal(raw_cap) = ctx.types.as_table().get_index(capacity) else {
@@ -2048,7 +2359,7 @@ fn classify_option(
     ctx: &MirValidationContext<'_>,
     inner_raw: TypeId,
     context: &str,
-    visiting: &mut Vec<DefId>,
+    visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let Some(payload_ty) = peel_aliases(ctx, inner_raw) else {
@@ -2090,17 +2401,23 @@ fn classify_option(
 
 fn classify_enum(
     ctx: &MirValidationContext<'_>,
+    ty_id: Option<TypeId>,
     def: DefId,
+    applied_args: Option<&[AppliedArg]>,
     context: &str,
-    visiting: &mut Vec<DefId>,
+    visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
     in_aggregate: bool,
 ) -> Result<ValueRepr, LowerError> {
-    if in_aggregate && (visiting.contains(&def) || is_nominal_in_cycle(ctx, def)) {
+    let already_visiting = ty_id.is_some_and(|id| visiting.contains(&id));
+    if in_aggregate && (already_visiting || is_nominal_in_cycle(ctx, def)) {
         return Ok(ValueRepr::Handle(HandleKind::BoxedEnum(def)));
     }
-    if visiting.contains(&def) {
+    if already_visiting {
         return Ok(ValueRepr::Handle(HandleKind::BoxedEnum(def)));
+    }
+    if visiting.len() >= MAX_ALIAS_DEPTH {
+        return Err(refuse("applied-type", context));
     }
     let Some(variant_defs) = ctx.enum_variants.get(&def) else {
         return Err(refuse("unknown-enum-variants", context));
@@ -2111,30 +2428,64 @@ fn classify_enum(
     if i32::try_from(variant_defs.len()).is_err() {
         return Err(refuse("aggregate-layout-overflow", context));
     }
+    let applied_env = match applied_args {
+        Some(args) => match ctx.enum_type_params.get(&def) {
+            Some(params) => {
+                let (bindings, shapes) = build_applied_bindings(params, args, context)?;
+                let index = ExistingTypeIndex::build(ctx.types.as_table());
+                Some((bindings, shapes, index))
+            }
+            None if args.is_empty() => None,
+            None => return Err(refuse("applied-type", context)),
+        },
+        None => None,
+    };
 
-    visiting.push(def);
+    if let Some(id) = ty_id {
+        visiting.push(id);
+    }
     let mut raw_variants: Vec<(DefId, Vec<(Symbol, ValueRepr)>)> =
         Vec::with_capacity(variant_defs.len());
     let mut max_payload_align: u32 = 1;
 
     for &variant_def in variant_defs {
         let Some(order) = ctx.variant_field_order.get(&variant_def) else {
-            visiting.pop();
+            if ty_id.is_some() {
+                visiting.pop();
+            }
             return Err(refuse("unknown-variant-fields", context));
         };
         let Some(field_map) = ctx.variant_fields.get(&variant_def) else {
-            visiting.pop();
+            if ty_id.is_some() {
+                visiting.pop();
+            }
             return Err(refuse("unknown-variant-fields", context));
         };
         let mut fields = Vec::with_capacity(order.len());
         for &sym in order {
             let Some(&field_ty) = field_map.get(&sym) else {
-                visiting.pop();
+                if ty_id.is_some() {
+                    visiting.pop();
+                }
                 return Err(refuse("unknown-variant-fields", context));
+            };
+            let resolved_ty = match &applied_env {
+                Some((bindings, shapes, index)) => match instantiate_applied_field_with_index(
+                    ctx, bindings, shapes, index, field_ty, context,
+                ) {
+                    Ok(id) => id,
+                    Err(err) => {
+                        if ty_id.is_some() {
+                            visiting.pop();
+                        }
+                        return Err(err);
+                    }
+                },
+                None => field_ty.semantic_id(),
             };
             let repr = match classify_type_id(
                 ctx,
-                field_ty.semantic_id(),
+                resolved_ty,
                 context,
                 visiting,
                 channel_handles,
@@ -2142,12 +2493,16 @@ fn classify_enum(
             ) {
                 Ok(r) => r,
                 Err(err) => {
-                    visiting.pop();
+                    if ty_id.is_some() {
+                        visiting.pop();
+                    }
                     return Err(err);
                 }
             };
             if matches!(repr, ValueRepr::Never) {
-                visiting.pop();
+                if ty_id.is_some() {
+                    visiting.pop();
+                }
                 return Err(refuse("never-field", context));
             }
             max_payload_align = max_payload_align.max(repr.storage_align());
@@ -2155,7 +2510,9 @@ fn classify_enum(
         }
         raw_variants.push((variant_def, fields));
     }
-    visiting.pop();
+    if ty_id.is_some() {
+        visiting.pop();
+    }
 
     let payload_offset = align_up(4, max_payload_align)
         .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
@@ -2253,7 +2610,7 @@ fn classify_union(
     ctx: &MirValidationContext<'_>,
     members: &[TypeId],
     context: &str,
-    visiting: &mut Vec<DefId>,
+    visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let types = ctx.types.as_table();
@@ -2335,7 +2692,7 @@ fn classify_runtime_array(
     ctx: &MirValidationContext<'_>,
     elem_raw: TypeId,
     context: &str,
-    visiting: &mut Vec<DefId>,
+    visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
     let elem = classify_type_id(ctx, elem_raw, context, visiting, channel_handles, true)?;

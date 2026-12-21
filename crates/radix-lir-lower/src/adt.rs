@@ -4,6 +4,7 @@
 use crate::aggregate::{LocalStorage, LoweredValue, ResolvedPlace, fields_use_base};
 use crate::layout::{
     AggregateLayoutKind, PhysicalLayout, UnionMemberLayout, ValueRepr, VariantLayout, peel_aliases,
+    peel_applied_nominal, resolve_nominal_field_ty, resolve_variant_field_ty,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
 use radix_hir::DefId;
@@ -16,7 +17,7 @@ use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirConstant, MirOperand,
     MirPlace, MirPlaceBase, MirProjection, MirTypeCheckOp,
 };
-use radix_types::{Primitive, Type, TypeId};
+use radix_types::{AppliedArg, Primitive, Type, TypeId};
 
 impl FnLowerer<'_> {
     pub(crate) fn load_i32_tag(
@@ -1052,7 +1053,7 @@ impl FnLowerer<'_> {
             let TargetAtom::Ty(t) = atom else {
                 continue;
             };
-            match self.types.get(t) {
+            match self.types.get(peel_applied_nominal(self.mir_ctx, t)) {
                 Type::Enum(target_enum) if *target_enum == enum_def => {
                     return Ok(self.emit_const(insts, Constant::I8(1)));
                 }
@@ -1113,7 +1114,7 @@ impl FnLowerer<'_> {
             }) = &m.repr
             {
                 let has_variant_match = targets.iter().any(|atom| {
-                    matches!(atom, TargetAtom::Ty(t) if matches!(self.types.get(*t), Type::Struct(v_def) if variants.iter().any(|v| v.def == *v_def)))
+                    matches!(atom, TargetAtom::Ty(t) if matches!(self.types.get(peel_applied_nominal(self.mir_ctx, *t)), Type::Struct(v_def) if variants.iter().any(|v| v.def == *v_def)))
                 });
                 if has_variant_match {
                     let expected = self.emit_const(&mut cursor.insts, Constant::I32(m.tag));
@@ -1223,7 +1224,7 @@ impl FnLowerer<'_> {
             }) = payload
             {
                 let has_variant_match = targets.iter().any(|atom| {
-                    matches!(atom, TargetAtom::Ty(t) if matches!(self.types.get(*t), Type::Struct(v_def) if variants.iter().any(|v| v.def == *v_def)))
+                    matches!(atom, TargetAtom::Ty(t) if matches!(self.types.get(peel_applied_nominal(self.mir_ctx, *t)), Type::Struct(v_def) if variants.iter().any(|v| v.def == *v_def)))
                 });
                 if has_variant_match {
                     let is_some = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, zero);
@@ -1296,7 +1297,7 @@ impl FnLowerer<'_> {
         }) = payload
         {
             let has_variant_match = targets.iter().any(|atom| {
-                matches!(atom, TargetAtom::Ty(t) if matches!(self.types.get(*t), Type::Struct(v_def) if variants.iter().any(|v| v.def == *v_def)))
+                matches!(atom, TargetAtom::Ty(t) if matches!(self.types.get(peel_applied_nominal(self.mir_ctx, *t)), Type::Struct(v_def) if variants.iter().any(|v| v.def == *v_def)))
             });
             if has_variant_match {
                 let is_some = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, zero);
@@ -1375,7 +1376,8 @@ impl FnLowerer<'_> {
             (TargetAtom::Primitive(pa), TargetAtom::Primitive(pb)) => pa == pb,
             (TargetAtom::Ty(a), TargetAtom::Ty(b)) => a == b || self.types_match_erased(a, b),
             (TargetAtom::StructDef(da), TargetAtom::Ty(b)) => {
-                matches!(self.types.get(b), Type::Struct(db) if da == *db)
+                let base = peel_applied_nominal(self.mir_ctx, b);
+                matches!(self.types.get(base), Type::Struct(db) if da == *db)
             }
             _ => false,
         })
@@ -1388,6 +1390,22 @@ impl FnLowerer<'_> {
         match (self.types.get(a), self.types.get(b)) {
             (Type::Struct(da), Type::Struct(db)) => da == db,
             (Type::Enum(da), Type::Enum(db)) => da == db,
+            (Type::Applied(ba, aa), Type::Applied(bb, ab)) => {
+                aa.len() == ab.len()
+                    && self.types_match_erased(
+                        peel_aliases(self.mir_ctx, *ba).unwrap_or(*ba),
+                        peel_aliases(self.mir_ctx, *bb).unwrap_or(*bb),
+                    )
+                    && aa.iter().zip(ab.iter()).all(|(xa, xb)| match (xa, xb) {
+                        (AppliedArg::Type(ta), AppliedArg::Type(tb)) => self.types_match_erased(
+                            peel_aliases(self.mir_ctx, *ta).unwrap_or(*ta),
+                            peel_aliases(self.mir_ctx, *tb).unwrap_or(*tb),
+                        ),
+                        (AppliedArg::Size(sa), AppliedArg::Size(sb)) => sa == sb,
+                        (AppliedArg::Policy(pa), AppliedArg::Policy(pb)) => pa == pb,
+                        _ => false,
+                    })
+            }
             (Type::Record(_), Type::Record(_)) => a == b,
             (Type::Primitive(pa), Type::Primitive(pb)) => pa == pb,
             (Type::SizedNumeric(ka, wa), Type::SizedNumeric(kb, wb)) => ka == kb && wa == wb,
@@ -1474,33 +1492,15 @@ impl FnLowerer<'_> {
                 (MirProjection::Field(sym), Type::Record(fields)) => *fields
                     .get(sym)
                     .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?,
-                (MirProjection::Field(sym), Type::Struct(def)) => self
-                    .mir_ctx
-                    .struct_fields
-                    .get(def)
-                    .and_then(|m| m.get(sym))
-                    .map(|mt| mt.semantic_id())
+                (
+                    MirProjection::Field(sym),
+                    Type::Struct(_) | Type::Enum(_) | Type::Applied(..),
+                ) => resolve_nominal_field_ty(self.mir_ctx, peeled, *sym, &self.name)?
                     .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?,
-                (MirProjection::Field(sym), Type::Enum(def)) => {
-                    let first_variant = self
-                        .mir_ctx
-                        .enum_variants
-                        .get(def)
-                        .and_then(|vs| vs.first())
-                        .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?;
-                    self.mir_ctx
-                        .variant_fields
-                        .get(first_variant)
-                        .and_then(|m| m.get(sym))
-                        .map(|mt| mt.semantic_id())
-                        .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?
-                }
-                (MirProjection::VariantField { variant, field }, Type::Enum(_)) => self
-                    .mir_ctx
-                    .variant_fields
-                    .get(variant)
-                    .and_then(|m| m.get(field))
-                    .map(|mt| mt.semantic_id())
+                (
+                    MirProjection::VariantField { variant, field },
+                    Type::Enum(_) | Type::Applied(..),
+                ) => resolve_variant_field_ty(self.mir_ctx, peeled, *variant, *field, &self.name)?
                     .ok_or_else(|| refuse("runtime-call-type-check", &self.name))?,
                 (
                     MirProjection::Index(MirOperand::Constant(MirConstant::Int(i)))

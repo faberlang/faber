@@ -2210,3 +2210,580 @@ fn runtime_array_bounds_checked_before_element_access() {
         }
     }
 }
+
+#[test]
+fn applied_struct_construct_field_access_and_nested_inline() {
+    use radix_types::AppliedArg;
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_t = interner.intern("T");
+    let sym_value = interner.intern("value");
+    let sym_pair_a = interner.intern("A");
+    let sym_pair_b = interner.intern("B");
+    let sym_first = interner.intern("first");
+    let sym_second = interner.intern("second");
+
+    let i64_t = int_ty(&mut types, NumericWidth::I64);
+    let f64_t = float_ty(&mut types, NumericWidth::F64);
+    let t_param = MirType::semantic(types.intern(Type::Param(sym_t)));
+    let a_param = MirType::semantic(types.intern(Type::Param(sym_pair_a)));
+    let b_param = MirType::semantic(types.intern(Type::Param(sym_pair_b)));
+
+    let box_def = DefId(1200);
+    let box_base = types.intern(Type::Struct(box_def));
+    let box_i64 = MirType::semantic(types.intern(Type::Applied(
+        box_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    let box_box_i64 = MirType::semantic(types.intern(Type::Applied(
+        box_base,
+        vec![AppliedArg::Type(box_i64.semantic_id())],
+    )));
+
+    let pair_def = DefId(1201);
+    let pair_base = types.intern(Type::Struct(pair_def));
+    let pair_i64_f64 = MirType::semantic(types.intern(Type::Applied(
+        pair_base,
+        vec![
+            AppliedArg::Type(i64_t.semantic_id()),
+            AppliedArg::Type(f64_t.semantic_id()),
+        ],
+    )));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_type_params.insert(box_def, vec![sym_t]);
+    ctx.struct_field_order.insert(box_def, vec![sym_value]);
+    ctx.struct_fields
+        .insert(box_def, [(sym_value, t_param)].into_iter().collect());
+    ctx.struct_type_params
+        .insert(pair_def, vec![sym_pair_a, sym_pair_b]);
+    ctx.struct_field_order
+        .insert(pair_def, vec![sym_first, sym_second]);
+    ctx.struct_fields.insert(
+        pair_def,
+        [(sym_first, a_param), (sym_second, b_param)]
+            .into_iter()
+            .collect(),
+    );
+
+    // Nested Box<Box<i64>> must lay out Box<i64> inline (not boxed pointer).
+    let nested_repr =
+        crate::layout::classify_repr(&ctx, box_box_i64, "test").expect("classify Box<Box<i64>>");
+    assert_eq!(nested_repr.storage_size(), 8);
+    assert!(matches!(
+        nested_repr,
+        crate::layout::ValueRepr::Physical(crate::layout::PhysicalLayout {
+            kind: crate::layout::AggregateLayoutKind::Struct { def, ref fields },
+            ..
+        }) if def == box_def
+            && matches!(
+                fields.as_slice(),
+                [crate::layout::FieldLayout { repr: crate::layout::ValueRepr::Physical(_), .. }]
+            )
+    ));
+
+    // Construct Box<Box<i64>> { value = Box<i64> { value = 42 } }, read outer.value.value.
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                local(0, box_i64),
+                local(1, box_box_i64),
+                local(2, pair_i64_f64),
+                local(3, i64_t),
+            ],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    construct(
+                        place(0),
+                        MirAggregate {
+                            kind: MirAggregateKind::Struct(box_def),
+                            ty: box_i64,
+                            fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                                name: sym_value,
+                                value: MirOperand::Constant(MirConstant::Int(42)),
+                            }]),
+                        },
+                    ),
+                    construct(
+                        place(1),
+                        MirAggregate {
+                            kind: MirAggregateKind::Struct(box_def),
+                            ty: box_box_i64,
+                            fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                                name: sym_value,
+                                value: MirOperand::Place(place(0)),
+                            }]),
+                        },
+                    ),
+                    construct(
+                        place(2),
+                        MirAggregate {
+                            kind: MirAggregateKind::Struct(pair_def),
+                            ty: pair_i64_f64,
+                            fields: MirAggregateFields::Named(vec![
+                                MirNamedOperand {
+                                    name: sym_first,
+                                    value: MirOperand::Constant(MirConstant::Int(7)),
+                                },
+                                MirNamedOperand {
+                                    name: sym_second,
+                                    value: MirOperand::Constant(MirConstant::Float(3.5)),
+                                },
+                            ]),
+                        },
+                    ),
+                    assign(
+                        place(3),
+                        MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Place(projected(
+                                1,
+                                vec![
+                                    MirProjection::Field(sym_value),
+                                    MirProjection::Field(sym_value),
+                                ],
+                            ))),
+                            ty: i64_t,
+                            span: span(),
+                        },
+                    ),
+                ],
+                terminator: ret(3),
+                span: span(),
+            }],
+            return_ty: i64_t,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+    let mir = ValidatedMir::new(program, ctx).expect("validated mir");
+    let lir = lower_program(&mir).expect("applied struct lowers");
+    let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode sexp");
+    let checked = validate(&decoded).expect("validate lir");
+    let mut host = NoopHost;
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(42)]));
+}
+
+#[test]
+fn applied_struct_display_format_and_valor_class() {
+    use radix_abi::VALOR_CLASS_GENUS;
+    use radix_types::AppliedArg;
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_t = interner.intern("T");
+    let sym_value = interner.intern("value");
+    let sym_tmpl = interner.intern("§");
+
+    let i64_t = int_ty(&mut types, NumericWidth::I64);
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let val_t = MirType::semantic(types.primitive(Primitive::Value));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let t_param = MirType::semantic(types.intern(Type::Param(sym_t)));
+
+    let box_def = DefId(1210);
+    let box_base = types.intern(Type::Struct(box_def));
+    let box_i64 = MirType::semantic(types.intern(Type::Applied(
+        box_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_type_params.insert(box_def, vec![sym_t]);
+    ctx.struct_field_order.insert(box_def, vec![sym_value]);
+    ctx.struct_fields
+        .insert(box_def, [(sym_value, t_param)].into_iter().collect());
+    ctx.display_names.insert(box_def, "Box".to_owned());
+
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: val_t,
+                mode: MirParamMode::Owned,
+                span: span(),
+            }],
+            locals: vec![
+                local(0, val_t),
+                local(1, box_i64),
+                local(2, text_t),
+                local(3, bool_t),
+            ],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    construct(
+                        place(1),
+                        MirAggregate {
+                            kind: MirAggregateKind::Struct(box_def),
+                            ty: box_i64,
+                            fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                                name: sym_value,
+                                value: MirOperand::Constant(MirConstant::Int(9)),
+                            }]),
+                        },
+                    ),
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(place(2)),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::FormatString { template: sym_tmpl },
+                                args: vec![MirOperand::Place(place(1))],
+                                return_ty: text_t,
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(place(3)),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::TypeCheck(radix_mir::MirTypeCheckOp {
+                                    ty: box_i64,
+                                    positive: true,
+                                }),
+                                args: vec![MirOperand::Place(place(0))],
+                                return_ty: bool_t,
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                terminator: ret(2),
+                span: span(),
+            }],
+            return_ty: text_t,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+    let mir = ValidatedMir::new(program, ctx).expect("validated mir");
+    let lir = lower_program(&mir).expect("applied struct display & value type-check lower");
+    validate(&lir).expect("valid lir");
+    let val_is_idx = lir
+        .imports
+        .iter()
+        .find(|imp| imp.name == radix_abi::SYMBOL_VALOR_IS)
+        .expect("valor_is import")
+        .id;
+    let found_genus = lir.functions[0].blocks.iter().flat_map(|b| &b.insts).any(|inst| {
+        matches!(&inst.op, Op::CallImport { import, args } if *import == val_is_idx && args.len() == 4)
+    });
+    assert!(
+        found_genus,
+        "expected CallImport for valor_is with VALOR_CLASS_GENUS ({VALOR_CLASS_GENUS})"
+    );
+    let has_box_name = lir
+        .data
+        .iter()
+        .any(|d| String::from_utf8_lossy(&d.bytes).contains("Box"));
+    assert!(has_box_name, "expected display data to include struct name");
+}
+
+#[test]
+fn applied_struct_recursive_self_ref_and_refusals() {
+    use radix_types::AppliedArg;
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_t = interner.intern("T");
+    let sym_val = interner.intern("val");
+    let sym_next = interner.intern("next");
+
+    let i64_t = int_ty(&mut types, NumericWidth::I64);
+    let void_t = MirType::semantic(types.primitive(Primitive::Void));
+    let t_param = MirType::semantic(types.intern(Type::Param(sym_t)));
+
+    let node_def = DefId(1220);
+    let node_base = types.intern(Type::Struct(node_def));
+    let node_t = types.intern(Type::Applied(
+        node_base,
+        vec![AppliedArg::Type(t_param.semantic_id())],
+    ));
+    let opt_node_t = MirType::semantic(types.intern(Type::Option(node_t)));
+    let node_i64 = MirType::semantic(types.intern(Type::Applied(
+        node_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    // Mirror `materialize_applied_class_fields`: instantiated field wrapper exists in `TypeTable`.
+    let _ = types.intern(Type::Option(node_i64.semantic_id()));
+
+    // 1. Recursive Node<T> { val: T, next: Node<T>? } lowers cleanly as Node<i64>.
+    {
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.struct_type_params.insert(node_def, vec![sym_t]);
+        ctx.struct_field_order
+            .insert(node_def, vec![sym_val, sym_next]);
+        ctx.struct_fields.insert(
+            node_def,
+            [(sym_val, t_param), (sym_next, opt_node_t)]
+                .into_iter()
+                .collect(),
+        );
+        let repr =
+            crate::layout::classify_repr(&ctx, node_i64, "test").expect("classify Node<i64>");
+        assert!(matches!(
+            repr,
+            crate::layout::ValueRepr::Physical(crate::layout::PhysicalLayout {
+                kind: crate::layout::AggregateLayoutKind::Struct { def, ref fields },
+                ..
+            }) if def == node_def
+                && fields.len() == 2
+                && matches!(
+                    &fields[1].repr,
+                    crate::layout::ValueRepr::Physical(crate::layout::PhysicalLayout {
+                        kind: crate::layout::AggregateLayoutKind::Option { payload, .. },
+                        ..
+                    }) if matches!(
+                        payload.as_ref(),
+                        crate::layout::ValueRepr::Handle(crate::layout::HandleKind::BoxedStruct(d)) if *d == node_def
+                    )
+                )
+        ));
+
+        let program = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: node_i64,
+                    mode: MirParamMode::Owned,
+                    span: span(),
+                }],
+                locals: vec![local(0, node_i64), local(1, i64_t)],
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![assign(
+                        place(1),
+                        MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Place(projected(
+                                0,
+                                vec![MirProjection::Field(sym_val)],
+                            ))),
+                            ty: i64_t,
+                            span: span(),
+                        },
+                    )],
+                    terminator: ret(1),
+                    span: span(),
+                }],
+                return_ty: i64_t,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: span(),
+            }],
+        };
+        let mir = ValidatedMir::new(program, ctx).expect("validated mir");
+        let lir = lower_program(&mir).expect("recursive applied struct lowers");
+        validate(&lir).expect("valid lir");
+    }
+
+    // 1b. Direct recursive generic struct projection (RecBox<i64>.next.val) derefs BoxedStruct with applied args.
+    {
+        let rec_def = DefId(1223);
+        let rec_base = types.intern(Type::Struct(rec_def));
+        let rec_t = MirType::semantic(types.intern(Type::Applied(
+            rec_base,
+            vec![AppliedArg::Type(t_param.semantic_id())],
+        )));
+        let rec_i64 = MirType::semantic(types.intern(Type::Applied(
+            rec_base,
+            vec![AppliedArg::Type(i64_t.semantic_id())],
+        )));
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.struct_type_params.insert(rec_def, vec![sym_t]);
+        ctx.struct_field_order
+            .insert(rec_def, vec![sym_val, sym_next]);
+        ctx.struct_fields.insert(
+            rec_def,
+            [(sym_val, t_param), (sym_next, rec_t)]
+                .into_iter()
+                .collect(),
+        );
+        let program = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: rec_i64,
+                    mode: MirParamMode::Owned,
+                    span: span(),
+                }],
+                locals: vec![local(0, rec_i64), local(1, i64_t)],
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![assign(
+                        place(1),
+                        MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Place(projected(
+                                0,
+                                vec![
+                                    MirProjection::Field(sym_next),
+                                    MirProjection::Field(sym_val),
+                                ],
+                            ))),
+                            ty: i64_t,
+                            span: span(),
+                        },
+                    )],
+                    terminator: ret(1),
+                    span: span(),
+                }],
+                return_ty: i64_t,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: span(),
+            }],
+        };
+        let mir = ValidatedMir::new(program, ctx).expect("validated mir");
+        let lir = lower_program(&mir).expect("recursive applied deref projection lowers");
+        validate(&lir).expect("valid lir");
+    }
+
+    // 2. Non-nominal Applied(Primitive::Int, [i64]) is refused cleanly.
+    {
+        let bad_ty = MirType::semantic(types.intern(Type::Applied(
+            i64_t.semantic_id(),
+            vec![AppliedArg::Type(i64_t.semantic_id())],
+        )));
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        let program = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![],
+                locals: vec![local(0, bad_ty)],
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(None),
+                        span: span(),
+                    },
+                    span: span(),
+                }],
+                return_ty: void_t,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: span(),
+            }],
+        };
+        let mir = ValidatedMir::new(program, ctx).expect("validated mir");
+        let err = lower_program(&mir).expect_err("non-nominal applied refused");
+        assert!(
+            matches!(
+                err,
+                LowerError::Unsupported {
+                    feature: "applied-type",
+                    ..
+                }
+            ),
+            "expected applied-type refusal, got {err:?}"
+        );
+    }
+
+    // 3. Arity mismatch Applied(Box, [i64, i64]) is refused cleanly.
+    {
+        let box_def = DefId(1221);
+        let box_base = types.intern(Type::Struct(box_def));
+        let bad_ty = MirType::semantic(types.intern(Type::Applied(
+            box_base,
+            vec![
+                AppliedArg::Type(i64_t.semantic_id()),
+                AppliedArg::Type(i64_t.semantic_id()),
+            ],
+        )));
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.struct_type_params.insert(box_def, vec![sym_t]);
+        ctx.struct_field_order.insert(box_def, vec![sym_val]);
+        ctx.struct_fields
+            .insert(box_def, [(sym_val, t_param)].into_iter().collect());
+        let err =
+            crate::layout::classify_repr(&ctx, bad_ty, "test").expect_err("arity mismatch refused");
+        assert!(
+            matches!(
+                err,
+                LowerError::Unsupported {
+                    feature: "applied-type",
+                    ..
+                }
+            ),
+            "expected applied-type refusal, got {err:?}"
+        );
+    }
+
+    // 4. Missing struct_type_params for Applied(Box, [i64]) is refused cleanly.
+    {
+        let box_def = DefId(1222);
+        let box_base = types.intern(Type::Struct(box_def));
+        let bad_ty = MirType::semantic(types.intern(Type::Applied(
+            box_base,
+            vec![AppliedArg::Type(i64_t.semantic_id())],
+        )));
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.struct_field_order.insert(box_def, vec![sym_val]);
+        ctx.struct_fields
+            .insert(box_def, [(sym_val, t_param)].into_iter().collect());
+        let err =
+            crate::layout::classify_repr(&ctx, bad_ty, "test").expect_err("missing params refused");
+        assert!(
+            matches!(
+                err,
+                LowerError::Unsupported {
+                    feature: "applied-type",
+                    ..
+                }
+            ),
+            "expected applied-type refusal, got {err:?}"
+        );
+    }
+}
