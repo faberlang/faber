@@ -41,11 +41,68 @@ pub unsafe extern "C" fn __faber_clif_v1_cli_subcommand_record(
     unsafe { record(arena, descriptor, length, true) }
 }
 
-fn format_cli_error(message: &str) -> String {
-    match crate::cli_usage() {
+fn format_cli_error_with_usage(message: &str, usage: Option<&str>) -> String {
+    match usage {
         Some(usage) => format!("{message}\n{usage}"),
         None => message.to_owned(),
     }
+}
+
+fn format_cli_error(message: &str) -> String {
+    let usage = crate::cli_usage();
+    format_cli_error_with_usage(message, usage.as_deref())
+}
+
+fn root_program_name(usage: &str) -> Option<&str> {
+    usage
+        .strip_prefix("Usage: ")?
+        .split_whitespace()
+        .next()
+        .filter(|name| !name.is_empty())
+}
+
+fn format_subcommand_usage(root_usage: &str, command: &str, fields: &[Field<'_>]) -> String {
+    let Some(program) = root_program_name(root_usage) else {
+        return root_usage.to_owned();
+    };
+    let mut parts = Vec::new();
+    if fields
+        .iter()
+        .any(|field| matches!(field.source, Source::Option { .. }))
+    {
+        parts.push("[OPTIONS]".to_owned());
+    }
+    for field in fields {
+        if let Source::Operand { rest } = field.source {
+            if rest {
+                parts.push(format!("[{}...]", field.name));
+            } else if field.default.is_some() {
+                parts.push(format!("[{}]", field.name));
+            } else {
+                parts.push(format!("<{}>", field.name));
+            }
+        }
+    }
+    if parts.is_empty() {
+        format!("Usage: {program} {command}")
+    } else {
+        format!("Usage: {program} {command} {}", parts.join(" "))
+    }
+}
+
+fn record_usage(subcommand_name: Option<&str>, fields: &[Field<'_>]) -> Option<String> {
+    let root_usage = crate::cli_usage()?;
+    Some(match subcommand_name {
+        Some(command) => format_subcommand_usage(&root_usage, command, fields),
+        None => root_usage,
+    })
+}
+
+fn trap_cli_error_with_usage(message: &str, usage: Option<&str>) -> ! {
+    crate::exit_trap(
+        &format_cli_error_with_usage(message, usage),
+        TrapKind::CliOperand,
+    );
 }
 
 fn trap_cli_error(message: &str) -> ! {
@@ -68,12 +125,18 @@ unsafe fn record(
         crate::exact_trap("invalid native CLI descriptor");
     };
     let mut argv = crate::arguments().to_vec();
-    if subcommand {
+    let matched_command = if subcommand {
         let index =
             command_index(&argv, &fields).unwrap_or_else(|message| trap_cli_error(&message));
-        argv.remove(index);
-    }
-    let cells = parse(arena, &fields, &argv).unwrap_or_else(|message| trap_cli_error(&message));
+        let token = argv.remove(index);
+        Some(crate::cli_command().unwrap_or(token))
+    } else {
+        None
+    };
+    let cells = parse(arena, &fields, &argv).unwrap_or_else(|message| {
+        let usage = record_usage(matched_command.as_deref(), &fields);
+        trap_cli_error_with_usage(&message, usage.as_deref())
+    });
     // Anonymous-record slots are sorted by field name; writes retain declaration/display order.
     let mut order: Vec<_> = (0..fields.len()).collect();
     order.sort_unstable_by_key(|index| fields[*index].name);
@@ -243,8 +306,16 @@ pub unsafe extern "C" fn __faber_clif_v1_cli_dispatch(
     else {
         crate::exact_trap("invalid native CLI route descriptor");
     };
-    select(&commands, &globals, crate::arguments())
-        .unwrap_or_else(|message| trap_cli_error(&message))
+    let idx = select(&commands, &globals, crate::arguments())
+        .unwrap_or_else(|message| trap_cli_error(&message));
+    if let Some(canonical) = usize::try_from(idx)
+        .ok()
+        .and_then(|index| commands.get(index))
+        .and_then(|tokens| tokens.first().copied())
+    {
+        crate::set_cli_command(canonical);
+    }
+    idx
 }
 
 fn command_index(argv: &[String], fields: &[Field<'_>]) -> Result<usize, String> {

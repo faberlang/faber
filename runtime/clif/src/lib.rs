@@ -177,7 +177,15 @@ struct Context {
 
 static CONTEXT: OnceLock<Context> = OnceLock::new();
 static OUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-static CLI_USAGE: Mutex<Option<String>> = Mutex::new(None);
+struct CliHelpState {
+    usage: Option<String>,
+    command: Option<String>,
+}
+
+static CLI_HELP: Mutex<CliHelpState> = Mutex::new(CliHelpState {
+    usage: None,
+    command: None,
+});
 
 pub(crate) fn set_cli_usage(text: &str) {
     let usage = text
@@ -185,19 +193,31 @@ pub(crate) fn set_cli_usage(text: &str) {
         .next()
         .filter(|line| !line.is_empty())
         .map(str::to_owned);
-    if let Ok(mut slot) = CLI_USAGE.lock() {
-        *slot = usage;
+    if let Ok(mut state) = CLI_HELP.lock() {
+        state.usage = usage;
+        state.command = None;
+    }
+}
+
+pub(crate) fn set_cli_command(command: &str) {
+    if let Ok(mut state) = CLI_HELP.lock() {
+        state.command = Some(command.to_owned());
     }
 }
 
 pub(crate) fn clear_cli_usage() {
-    if let Ok(mut slot) = CLI_USAGE.lock() {
-        *slot = None;
+    if let Ok(mut state) = CLI_HELP.lock() {
+        state.usage = None;
+        state.command = None;
     }
 }
 
 pub(crate) fn cli_usage() -> Option<String> {
-    CLI_USAGE.lock().ok().and_then(|slot| slot.clone())
+    CLI_HELP.lock().ok().and_then(|state| state.usage.clone())
+}
+
+pub(crate) fn cli_command() -> Option<String> {
+    CLI_HELP.lock().ok().and_then(|state| state.command.clone())
 }
 
 /// The runtime's argument list for `argumenta`, excluding the host's `argv[0]`.

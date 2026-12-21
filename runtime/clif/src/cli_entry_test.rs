@@ -142,3 +142,84 @@ fn native_cli_error_appends_recorded_usage_line_from_cli_help() {
         "missing operand 'name'"
     );
 }
+
+#[test]
+fn native_cli_subcommand_error_uses_matched_subcommand_usage() {
+    crate::clear_cli_usage();
+    let root_help = "Usage: exemplum [OPTIONS] <COMMAND>\n\nCommands:\n  greet  Greet someone";
+    let rc = unsafe {
+        crate::__faber_clif_v1_cli_help(
+            std::ptr::null(),
+            root_help.as_ptr(),
+            root_help.len() as i64,
+        )
+    };
+    assert_eq!(rc, 0);
+
+    let greet_fields = [
+        Field {
+            name: "verbose",
+            kind: Kind::Bool,
+            source: Source::Option {
+                short: "v",
+                long: "verbose",
+                flag: true,
+            },
+            default: Some("false"),
+        },
+        Field {
+            name: "nomen",
+            kind: Kind::Text,
+            source: Source::Operand { rest: false },
+            default: None,
+        },
+    ];
+    let version_fields: [Field<'_>; 0] = [];
+
+    // Root parse error keeps the root usage line.
+    assert_eq!(
+        format_cli_error_with_usage(
+            "unknown option '--bogus'",
+            record_usage(None, &greet_fields).as_deref()
+        ),
+        "unknown option '--bogus'\nUsage: exemplum [OPTIONS] <COMMAND>"
+    );
+
+    // Subcommand parse error uses the matched subcommand's usage line (not the root usage line).
+    let greet_usage = record_usage(Some("greet"), &greet_fields);
+    assert_eq!(
+        format_cli_error_with_usage("missing operand 'nomen'", greet_usage.as_deref()),
+        "missing operand 'nomen'\nUsage: exemplum greet [OPTIONS] <nomen>"
+    );
+    assert_eq!(
+        record_usage(Some("version"), &version_fields).as_deref(),
+        Some("Usage: exemplum version")
+    );
+
+    // Optional and rest operands mirror `cli_help::usage_suffix`.
+    let mixed_fields = [
+        Field {
+            name: "target",
+            kind: Kind::Text,
+            source: Source::Operand { rest: false },
+            default: Some("world"),
+        },
+        Field {
+            name: "extra",
+            kind: Kind::Text,
+            source: Source::Operand { rest: true },
+            default: None,
+        },
+    ];
+    assert_eq!(
+        record_usage(Some("send"), &mixed_fields).as_deref(),
+        Some("Usage: exemplum send [target] [extra...]")
+    );
+
+    // Recording canonical command overrides an alias while `clear_cli_usage` resets both.
+    crate::set_cli_command("greet");
+    assert_eq!(crate::cli_command().as_deref(), Some("greet"));
+    crate::clear_cli_usage();
+    assert_eq!(crate::cli_command(), None);
+    assert_eq!(record_usage(Some("greet"), &greet_fields), None);
+}
