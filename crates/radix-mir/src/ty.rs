@@ -270,6 +270,11 @@ pub fn constant_ty_with_index(
             }
             return types
                 .find_sized_numeric(Primitive::Int, width)
+                .or_else(|| {
+                    (width == NumericWidth::D64)
+                        .then(|| types.find_interned(&Type::Primitive(Primitive::Decimal)))
+                        .flatten()
+                })
                 .map(MirType::semantic)
                 .ok_or_else(|| {
                     MirTypeError::unsupported(format!(

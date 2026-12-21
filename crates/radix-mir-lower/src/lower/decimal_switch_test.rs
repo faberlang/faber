@@ -20,8 +20,14 @@ fn decimal_integer_switch_patterns_use_scaled_carriers() {
         assert_eq!(switches.len(), 3);
         for cases in &switches[..2] {
             assert_eq!(cases.len(), 2);
-            assert_eq!(cases[0].value, MirConstant::Int(25_500_000_000));
-            assert_eq!(cases[1].value, MirConstant::Int(-25_500_000_000));
+            assert_eq!(
+                cases[0].value,
+                MirConstant::Decimal { carrier: 25_500_000_000, bits: 64, scale: 8 }
+            );
+            assert_eq!(
+                cases[1].value,
+                MirConstant::Decimal { carrier: -25_500_000_000, bits: 64, scale: 8 }
+            );
         }
         let narrow = &switches[2];
         assert_eq!(narrow.len(), 2);
