@@ -146,16 +146,8 @@ impl FnLowerer<'_> {
                 Ty::I128,
             );
         }
-        let Some(uspan) = hi.abs_diff(lo).checked_add(1) else {
-            // Full 128-bit range `[i128::MIN, i128::MAX]`: every `i128` fits without wrapping.
-            return self.emit_convert(
-                &mut cursor.insts,
-                ConvertOp::FloatToSInt(mode),
-                safe_f,
-                Ty::I128,
-            );
-        };
-        if uspan == 1 {
+        let uspan_opt = hi.abs_diff(lo).checked_add(1);
+        if uspan_opt == Some(1) {
             return self.emit_const(&mut cursor.insts, Constant::I128(lo));
         }
 
@@ -189,7 +181,11 @@ impl FnLowerer<'_> {
             safe_f,
             Ty::I128,
         );
-        let fast_res = self.wrap_ranged_int_i128(&mut fast_cursor.insts, v128, false, lo, hi);
+        let fast_res = if uspan_opt.is_some() {
+            self.wrap_ranged_int_i128(&mut fast_cursor.insts, v128, false, lo, hi)
+        } else {
+            v128
+        };
         completed.push(Block {
             id: fast_cursor.cur_bb_id,
             hint: BlockHint::Normal,
@@ -250,14 +246,18 @@ impl FnLowerer<'_> {
             insts: vec![],
             block_vals: cursor.block_vals.clone(),
         };
-        let fin_res = self.emit_large_finite_float_wrap_ranged(
-            &mut fin_cursor,
-            completed,
-            bits,
-            exp_biased,
-            lo,
-            uspan,
-        );
+        let fin_res = if let Some(uspan) = uspan_opt {
+            self.emit_large_finite_float_wrap_ranged(
+                &mut fin_cursor,
+                completed,
+                bits,
+                exp_biased,
+                lo,
+                uspan,
+            )
+        } else {
+            self.emit_large_finite_float_wrap_full_i128(&mut fin_cursor.insts, bits, exp_biased)
+        };
         completed.push(Block {
             id: fin_cursor.cur_bb_id,
             hint: BlockHint::Cold,
@@ -285,7 +285,11 @@ impl FnLowerer<'_> {
         let min_c = self.emit_const(&mut nf_cursor.insts, Constant::I128(i128::MIN));
         let fb = self.emit_select(&mut nf_cursor.insts, Ty::I128, is_pos, max_c, zero_c);
         let fb = self.emit_select(&mut nf_cursor.insts, Ty::I128, is_neg, min_c, fb);
-        let nf_res = self.wrap_ranged_int_i128(&mut nf_cursor.insts, fb, false, lo, hi);
+        let nf_res = if uspan_opt.is_some() {
+            self.wrap_ranged_int_i128(&mut nf_cursor.insts, fb, false, lo, hi)
+        } else {
+            fb
+        };
         completed.push(Block {
             id: nf_cursor.cur_bb_id,
             hint: BlockHint::Cold,
@@ -302,6 +306,43 @@ impl FnLowerer<'_> {
         cursor.cur_bb_params = vec![(joined, Ty::I128)];
         cursor.insts = vec![];
         joined
+    }
+
+    /// Exact two's-complement `mod 2^128` for finite `f64` with `|f| >= 2^127` (`shift >= 75`)
+    /// when wrapping into the full 128-bit range `[i128::MIN, i128::MAX]`.
+    fn emit_large_finite_float_wrap_full_i128(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        bits: ValId,
+        exp_biased: ValId,
+    ) -> ValId {
+        let zero_64 = self.emit_const(insts, Constant::I64(0));
+        let is_neg = self.emit_cmp(insts, CmpOp::SLt, bits, zero_64);
+        let bias = self.emit_const(insts, Constant::I64(1075));
+        let shift = self.emit_tagged(
+            insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Sub,
+                lhs: exp_biased,
+                rhs: bias,
+            },
+        );
+        // Guard `shift < 128` because LIR `Shl` on `Ty::I128` masks the count mod 128.
+        let one_twenty_eight = self.emit_const(insts, Constant::I64(128));
+        let lt_128 = self.emit_cmp(insts, CmpOp::ULt, shift, one_twenty_eight);
+        let safe_shift = self.emit_select(insts, Ty::I64, lt_128, shift, zero_64);
+        let safe_shift_128 = self.emit_convert(insts, ConvertOp::ZExt, safe_shift, Ty::I128);
+        let mant_mask = self.emit_const(insts, Constant::I64(0x000f_ffff_ffff_ffff));
+        let implicit = self.emit_const(insts, Constant::I64(0x0010_0000_0000_0000));
+        let frac = self.emit_bit(insts, BitOp::And, Ty::I64, bits, mant_mask);
+        let mant_64 = self.emit_bit(insts, BitOp::Or, Ty::I64, frac, implicit);
+        let mant_128 = self.emit_convert(insts, ConvertOp::ZExt, mant_64, Ty::I128);
+        let shifted = self.emit_bit(insts, BitOp::Shl, Ty::I128, mant_128, safe_shift_128);
+        let zero_128 = self.emit_const(insts, Constant::I128(0));
+        let mag = self.emit_select(insts, Ty::I128, lt_128, shifted, zero_128);
+        let neg_mag = self.emit_i128_bin(insts, IntBinOp::Sub, zero_128, mag);
+        self.emit_select(insts, Ty::I128, is_neg, neg_mag, mag)
     }
 
     /// Exact `(±mantissa * 2^shift) mod uspan` for finite `f64` with `|f| >= 2^127`
