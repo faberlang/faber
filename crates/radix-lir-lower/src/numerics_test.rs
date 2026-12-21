@@ -2482,3 +2482,387 @@ fn i128_to_narrow_param_float_avoids_double_rounding_and_handles_carry_and_sign(
         )])
     );
 }
+
+#[test]
+fn decimal_convert_prefers_recovery_block_and_handles_inline_recovery_and_status_trap() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+
+    struct DecRecoveryHost {
+        status: i32,
+        next_handle: u64,
+        vals: std::collections::HashMap<u64, i64>,
+        last_trap_status: Option<i32>,
+    }
+    impl DecRecoveryHost {
+        fn new(status: i32) -> Self {
+            Self {
+                status,
+                next_handle: 0x1000,
+                vals: std::collections::HashMap::new(),
+                last_trap_status: None,
+            }
+        }
+        fn alloc(&mut self, v: i64) -> u64 {
+            let h = self.next_handle;
+            self.next_handle += 16;
+            self.vals.insert(h, v);
+            h
+        }
+    }
+    impl RuntimeHost for DecRecoveryHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, radix_lir::TrapKind> {
+            match import.name.as_str() {
+                "__faber_rt_v1_dec_from_text"
+                | "__faber_rt_v1_dec_from_int"
+                | "__faber_rt_v1_dec_from_float" => {
+                    let h = if self.status == 0 { self.alloc(42) } else { 0 };
+                    Ok(Some(Scalar::Ptr(h)))
+                }
+                "__faber_rt_v1_dec_store" => {
+                    let h = if self.status == 0 {
+                        let Scalar::Ptr(p) = args[1] else {
+                            panic!("expected ptr");
+                        };
+                        p
+                    } else {
+                        0
+                    };
+                    Ok(Some(Scalar::Ptr(h)))
+                }
+                "__faber_rt_v1_dec_to_int" => {
+                    Ok(Some(Scalar::I64(if self.status == 0 { 7 } else { 0 })))
+                }
+                "__faber_rt_v1_numeric_parse_status" => Ok(Some(Scalar::I32(self.status))),
+                "__faber_rt_v1_dec_int" => {
+                    let [Scalar::Ptr(_), Scalar::I64(v)] = args else {
+                        panic!("unexpected dec_int args: {args:?}");
+                    };
+                    Ok(Some(Scalar::Ptr(self.alloc(*v))))
+                }
+                "__faber_rt_v1_dec_to_float" => {
+                    let [Scalar::Ptr(_), Scalar::Ptr(h), _] = args else {
+                        panic!("unexpected dec_to_float args: {args:?}");
+                    };
+                    Ok(Some(Scalar::F64(*self.vals.get(h).unwrap_or(&-99) as f64)))
+                }
+                "__faber_rt_v1_trap_conversion_status" => {
+                    let [Scalar::Ptr(_), Scalar::I32(s)] = args else {
+                        panic!("unexpected trap_conversion_status args: {args:?}");
+                    };
+                    self.last_trap_status = Some(*s);
+                    Err(radix_lir::TrapKind::ConversionFailed)
+                }
+                other => panic!("unexpected import `{other}`"),
+            }
+        }
+    }
+
+    // 1. Text -> d64 with BOTH recovery AND recovery_block: recovery_block must win
+    //    and return 999 (from bb1), never leaving bb1 unreachable.
+    {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let str_id = types.intern(Type::Primitive(Primitive::String));
+        let d64_id = types.sized_numeric(Primitive::Decimal, NumericWidth::D64);
+        let i64_id = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+        let str_ty = MirType::semantic(str_id);
+        let d64_ty = MirType::semantic(d64_id);
+        let i64_ty = MirType::semantic(i64_id);
+        let bad_sym = interner.intern("\"not-a-dec\"");
+        let mut c = conv(str_ty, d64_ty, MirConversionFlavor::Runtime);
+        c.recovery = Some(MirOperand::Place(MirPlace::local(MirLocalId(3))));
+        c.recovery_block = Some(MirBlockId(1));
+
+        let func = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                local(0, str_ty, true),
+                local(1, d64_ty, true),
+                local(2, i64_ty, true),
+                local(3, d64_ty, true),
+            ],
+            temps: vec![],
+            return_ty: i64_ty,
+            error_ty: None,
+            blocks: vec![
+                MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        stmt(MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: val(
+                                0,
+                                str_ty,
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::String(
+                                    bad_sym,
+                                ))),
+                            ),
+                        }),
+                        stmt(MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(3)),
+                            value: val(
+                                3,
+                                d64_ty,
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-1))),
+                            ),
+                        }),
+                        stmt(MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Convert(c),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                return_ty: d64_ty,
+                            },
+                        }),
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(2)),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+                MirBlock {
+                    id: MirBlockId(1),
+                    statements: vec![stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(2)),
+                        value: val(
+                            1,
+                            i64_ty,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(999))),
+                        ),
+                    })],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                            MirLocalId(2),
+                        )))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+                MirBlock {
+                    id: MirBlockId(2),
+                    statements: vec![stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(2)),
+                        value: val(
+                            2,
+                            i64_ty,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(111))),
+                        ),
+                    })],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                            MirLocalId(2),
+                        )))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+            ],
+            is_async: false,
+            is_arena: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        };
+        let lir = make_lir(types, interner, func);
+        let checked = validate(&lir).expect("validate text->d64 recovery_block");
+        let mut fail_host = DecRecoveryHost::new(4);
+        assert_eq!(
+            run(
+                &checked,
+                radix_lir::FuncId(0),
+                &[Scalar::Ptr(0)],
+                &mut fail_host
+            )
+            .expect("run failure path"),
+            Outcome::Returned(vec![Scalar::I64(999)])
+        );
+        let mut ok_host = DecRecoveryHost::new(0);
+        assert_eq!(
+            run(
+                &checked,
+                radix_lir::FuncId(0),
+                &[Scalar::Ptr(0)],
+                &mut ok_host
+            )
+            .expect("run ok path"),
+            Outcome::Returned(vec![Scalar::I64(111)])
+        );
+    }
+
+    // 2. Int -> d64 with inline recovery `(-1.0)` returns -1.0 when status != 0.
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let i64_id = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+        let f64_id = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+        let d64_id = types.sized_numeric(Primitive::Decimal, NumericWidth::D64);
+        let i64_ty = MirType::semantic(i64_id);
+        let f64_ty = MirType::semantic(f64_id);
+        let d64_ty = MirType::semantic(d64_id);
+        let mut c = conv(i64_ty, d64_ty, MirConversionFlavor::Runtime);
+        c.recovery = Some(MirOperand::Place(MirPlace::local(MirLocalId(3))));
+
+        let func = ret_fn(
+            vec![
+                local(0, i64_ty, true),
+                local(1, d64_ty, true),
+                local(2, f64_ty, true),
+                local(3, d64_ty, true),
+            ],
+            f64_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        i64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(
+                            92_233_720_369,
+                        ))),
+                    ),
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(3)),
+                    value: val(
+                        1,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-1))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(c),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: d64_ty,
+                    },
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(2))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            d64_ty,
+                            f64_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                        return_ty: f64_ty,
+                    },
+                }),
+            ],
+            Some(2),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(!has_import(&lir, "__faber_rt_v1_trap_conversion_status"));
+        let checked = validate(&lir).expect("validate int->d64 inline recovery");
+        let mut host = DecRecoveryHost::new(4);
+        assert_eq!(
+            run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host)
+                .expect("run inline recovery"),
+            Outcome::Returned(vec![Scalar::F64(-1.0)])
+        );
+    }
+
+    // 3. Decimal -> i64 WITHOUT recovery routes through trap_conversion_status.
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let i64_id = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+        let d64_id = types.sized_numeric(Primitive::Decimal, NumericWidth::D64);
+        let i64_ty = MirType::semantic(i64_id);
+        let d64_ty = MirType::semantic(d64_id);
+        let func = ret_fn(
+            vec![local(0, d64_ty, true), local(1, i64_ty, true)],
+            i64_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(100))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            d64_ty,
+                            i64_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: i64_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_trap_conversion_status"));
+        let checked = validate(&lir).expect("validate d64->i64 status trap");
+        let mut host = DecRecoveryHost::new(4);
+        assert_eq!(
+            run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host)
+                .expect("run status trap"),
+            Outcome::Trapped {
+                kind: radix_lir::TrapKind::ConversionFailed,
+                site: 0,
+            }
+        );
+        assert_eq!(host.last_trap_status, Some(4));
+    }
+
+    // 4. Decimal -> i64 WITH inline recovery `(-7)` returns -7 on status != 0.
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let i64_id = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+        let d64_id = types.sized_numeric(Primitive::Decimal, NumericWidth::D64);
+        let i64_ty = MirType::semantic(i64_id);
+        let d64_ty = MirType::semantic(d64_id);
+        let mut c = conv(d64_ty, i64_ty, MirConversionFlavor::Runtime);
+        c.recovery = Some(MirOperand::Constant(MirConstant::Int(-7)));
+        let func = ret_fn(
+            vec![local(0, d64_ty, true), local(1, i64_ty, true)],
+            i64_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(100))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(c),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: i64_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        let checked = validate(&lir).expect("validate d64->i64 inline recovery");
+        let mut host = DecRecoveryHost::new(4);
+        assert_eq!(
+            run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host)
+                .expect("run d64->i64 recovery"),
+            Outcome::Returned(vec![Scalar::I64(-7)])
+        );
+    }
+}
