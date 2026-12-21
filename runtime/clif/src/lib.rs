@@ -182,10 +182,14 @@ struct CliHelpState {
     command: Option<String>,
 }
 
-static CLI_HELP: Mutex<CliHelpState> = Mutex::new(CliHelpState {
-    usage: None,
-    command: None,
-});
+thread_local! {
+    static CLI_HELP: std::cell::RefCell<CliHelpState> = const {
+        std::cell::RefCell::new(CliHelpState {
+            usage: None,
+            command: None,
+        })
+    };
+}
 
 pub(crate) fn set_cli_usage(text: &str) {
     let usage = text
@@ -193,31 +197,33 @@ pub(crate) fn set_cli_usage(text: &str) {
         .next()
         .filter(|line| !line.is_empty())
         .map(str::to_owned);
-    if let Ok(mut state) = CLI_HELP.lock() {
+    CLI_HELP.with(|cell| {
+        let mut state = cell.borrow_mut();
         state.usage = usage;
         state.command = None;
-    }
+    });
 }
 
 pub(crate) fn set_cli_command(command: &str) {
-    if let Ok(mut state) = CLI_HELP.lock() {
-        state.command = Some(command.to_owned());
-    }
+    CLI_HELP.with(|cell| {
+        cell.borrow_mut().command = Some(command.to_owned());
+    });
 }
 
 pub(crate) fn clear_cli_usage() {
-    if let Ok(mut state) = CLI_HELP.lock() {
+    CLI_HELP.with(|cell| {
+        let mut state = cell.borrow_mut();
         state.usage = None;
         state.command = None;
-    }
+    });
 }
 
 pub(crate) fn cli_usage() -> Option<String> {
-    CLI_HELP.lock().ok().and_then(|state| state.usage.clone())
+    CLI_HELP.with(|cell| cell.borrow().usage.clone())
 }
 
 pub(crate) fn cli_command() -> Option<String> {
-    CLI_HELP.lock().ok().and_then(|state| state.command.clone())
+    CLI_HELP.with(|cell| cell.borrow().command.clone())
 }
 
 /// The runtime's argument list for `argumenta`, excluding the host's `argv[0]`.

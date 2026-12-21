@@ -1,19 +1,11 @@
 use super::*;
-use std::sync::{Mutex, MutexGuard};
 
-static CLI_HELP_TEST_LOCK: Mutex<()> = Mutex::new(());
-
-struct CliHelpGuard {
-    _guard: MutexGuard<'static, ()>,
-}
+struct CliHelpGuard;
 
 impl CliHelpGuard {
-    fn lock() -> Self {
-        let _guard = CLI_HELP_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    fn new() -> Self {
         crate::clear_cli_usage();
-        Self { _guard }
+        Self
     }
 }
 
@@ -143,7 +135,7 @@ fn native_cli_error_wording_matches_canonical_cli_diagnostics() {
 
 #[test]
 fn native_cli_error_appends_recorded_usage_line_from_cli_help() {
-    let _cli_help = CliHelpGuard::lock();
+    let _cli_help = CliHelpGuard::new();
     assert_eq!(
         format_cli_error("missing operand 'name'"),
         "missing operand 'name'"
@@ -168,7 +160,7 @@ fn native_cli_error_appends_recorded_usage_line_from_cli_help() {
 
 #[test]
 fn native_cli_subcommand_error_uses_matched_subcommand_usage() {
-    let _cli_help = CliHelpGuard::lock();
+    let _cli_help = CliHelpGuard::new();
     let root_help = "Usage: exemplum [OPTIONS] <COMMAND>\n\nCommands:\n  greet  Greet someone";
     let rc = unsafe {
         crate::__faber_clif_v1_cli_help(
