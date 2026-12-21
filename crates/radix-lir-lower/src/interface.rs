@@ -644,23 +644,22 @@ impl FnLowerer<'_> {
         Ok(self.text_concat_val(&mut cursor.insts, acc_param, close_ptr))
     }
 
-    fn type_needs_struct_valor_boxing(&self, raw_ty: TypeId, depth: u8) -> bool {
-        if depth >= MAX_VALOR_BOX_DEPTH {
-            return false;
-        }
+    fn type_needs_struct_valor_boxing(&self, raw_ty: TypeId) -> bool {
         let Some(peeled) = peel_aliases(self.mir_ctx, raw_ty) else {
             return false;
         };
         match self.types.get(peeled) {
-            Type::Struct(_) => true,
+            Type::Struct(_)
+            | Type::Array(_)
+            | Type::RangedArray { .. }
+            | Type::Map(..)
+            | Type::Option(_)
+            | Type::Primitive(Primitive::Instant)
+            | Type::SizedInstant(..) => true,
             Type::Applied(..) => {
                 let base = peel_applied_nominal(self.mir_ctx, peeled);
                 matches!(self.types.get(base), Type::Struct(_))
             }
-            Type::Array(elem)
-            | Type::BoundedArray { element: elem, .. }
-            | Type::RangedArray { element: elem, .. }
-            | Type::Option(elem) => self.type_needs_struct_valor_boxing(*elem, depth + 1),
             _ => false,
         }
     }
@@ -837,7 +836,7 @@ impl FnLowerer<'_> {
             LoweredValue::RuntimeArray { handle }
                 if self
                     .array_elem_ty(opt_ty)
-                    .is_some_and(|e| self.type_needs_struct_valor_boxing(e, depth)) =>
+                    .is_some_and(|e| self.type_needs_struct_valor_boxing(e)) =>
             {
                 let elem_ty = self
                     .array_elem_ty(opt_ty)

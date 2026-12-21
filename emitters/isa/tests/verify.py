@@ -2544,6 +2544,16 @@ def main():
         ("format-unsupported-feature", b'(lir (format 1) (requires (future-feature-v99)) (name "n") (functions))', "unsupported LIR required feature(s)"),
         ("legacy-target", b'(lir (schema 1) (name "n") (target "aarch64-apple-darwin"))', "legacy LIR"),
         ("validation-undef", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))', "undefined or non-dominating"),
+        (
+            "validation-large-dom-undef",
+            (
+                '(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) '
+                + '(block bb0 (params (v0 i32)) (jmp (bb1))) '
+                + " ".join(f"(block bb{i} (jmp (bb{i + 1})))" for i in range(1, 299))
+                + ' (block bb299 (inst (res (v1 i32)) (bitnot v999)) (ret v1)))))'
+            ).encode("utf-8"),
+            "undefined or non-dominating",
+        ),
         ("i128-const-overflow", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i128)) (block bb0 (inst (res (v0 i128)) (const (i128 +170141183460469231731687303715884105728))) (ret v0)))))', "integer out of range"),
         ("unsupported-atomic-i128", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params ptr) (rets i128)) (block bb0 (params (v0 ptr)) (inst (res (v1 i128)) (atomic.load i128 v0 +0 relaxed)) (ret v1)))))', "malformed op"),
         ("unsupported-data-section", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', ".isr_vector"),

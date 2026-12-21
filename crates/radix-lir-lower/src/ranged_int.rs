@@ -1106,6 +1106,18 @@ impl FnLowerer<'_> {
         {
             return Ok(true);
         }
+        if has_recovery
+            && self.try_lower_signed_to_u128_recovery(
+                destination,
+                conv,
+                args,
+                target_ty,
+                cursor,
+                completed,
+            )?
+        {
+            return Ok(true);
+        }
         let ranged_parts = self.types.ranged_float_parts(target_ty);
         let is_policy_or_ranged =
             ranged_parts.is_some() || matches!(self.types.get(target_ty), Type::PolicyFloat(..));
@@ -1349,6 +1361,71 @@ impl FnLowerer<'_> {
                 };
                 let out = this.canonicalize(&mut cur.insts, narrowed, dst_info);
                 Ok((LoweredValue::Scalar(out, dst_info), None))
+            },
+        )?;
+        Ok(true)
+    }
+
+    /// Handle trapping `signed int -> u128` conversions carrying `⊥` recovery,
+    /// since `ScalarInfo::int_range()` returns `None` for `u128` and the fallback
+    /// scalar recovery path in `collections.rs` skips emitting the negative check.
+    #[allow(clippy::too_many_arguments)]
+    fn try_lower_signed_to_u128_recovery(
+        &mut self,
+        destination: &Option<radix_mir::MirPlace>,
+        conv: &radix_mir::MirConversion,
+        args: &[radix_mir::MirOperand],
+        target_ty: TypeId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let Some(dst_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(target_ty),
+            &self.name,
+        )
+        .ok()
+        .flatten() else {
+            return Ok(false);
+        };
+        if dst_info.ty != Ty::I128
+            || !dst_info.is_unsigned()
+            || dst_info.policy != ScalarPolicy::TrappingUnsigned
+        {
+            return Ok(false);
+        }
+        let source_ty = peel_aliases(self.mir_ctx, conv.source_ty.semantic_id())
+            .unwrap_or(conv.source_ty.semantic_id());
+        let Some(src_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(source_ty),
+            &self.name,
+        )
+        .ok()
+        .flatten() else {
+            return Ok(false);
+        };
+        if !src_info.ty.is_int() || !src_info.is_signed_int() {
+            return Ok(false);
+        }
+        let Some(arg) = args.first() else {
+            return Ok(false);
+        };
+        let (src, actual_info) =
+            self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
+        let zero = self.emit_const(&mut cursor.insts, crate::zero_constant(actual_info.ty));
+        let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, src, zero);
+        let dst_repr = ValueRepr::Scalar(dst_info);
+        self.emit_branch_with_recovery(
+            neg,
+            destination,
+            conv,
+            &dst_repr,
+            cursor,
+            completed,
+            |this, cur, _| {
+                let wide = this.widen_scalar(&mut cur.insts, src, actual_info, Ty::I128);
+                Ok((LoweredValue::Scalar(wide, dst_info), None))
             },
         )?;
         Ok(true)
