@@ -20,17 +20,33 @@ use crate::layout::{
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy};
 use radix_abi::{
-    VALOR_CLASS_BIVALENS, VALOR_CLASS_FRACTUS, VALOR_CLASS_LISTA, VALOR_CLASS_NIHIL,
-    VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA, VALUE_KIND_TEXT, VALUE_KIND_VALOR,
+    INSTANS_PRECISION_MICROS, INSTANS_PRECISION_MILLIS, INSTANS_PRECISION_NANOS,
+    INSTANS_PRECISION_SECONDS, VALOR_CLASS_BIVALENS, VALOR_CLASS_FRACTUS, VALOR_CLASS_LISTA,
+    VALOR_CLASS_NIHIL, VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA, VALUE_KIND_TEXT, VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
 use radix_lir::{Block, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Ty, ValId};
 use radix_mir::{MirConversion, MirOperand, MirPlace, MirStructFieldDefaults, MirType};
 use radix_runtime_contract::trap::text as trap_text;
-use radix_types::{Primitive, Type, TypeId};
+use radix_types::{InstansPrecision, Primitive, Type, TypeId};
 
 const MAX_VALOR_DECODE_DEPTH: u8 = 8;
 const LABEL_STRUCT: &str = "struct";
+
+fn valor_instans_precision_code(
+    mir_ctx: &radix_mir::MirValidationContext<'_>,
+    raw_ty: TypeId,
+) -> Option<i32> {
+    let peeled = peel_aliases(mir_ctx, raw_ty)?;
+    let code = match mir_ctx.types.as_table().get(peeled) {
+        Type::Primitive(Primitive::Instant) => INSTANS_PRECISION_SECONDS,
+        Type::SizedInstant(InstansPrecision::Millis) => INSTANS_PRECISION_MILLIS,
+        Type::SizedInstant(InstansPrecision::Micros) => INSTANS_PRECISION_MICROS,
+        Type::SizedInstant(InstansPrecision::Nanos) => INSTANS_PRECISION_NANOS,
+        _ => return None,
+    };
+    i32::try_from(code).ok()
+}
 
 const fn f64_info() -> ScalarInfo {
     ScalarInfo {
@@ -888,18 +904,60 @@ impl FnLowerer<'_> {
                 }
             }
             ValueRepr::Handle(kind @ (HandleKind::Map | HandleKind::Ledger)) => {
-                let z = self.emit_const(&mut cur.insts, Constant::I32(0));
+                let (kk, vk) = match self.types.get(peeled) {
+                    Type::Map(k, v) | Type::Ledger(k, v) => {
+                        let kr = classify_repr_with_channels(
+                            self.mir_ctx,
+                            MirType::semantic(*k),
+                            &self.name,
+                            self.channel_handles,
+                        )?;
+                        let vr = classify_repr_with_channels(
+                            self.mir_ctx,
+                            MirType::semantic(*v),
+                            &self.name,
+                            self.channel_handles,
+                        )?;
+                        (
+                            i32::try_from(repr_abi_value_kind(&kr)).unwrap_or(0),
+                            i32::try_from(repr_abi_value_kind(&vr)).unwrap_or(0),
+                        )
+                    }
+                    _ => (0, 0),
+                };
+                let kk_v = self.emit_const(&mut cur.insts, Constant::I32(kk));
+                let vk_v = self.emit_const(&mut cur.insts, Constant::I32(vk));
                 let imp = if *kind == HandleKind::Ledger {
                     self.imports.ledger_new()
                 } else {
                     self.imports.map_new()
                 };
                 LoweredValue::Handle {
-                    ptr: self.call_rt_import_val(&mut cur.insts, imp, &[z, z], Ty::Ptr),
+                    ptr: self.call_rt_import_val(&mut cur.insts, imp, &[kk_v, vk_v], Ty::Ptr),
                     kind: *kind,
                 }
             }
-            // Nested structs, bounded text/ascii, ranged arrays (min > 0), etc. have no natural default.
+            ValueRepr::Handle(HandleKind::Set) => {
+                let Type::Set(elem_ty) = self.types.get(peeled) else {
+                    return Ok(false);
+                };
+                let er = classify_repr_with_channels(
+                    self.mir_ctx,
+                    MirType::semantic(*elem_ty),
+                    &self.name,
+                    self.channel_handles,
+                )?;
+                let ek = self.emit_const(
+                    &mut cur.insts,
+                    Constant::I32(i32::try_from(repr_abi_value_kind(&er)).unwrap_or(0)),
+                );
+                let imp = self.imports.set_new();
+                LoweredValue::Handle {
+                    ptr: self.call_rt_import_val(&mut cur.insts, imp, &[ek], Ty::Ptr),
+                    kind: HandleKind::Set,
+                }
+            }
+            // Nested structs, bounded text/ascii, instants, ranged arrays (min > 0), etc. have no natural default.
             _ => return Ok(false),
         };
         self.store_into_offset(base, offset, repr, val, cur, comp)?;
@@ -1066,6 +1124,80 @@ impl FnLowerer<'_> {
                         kind: HandleKind::Bytes,
                     },
                     bad,
+                )))
+            }
+            ValueRepr::Handle(HandleKind::Instant) => {
+                let Some(prec) = valor_instans_precision_code(self.mir_ctx, peeled_ty) else {
+                    return Ok(None);
+                };
+                let prec_v = self.emit_const(&mut cur.insts, Constant::I32(prec));
+                let imp = self.imports.instans_from_valor();
+                let ins_ptr = self.call_rt_import_val(&mut cur.insts, imp, &[vp, prec_v], Ty::Ptr);
+                let np = self.emit_const(&mut cur.insts, Constant::NullPtr);
+                let bad = self.emit_cmp(&mut cur.insts, CmpOp::Eq, ins_ptr, np);
+                Ok(Some((
+                    LoweredValue::Handle {
+                        ptr: ins_ptr,
+                        kind: HandleKind::Instant,
+                    },
+                    bad,
+                )))
+            }
+            ValueRepr::Handle(HandleKind::Set) => {
+                let Type::Set(elem_ty) = self.types.get(peeled_ty) else {
+                    return Ok(None);
+                };
+                let elem_ty = *elem_ty;
+                let elem_repr = classify_repr_with_channels(
+                    self.mir_ctx,
+                    MirType::semantic(elem_ty),
+                    &self.name,
+                    self.channel_handles,
+                )?;
+                let elem_kind = repr_abi_value_kind(&elem_repr);
+                let (arr_h, arr_bad) = self.extract_valor_array_inner(
+                    vp,
+                    elem_kind,
+                    elem_ty,
+                    &elem_repr,
+                    (0, None),
+                    struct_defaults,
+                    depth,
+                    cur,
+                    comp,
+                )?;
+                let ek = self.emit_const(
+                    &mut cur.insts,
+                    Constant::I32(i32::try_from(elem_kind).unwrap_or(0)),
+                );
+                let new_imp = self.imports.set_new();
+                let set_h = self.call_rt_import_val(&mut cur.insts, new_imp, &[ek], Ty::Ptr);
+                let set_slot = self.slot_addr(&mut cur.insts, 8, 8);
+                self.st_ptr(&mut cur.insts, set_slot, set_h);
+                let [ok_bb, done_bb, head, body] = self.ab();
+                let saved = cur.block_vals.clone();
+                seal_br(cur, comp, arr_bad, done_bb, ok_bb, ok_bb, saved.clone());
+                let len_imp = self.imports.array_length();
+                let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[arr_h], Ty::I64);
+                let idx = self.i64_slot(&mut cur.insts, 0);
+                seal_jmp(cur, comp, head, head, saved.clone());
+                let i = self.load_i64(&mut cur.insts, idx);
+                let cont = self.emit_cmp(&mut cur.insts, CmpOp::ULt, i, len);
+                seal_br(cur, comp, cont, body, done_bb, body, saved.clone());
+                let ew = self.emit_array_get(&mut cur.insts, arr_h, i);
+                let add_imp = self.imports.set_add();
+                let cs = self.emit_load_ptr(&mut cur.insts, set_slot, 0);
+                let ns = self.call_rt_import_val(&mut cur.insts, add_imp, &[cs, ew], Ty::Ptr);
+                self.st_ptr(&mut cur.insts, set_slot, ns);
+                let ni = self.i64_add(&mut cur.insts, i, 1);
+                self.store_i64(&mut cur.insts, idx, ni);
+                seal_jmp(cur, comp, head, done_bb, saved);
+                Ok(Some((
+                    LoweredValue::Handle {
+                        ptr: self.emit_load_ptr(&mut cur.insts, set_slot, 0),
+                        kind: HandleKind::Set,
+                    },
+                    arr_bad,
                 )))
             }
             ValueRepr::RuntimeArray(info) => {
