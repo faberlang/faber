@@ -1071,7 +1071,8 @@ fn option_classified_refusals() {
         other => panic!("unexpected {other:?}"),
     }
 
-    // 2. Nested Option<Option<T>> refused by name.
+    // 2. Nested Option<Option<T>> now lowers cleanly to a 24-byte physical layout
+    //    (outer tag: i8 at 0, inner Option<i64> 16 bytes at offset 8).
     let nested_prog = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1099,10 +1100,8 @@ fn option_classified_refusals() {
     let mut ctx = MirValidationContext::new(&types);
     ctx.interner = MirInterner::Borrowed(&interner);
     let validated = ValidatedMir::new(nested_prog, ctx).expect("valid MIR");
-    match lower_program(&validated).expect_err("nested option refused") {
-        LowerError::Unsupported { feature, .. } => assert_eq!(feature, "nested-option-type"),
-        other => panic!("unexpected {other:?}"),
-    }
+    let nested_lir = lower_program(&validated).expect("nested option lowers cleanly");
+    assert_eq!(nested_lir.functions[0].slots[0].size, 24);
 
     // 3. Non-nullable union now lowers as a physical tagged union (2-member int ∪ bool -> 16 bytes).
     let union_prog = MirProgram {
@@ -1278,4 +1277,439 @@ fn coerce_to_repr_converts_ascii_to_text_and_boxes_scalars_and_text_to_value() {
     );
     assert_eq!(out, Outcome::Returned(vec![Scalar::Ptr(0x3000)]));
     assert_eq!(host.calls, vec![SYMBOL_VALOR_TEXT]);
+}
+
+#[test]
+fn nested_option_distinguishes_none_some_none_and_some_some_on_oracle() {
+    use radix_lir_oracle::NoopHost;
+
+    let decode_lowered = |validated: &ValidatedMir| {
+        let lir = lower_program(validated).expect("LIR lowering succeeds");
+        let encoded = sexp::encode(&lir).to_string_pretty();
+        let decoded = sexp::decode(&encoded).expect("LIR decode");
+        assert_eq!(encoded, sexp::encode(&decoded).to_string_pretty());
+        decoded
+    };
+
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let i64_t = i64_ty(&mut types);
+    let i32_t = i32_ty(&mut types);
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let opt_i64 = MirType::semantic(types.intern(Type::Option(i64_t.semantic_id())));
+    let opt_opt_i64 = MirType::semantic(types.intern(Type::Option(opt_i64.semantic_id())));
+
+    let run_nested = |outer_kind: u8, inner_val: i32| -> (bool, bool, i64) {
+        let mut stmts = Vec::new();
+        match outer_kind {
+            0 => stmts.push(assign(
+                place(1),
+                MirValue {
+                    id: MirValueId(0),
+                    ty: opt_opt_i64,
+                    kind: MirValueKind::Option(MirOptionOp::None),
+                    span: span(),
+                },
+            )),
+            1 => {
+                stmts.push(assign(
+                    place(0),
+                    MirValue {
+                        id: MirValueId(0),
+                        ty: opt_i64,
+                        kind: MirValueKind::Option(MirOptionOp::None),
+                        span: span(),
+                    },
+                ));
+                stmts.push(assign(
+                    place(1),
+                    MirValue {
+                        id: MirValueId(1),
+                        ty: opt_opt_i64,
+                        kind: MirValueKind::Option(MirOptionOp::Some(MirOperand::Place(place(0)))),
+                        span: span(),
+                    },
+                ));
+            }
+            _ => {
+                stmts.push(assign(
+                    place(4),
+                    MirValue {
+                        id: MirValueId(0),
+                        ty: i32_t,
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(
+                            i64::from(inner_val),
+                        ))),
+                        span: span(),
+                    },
+                ));
+                stmts.push(assign(
+                    place(0),
+                    MirValue {
+                        id: MirValueId(1),
+                        ty: opt_i64,
+                        kind: MirValueKind::Option(MirOptionOp::Some(MirOperand::Place(place(4)))),
+                        span: span(),
+                    },
+                ));
+                stmts.push(assign(
+                    place(1),
+                    MirValue {
+                        id: MirValueId(2),
+                        ty: opt_opt_i64,
+                        kind: MirValueKind::Option(MirOptionOp::Some(MirOperand::Place(place(0)))),
+                        span: span(),
+                    },
+                ));
+            }
+        }
+        let locals = vec![
+            local(0, opt_i64),
+            local(1, opt_opt_i64),
+            local(2, bool_t),
+            local(3, i64_t),
+            local(4, i32_t),
+        ];
+        let eval = |extra: Vec<MirStatement>, ret_local: u32, ret_ty: MirType| -> Scalar {
+            let mut all = stmts.clone();
+            all.extend(extra);
+            let prog = MirProgram {
+                functions: vec![MirFunction {
+                    id: MirFunctionId(0),
+                    source: None,
+                    name: None,
+                    params: vec![],
+                    locals: locals.clone(),
+                    temps: vec![],
+                    blocks: vec![block(0, all, ret(ret_local))],
+                    return_ty: ret_ty,
+                    error_ty: None,
+                    is_async: false,
+                    is_generator: false,
+                    is_arena: false,
+                    shader_stage: None,
+                    span: span(),
+                }],
+            };
+            let mut ctx = MirValidationContext::new(&types);
+            ctx.interner = MirInterner::Borrowed(&interner);
+            let lir = decode_lowered(&ValidatedMir::new(prog, ctx).expect("valid MIR"));
+            let checked = validate(&lir).expect("valid LIR");
+            match run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle") {
+                Outcome::Returned(v) => v[0],
+                other => panic!("unexpected {other:?}"),
+            }
+        };
+
+        let outer_is_nil = eval(
+            vec![assign(
+                place(2),
+                MirValue {
+                    id: MirValueId(10),
+                    ty: bool_t,
+                    kind: MirValueKind::Option(MirOptionOp::IsNil(MirOperand::Place(place(1)))),
+                    span: span(),
+                },
+            )],
+            2,
+            bool_t,
+        ) != Scalar::I8(0);
+        if outer_kind == 0 {
+            return (outer_is_nil, true, 0);
+        }
+
+        let unwrap_outer = assign(
+            place(0),
+            MirValue {
+                id: MirValueId(20),
+                ty: opt_i64,
+                kind: MirValueKind::Option(MirOptionOp::Unwrap {
+                    value: MirOperand::Place(place(1)),
+                    mode: MirOptionUnwrapMode::Assert,
+                }),
+                span: span(),
+            },
+        );
+        let inner_is_nil = eval(
+            vec![
+                unwrap_outer.clone(),
+                assign(
+                    place(2),
+                    MirValue {
+                        id: MirValueId(21),
+                        ty: bool_t,
+                        kind: MirValueKind::Option(MirOptionOp::IsNil(MirOperand::Place(place(0)))),
+                        span: span(),
+                    },
+                ),
+            ],
+            2,
+            bool_t,
+        ) != Scalar::I8(0);
+        if outer_kind == 1 {
+            return (outer_is_nil, inner_is_nil, 0);
+        }
+
+        let val = match eval(
+            vec![
+                unwrap_outer,
+                assign(
+                    place(3),
+                    MirValue {
+                        id: MirValueId(22),
+                        ty: i64_t,
+                        kind: MirValueKind::Option(MirOptionOp::Unwrap {
+                            value: MirOperand::Place(place(0)),
+                            mode: MirOptionUnwrapMode::Assert,
+                        }),
+                        span: span(),
+                    },
+                ),
+            ],
+            3,
+            i64_t,
+        ) {
+            Scalar::I64(n) => n,
+            other => panic!("unexpected {other:?}"),
+        };
+        (outer_is_nil, inner_is_nil, val)
+    };
+
+    assert_eq!(run_nested(0, 0), (true, true, 0));
+    assert_eq!(run_nested(1, 0), (false, true, 0));
+    assert_eq!(run_nested(2, 77), (false, false, 77));
+}
+
+#[test]
+fn option_chain_fault_enum_nuntius_returns_trap_sentence_on_oracle() {
+    use radix_lir_oracle::NoopHost;
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_nuntius = interner.intern("nuntius");
+    let fault_def = DefId(9100);
+    let neg_def = DefId(9101);
+    let oob_def = DefId(9102);
+
+    let fault_ty = MirType::semantic(types.intern(Type::Enum(fault_def)));
+    let opt_fault = MirType::semantic(types.intern(Type::Option(fault_ty.semantic_id())));
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let opt_text = MirType::semantic(types.intern(Type::Option(text_ty.semantic_id())));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.enum_variants.insert(fault_def, vec![neg_def, oob_def]);
+    ctx.variant_parents.insert(neg_def, fault_def);
+    ctx.variant_parents.insert(oob_def, fault_def);
+    ctx.variant_field_order.insert(neg_def, vec![]);
+    ctx.variant_field_order.insert(oob_def, vec![]);
+    ctx.variant_fields.insert(neg_def, Default::default());
+    ctx.variant_fields.insert(oob_def, Default::default());
+    ctx.display_names.insert(fault_def, "IndexFault".to_owned());
+    ctx.display_names
+        .insert(neg_def, "IndexFault.NegativeIndex".to_owned());
+    ctx.display_names
+        .insert(oob_def, "IndexFault.ListWindowOutOfBounds".to_owned());
+
+    let prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                local(0, fault_ty),
+                local(1, opt_fault),
+                local(2, opt_text),
+                local(3, text_ty),
+            ],
+            temps: vec![],
+            blocks: vec![block(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: place(0),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::EnumVariant(neg_def),
+                                ty: fault_ty,
+                                fields: MirAggregateFields::Named(vec![]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        place(1),
+                        MirValue {
+                            id: MirValueId(0),
+                            ty: opt_fault,
+                            kind: MirValueKind::Option(MirOptionOp::Some(MirOperand::Place(
+                                place(0),
+                            ))),
+                            span: span(),
+                        },
+                    ),
+                    assign(
+                        place(2),
+                        MirValue {
+                            id: MirValueId(1),
+                            ty: opt_text,
+                            kind: MirValueKind::Option(MirOptionOp::Chain {
+                                base: MirOperand::Place(place(1)),
+                                link: MirOptionChainLink::Field(sym_nuntius),
+                            }),
+                            span: span(),
+                        },
+                    ),
+                    assign(
+                        place(3),
+                        MirValue {
+                            id: MirValueId(2),
+                            ty: text_ty,
+                            kind: MirValueKind::Option(MirOptionOp::Unwrap {
+                                value: MirOperand::Place(place(2)),
+                                mode: MirOptionUnwrapMode::Assert,
+                            }),
+                            span: span(),
+                        },
+                    ),
+                ],
+                ret(3),
+            )],
+            return_ty: text_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let lir = lower_program(&validated).expect("LIR lowering succeeds");
+    let encoded = sexp::encode(&lir).to_string_pretty();
+    let decoded = sexp::decode(&encoded).expect("LIR decode");
+    let checked = validate(&decoded).expect("valid LIR");
+    let has_msg = decoded
+        .data
+        .iter()
+        .any(|d| d.bytes.len() >= 8 && &d.bytes[8..] == b"expected non-negative integer index");
+    assert!(
+        has_msg,
+        "expected NegativeIndex fault sentence in data section"
+    );
+    match run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle") {
+        Outcome::Returned(v) => assert!(matches!(v.as_slice(), [Scalar::Ptr(p)] if *p != 0)),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn union_nil_into_option_and_option_unwrap_coercion_on_oracle() {
+    use radix_lir_oracle::NoopHost;
+
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let i64_t = i64_ty(&mut types);
+    let none_ty = types.primitive(Primitive::None);
+    let union_i64_none =
+        MirType::semantic(types.intern(Type::Union(vec![i64_t.semantic_id(), none_ty])));
+    let opt_i64 = MirType::semantic(types.intern(Type::Option(i64_t.semantic_id())));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+
+    let eval_prog = |stmts: Vec<MirStatement>, ret_local: u32, ret_ty: MirType| -> Scalar {
+        let prog = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![],
+                locals: vec![
+                    local(0, union_i64_none),
+                    local(1, opt_i64),
+                    local(2, bool_t),
+                    local(3, i64_t),
+                ],
+                temps: vec![],
+                blocks: vec![block(0, stmts, ret(ret_local))],
+                return_ty: ret_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: span(),
+            }],
+        };
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        let lir = lower_program(&ValidatedMir::new(prog, ctx).expect("valid MIR"))
+            .expect("LIR lowering succeeds");
+        let encoded = sexp::encode(&lir).to_string_pretty();
+        let decoded = sexp::decode(&encoded).expect("LIR decode");
+        let checked = validate(&decoded).expect("valid LIR");
+        match run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle") {
+            Outcome::Returned(v) => v[0],
+            other => panic!("unexpected {other:?}"),
+        }
+    };
+
+    let run_case = |input: MirOperand| -> (bool, Option<i64>) {
+        let mut stmts = vec![
+            assign(
+                place(0),
+                MirValue {
+                    id: MirValueId(0),
+                    ty: union_i64_none,
+                    kind: MirValueKind::Operand(input),
+                    span: span(),
+                },
+            ),
+            assign(
+                place(1),
+                MirValue {
+                    id: MirValueId(1),
+                    ty: opt_i64,
+                    kind: MirValueKind::Operand(MirOperand::Place(place(0))),
+                    span: span(),
+                },
+            ),
+            assign(
+                place(2),
+                MirValue {
+                    id: MirValueId(2),
+                    ty: bool_t,
+                    kind: MirValueKind::Option(MirOptionOp::IsNil(MirOperand::Place(place(1)))),
+                    span: span(),
+                },
+            ),
+        ];
+        let is_nil = eval_prog(stmts.clone(), 2, bool_t) != Scalar::I8(0);
+        if is_nil {
+            return (true, None);
+        }
+        stmts.push(assign(
+            place(3),
+            MirValue {
+                id: MirValueId(3),
+                ty: i64_t,
+                kind: MirValueKind::Operand(MirOperand::Place(place(1))),
+                span: span(),
+            },
+        ));
+        let n = match eval_prog(stmts, 3, i64_t) {
+            Scalar::I64(n) => n,
+            other => panic!("unexpected {other:?}"),
+        };
+        (false, Some(n))
+    };
+
+    assert_eq!(
+        run_case(MirOperand::Constant(MirConstant::Nil)),
+        (true, None)
+    );
+    assert_eq!(
+        run_case(MirOperand::Constant(MirConstant::Int(99))),
+        (false, Some(99))
+    );
 }

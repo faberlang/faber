@@ -8,9 +8,9 @@
 use crate::aggregate::LoweredValue;
 use crate::closures::{self, CallSig, CallTarget};
 use crate::layout::{
-    AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, classify_enum_unboxed,
-    classify_enum_unboxed_applied, classify_repr_with_channels, classify_struct_unboxed,
-    classify_struct_unboxed_applied, peel_aliases,
+    AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, VariantLayout,
+    classify_enum_unboxed, classify_enum_unboxed_applied, classify_repr_with_channels,
+    classify_struct_unboxed, classify_struct_unboxed_applied, peel_aliases, peel_applied_nominal,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, refuse};
 use radix_lexer::Symbol;
@@ -302,7 +302,7 @@ impl FnLowerer<'_> {
     ) -> Result<(), LowerError> {
         match link {
             MirOptionChainLink::Field(sym) => {
-                let val = self.chain_field(inner, inner_ty, *sym, cursor)?;
+                let val = self.chain_field(inner, inner_ty, *sym, cursor, completed)?;
                 self.write_option_chain_result(out_addr, dst_layout, val, cursor, completed)
             }
             MirOptionChainLink::VariantField { variant, field } => {
@@ -370,7 +370,29 @@ impl FnLowerer<'_> {
         inner_ty: Option<TypeId>,
         sym: Symbol,
         cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
     ) -> Result<LoweredValue, LowerError> {
+        if self.is_message_sym(sym) {
+            match &inner {
+                LoweredValue::Handle {
+                    kind: HandleKind::Text,
+                    ..
+                } => return Ok(inner),
+                LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Ascii,
+                } => {
+                    let imp = self.imports.text_from_ascii();
+                    let text_ptr =
+                        self.call_rt_import_val(&mut cursor.insts, imp, &[*ptr], Ty::Ptr);
+                    return Ok(LoweredValue::Handle {
+                        ptr: text_ptr,
+                        kind: HandleKind::Text,
+                    });
+                }
+                _ => {}
+            }
+        }
         let (addr, layout) = match inner {
             LoweredValue::Handle {
                 ptr,
@@ -386,13 +408,557 @@ impl FnLowerer<'_> {
                 };
                 (field.offset, field.repr)
             }
-            AggregateLayoutKind::Enum { variants, .. } => {
-                self.resolve_enum_shared_field(&variants, sym)?
+            AggregateLayoutKind::Enum { def, variants, .. } => {
+                match self.resolve_enum_shared_field(&variants, sym) {
+                    Ok(found) => found,
+                    Err(_) if self.is_fault_enum_message_sym(&variants, sym) => {
+                        return self
+                            .emit_fault_enum_message(addr, def, &variants, cursor, completed);
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            AggregateLayoutKind::Union {
+                payload_offset,
+                members,
+            } if self.is_message_sym(sym) => {
+                return self.emit_fault_union_message(
+                    addr,
+                    payload_offset,
+                    &members,
+                    cursor,
+                    completed,
+                );
             }
             _ => return Err(refuse("option-chain-field", &self.name)),
         };
         let field_addr = self.emit_ptr_offset(&mut cursor.insts, addr, field_offset);
         Ok(self.load_from_addr(&mut cursor.insts, field_addr, &field_repr))
+    }
+
+    fn emit_fault_union_message(
+        &mut self,
+        addr: ValId,
+        payload_offset: u32,
+        members: &[crate::layout::UnionMemberLayout],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        let tag = self.load_i32_tag(&mut cursor.insts, addr, 0);
+        let done_bb = self.alloc_block();
+        let join_val = self.alloc_val();
+        let saved_vals = cursor.block_vals.clone();
+        let mut matched_any = false;
+        for m in members {
+            let member_msg_kind = match &m.repr {
+                ValueRepr::Handle(HandleKind::Text) => Some(0u8),
+                ValueRepr::Handle(HandleKind::Ascii) => Some(1u8),
+                ValueRepr::Physical(PhysicalLayout {
+                    kind: AggregateLayoutKind::Enum { def, variants, .. },
+                    ..
+                }) if self.is_fault_enum_variants(variants) => {
+                    let _ = def;
+                    Some(2u8)
+                }
+                _ => None,
+            };
+            let Some(kind) = member_msg_kind else {
+                continue;
+            };
+            matched_any = true;
+            cursor.block_vals = saved_vals.clone();
+            let expected = self.emit_const(&mut cursor.insts, Constant::I32(m.tag));
+            let is_hit = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, expected);
+            let hit_bb = self.alloc_block();
+            let next_bb = self.alloc_block();
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: std::mem::take(&mut cursor.cur_bb_params),
+                insts: std::mem::take(&mut cursor.insts),
+                term: Term::Branch {
+                    cond: is_hit,
+                    then_bb: hit_bb,
+                    then_args: vec![],
+                    else_bb: next_bb,
+                    else_args: vec![],
+                },
+            });
+            let mut hit_cursor = BlockCursor {
+                cur_bb_id: hit_bb,
+                cur_bb_params: vec![],
+                insts: vec![],
+                block_vals: saved_vals.clone(),
+            };
+            let payload =
+                self.read_option_payload(addr, None, &m.repr, payload_offset, &mut hit_cursor)?;
+            let text_ptr = match (kind, payload) {
+                (0, LoweredValue::Handle { ptr, .. }) => ptr,
+                (1, LoweredValue::Handle { ptr, .. }) => {
+                    let imp = self.imports.text_from_ascii();
+                    self.call_rt_import_val(&mut hit_cursor.insts, imp, &[ptr], Ty::Ptr)
+                }
+                (
+                    2,
+                    LoweredValue::Physical {
+                        addr: e_addr,
+                        layout:
+                            PhysicalLayout {
+                                kind: AggregateLayoutKind::Enum { def, variants, .. },
+                                ..
+                            },
+                        ..
+                    },
+                ) => {
+                    let LoweredValue::Handle { ptr, .. } = self.emit_fault_enum_message(
+                        e_addr,
+                        def,
+                        &variants,
+                        &mut hit_cursor,
+                        completed,
+                    )?
+                    else {
+                        return Err(refuse("option-chain-field", &self.name));
+                    };
+                    ptr
+                }
+                _ => return Err(refuse("option-chain-field", &self.name)),
+            };
+            completed.push(Block {
+                id: hit_cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: hit_cursor.cur_bb_params,
+                insts: hit_cursor.insts,
+                term: Term::Jump {
+                    target: done_bb,
+                    args: vec![text_ptr],
+                },
+            });
+            cursor.cur_bb_id = next_bb;
+            cursor.cur_bb_params = vec![];
+            cursor.insts = vec![];
+        }
+        if !matched_any {
+            return Err(refuse("place-projection-unknown-field", &self.name));
+        }
+        let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
+        self.emit_message_trap_branch(
+            cursor,
+            completed,
+            always,
+            "unknown fault carrier",
+            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+            radix_lir::TrapKind::ProgramLogic,
+        );
+        let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: std::mem::take(&mut cursor.cur_bb_params),
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Jump {
+                target: done_bb,
+                args: vec![null_ptr],
+            },
+        });
+        cursor.cur_bb_id = done_bb;
+        cursor.cur_bb_params = vec![(join_val, Ty::Ptr)];
+        cursor.insts = vec![];
+        cursor.block_vals = saved_vals;
+        Ok(LoweredValue::Handle {
+            ptr: join_val,
+            kind: HandleKind::Text,
+        })
+    }
+
+    /// Return `true` when `sym` is a fault message projection (`nuntius` or `message`).
+    pub(crate) fn is_message_sym(&self, sym: Symbol) -> bool {
+        self.interner
+            .is_some_and(|i| matches!(i.resolve(sym), "nuntius" | "message"))
+    }
+
+    /// Return `true` when any variant in `variants` is a registered built-in fault carrier.
+    pub(crate) fn is_fault_enum_variants(&self, variants: &[VariantLayout]) -> bool {
+        variants.iter().any(|v| {
+            self.mir_ctx
+                .display_names
+                .get(&v.def)
+                .and_then(|qname| qname.split_once('.'))
+                .is_some_and(|(family, variant)| {
+                    radix_runtime_contract::trap::Trap::carrier_text(family, variant, "", "")
+                        .is_some()
+                })
+        })
+    }
+
+    /// Return `true` when `sym` projects a synthetic `.nuntius`/`.message` on a fault enum.
+    pub(crate) fn is_fault_enum_message_sym(
+        &self,
+        variants: &[VariantLayout],
+        sym: Symbol,
+    ) -> bool {
+        self.is_message_sym(sym) && self.is_fault_enum_variants(variants)
+    }
+
+    /// Emit a tag-dispatch yielding the bare trap sentence (`HandleKind::Text`) for a fault enum.
+    pub(crate) fn emit_fault_enum_message(
+        &mut self,
+        addr: ValId,
+        def: radix_hir::DefId,
+        variants: &[VariantLayout],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        let tag = self.load_i32_tag(&mut cursor.insts, addr, 0);
+        let done_bb = self.alloc_block();
+        let join_val = self.alloc_val();
+        let saved_vals = cursor.block_vals.clone();
+        for v in variants {
+            let Some((family, variant)) = self
+                .mir_ctx
+                .display_names
+                .get(&v.def)
+                .and_then(|qname| qname.split_once('.'))
+            else {
+                continue;
+            };
+            let (from, to) = if family == "ConversioFault" {
+                ("textus", "numerus")
+            } else {
+                ("", "")
+            };
+            let Some(msg) =
+                radix_runtime_contract::trap::Trap::carrier_text(family, variant, from, to)
+            else {
+                continue;
+            };
+            cursor.block_vals = saved_vals.clone();
+            let expected = self.emit_const(&mut cursor.insts, Constant::I32(v.tag));
+            let is_hit = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, expected);
+            let hit_bb = self.alloc_block();
+            let next_bb = self.alloc_block();
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: std::mem::take(&mut cursor.cur_bb_params),
+                insts: std::mem::take(&mut cursor.insts),
+                term: Term::Branch {
+                    cond: is_hit,
+                    then_bb: hit_bb,
+                    then_args: vec![],
+                    else_bb: next_bb,
+                    else_args: vec![],
+                },
+            });
+            let mut hit_insts = Vec::new();
+            let data_id = self.data.intern_text(&msg);
+            let ptr = self.emit_data_addr(&mut hit_insts, data_id);
+            completed.push(Block {
+                id: hit_bb,
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: hit_insts,
+                term: Term::Jump {
+                    target: done_bb,
+                    args: vec![ptr],
+                },
+            });
+            cursor.cur_bb_id = next_bb;
+            cursor.cur_bb_params = vec![];
+            cursor.insts = vec![];
+        }
+        let _ = def;
+        let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
+        self.emit_message_trap_branch(
+            cursor,
+            completed,
+            always,
+            "unknown fault carrier",
+            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+            radix_lir::TrapKind::ProgramLogic,
+        );
+        let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: std::mem::take(&mut cursor.cur_bb_params),
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Jump {
+                target: done_bb,
+                args: vec![null_ptr],
+            },
+        });
+        cursor.cur_bb_id = done_bb;
+        cursor.cur_bb_params = vec![(join_val, Ty::Ptr)];
+        cursor.insts = vec![];
+        cursor.block_vals = saved_vals;
+        Ok(LoweredValue::Handle {
+            ptr: join_val,
+            kind: HandleKind::Text,
+        })
+    }
+
+    /// Check `valor ⊨ target_ty`, matching both `TAG_STRUCT` (`VALOR_CLASS_GENUS`) and
+    /// declaration-ordered `TAG_LEDGER`/`TAG_MAP` boxed structs produced by `box_struct_fields_to_valor`.
+    pub(crate) fn emit_value_type_check_structural(
+        &mut self,
+        val_ptr: ValId,
+        target_ty: TypeId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        depth: u8,
+    ) -> Result<ValId, LowerError> {
+        let Some(peeled) = peel_aliases(self.mir_ctx, target_ty) else {
+            return Err(refuse("runtime-call-type-check", &self.name));
+        };
+        let struct_def = match self.types.get(peeled) {
+            Type::Struct(def) => Some(*def),
+            Type::Applied(..) => match self.types.get(peel_applied_nominal(self.mir_ctx, peeled)) {
+                Type::Struct(def) => Some(*def),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (Some(def), Some(interner), Some(field_map)) = (
+            struct_def,
+            self.interner,
+            struct_def.and_then(|d| self.mir_ctx.struct_fields.get(&d).cloned()),
+        ) else {
+            return self.emit_value_type_check(val_ptr, target_ty, &mut cursor.insts);
+        };
+        if depth >= 8 || field_map.is_empty() {
+            return self.emit_value_type_check(val_ptr, target_ty, &mut cursor.insts);
+        }
+        let field_order = self
+            .mir_ctx
+            .struct_field_order
+            .get(&def)
+            .cloned()
+            .unwrap_or_else(|| field_map.keys().copied().collect());
+        let json_keys = self.mir_ctx.json_struct_field_keys.get(&def).cloned();
+        let fields_info: Vec<(String, TypeId)> = field_order
+            .into_iter()
+            .filter_map(|sym| {
+                let fty = field_map.get(&sym)?.semantic_id();
+                let key = json_keys
+                    .as_ref()
+                    .and_then(|jk| jk.get(&sym))
+                    .cloned()
+                    .unwrap_or_else(|| interner.resolve(sym).to_owned());
+                Some((key, fty))
+            })
+            .collect();
+
+        // Fall back to `VALOR_CLASS_GENUS` when any field type is uninstantiated or has no
+        // dynamic `valor` class check (e.g. generic `Box<T>` whose field table still holds `T`).
+        let all_checkable = fields_info.iter().all(|(_, fty)| {
+            let check_ty = peel_aliases(self.mir_ctx, *fty)
+                .and_then(|p| match self.types.get(p) {
+                    Type::Option(inner) => Some(*inner),
+                    _ => Some(p),
+                })
+                .unwrap_or(*fty);
+            self.value_class_for_type(check_ty).is_some()
+        });
+        if !all_checkable {
+            return self.emit_value_type_check(val_ptr, target_ty, &mut cursor.insts);
+        }
+
+        let is_genus = self.emit_value_type_check(val_ptr, target_ty, &mut cursor.insts)?;
+        let done_bb = self.alloc_block();
+        let check_tab_bb = self.alloc_block();
+        let check_fields_bb = self.alloc_block();
+        let join_val = self.alloc_val();
+        let saved = cursor.block_vals.clone();
+        let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: std::mem::take(&mut cursor.cur_bb_params),
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Branch {
+                cond: is_genus,
+                then_bb: done_bb,
+                then_args: vec![one],
+                else_bb: check_tab_bb,
+                else_args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = check_tab_bb;
+        cursor.block_vals = saved.clone();
+        let tab_cls = self.emit_const(
+            &mut cursor.insts,
+            Constant::I32(i32::try_from(radix_abi::VALOR_CLASS_TABULA).unwrap_or(8)),
+        );
+        let zero32 = self.emit_const(&mut cursor.insts, Constant::I32(0));
+        let is_imp = self.imports.value_is();
+        let is_tab = self.call_rt_import_val(
+            &mut cursor.insts,
+            is_imp,
+            &[val_ptr, tab_cls, zero32],
+            Ty::I8,
+        );
+        let zero8 = self.emit_const(&mut cursor.insts, Constant::I8(0));
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Branch {
+                cond: is_tab,
+                then_bb: check_fields_bb,
+                then_args: vec![],
+                else_bb: done_bb,
+                else_args: vec![zero8],
+            },
+        });
+
+        cursor.cur_bb_id = check_fields_bb;
+        cursor.block_vals = saved.clone();
+        let tk = self.emit_const(
+            &mut cursor.insts,
+            Constant::I32(i32::try_from(radix_abi::VALUE_KIND_TEXT).unwrap_or(14)),
+        );
+        let vk = self.emit_const(
+            &mut cursor.insts,
+            Constant::I32(i32::try_from(radix_abi::VALUE_KIND_VALOR).unwrap_or(0)),
+        );
+        let new_imp = self.imports.map_new();
+        let fb = self.call_rt_import_val(&mut cursor.insts, new_imp, &[tk, vk], Ty::Ptr);
+        let gmap_imp = self.imports.value_get_map_or();
+        let mp = self.call_rt_import_val(&mut cursor.insts, gmap_imp, &[val_ptr, fb], Ty::Ptr);
+        let mut matched_cnt = self.emit_const(&mut cursor.insts, Constant::I64(0));
+        let one64 = self.emit_const(&mut cursor.insts, Constant::I64(1));
+        for (key, fty) in fields_info {
+            let opt_inner = peel_aliases(self.mir_ctx, fty).and_then(|p| match self.types.get(p) {
+                Type::Option(inner) => Some(*inner),
+                _ => None,
+            });
+            let key_id = self.data.intern_text(&key);
+            let key_ptr = self.emit_data_addr(&mut cursor.insts, key_id);
+            let key_w = self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, key_ptr, Ty::I64);
+            let has_imp = self.imports.map_contains();
+            let has = self.call_rt_import_val(&mut cursor.insts, has_imp, &[mp, key_w], Ty::I8);
+            let present_bb = self.alloc_block();
+            let absent_bb = self.alloc_block();
+            let next_bb = self.alloc_block();
+            let f_saved = cursor.block_vals.clone();
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: std::mem::take(&mut cursor.cur_bb_params),
+                insts: std::mem::take(&mut cursor.insts),
+                term: Term::Branch {
+                    cond: has,
+                    then_bb: present_bb,
+                    then_args: vec![],
+                    else_bb: absent_bb,
+                    else_args: vec![],
+                },
+            });
+            cursor.cur_bb_id = absent_bb;
+            cursor.block_vals = f_saved.clone();
+            if opt_inner.is_some() {
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: vec![],
+                    term: Term::Jump {
+                        target: next_bb,
+                        args: vec![matched_cnt],
+                    },
+                });
+            } else {
+                let z = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: std::mem::take(&mut cursor.insts),
+                    term: Term::Jump {
+                        target: done_bb,
+                        args: vec![z],
+                    },
+                });
+            }
+            cursor.cur_bb_id = present_bb;
+            cursor.block_vals = f_saved.clone();
+            let mget = self.imports.map_get();
+            let raw = self.call_rt_import_val(&mut cursor.insts, mget, &[mp, key_w], Ty::I64);
+            let fvp = self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+            let f_ok = if let Some(inner_ty) = opt_inner {
+                let nil_cls = self.emit_const(
+                    &mut cursor.insts,
+                    Constant::I32(i32::try_from(radix_abi::VALOR_CLASS_NIHIL).unwrap_or(1)),
+                );
+                let z32 = self.emit_const(&mut cursor.insts, Constant::I32(0));
+                let is_imp = self.imports.value_is();
+                let is_nil = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    is_imp,
+                    &[fvp, nil_cls, z32],
+                    Ty::I8,
+                );
+                let inner_ok = self.emit_value_type_check_structural(
+                    fvp,
+                    inner_ty,
+                    cursor,
+                    completed,
+                    depth + 1,
+                )?;
+                self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, is_nil, inner_ok)
+            } else {
+                self.emit_value_type_check_structural(fvp, fty, cursor, completed, depth + 1)?
+            };
+            let inc = self.alloc_val();
+            cursor.insts.push(Inst {
+                results: vec![(inc, Ty::I64)],
+                op: Op::IntBin {
+                    op: IntBinOp::Add,
+                    lhs: matched_cnt,
+                    rhs: one64,
+                },
+            });
+            let z = self.emit_const(&mut cursor.insts, Constant::I8(0));
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: std::mem::take(&mut cursor.cur_bb_params),
+                insts: std::mem::take(&mut cursor.insts),
+                term: Term::Branch {
+                    cond: f_ok,
+                    then_bb: next_bb,
+                    then_args: vec![inc],
+                    else_bb: done_bb,
+                    else_args: vec![z],
+                },
+            });
+            matched_cnt = self.alloc_val();
+            cursor.cur_bb_id = next_bb;
+            cursor.cur_bb_params = vec![(matched_cnt, Ty::I64)];
+            cursor.insts = vec![];
+            cursor.block_vals = f_saved;
+        }
+        let len_imp = self.imports.map_length();
+        let actual_len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[mp], Ty::I64);
+        let exact = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, actual_len, matched_cnt);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: std::mem::take(&mut cursor.cur_bb_params),
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Jump {
+                target: done_bb,
+                args: vec![exact],
+            },
+        });
+        cursor.cur_bb_id = done_bb;
+        cursor.cur_bb_params = vec![(join_val, Ty::I8)];
+        cursor.insts = vec![];
+        cursor.block_vals = saved;
+        Ok(join_val)
     }
 
     fn chain_variant_field(
@@ -440,10 +1006,7 @@ impl FnLowerer<'_> {
                     _ => return Err(refuse("option-chain-index", &self.name)),
                 };
                 let (idx_val, idx_info) =
-                    self.lower_scalar_operand(idx_op, cursor, completed, None)?;
-                if !idx_info.ty.is_int() {
-                    return Err(refuse("non-int-array-index", &self.name));
-                }
+                    self.lower_chain_array_index(idx_op, cursor, completed)?;
                 let len_imp = self.imports.array_length();
                 let live_len =
                     self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
@@ -482,10 +1045,7 @@ impl FnLowerer<'_> {
                 ..
             } => {
                 let (idx_val, idx_info) =
-                    self.lower_scalar_operand(idx_op, cursor, completed, None)?;
-                if !idx_info.ty.is_int() {
-                    return Err(refuse("non-int-array-index", &self.name));
-                }
+                    self.lower_chain_array_index(idx_op, cursor, completed)?;
                 let live_len = self.alloc_val();
                 cursor.insts.push(Inst {
                     results: vec![(live_len, Ty::I64)],
@@ -588,6 +1148,30 @@ impl FnLowerer<'_> {
                 )
             }
             _ => Err(refuse("option-chain-index", &self.name)),
+        }
+    }
+
+    fn lower_chain_array_index(
+        &mut self,
+        idx_op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(ValId, crate::ScalarInfo), LowerError> {
+        let val = self.lower_typed_operand(idx_op, cursor, completed, None)?;
+        let i64_info = crate::ScalarInfo {
+            ty: Ty::I64,
+            policy: crate::ScalarPolicy::TrappingSigned,
+            bit_width: 64,
+        };
+        match val {
+            LoweredValue::Scalar(v, info) if info.ty.is_int() => Ok((v, info)),
+            LoweredValue::Physical { addr, layout, .. }
+                if crate::wide::wide_spec(&layout).is_some() =>
+            {
+                let v = self.narrow_wide_to_scalar(addr, i64_info, None, cursor, completed)?;
+                Ok((v, i64_info))
+            }
+            _ => Err(refuse("non-int-array-index", &self.name)),
         }
     }
 
