@@ -2591,3 +2591,251 @@ fn display_format_bits_and_panic_bits_oracle_parity() {
     ));
     assert_eq!(host.traps, vec!["0x0f".to_owned()]);
 }
+
+#[test]
+fn dynamic_non_native_map_sorts_keys_while_ledger_preserves_order() {
+    use radix_abi::{
+        SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH,
+        SYMBOL_ARRAY_SORT_BY_KEYS, SYMBOL_MAP_KEYS, SYMBOL_MAP_VALUES, SYMBOL_TEXT_CONCAT,
+        SYMBOL_TRAP, SYMBOL_VALOR_DISPLAY,
+    };
+
+    struct SortHost {
+        arrays: Vec<Vec<u64>>,
+        traps: Vec<String>,
+    }
+
+    impl SortHost {
+        fn read_str(mem: &OracleMemory, ptr: u64) -> String {
+            ConsoleTrapHost::read_len_prefixed_utf8(mem, ptr)
+        }
+
+        fn alloc_str(mem: &mut OracleMemory, s: &str) -> u64 {
+            let ptr = mem.alloc_bytes(8 + s.len(), 8);
+            mem.write(ptr, &(s.len() as i64).to_le_bytes()).unwrap();
+            mem.write(ptr + 8, s.as_bytes()).unwrap();
+            ptr
+        }
+    }
+
+    impl RuntimeHost for SortHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            let args = &args[1..]; // skip arena
+            match import.name.as_str() {
+                SYMBOL_MAP_KEYS => {
+                    let kz = Self::alloc_str(mem, "z");
+                    let ka = Self::alloc_str(mem, "a");
+                    let kb = Self::alloc_str(mem, "b");
+                    let id = self.arrays.len() as u64 + 1;
+                    self.arrays.push(vec![kz, ka, kb]);
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_MAP_VALUES => {
+                    let vz = Self::alloc_str(mem, "3");
+                    let va = Self::alloc_str(mem, "1");
+                    let vb = Self::alloc_str(mem, "2");
+                    let lz = self.arrays.len() as u64 + 1;
+                    self.arrays.push(vec![vz]);
+                    let la = self.arrays.len() as u64 + 1;
+                    self.arrays.push(vec![va]);
+                    let lb = self.arrays.len() as u64 + 1;
+                    self.arrays.push(vec![vb]);
+                    let id = self.arrays.len() as u64 + 1;
+                    self.arrays.push(vec![lz, la, lb]);
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_ARRAY_NEW => {
+                    let id = self.arrays.len() as u64 + 1;
+                    self.arrays.push(Vec::new());
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_ARRAY_PUSH => {
+                    let (Scalar::Ptr(id), Scalar::I64(val)) = (args[0], args[1]) else {
+                        panic!("bad array_push args: {args:?}");
+                    };
+                    self.arrays[id as usize - 1].push(val.cast_unsigned());
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_ARRAY_LENGTH => {
+                    let Scalar::Ptr(id) = args[0] else {
+                        panic!("bad array_length args: {args:?}");
+                    };
+                    Ok(Some(Scalar::I64(self.arrays[id as usize - 1].len() as i64)))
+                }
+                SYMBOL_ARRAY_GET => {
+                    let (Scalar::Ptr(id), Scalar::I64(idx)) = (args[0], args[1]) else {
+                        panic!("bad array_get args: {args:?}");
+                    };
+                    let val = self.arrays[id as usize - 1][idx as usize];
+                    Ok(Some(Scalar::I64(val.cast_signed())))
+                }
+                SYMBOL_ARRAY_SORT_BY_KEYS => {
+                    let (Scalar::Ptr(items_id), Scalar::Ptr(keys_id)) = (args[0], args[1]) else {
+                        panic!("bad array_sort_by_keys args: {args:?}");
+                    };
+                    let items = self.arrays[items_id as usize - 1].clone();
+                    let sort_keys: Vec<String> = self.arrays[keys_id as usize - 1]
+                        .iter()
+                        .map(|&p| Self::read_str(mem, p))
+                        .collect();
+                    let mut order: Vec<usize> = (0..items.len()).collect();
+                    order.sort_by(|&a, &b| sort_keys[a].as_bytes().cmp(sort_keys[b].as_bytes()));
+                    let sorted: Vec<u64> = order.into_iter().map(|i| items[i]).collect();
+                    let id = self.arrays.len() as u64 + 1;
+                    self.arrays.push(sorted);
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_TEXT_CONCAT => {
+                    let (Scalar::Ptr(a), Scalar::Ptr(b)) = (args[0], args[1]) else {
+                        panic!("bad text_concat args: {args:?}");
+                    };
+                    let out = format!("{}{}", Self::read_str(mem, a), Self::read_str(mem, b));
+                    Ok(Some(Scalar::Ptr(Self::alloc_str(mem, &out))))
+                }
+                SYMBOL_VALOR_DISPLAY => {
+                    let Scalar::Ptr(p) = args[0] else {
+                        panic!("bad valor_display args: {args:?}");
+                    };
+                    Ok(Some(Scalar::Ptr(p)))
+                }
+                SYMBOL_TRAP => {
+                    let Scalar::Ptr(p) = args[0] else {
+                        panic!("bad trap args: {args:?}");
+                    };
+                    self.traps.push(Self::read_str(mem, p));
+                    Ok(None)
+                }
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+
+    let build_and_run = |is_ledger: bool| -> (bool, Vec<String>) {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let empty_spec = interner.intern("");
+        let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+        let never_ty = MirType::semantic(types.primitive(Primitive::Never));
+        let str_ty = MirType::semantic(types.primitive(Primitive::String));
+        let val_ty = MirType::semantic(types.primitive(Primitive::Value));
+        let list_val_ty = MirType::semantic(types.intern(Type::Array(val_ty.semantic_id())));
+        let container_ty = MirType::semantic(types.intern(if is_ledger {
+            Type::Ledger(str_ty.semantic_id(), list_val_ty.semantic_id())
+        } else {
+            Type::Map(str_ty.semantic_id(), list_val_ty.semantic_id())
+        }));
+
+        let func = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: container_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            }],
+            locals: vec![local(0, container_ty), local(1, str_ty)],
+            temps: vec![],
+            blocks: vec![block(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(place(1)),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::FormatValue { spec: empty_spec },
+                                args: vec![MirOperand::Place(place(0))],
+                                return_ty: str_ty,
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Panic,
+                                args: vec![MirOperand::Place(place(1))],
+                                return_ty: never_ty,
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: span(),
+                },
+            )],
+            return_ty: void_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        };
+
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        let mir = ValidatedMir::new(
+            MirProgram {
+                functions: vec![func],
+            },
+            ctx,
+        )
+        .expect("valid MIR");
+        let lir = lower_program(&mir).expect("lower dynamic container format");
+        let checked = validate(&lir).expect("validate LIR");
+        let has_sort = lir
+            .imports
+            .iter()
+            .any(|i| i.name == SYMBOL_ARRAY_SORT_BY_KEYS);
+
+        let mut host = SortHost {
+            arrays: vec![],
+            traps: vec![],
+        };
+        let out = run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::Ptr(1)],
+            &mut host,
+        )
+        .expect("oracle run");
+        assert!(matches!(
+            out,
+            Outcome::Trapped {
+                kind: TrapKind::ProgramLogic,
+                ..
+            }
+        ));
+        (has_sort, host.traps)
+    };
+
+    let (map_sorts, map_out) = build_and_run(false);
+    let (ledger_sorts, ledger_out) = build_and_run(true);
+    assert!(
+        map_sorts,
+        "dynamic non-native Map must sort entries via array_sort_by_keys"
+    );
+    assert_eq!(
+        map_out,
+        vec![r#"{"a": [1], "b": [2], "z": [3]}"#.to_owned()]
+    );
+    assert!(
+        !ledger_sorts,
+        "Ledger must preserve insertion order and never call array_sort_by_keys"
+    );
+    assert_eq!(
+        ledger_out,
+        vec![r#"{"z": [3], "a": [1], "b": [2]}"#.to_owned()]
+    );
+}

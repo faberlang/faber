@@ -14,7 +14,8 @@ use crate::runtime::{DisplayCtx, holds_dynamic_data};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarPolicy, refuse};
 use radix_lexer::Symbol;
 use radix_lir::{
-    Block, BlockHint, CmpOp, Constant, Inst, IntBinOp, MemFlags, Op, Term, TrapKind, Ty, ValId,
+    Block, BlockHint, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, Term, TrapKind, Ty,
+    ValId,
 };
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirCollectionOp, MirConversion,
@@ -745,15 +746,142 @@ impl FnLowerer<'_> {
         }
 
         let keys_imp = self.imports.map_keys();
-        let keys = self.call_rt_import_val(&mut cursor.insts, keys_imp, &[ptr], Ty::Ptr);
-        let vals = if kind == HandleKind::Set {
+        let raw_keys_arr = self.call_rt_import_val(&mut cursor.insts, keys_imp, &[ptr], Ty::Ptr);
+        let raw_vals_arr = if kind == HandleKind::Set {
             None
         } else {
             let vals_imp = self.imports.map_values();
             Some(self.call_rt_import_val(&mut cursor.insts, vals_imp, &[ptr], Ty::Ptr))
         };
         let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[keys], Ty::I64);
+        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[raw_keys_arr], Ty::I64);
+        let elem_ctx = DisplayCtx {
+            in_collection: true,
+            dynamic,
+        };
+        // Non-ledger maps in dynamic display sort rows by bare rendered key bytes,
+        // matching `runtime/clif/src/map.rs::map_text_with`.
+        let (keys, vals) = if dynamic && kind == HandleKind::Map {
+            if let Some(vals_ptr) = raw_vals_arr {
+                let text_kind = self.emit_const(
+                    &mut cursor.insts,
+                    Constant::I32(i32::try_from(radix_abi::VALUE_KIND_TEXT).unwrap_or(14)),
+                );
+                let array_new_imp = self.imports.array_new();
+                let sort_keys = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    array_new_imp,
+                    &[text_kind],
+                    Ty::Ptr,
+                );
+                let sk_i0 = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                let sk_hdr_bb = self.alloc_block();
+                let sk_body_bb = self.alloc_block();
+                let sk_done_bb = self.alloc_block();
+                let cur_insts = std::mem::take(&mut cursor.insts);
+                let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: cur_params,
+                    insts: cur_insts,
+                    term: Term::Jump {
+                        target: sk_hdr_bb,
+                        args: vec![sk_i0],
+                    },
+                });
+                let sk_i = self.alloc_val();
+                cursor.cur_bb_id = sk_hdr_bb;
+                cursor.cur_bb_params = vec![(sk_i, Ty::I64)];
+                cursor.insts = vec![];
+                let sk_cond = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, sk_i, len);
+                let sk_hdr_insts = std::mem::take(&mut cursor.insts);
+                let sk_hdr_params = std::mem::take(&mut cursor.cur_bb_params);
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: sk_hdr_params,
+                    insts: sk_hdr_insts,
+                    term: Term::Branch {
+                        cond: sk_cond,
+                        then_bb: sk_body_bb,
+                        then_args: vec![],
+                        else_bb: sk_done_bb,
+                        else_args: vec![],
+                    },
+                });
+                cursor.cur_bb_id = sk_body_bb;
+                cursor.cur_bb_params = vec![];
+                cursor.insts = vec![];
+                let get_imp = self.imports.array_get();
+                let raw_k = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    get_imp,
+                    &[raw_keys_arr, sk_i],
+                    Ty::I64,
+                );
+                let k_val = self.decode_array_elem_value(&mut cursor.insts, raw_k, &key_repr);
+                let bare_k_txt = self.render_lowered_value_to_text_ctx(
+                    k_val,
+                    Some(key_ty_id),
+                    elem_ctx,
+                    cursor,
+                    completed,
+                )?;
+                let k_txt_word =
+                    self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, bare_k_txt, Ty::I64);
+                let push_imp = self.imports.array_push();
+                self.call_rt_import_val(
+                    &mut cursor.insts,
+                    push_imp,
+                    &[sort_keys, k_txt_word],
+                    Ty::Ptr,
+                );
+                let sk_one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+                let sk_next = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(sk_next, Ty::I64)],
+                    op: Op::IntBin {
+                        op: IntBinOp::Add,
+                        lhs: sk_i,
+                        rhs: sk_one,
+                    },
+                });
+                let sk_body_insts = std::mem::take(&mut cursor.insts);
+                let sk_body_params = std::mem::take(&mut cursor.cur_bb_params);
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: sk_body_params,
+                    insts: sk_body_insts,
+                    term: Term::Jump {
+                        target: sk_hdr_bb,
+                        args: vec![sk_next],
+                    },
+                });
+                cursor.cur_bb_id = sk_done_bb;
+                cursor.cur_bb_params = vec![];
+                cursor.insts = vec![];
+                let sort_imp = self.imports.array_sort_by_keys();
+                let sorted_keys = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    sort_imp,
+                    &[raw_keys_arr, sort_keys],
+                    Ty::Ptr,
+                );
+                let sorted_vals = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    sort_imp,
+                    &[vals_ptr, sort_keys],
+                    Ty::Ptr,
+                );
+                (sorted_keys, Some(sorted_vals))
+            } else {
+                (raw_keys_arr, None)
+            }
+        } else {
+            (raw_keys_arr, raw_vals_arr)
+        };
         let (open_s, close_s) = if kind == HandleKind::Set {
             ("[", "]")
         } else {
@@ -808,10 +936,6 @@ impl FnLowerer<'_> {
         let get_imp = self.imports.array_get();
         let raw_k = self.call_rt_import_val(&mut cursor.insts, get_imp, &[keys, i_param], Ty::I64);
         let k_val = self.decode_array_elem_value(&mut cursor.insts, raw_k, &key_repr);
-        let elem_ctx = DisplayCtx {
-            in_collection: true,
-            dynamic,
-        };
         let acc_next = if let (Some(vals_ptr), Some(v_repr)) = (vals, val_repr.as_ref()) {
             let k_txt = if matches!(key_repr, ValueRepr::Handle(HandleKind::Text)) {
                 let LoweredValue::Handle { ptr: kp, .. } = k_val else {
