@@ -1,0 +1,636 @@
++++ toml
+locale = "en"
+
++++ faber
+# Statement, block, and parameter lowering for `faber-emit-python`.
+
+import from "./hir"
+import from "./state"
+import from "./expr"
+
+fn block_expr(state.Emitter em, int node) → int ⇥ string {
+    let _ expression ← em.kids(node)
+
+    if expression.length() ≢ 5 or em.tag(expression[4]) ≢ "block-expr" then throw "expected block expression"
+
+    let _ block ← em.kids(expression[4])
+
+    if block.length() ≢ 2 then throw "invalid block expression"
+
+    return block[1]
+}
+
+@ public
+fn parameters(mut state.Emitter em, int node) → list<string> ⇥ string {
+    if em.tag(node) ≢ "parameters" then throw "invalid parameters"
+
+    let _ params ← em.kids(node)
+    mut list<string> names ← []
+
+    for range 1 ‥ params.length() let j {
+        let _ param ← em.kids(params[j])
+
+        if param.length() ≺ 8 or em.atom(param[5]) ≢ "#false" or em.atom(param[6]) ≢ "#false" or ¬ hir.is_nil(em.tree, param[7]) then throw "unsupported parameter policy"
+
+        if em.atom(param[4]) ≡ "mut" {
+            let _ ty ← em.type_node(param[3])
+            let _ ref_parts ← em.kids(ty)
+
+            if em.tag(ty) ≢ "ref" or ref_parts.length() ≢ 3 or em.atom(ref_parts[1]) ≢ "mutable" then throw "unsupported mutable type"
+
+            names.append(em.cell(param[1]))
+        }
+        elif em.atom(param[4]) ≡ "owned" {
+            if ¬ ["int", "bool", "b8", "char", "string", "ascii", "option", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func"].contains(em.type_name(hir.parse_int_atom(em.tree, param[3]))) then throw "unsupported parameter type"
+
+            names.append(em.bind(param[1]))
+        }
+        else {
+            throw "unsupported parameter mode"
+        }
+    }
+
+    return names
+}
+
+fn match_lines(mut state.Emitter em, int node, string indent) → list<string> ⇥ string {
+    let _ parts ← em.kids(node)
+
+    if parts.length() ≢ 4 or em.atom(parts[3]) ≢ "#false" then throw "unsupported match mode"
+
+    let _ subjects ← em.kids(parts[1])
+    let _ arms ← em.kids(parts[2])
+
+    if subjects.length() ≢ 2 or arms.length() ≺ 2 then throw "unsupported match subjects"
+
+    let _ subject ← "_subject_§"(node)
+    mut list<string> lines ← ["§§ = §"(indent, subject, expr.emit_expr(mut em, subjects[1]))]
+    let _ nested ← indent + "    "
+
+    for range 1 ‥ arms.length() let i {
+        let _ arm ← em.kids(arms[i])
+
+        if arm.length() ≺ 3 then throw "invalid match arm"
+
+        let _ patterns ← em.kids(arm[1])
+
+        if patterns.length() ≢ 2 then throw "unsupported match patterns"
+
+        let _ pattern ← em.kids(patterns[1])
+        let _ tag ← em.tag(patterns[1])
+        mut string condition ← ""
+        mut list<string> assignments ← []
+
+        if tag ≡ "variant" and pattern.length() ≽ 2 {
+            let _ name ← em.name(pattern[1])
+
+            if ¬ em.variants.has(name) then throw "unknown variant"
+
+            let _ fields ← em.variants[name]
+
+            if pattern.length() ≻ fields.length() + 2 then throw "invalid pattern arity"
+
+            condition ← "_is_kind(§, §)"(subject, state.literal(name))
+
+            for range 2 ‥ pattern.length() let j {
+                let _ binding ← em.kids(pattern[j])
+
+                if binding.length() ≺ 2 or em.tag(pattern[j]) ≢ "binding" then throw "unsupported variant binding"
+
+                assignments.append("§§ = §[§]"(nested, em.bind(binding[1]), subject, state.literal(fields[j - 2])))
+            }
+        }
+        elif pattern.length() ≡ 4 and (tag ≡ "type-test" or tag ≡ "family") {
+            let _ binding_id ← when tag ≡ "family" then pattern[2] else pattern[3]
+
+            if tag ≡ "family" {
+                if em.atom(pattern[1]) ≢ "record" then throw "unsupported type family"
+
+                condition ← "_is_kind(§, 'record')"(subject)
+            }
+            else {
+                if ¬ hir.is_nil(em.tree, pattern[2]) then throw "unsupported type pattern"
+
+                let _ ty ← em.type_name(hir.parse_int_atom(em.tree, pattern[1]))
+
+                if ty ≡ "int" then condition ← "type(§) is int"(subject)
+                elif ty ≡ "bool" then condition ← "type(§) is bool"(subject)
+                elif ty ≡ "none" then condition ← "§ is None"(subject)
+                elif ty ≡ "string" then condition ← "type(§) is str"(subject)
+                else {
+                    condition ← "_is_kind(§, §)"(subject, state.literal(em.object_kind(pattern[1])))
+                }
+            }
+
+            if ¬ hir.is_nil(em.tree, binding_id) {
+                let _ binding ← em.kids(binding_id)
+
+                if em.tag(binding_id) ≢ "binding" or binding.length() ≺ 2 then throw "invalid type binding"
+
+                assignments.append("§§ = §"(nested, em.bind(binding[1]), subject))
+            }
+        }
+        else {
+            throw "unsupported match pattern"
+        }
+
+        let _ keyword ← when i ≡ 1 then "if" else "elif"
+        lines.append("§§ §:"(indent, keyword, condition))
+
+        for from assignments let line {
+            lines.append(line)
+        }
+
+        let _ arm_block ← block_expr(em, arm[2])
+
+        for from emit_block(mut em, arm_block, nested) let line {
+            lines.append(line)
+        }
+    }
+
+    return lines
+}
+
+fn handled(mut state.Emitter em, list<int> parts, string indent) → list<string> ⇥ string {
+    if parts.length() ≢ 3 or em.tag(parts[2]) ≢ "catch" then throw "unsupported handler"
+
+    let _ handler ← em.kids(parts[2])
+
+    if handler.length() ≺ 5 then throw "malformed catch"
+
+    let _ name ← em.bind(handler[1])
+    let _ nested ← indent + "    "
+    mut list<string> lines ← [indent + "try:"]
+
+    for from emit_block(mut em, parts[1], nested) let line {
+        lines.append(line)
+    }
+
+    lines.append(indent + "except _Failure as _failure:")
+    lines.append("§§ = _failure.args[0]"(nested, name))
+
+    for from emit_block(mut em, handler[4], nested) let line {
+        lines.append(line)
+    }
+
+    return lines
+}
+
+fn local_lines(mut state.Emitter em, int node, string indent) → list<string> ⇥ string {
+    let _ local ← em.kids(node)
+
+    if local.length() ≺ 8 then throw "malformed local"
+
+    if em.atom(local[7]) ≡ "#true" and hir.is_nil(em.tree, local[4]) and em.entry_plan ≢ "" {
+        let _ line ← "§§ = §"(indent, em.bind(local[1]), em.entry_plan)
+        em.entry_plan ← ""
+        return [line]
+    }
+
+    if ¬ ["int", "bool", "b8", "string", "ascii", "option", "char", "array", "bounded-array", "tuple", "promise", "float", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor", "sparse"].contains(em.type_name(hir.parse_int_atom(em.tree, local[3]))) then throw "unsupported local type"
+
+    let _ e ← em.kids(local[4])
+
+    if e.length() ≢ 5 then throw "unsupported uninitialized local"
+
+    if em.tag(e[4]) ≡ "closure" {
+        let _ closure ← em.kids(e[4])
+
+        if closure.length() ≢ 5 or ¬ hir.is_nil(em.tree, closure[3]) or em.atom(local[5]) ≢ "#false" then throw "unsupported closure"
+
+        let _ name ← em.bind(local[1])
+        let _ args ← parameters(mut em, closure[1])
+        let _ prev_return ← em.return_type
+        em.return_type ← ""
+        mut list<string> lines ← ["§def §(§):"(indent, name, args.join(", "))]
+
+        let _ body_block ← block_expr(em, closure[4])
+
+        for from emit_block(mut em, body_block, indent + "    ") let line {
+            lines.append(line)
+        }
+
+        em.return_type ← prev_return
+        return lines
+    }
+
+    mut string val ← ""
+
+    if em.tag(e[4]) ≡ "conversion-assign" {
+        let _ parts ← em.kids(e[4])
+
+        if parts.length() ≢ 5 or ¬ hir.is_nil(em.tree, parts[3]) or em.kids(parts[4]).length() ≢ 1 then throw "unsupported conversion assignment"
+
+        let _ lhs ← em.kids(parts[1])
+
+        if lhs.length() ≢ 5 or em.tag(lhs[4]) ≢ "path" or em.atom(lhs[3]) ≢ em.atom(local[3]) then throw "invalid conversion place"
+
+        let _ path ← em.kids(lhs[4])
+
+        if path.length() ≢ 2 or hir.decode_def_id(em.tree, path[1]) ≢ hir.decode_def_id(em.tree, local[1]) then throw "invalid conversion binding"
+
+        if em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "tensor" then state.unsupported_feature("unsupported tensor conversion assignment")
+
+        val ← expr.parse_text(mut em, parts[2], local[3])
+    }
+    else {
+        val ← expr.emit_expr(mut em, local[4])
+    }
+
+    if em.atom(local[6]) ≡ "#true" {
+        if ¬ em.async_context then throw "await outside async body"
+
+        val ← "(await §)"(val)
+    }
+
+    if em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "f32" {
+        val ← "_f32(§)"(val)
+    }
+
+    if em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "promise" {
+        if ¬ em.async_context then throw "promise outside async context"
+
+        val ← "asyncio.ensure_future(§)"(val)
+    }
+
+    if em.atom(local[5]) ≡ "#true" then return ["§§ = [§]"(indent, em.cell(local[1]), val)]
+
+    return ["§§ = §"(indent, em.bind(local[1]), val)]
+}
+
+fn range_source(mut state.Emitter em, int node, bool finite) → string ⇥ string {
+    let _ source ← em.kids(node)
+
+    if source.length() ≢ 5 or em.tag(source[4]) ≢ "range" then throw "unsupported iteration source"
+
+    let _ bounds ← em.kids(source[4])
+
+    if bounds.length() ≢ 8 or ¬ ["#true", "#false"].contains(em.atom(bounds[4])) or ¬ ["#true", "#false"].contains(em.atom(bounds[5])) or ¬ ["exclusive", "inclusive"].contains(em.atom(bounds[6])) then throw "unsupported range"
+
+    if ¬ ["absent", "known-positive", "known-nonpositive", "unknown"].contains(em.atom(bounds[7])) then throw "invalid range step fact"
+
+    let _ limit ← em.kids(bounds[2])
+
+    if limit.length() ≢ 5 then throw "invalid range limit"
+
+    let _ lit ← em.kids(limit[4])
+    let _ start ← expr.emit_expr(mut em, bounds[1])
+    let _ step ← when hir.is_nil(em.tree, bounds[3]) then "1" else expr.emit_expr(mut em, bounds[3])
+
+    if em.tag(limit[4]) ≡ "literal" and lit.length() ≡ 2 and em.tag(lit[1]) ≡ "infinity" {
+        if finite or em.atom(bounds[5]) ≡ "#true" or em.kids(lit[1]).length() ≢ 1 then throw "unsupported infinite bound"
+
+        let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
+        return "_walk(§, None, §, False, §, False)"(start, step, implied)
+    }
+
+    let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
+    let _ inclusive ← when em.atom(bounds[6]) ≡ "inclusive" then "True" else "False"
+    let _ descending ← when em.atom(bounds[5]) ≡ "#true" then "True" else "False"
+    return "_walk(§, §, §, §, §, §)"(start, expr.emit_expr(mut em, bounds[2]), step, inclusive, implied, descending)
+}
+
+fn iteration(mut state.Emitter em, int node, string indent) → list<string> ⇥ string {
+    let _ parts ← em.kids(node)
+    mut string source ← ""
+    mut string binding ← ""
+    mut int body ← -1
+    mut int guard_node ← -1
+    mut int filter ← -1
+    mut list<string> mutable_names ← []
+
+    if em.tag(node) ≡ "for" {
+        if parts.length() ≢ 13 or ¬ hir.is_nil(em.tree, parts[3]) or em.atom(parts[8]) ≢ "0" or ¬ ["#false", "#true"].contains(em.atom(parts[12])) then throw "unsupported iteration policy"
+
+        if em.atom(parts[1]) ≡ "range" then source ← range_source(mut em, parts[7], false)
+        elif em.atom(parts[1]) ≡ "from" and ["string", "ascii", "array", "bounded-array", "tensor"].contains(em.operand_type(parts[7])) then source ← expr.emit_expr(mut em, parts[7])
+        else {
+            throw "unsupported loop source"
+        }
+
+        binding ← em.bind(parts[4])
+
+        if em.atom(parts[12]) ≡ "#true" then mutable_names.append(binding)
+
+        let _ coords ← em.kids(parts[2])
+
+        if coords.length() ≡ 2 {
+            if em.operand_type(parts[7]) ≡ "tensor" then throw "unsupported tensor coordinates"
+
+            let _ coord ← em.kids(coords[1])
+
+            if coord.length() ≢ 3 then throw "unsupported coordinate binding"
+
+            binding ← "§, §"(em.bind(coord[1]), binding)
+            source ← "enumerate(§)"(source)
+        }
+        elif coords.length() ≢ 1 then throw "unsupported loop coordinates"
+
+        guard_node ← parts[9]
+        filter ← parts[10]
+        body ← parts[11]
+    }
+    else {
+        if parts.length() ≢ 10 or em.atom(parts[4]) ≢ "0" or ¬ ["#false", "#true"].contains(em.atom(parts[8])) or ¬ hir.is_nil(em.tree, parts[9]) then throw "unsupported lockstep policy"
+
+        let _ sources ← em.kids(parts[1])
+        let _ bindings ← em.kids(parts[3])
+
+        if sources.length() ≺ 3 or sources.length() ≢ bindings.length() then throw "invalid lockstep arity"
+
+        mut list<string> inputs ← []
+        mut list<string> names ← []
+
+        for range 1 ‥ sources.length() let i {
+            let _ pair ← em.kids(bindings[i])
+
+            if pair.length() ≢ 3 then throw "invalid lockstep binding"
+
+            if em.operand_type(sources[i]) ≡ "array" then inputs.append(expr.emit_expr(mut em, sources[i]))
+            else {
+                let _ interval ← range_source(mut em, sources[i], true)
+                inputs.append(interval)
+            }
+
+            names.append(em.bind(pair[1]))
+        }
+
+        source ← "_lockstep(§)"(inputs.join(", "))
+
+        if em.atom(parts[8]) ≡ "#true" then mutable_names ← names
+
+        binding ← names.join(", ")
+        let _ coords ← em.kids(parts[2])
+
+        if coords.length() ≡ 2 {
+            let _ coord ← em.kids(coords[1])
+
+            if coord.length() ≢ 3 or em.tag(coords[1]) ≢ "binding" then throw "invalid lockstep coordinate"
+
+            binding ← "§, (§)"(em.bind(coord[1]), binding)
+            source ← "enumerate(§)"(source)
+        }
+        elif coords.length() ≢ 1 then throw "unsupported lockstep coordinates"
+
+        guard_node ← parts[5]
+        filter ← parts[6]
+        body ← parts[7]
+    }
+
+    mut list<string> lines ← ["§for § in §:"(indent, binding, source)]
+    let _ nested ← indent + "    "
+
+    for from mutable_names let name {
+        em.cells[name] ← name
+        lines.append("§§ = [§]"(nested, name, name))
+    }
+
+    if ¬ hir.is_nil(em.tree, guard_node) {
+        let _ rule ← em.kids(guard_node)
+
+        if rule.length() ≢ 3 or ¬ ["while", "until"].contains(em.atom(rule[1])) then throw "invalid iteration guard"
+
+        let _ polarity ← when em.atom(rule[1]) ≡ "while" then "not " else ""
+        lines.append("§if §(§): break"(nested, polarity, expr.emit_expr(mut em, rule[2])))
+    }
+
+    if ¬ hir.is_nil(em.tree, filter) then lines.append("§if not (§): continue"(nested, expr.emit_expr(mut em, filter)))
+
+    em.loop_depth ← em.loop_depth + 1
+
+    for from emit_block(mut em, body, nested) let line {
+        lines.append(line)
+    }
+
+    em.loop_depth ← em.loop_depth - 1
+    return lines
+}
+
+fn branch(mut state.Emitter em, int node, string indent) → list<string> ⇥ string {
+    let _ parts ← em.kids(node)
+
+    if em.tag(node) ≢ "if" or parts.length() ≢ 5 or ¬ hir.is_nil(em.tree, parts[3]) then throw "unsupported conditional"
+
+    if em.expr_type(parts[1]) ≢ "bool" then throw "unsupported condition type"
+
+    mut list<string> lines ← ["§if §:"(indent, expr.emit_expr(mut em, parts[1]))]
+
+    for from emit_block(mut em, parts[2], indent + "    ") let line {
+        lines.append(line)
+    }
+
+    if ¬ hir.is_nil(em.tree, parts[4]) {
+        lines.append(indent + "else:")
+
+        for from emit_block(mut em, parts[4], indent + "    ") let line {
+            lines.append(line)
+        }
+    }
+
+    return lines
+}
+
+@ public
+fn emit_block(mut state.Emitter em, int node, string indent) → list<string> ⇥ string {
+    let _ ks ← em.kids(node)
+
+    if em.tag(node) ≢ "block" or ks.length() ≺ 3 then throw "malformed block"
+
+    let _ statements ← em.kids(ks[1])
+    mut list<string> out ← []
+
+    for range 1 ‥ statements.length() let i {
+        let _ st ← em.kids(statements[i])
+
+        if st.length() ≺ 4 then throw "malformed statement"
+
+        let _ body ← st[3]
+        let _ parts ← em.kids(body)
+        let _ tag ← em.tag(body)
+
+        if tag ≡ "return" and parts.length() ≽ 2 {
+            if hir.is_nil(em.tree, parts[1]) then out.append(indent + "return")
+            else {
+                mut string ret_val ← expr.emit_expr(mut em, parts[1])
+
+                if em.return_type ≡ "f32" {
+                    ret_val ← "_f32(§)"(ret_val)
+                }
+
+                out.append("§return §"(indent, ret_val))
+            }
+        }
+        elif tag ≡ "continue" and em.loop_depth ≻ 0 then out.append(indent + "continue")
+        elif tag ≡ "break" and em.loop_depth ≻ 0 {
+            out.append(indent + "break")
+        }
+        elif tag ≡ "local-statement" and parts.length() ≽ 2 {
+            for from local_lines(mut em, parts[1], indent) let line {
+                out.append(line)
+            }
+        }
+        elif tag ≡ "expr" and parts.length() ≽ 2 {
+            let _ e ← em.kids(parts[1])
+
+            if e.length() ≺ 5 then throw "malformed expression statement"
+
+            if em.tag(e[4]) ≡ "assert" {
+                let _ assertion ← em.kids(e[4])
+
+                if assertion.length() ≢ 3 or ¬ hir.is_nil(em.tree, assertion[2]) then throw "unsupported assertion message"
+
+                out.append("§if not (§): _abort()"(indent, expr.emit_expr(mut em, assertion[1])))
+                continue
+            }
+
+            if em.tag(e[4]) ≡ "panic" {
+                let _ failure ← em.kids(e[4])
+
+                if failure.length() ≢ 2 or em.operand_type(failure[1]) ≢ "string" then throw "unsupported panic"
+
+                out.append("§_abort(§)"(indent, expr.emit_expr(mut em, failure[1])))
+                continue
+            }
+
+            if em.tag(e[4]) ≡ "throw" {
+                let _ failure ← em.kids(e[4])
+
+                if failure.length() ≢ 2 then throw "invalid throw"
+
+                out.append("§raise _Failure(§)"(indent, expr.emit_expr(mut em, failure[1])))
+                continue
+            }
+
+            if em.tag(e[4]) ≡ "handled" {
+                let _ handler_parts ← em.kids(e[4])
+
+                for from handled(mut em, handler_parts, indent) let line {
+                    out.append(line)
+                }
+
+                continue
+            }
+
+            if em.tag(e[4]) ≡ "match" {
+                for from match_lines(mut em, e[4], indent) let line {
+                    out.append(line)
+                }
+
+                continue
+            }
+
+            if ["method-call", "call"].contains(em.tag(e[4])) {
+                out.append(indent + expr.emit_expr(mut em, parts[1]))
+                continue
+            }
+
+            if em.tag(e[4]) ≡ "assign" {
+                let _ assign ← em.kids(e[4])
+
+                if assign.length() ≢ 3 then throw "invalid assignment"
+
+                let _ lhs ← em.kids(assign[1])
+
+                if lhs.length() ≢ 5 then throw "invalid assignment place"
+
+                if em.tag(lhs[4]) ≡ "index" {
+                    let _ index ← em.kids(lhs[4])
+
+                    if index.length() ≡ 3 and em.operand_type(index[1]) ≡ "tensor" {
+                        let _ input ← em.kids(index[1])
+                        out.append("§_put(§, §, §, §, §)"(indent, expr.emit_expr(mut em, index[1]), em.tensor_shape(input[3]), expr.emit_expr(mut em, index[2]), expr.emit_expr(mut em, assign[2]), state.literal(em.tensor_element(input[3]))))
+                        continue
+                    }
+
+                    if index.length() ≢ 3 or em.operand_type(index[1]) ≢ "array" then throw "unsupported indexed assignment"
+
+                    out.append("§_set_index(§, §, §)"(indent, expr.emit_expr(mut em, index[1]), expr.emit_expr(mut em, index[2]), expr.emit_expr(mut em, assign[2])))
+                    continue
+                }
+
+                if ¬ ["path", "field"].contains(em.tag(lhs[4])) then throw "unsupported assignment"
+
+                mut string rhs ← expr.emit_expr(mut em, assign[2])
+
+                if em.operand_type(assign[1]) ≡ "f32" {
+                    rhs ← "_f32(§)"(rhs)
+                }
+
+                out.append("§§ = §"(indent, expr.emit_expr(mut em, assign[1]), rhs))
+                continue
+            }
+
+            if ["for", "for-lockstep"].contains(em.tag(e[4])) {
+                for from iteration(mut em, e[4], indent) let line {
+                    out.append(line)
+                }
+
+                continue
+            }
+
+            if em.tag(e[4]) ≡ "if" {
+                for from branch(mut em, e[4], indent) let line {
+                    out.append(line)
+                }
+
+                continue
+            }
+
+            let _ sink ← em.kids(e[4])
+
+            if em.tag(e[4]) ≢ "sink-into" or sink.length() ≺ 3 then throw "unsupported expression statement"
+
+            let _ target ← em.kids(sink[1])
+
+            if target.length() ≺ 5 then throw "invalid sink"
+
+            let _ field ← em.kids(target[4])
+
+            if em.tag(target[4]) ≢ "field" or field.length() ≺ 3 then throw "unsupported sink"
+
+            let _ base ← em.kids(field[1])
+
+            if base.length() ≺ 5 then throw "invalid sink base"
+
+            let _ path ← em.kids(base[4])
+
+            if em.console_def ≺ 0 or em.tag(base[4]) ≢ "path" or path.length() ≺ 2 or hir.decode_def_id(em.tree, path[1]) ≢ em.console_def then throw "unsupported sink provider"
+
+            let _ channel ← em.atom(field[2])
+
+            if ¬ ["out", "err"].contains(channel) then throw "unsupported console channel"
+
+            if ¬ ["string", "ascii"].contains(em.expr_type(sink[2])) then throw "unsupported sink value type"
+
+            let _ stream ← when channel ≡ "out" then "stdout" else "stderr"
+            out.append("§sys.§.write(§)"(indent, stream, expr.emit_expr(mut em, sink[2])))
+        }
+        else {
+            throw "unsupported statement " + tag
+        }
+    }
+
+    # An elif is a nested conditional in the else block's tail.
+    if ¬ hir.is_nil(em.tree, ks[2]) {
+        let _ tail ← em.kids(ks[2])
+
+        if em.tag(ks[2]) ≢ "expression" or tail.length() ≺ 5 then throw "unsupported block value"
+
+        if em.tag(tail[4]) ≡ "block-expr" {
+            let _ tail_block ← block_expr(em, ks[2])
+
+            for from emit_block(mut em, tail_block, indent) let line {
+                out.append(line)
+            }
+        }
+        else {
+            for from branch(mut em, tail[4], indent) let line {
+                out.append(line)
+            }
+        }
+    }
+
+    if out.length() ≡ 0 then out.append(indent + "pass")
+
+    return out
+}
