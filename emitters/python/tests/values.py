@@ -408,6 +408,6 @@ main args args {}
     check(cli, b"!hello", "show", "--loud", "hello")
     check(cli, b"-l", "show", "--", "-l")
     check(cli, b"2.1\n", "--version")
-    check(cli, b"", "show", stderr=b"error: missing operand 'text'\n", status=2)
-    check(cli, b"", "--bad", stderr=b"error: unknown option '--bad'\n", status=2)
+    check(cli, b"", "show", stderr=b"error: missing operand 'text'\nUsage: demo show [OPTIONS] <text>\n", status=2)
+    check(cli, b"", "--bad", stderr=b"error: unknown option '--bad'\nUsage: demo [OPTIONS] <COMMAND>\n", status=2)
     print("Collection, generic, union, capture, recovery, decimal, tensor and CLI probes passed")
