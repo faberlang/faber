@@ -341,4 +341,77 @@
       (block bb0
         (inst (res (v0 f32)) (const (f32 +nan.0)))
         (ret v0)))
+
+    (fn fn59 "f64_neg_one" (sig (cc fast) (params) (rets f64))
+      (block bb0
+        (inst (res (v0 f64)) (const (f64 -1.0)))
+        (ret v0)))
+
+    (fn fn60 "f64_neg_frac" (sig (cc fast) (params) (rets f64))
+      (block bb0
+        (inst (res (v0 f64)) (const (f64 -2.5)))
+        (ret v0)))
+
+    (fn fn61 "f64_neg_zero" (sig (cc fast) (params) (rets f64))
+      (block bb0
+        (inst (res (v0 f64)) (const (f64 -0.0)))
+        (ret v0)))
+
+    (fn fn62 "f64_neg_payload_nan" (sig (cc fast) (params) (rets f64))
+      (block bb0
+        (inst (res (v0 f64)) (const (f64 +nan.0xfff8000000000456)))
+        (ret v0)))
+
+    (fn fn63 "f32_neg_payload_nan" (sig (cc fast) (params) (rets f32))
+      (block bb0
+        (inst (res (v0 f32)) (const (f32 +nan.0xfff8000000000000)))
+        (ret v0)))
+
+    ;; 8. Out-of-order CFG live-in register-allocation regression:
+    ;; bb2 (cold, emitted after bb1) dominates bb1 (normal, emitted before bb2)
+    ;; and defines v10..v13 which must survive fresh defs + a call inside bb1.
+    (fn fn64 "cfg_clobber_call" (sig (cc fast) (params i64 i64) (rets i64))
+      (block bb0 (params (v0 i64) (v1 i64))
+        (inst (res (v2 i64)) (int add v0 v1))
+        (inst (res (v3 i64)) (bit xor v2 v0))
+        (inst (res (v4 i64)) (int add v3 v1))
+        (ret v4)))
+
+    (fn fn65 "cfg_ooo_live_in" (sig (cc fast) (params i64 i64 i64 i64) (rets i64))
+      (block bb0 (params (v0 i64) (v1 i64) (v2 i64) (v3 i64))
+        (inst (res (v4 i64)) (const (i64 +0)))
+        (inst (res (v5 i8)) (cmp ne v0 v4))
+        (br v5 (bb2) (bb3)))
+      (block bb1
+        (inst (res (v20 i64)) (const (i64 +1)))
+        (inst (res (v21 i64)) (const (i64 +2)))
+        (inst (res (v22 i64)) (const (i64 +3)))
+        (inst (res (v23 i64)) (const (i64 +4)))
+        (inst (res (v24 i64)) (const (i64 +5)))
+        (inst (res (v25 i64)) (const (i64 +6)))
+        (inst (res (v26 i64)) (int add v20 v21))
+        (inst (res (v27 i64)) (int add v22 v23))
+        (inst (res (v28 i64)) (int add v24 v25))
+        (inst (res (v29 i64)) (call fn64 v26 v27))
+        (inst (res (v30 i64)) (int add v29 v28))
+        (inst (res (v31 i64)) (int add v10 v11))
+        (inst (res (v32 i64)) (int add v12 v13))
+        (inst (res (v33 i64)) (int add v31 v32))
+        (inst (res (v34 i64)) (int add v33 v30))
+        (ret v34))
+      (block bb2 (hint cold)
+        (inst (res (v6 i64)) (const (i64 +10)))
+        (inst (res (v7 i64)) (const (i64 +20)))
+        (inst (res (v8 i64)) (const (i64 +30)))
+        (inst (res (v9 i64)) (const (i64 +40)))
+        (inst (res (v10 i64)) (int add v0 v6))
+        (inst (res (v11 i64)) (int add v1 v7))
+        (inst (res (v12 i64)) (int add v2 v8))
+        (inst (res (v13 i64)) (int add v3 v9))
+        (inst (res (v14 i8)) (cmp eq v1 v4))
+        (br v14 (bb1) (bb4)))
+      (block bb3 (hint cold)
+        (ret v0))
+      (block bb4 (hint cold)
+        (jmp (bb1))))
   ))

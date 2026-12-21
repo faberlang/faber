@@ -2700,31 +2700,41 @@ fn allocate_optimized(lir.LirFunc f, list<int> block_order, list<int> reg_pool, 
         }
     }
 
-    # Compute loop-aware live intervals + use counts.
-    mut map<string, int> block_start ← {}
+    # Compute CFG-exact live intervals + use counts.
+    let int nblocks ← block_order.length()
+    mut map<string, int> blk_ord_idx ← {}
+    mut list<int> blk_start ← []
+    mut list<int> blk_end ← []
+    mut list<map<string, bool>> blk_use ← []
+    mut list<map<string, bool>> blk_def ← []
     mut map<string, int> first_pos ← {}
     mut map<string, int> last_use ← {}
     mut list<string> interval_vals ← []
     mut map<string, int> val_use_counts ← {}
     mut list<int> call_positions ← []
-    mut list<int> edge_pos ← []
-    mut list<string> edge_tgt ← []
     mut int pos ← 0
 
-    for from block_order let bi {
-        let lir.LirBlock b ← f.blocks[bi]
-        block_start[b.id] ← pos
+    for range 0 ‥ nblocks let oi {
+        let lir.LirBlock b ← f.blocks[block_order[oi]]
+        blk_ord_idx[b.id] ← oi
+        blk_start.append(pos)
+        mut map<string, bool> u_set ← {}
+        mut map<string, bool> d_set ← {}
 
         for from b.param_names let pn {
-            if ¬ (pn ∈ first_pos) {
-                first_pos[pn] ← pos
-                last_use[pn] ← pos
-                interval_vals.append(pn)
-            }
-            else {
-                if pos ≺ first_pos[pn] then first_pos[pn] ← pos
+            if ¬ (pn ∈ elided_vals) and ¬ (pn ∈ slot_load_alias) {
+                if ¬ (pn ∈ first_pos) {
+                    first_pos[pn] ← pos
+                    last_use[pn] ← pos
+                    interval_vals.append(pn)
+                }
+                else {
+                    if pos ≺ first_pos[pn] then first_pos[pn] ← pos
 
-                if pos ≻ last_use[pn] then last_use[pn] ← pos
+                    if pos ≻ last_use[pn] then last_use[pn] ← pos
+                }
+
+                d_set[pn] ← true
             }
         }
 
@@ -2754,6 +2764,8 @@ fn allocate_optimized(lir.LirFunc f, list<int> block_order, list<int> reg_pool, 
 
                             if pos ≻ last_use[u] then last_use[u] ← pos
                         }
+
+                        if ¬ (u ∈ d_set) then u_set[u] ← true
                     }
                 }
             }
@@ -2770,6 +2782,8 @@ fn allocate_optimized(lir.LirFunc f, list<int> block_order, list<int> reg_pool, 
 
                         if pos ≻ last_use[rv] then last_use[rv] ← pos
                     }
+
+                    d_set[rv] ← true
                 }
             }
 
@@ -2792,41 +2806,95 @@ fn allocate_optimized(lir.LirFunc f, list<int> block_order, list<int> reg_pool, 
 
                         if pos ≻ last_use[u] then last_use[u] ← pos
                     }
+
+                    if ¬ (u ∈ d_set) then u_set[u] ← true
                 }
             }
         }
 
-        for from lir.term_targets(b) let tgt {
-            edge_pos.append(pos)
-            edge_tgt.append(tgt)
-        }
-
+        blk_end.append(pos)
+        blk_use.append(u_set)
+        blk_def.append(d_set)
         pos ↑
     }
 
-    # Extend live ranges across backward CFG edges to fixed point.
+    # Build CFG successor index lists and run backward liveness dataflow to fixed point.
+    mut list<list<int>> blk_succs ← []
+    mut list<map<string, bool>> live_in ← []
+    mut list<map<string, bool>> live_out ← []
+
+    for range 0 ‥ nblocks let oi {
+        let lir.LirBlock b ← f.blocks[block_order[oi]]
+        mut list<int> succs ← []
+
+        for from lir.term_targets(b) let tgt {
+            if tgt ∈ blk_ord_idx then succs.append(blk_ord_idx[tgt])
+        }
+
+        blk_succs.append(succs)
+        mut map<string, bool> init_in ← {}
+
+        for from blk_use[oi].keys() let v {
+            init_in[v] ← true
+        }
+
+        live_in.append(init_in)
+        live_out.append({})
+    }
+
     for ∞ {
         mut bool changed ← false
+        mut int ri ← nblocks - 1
 
-        for range 0 ‥ edge_pos.length() let ei {
-            let int ep ← edge_pos[ei]
-            let string tgt ← edge_tgt[ei]
+        for ∞ while ri ≽ 0 {
+            mut map<string, bool> out_s ← live_out[ri]
+            mut map<string, bool> in_s ← live_in[ri]
+            let map<string, bool> d_s ← blk_def[ri]
+            let int prev_out ← out_s.length()
+            let int prev_in ← in_s.length()
 
-            if tgt ∈ block_start {
-                let int ts ← block_start[tgt]
+            for from blk_succs[ri] let si {
+                let list<string> skeys ← live_in[si].keys()
 
-                if ts ≼ ep {
-                    for from interval_vals let v {
-                        if first_pos[v] ≼ ts and last_use[v] ≽ ts and last_use[v] ≺ ep {
-                            last_use[v] ← ep
-                            changed ← true
-                        }
-                    }
+                for from skeys let v {
+                    if ¬ (v ∈ out_s) then out_s[v] ← true
+
+                    if ¬ (v ∈ d_s) and ¬ (v ∈ in_s) then in_s[v] ← true
                 }
             }
+
+            if out_s.length() ≢ prev_out or in_s.length() ≢ prev_in {
+                live_out[ri] ← out_s
+                live_in[ri] ← in_s
+                changed ← true
+            }
+
+            ri ↓
         }
 
         if ¬ changed then break
+    }
+
+    # Extend [first_pos, last_use] across every block where each value is live-in or live-out.
+    for range 0 ‥ nblocks let oi {
+        let int bs ← blk_start[oi]
+        let int be ← blk_end[oi]
+
+        for from live_in[oi].keys() let v {
+            if v ∈ first_pos {
+                if bs ≺ first_pos[v] then first_pos[v] ← bs
+
+                if bs ≻ last_use[v] then last_use[v] ← bs
+            }
+        }
+
+        for from live_out[oi].keys() let v {
+            if v ∈ first_pos {
+                if be ≺ first_pos[v] then first_pos[v] ← be
+
+                if be ≻ last_use[v] then last_use[v] ← be
+            }
+        }
     }
 
     # Sort `interval_vals` by `(first_pos, last_use)` ascending.

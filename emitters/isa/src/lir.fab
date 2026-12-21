@@ -288,7 +288,10 @@ fn parse_hex_u64(string hex) → int ⇥ string {
         }
         else then throw "invalid hex float bits: " + hex
 
-        acc ← (acc ⇐ 4) ∨ digit
+        let int nib ← n - 1 - i
+
+        if nib ≡ 15 and digit ≽ 8 then acc ← acc ∨ ((digit - 8) ⇐ 60) ∨ SIGN_BIT_I64
+        else then acc ← acc ∨ (digit ⇐ (nib * 4))
     }
 
     return acc
@@ -357,7 +360,9 @@ fn f64_raw_to_bits(string raw) → int ⇥ string {
     for range 0 ‥ 8 let i {
         let u8 u ↤ bytes[i]
         let int v ↤ u ⊥ 0
-        bits ← bits ∨ (v ⇐ (i * 8))
+
+        if i ≡ 7 and v ≽ 128 then bits ← bits ∨ ((v - 128) ⇐ 56) ∨ SIGN_BIT_I64
+        else then bits ← bits ∨ (v ⇐ (i * 8))
     }
 
     return bits
