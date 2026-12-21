@@ -78,6 +78,7 @@ fn generated_scaled_mean_primal_tail() {
         ),
         return_ty: scalar,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let context = radix_air_bridge::AirToMirContext {
@@ -202,6 +203,7 @@ fn run_generated_mse(fused: bool) {
         ),
         return_ty: scalar,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let companion = radix_air::reverse_ad::transform_reverse_ad(
