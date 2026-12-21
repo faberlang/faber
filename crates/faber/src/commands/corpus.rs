@@ -1027,6 +1027,10 @@ fn cmd_corpus_run_path(args: &CorpusRunArgs, input: &Path, pinned_case: Option<&
             return;
         }
     }
+    if args.target == "isa" {
+        #[cfg(not(feature = "lir"))]
+        fail_unavailable("isa corpus target requires a faber build with feature `lir`");
+    }
     if suite.from_default && standard_targets::requires_external_emitter(&args.target) {
         if let Err(message) = super::emitter_plugin::discover(&args.target) {
             fail_unavailable(&message);
@@ -3035,7 +3039,13 @@ impl RefusalClass {
     fn from_diagnostic_id(id: radix::module::diagnostics::DiagnosticId) -> Option<Self> {
         use radix::module::diagnostics::DiagnosticId;
         let name = id.name();
-        if name.ends_with("NotYet") || id == DiagnosticId::RustMutablePayloadBindingNotBuilt {
+        if name.ends_with("NotYet")
+            || matches!(
+                id,
+                DiagnosticId::RustMutablePayloadBindingNotBuilt
+                    | DiagnosticId::EmitterMissingFeatures
+            )
+        {
             return Some(Self::NotYet);
         }
         if matches!(
@@ -3087,12 +3097,14 @@ impl RefusalClass {
 /// prose to recover it.
 pub(super) type Verdict = (&'static str, Option<String>, Option<RefusalClass>);
 
-/// Counts refused rows by class and stamps each refused row with its `refusal` label.
+/// Counts refused rows by class and stamps each refused row with its `refusal` label
+/// (and `refusal_feature` for non-designed capability refusals).
 #[derive(Default)]
 pub(super) struct RefusalTally {
     designed: usize,
     not_yet: usize,
     never: usize,
+    by_feature: BTreeMap<String, usize>,
 }
 
 impl RefusalTally {
@@ -3111,6 +3123,12 @@ impl RefusalTally {
             RefusalClass::NotYet => self.not_yet += 1,
             RefusalClass::Never => self.never += 1,
         }
+        if class != RefusalClass::Designed
+            && let Some(feature) = row["reason"].as_str().and_then(extract_refusal_feature)
+        {
+            row["refusal_feature"] = json!(&feature);
+            *self.by_feature.entry(feature).or_insert(0) += 1;
+        }
     }
 
     pub(super) fn total(&self) -> usize {
@@ -3128,6 +3146,40 @@ impl RefusalTally {
     pub(super) fn never(&self) -> usize {
         self.never
     }
+
+    pub(super) fn by_feature(&self) -> &BTreeMap<String, usize> {
+        &self.by_feature
+    }
+
+    /// Render per-feature refusal counts sorted descending by count, then ascending by name.
+    pub(super) fn format_by_feature(&self) -> String {
+        let mut entries: Vec<(&String, usize)> =
+            self.by_feature.iter().map(|(k, &v)| (k, v)).collect();
+        entries.sort_by(|(ka, va), (kb, vb)| vb.cmp(va).then_with(|| ka.cmp(kb)));
+        entries
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Extract the structured capability refusal name from a refused row's reason string.
+fn extract_refusal_feature(reason: &str) -> Option<String> {
+    if let Some((name, _)) = named_capability_refusal(reason) {
+        return Some(name);
+    }
+    let trimmed = reason
+        .strip_prefix("build failed: ")
+        .or_else(|| reason.strip_prefix("emit failed: "))
+        .or_else(|| reason.strip_prefix("run failed: "))
+        .unwrap_or(reason);
+    let (candidate, _) = trimmed.split_once(": ")?;
+    (!candidate.is_empty()
+        && candidate
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | ',')))
+    .then(|| candidate.to_owned())
 }
 
 /// Carry a verdict's refusal class onto the row it produced.
@@ -3152,7 +3204,16 @@ pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<(String, Ref
             let token = raw_token.trim_end_matches(':');
             if radix::module::diagnostics::is_flat_diagnostic_code(token) {
                 let id = radix::module::diagnostics::DiagnosticId::from_code(token)?;
-                return RefusalClass::from_diagnostic_id(id).map(|class| (token.to_owned(), class));
+                return RefusalClass::from_diagnostic_id(id).map(|class| {
+                    let name =
+                        if id == radix::module::diagnostics::DiagnosticId::EmitterMissingFeatures {
+                            emitter_missing_features_name(diagnostics)
+                                .unwrap_or_else(|| token.to_owned())
+                        } else {
+                            token.to_owned()
+                        };
+                    (name, class)
+                });
             }
             let (code, issue) = token.split_once(':')?;
             let uppercase_alphanumeric = !code.is_empty()
@@ -3193,6 +3254,55 @@ pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<(String, Ref
             matched.then(|| (token.to_owned(), RefusalClass::from_issue(issue)))
         })
         .or_else(|| plugin_capability_refusal(diagnostics))
+        .or_else(|| lir_lowering_refusal(diagnostics))
+}
+
+/// Extract the missing feature tag list from a rendered `error[E1979] ... missing=<tags>:` line.
+fn emitter_missing_features_name(diagnostics: &str) -> Option<String> {
+    for line in diagnostics.lines() {
+        let trimmed = line.trim_start();
+        if !trimmed.contains("error[E1979]") {
+            continue;
+        }
+        if let Some((_, rest)) = trimmed.split_once("missing=") {
+            let features = rest.split([':', ' ', '\t']).next().unwrap_or("");
+            if !features.is_empty()
+                && features
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ','))
+            {
+                return Some(format!("missing:{features}"));
+            }
+        }
+    }
+    None
+}
+
+/// Recognize a structured `radix-lir-lower` refusal on an `error:` line:
+/// `error: unsupported MIR feature `<feature>` in <context>`.
+///
+/// Validation errors and internal unknown-ID errors remain real failures.
+fn lir_lowering_refusal(diagnostics: &str) -> Option<(String, RefusalClass)> {
+    const MARKER: &str = "unsupported MIR feature `";
+    for line in diagnostics.lines() {
+        let Some(after_error) = line.trim_start().strip_prefix("error:") else {
+            continue;
+        };
+        let Some((_, rest)) = after_error.split_once(MARKER) else {
+            continue;
+        };
+        let Some((feature, _)) = rest.split_once('`') else {
+            continue;
+        };
+        if !feature.is_empty()
+            && feature
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        {
+            return Some((format!("lir:{feature}"), RefusalClass::NotYet));
+        }
+    }
+    None
 }
 
 /// Recognize a rendered protocol-1 external emitter plugin capability refusal:

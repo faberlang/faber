@@ -1603,6 +1603,44 @@ fn refusal_tally_counts_classes_and_stamps_the_row() {
 }
 
 #[test]
+fn refusal_tally_tracks_per_feature_counts_for_capability_refusals() {
+    let mut tally = super::RefusalTally::default();
+    let cases = [
+        (Some(super::RefusalClass::Designed), "E0324", None),
+        (
+            Some(super::RefusalClass::NotYet),
+            "build failed: lir:runtime-call-format: error: unsupported MIR feature `runtime-call-format` in main",
+            Some("lir:runtime-call-format"),
+        ),
+        (
+            Some(super::RefusalClass::NotYet),
+            "build failed: lir:runtime-call-format: error: unsupported MIR feature `runtime-call-format` in helper",
+            Some("lir:runtime-call-format"),
+        ),
+        (
+            Some(super::RefusalClass::NotYet),
+            "build failed: missing:i128-arith-v1: error[E1979] target=isa tier=lir family=canonical version=1 missing=i128-arith-v1: plugin `isa`",
+            Some("missing:i128-arith-v1"),
+        ),
+    ];
+    for (class, reason, expected_feature) in cases {
+        let mut row = serde_json::json!({"status": "refused", "reason": reason});
+        super::stamp_refusal(&mut row, class);
+        tally.record(&mut row);
+        assert_eq!(
+            row.get("refusal_feature").and_then(|v| v.as_str()),
+            expected_feature
+        );
+    }
+    assert_eq!(tally.by_feature().get("lir:runtime-call-format"), Some(&2));
+    assert_eq!(tally.by_feature().get("missing:i128-arith-v1"), Some(&1));
+    assert_eq!(
+        tally.format_by_feature(),
+        "lir:runtime-call-format=2, missing:i128-arith-v1=1"
+    );
+}
+
+#[test]
 fn a_compile_time_rejection_matching_the_case_oracle_passes() {
     let mut reject = case(&[]);
     reject.expect = Some(Expected {
