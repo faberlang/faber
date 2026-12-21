@@ -29,6 +29,8 @@
 //! 8. `Int -> BoundedString{1} | BoundedAscii{1}` (`via code` and bare digit,
 //!    in `valor_struct.rs`).
 
+#[path = "bytes_regroup.rs"]
+mod bytes_regroup;
 #[path = "utf_codec.rs"]
 mod utf_codec;
 #[path = "valor_struct.rs"]
@@ -248,6 +250,7 @@ impl FnLowerer<'_> {
             || self.xconv_pack_ascii(dest, conv, arg, src_ty, dst_ty, src_r, cur, comp)?
             || self.xconv_text_bits_list(dest, conv, arg, src_r, dst_r, cur, comp)?
             || self.xconv_bounded_array(dest, conv, arg, src_r, dst_r, cur, comp)?
+            || self.xconv_bytes_regroup(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
             || self.xconv_bytes_endian(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
             || self.xconv_valor(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
         {
@@ -1521,6 +1524,7 @@ impl FnLowerer<'_> {
                             tp,
                             HandleKind::Text,
                             b_str,
+                            LABEL_VALUE,
                             conv,
                             dst_r,
                             c,
@@ -1549,6 +1553,7 @@ impl FnLowerer<'_> {
                             ap,
                             HandleKind::Ascii,
                             b_asc,
+                            LABEL_VALUE,
                             conv,
                             dst_r,
                             c,
@@ -1577,6 +1582,7 @@ impl FnLowerer<'_> {
                             bp,
                             HandleKind::Bytes,
                             b_cap,
+                            LABEL_VALUE,
                             conv,
                             dst_r,
                             c,
@@ -1607,6 +1613,7 @@ impl FnLowerer<'_> {
         ptr: ValId,
         kind: HandleKind,
         cap: Option<i64>,
+        from_label: &'static str,
         conv: &MirConversion,
         dst_r: &ValueRepr,
         c: &mut BlockCursor,
@@ -1673,7 +1680,7 @@ impl FnLowerer<'_> {
                 kind,
             });
         }
-        self.xconv_fail_if(bad, LABEL_VALUE, to, msg, c, cp)?;
+        self.xconv_fail_if(bad, from_label, to, msg, c, cp)?;
         Ok(LoweredValue::Handle { ptr, kind })
     }
 

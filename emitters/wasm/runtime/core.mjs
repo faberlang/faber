@@ -1397,7 +1397,11 @@ export function buildFaberHost({
   seams = null,
   external = null,
   routes = null,
+  argv = [],
 } = {}) {
+  const cliArgv = Array.isArray(argv) ? argv.map(String) : [];
+  let exitCode = 0;
+  let cliValues = new Map();
   let instanceRef = null;
   let routeTable = null;
   let activeOnDiagnostic = onDiagnostic;
@@ -2733,9 +2737,9 @@ export function buildFaberHost({
     __faber_rt_v1_bytes_to_scalar(arrH, width, isFloat, isBf16, isSigned, isBe) {
       const byteLen = width >>> 3;
       const src = handles.get(arrH);
-      if (src.items.length < byteLen) {
-        if (raiseHostError("byte slice too short")) return 0n;
-        throw faberRangeError("byte slice too short", "error[ERR016]: byte slice too short", 65);
+      if (src.items.length !== byteLen) {
+        if (raiseHostError("byte slice length mismatch")) return 0n;
+        throw faberRangeError("byte slice length mismatch", "error[ERR016]: byte slice length mismatch", 65);
       }
       const buf = new ArrayBuffer(byteLen);
       const u8 = new Uint8Array(buf);
@@ -4383,6 +4387,327 @@ export function buildFaberHost({
       return texts.intern(formatDisplayDesc(raw, texts.read(descH), false));
     },
 
+    // --- Process exit code & CLI parsing ---
+    __faber_rt_v1_set_exit_code(code, isWide) {
+      const v = isWide !== 0 ? unpackWide(code) : BigInt(code);
+      if (v < 0n || v > 255n) {
+        throw faberError(
+          `main exit code outside 0..255: ${v}`,
+          `error: main exit code outside 0..255: ${v}`,
+          70,
+        );
+      }
+      exitCode = Number(v);
+    },
+    __faber_rt_v1_cli_argv() {
+      const items = cliArgv.map((s) => BigInt(texts.intern(s)));
+      return handles.alloc({ kind: "array", elemKind: 4, items });
+    },
+    __faber_rt_v1_cli_parse(specPtr) {
+      const spec = JSON.parse(texts.read(specPtr));
+      const commands = Array.isArray(spec.commands) ? spec.commands : [];
+      const mounted = commands.some((c) => Array.isArray(c.path) && c.path.length > 1);
+      const rootName = spec.name || "program";
+      const version = spec.version ?? null;
+      const summary = spec.summary ?? null;
+      const sharedOpts = Array.isArray(spec.sharedOptions) ? spec.sharedOptions : [];
+      const sharedOps = Array.isArray(spec.sharedOperands) ? spec.sharedOperands : [];
+      const rootOpts = Array.isArray(spec.rootOptions) ? spec.rootOptions : [];
+      const rootOps = Array.isArray(spec.rootOperands) ? spec.rootOperands : [];
+      const values = new Map();
+
+      const emitStdoutLine = (line) => {
+        const text = `${line}\n`;
+        if (activeOnStdout) activeOnStdout(text);
+        else if (activeIo && typeof activeIo.writeStdout === "function") activeIo.writeStdout(text);
+        else activeOnDiagnostic(line);
+      };
+
+      const usageLine = (cmdLabel, flags, ops, isRoot) => {
+        let line = `Usage: ${cmdLabel}`;
+        if (flags.length > 0 || (mounted && isRoot)) line += " [OPTIONS]";
+        if (isRoot && commands.length > 0) line += " <COMMAND>";
+        for (const op of ops) {
+          if (op.rest) line += ` [${op.binding}...]`;
+          else if (op.default) line += ` [${op.binding}]`;
+          else line += ` <${op.binding}>`;
+        }
+        return line;
+      };
+
+      const failUsage = (message, cmdLabel, flags, ops, isRoot) => {
+        const code = mounted ? 64 : 2;
+        const stderr = `error: ${message}\n${usageLine(cmdLabel, flags, ops, isRoot)}`;
+        throw faberError(message, stderr, code);
+      };
+
+      const flagSpellings = (flag) => {
+        const out = [];
+        if (flag.short) out.push(`-${flag.short}`);
+        if (flag.long) out.push(`--${flag.long}`);
+        return out;
+      };
+
+      const printHelp = (cmdLabel, text, flags, ops, isRoot) => {
+        emitStdoutLine(usageLine(cmdLabel, flags, ops, isRoot));
+        if (text) emitStdoutLine(`\n${text}`);
+        if (flags.length > 0) {
+          emitStdoutLine(isRoot && commands.length > 0 ? "\nGlobal Options:" : "\nOptions:");
+          for (const flag of flags) {
+            const label = flagSpellings(flag).join(", ") + (flag.flag ? "" : " <VALUE>");
+            emitStdoutLine(`  ${label.padEnd(24)}${flag.desc || ""}`);
+          }
+        }
+        if (ops.length > 0) {
+          emitStdoutLine("\nOperands:");
+          for (const op of ops) {
+            emitStdoutLine(`  ${String(op.binding).padEnd(24)}${op.desc || ""}`);
+          }
+        }
+        if (isRoot && commands.length > 0) {
+          emitStdoutLine("\nCommands:");
+          for (const cmd of commands) {
+            const aliases = Array.isArray(cmd.aliases) && cmd.aliases.length > 0
+              ? ` (alias: ${cmd.aliases.join(", ")})`
+              : "";
+            emitStdoutLine(`  ${cmd.path.join(" ").padEnd(24)}${cmd.desc || ""}${aliases}`);
+          }
+        }
+        emitStdoutLine("\n  -h, --help              Print help");
+        if (isRoot && version) emitStdoutLine("      --version           Print version");
+      };
+
+      const parseIntArg = (raw, label, binding, reject) => {
+        const trimmed = String(raw);
+        if (!/^[+-]?\d+$/.test(trimmed)) {
+          reject(`invalid numerus value '${trimmed}' for ${label} '${binding}'`);
+        }
+        try {
+          const bi = BigInt(trimmed);
+          const min = -(1n << 63n);
+          const max = (1n << 63n) - 1n;
+          if (bi < min || bi > max) {
+            reject(`invalid numerus value '${trimmed}' for ${label} '${binding}'`);
+          }
+          return bi;
+        } catch {
+          reject(`invalid numerus value '${trimmed}' for ${label} '${binding}'`);
+        }
+      };
+
+      const storeDefault = (entry, isOption) => {
+        const key = entry.binding;
+        if (values.has(key)) return;
+        const kind = entry.kind;
+        const isRest = Boolean(entry.rest) || kind === "int-list" || kind === "text-list" || kind === "bytes-list";
+        if (isRest) {
+          const listKind = kind === "int-list" ? "int" : kind === "bytes-list" ? "bytes" : kind === "text-list" ? "text" : kind;
+          values.set(key, { kind: "list", listKind, items: [] });
+          return;
+        }
+        if (entry.default) {
+          const d = entry.default;
+          if (d.t === "bool") values.set(key, { kind: "bool", v: d.v ? 1 : 0 });
+          else if (d.t === "int") values.set(key, { kind: "int", v: BigInt(d.v) });
+          else if (d.t === "text") values.set(key, { kind: "text", v: String(d.v) });
+          else values.set(key, { kind: "null" });
+          return;
+        }
+        if (isOption && (entry.flag || kind === "bool")) {
+          values.set(key, { kind: "bool", v: 0 });
+          return;
+        }
+        values.set(key, { kind: "null" });
+      };
+
+      const storeValue = (entry, raw, label, reject) => {
+        const kind = entry.kind;
+        if (kind === "bool" || entry.flag) {
+          values.set(entry.binding, { kind: "bool", v: 1 });
+        } else if (kind === "int") {
+          values.set(entry.binding, { kind: "int", v: parseIntArg(raw, label, entry.binding, reject) });
+        } else if (kind === "bytes") {
+          values.set(entry.binding, { kind: "bytes", v: String(raw) });
+        } else {
+          values.set(entry.binding, { kind: "text", v: String(raw) });
+        }
+      };
+
+      const parseLevel = (raw, cmdLabel, text, flags, ops, isRoot) => {
+        const reject = (message) => failUsage(message, cmdLabel, flags, ops, isRoot);
+        const keyMap = new Map();
+        for (const flag of flags) {
+          storeDefault(flag, true);
+          for (const sp of flagSpellings(flag)) keyMap.set(sp, flag);
+        }
+        for (const op of ops) storeDefault(op, false);
+
+        const acceptsNegInt = ops.some((op) => op.kind === "int" || op.kind === "int-list");
+        const positional = [];
+
+        for (let i = 0; i < raw.length; i += 1) {
+          const item = raw[i];
+          if (item === "--help" || item === "-h") {
+            printHelp(cmdLabel, text, flags, ops, isRoot);
+            throw faberError("help", "", 0);
+          }
+          if (item === "--version" && isRoot && version) {
+            emitStdoutLine(version);
+            throw faberError("version", "", 0);
+          }
+          if (item === "--") {
+            if (isRoot && commands.length > 0) {
+              return raw.slice(i + 1);
+            }
+            for (let j = i + 1; j < raw.length; j += 1) positional.push(raw[j]);
+            break;
+          }
+          if (item.startsWith("-") && item.length > 1) {
+            const eq = item.indexOf("=");
+            const key = eq >= 0 ? item.slice(0, eq) : item;
+            const flag = keyMap.get(key);
+            if (!flag) {
+              if (acceptsNegInt && /^-\d+$/.test(item) && !(isRoot && commands.length > 0)) {
+                positional.push(item);
+                continue;
+              }
+              reject(`unknown option '${item}'`);
+            }
+            if (flag.flag || flag.kind === "bool") {
+              values.set(flag.binding, { kind: "bool", v: 1 });
+            } else {
+              let val;
+              if (eq >= 0) {
+                val = item.slice(eq + 1);
+              } else if (i + 1 < raw.length) {
+                i += 1;
+                val = raw[i];
+              } else {
+                reject(`missing value for ${key}`);
+              }
+              storeValue(flag, val, "option", reject);
+            }
+          } else if (isRoot && commands.length > 0) {
+            return raw.slice(i);
+          } else {
+            positional.push(item);
+          }
+        }
+
+        let posIdx = 0;
+        for (const op of ops) {
+          const isRest = Boolean(op.rest) || op.kind === "int-list" || op.kind === "text-list" || op.kind === "bytes-list";
+          if (isRest) {
+            const listKind = op.kind === "int-list" ? "int" : op.kind === "bytes-list" ? "bytes" : op.kind === "text-list" ? "text" : op.kind;
+            const items = [];
+            while (posIdx < positional.length) {
+              const rawVal = positional[posIdx];
+              posIdx += 1;
+              if (listKind === "int") items.push(parseIntArg(rawVal, "operand", op.binding, reject));
+              else items.push(rawVal);
+            }
+            values.set(op.binding, { kind: "list", listKind, items });
+            continue;
+          }
+          if (posIdx >= positional.length) {
+            if (op.default) {
+              storeDefault(op, false);
+              continue;
+            }
+            reject(`missing operand '${op.binding}'`);
+          }
+          storeValue(op, positional[posIdx], "operand", reject);
+          posIdx += 1;
+        }
+        if (posIdx < positional.length) {
+          reject(`unexpected operand '${positional[posIdx]}'`);
+        }
+        return [];
+      };
+
+      cliValues = values;
+      const tail = parseLevel(cliArgv, rootName, summary, sharedOpts.concat(rootOpts), rootOps, true);
+      if (commands.length === 0) return -1;
+
+      if (tail.length > 0) {
+        const candidates = [];
+        for (let ci = 0; ci < commands.length; ci += 1) {
+          const cmd = commands[ci];
+          candidates.push({ pattern: cmd.path, ci });
+          for (const alias of cmd.aliases || []) {
+            const parts = String(alias).split("/").filter(Boolean);
+            if (parts.length > 0) candidates.push({ pattern: parts, ci });
+          }
+        }
+        candidates.sort((a, b) => b.pattern.length - a.pattern.length);
+        for (const cand of candidates) {
+          const pat = cand.pattern;
+          if (tail.length < pat.length) continue;
+          let match = true;
+          for (let k = 0; k < pat.length; k += 1) {
+            if (tail[k] !== pat[k]) {
+              match = false;
+              break;
+            }
+          }
+          if (!match) continue;
+          const cmd = commands[cand.ci];
+          const cmdLabel = `${rootName} ${cmd.path.join(" ")}`;
+          const cmdFlags = sharedOpts.concat(Array.isArray(cmd.options) ? cmd.options : []);
+          const cmdOps = sharedOps.concat(Array.isArray(cmd.operands) ? cmd.operands : []);
+          parseLevel(tail.slice(pat.length), cmdLabel, cmd.desc || null, cmdFlags, cmdOps, false);
+          return cand.ci;
+        }
+        if (mounted) {
+          const depth = Math.max(...commands.map((c) => c.path.length));
+          failUsage(`unknown command '${tail.slice(0, depth).join(" ")}'`, rootName, sharedOpts, [], true);
+        }
+        const msg = `unknown command '${tail[0]}'`;
+        throw faberError(msg, `error: ${msg}`, 2);
+      }
+
+      if (mounted) {
+        failUsage("unknown command ''", rootName, sharedOpts, [], true);
+      }
+      printHelp(rootName, summary, sharedOpts, [], true);
+      throw faberError("missing command", "", 2);
+    },
+    __faber_rt_v1_cli_has(keyPtr) {
+      const entry = cliValues.get(texts.read(keyPtr));
+      return entry && entry.kind !== "null" ? 1 : 0;
+    },
+    __faber_rt_v1_cli_get_i64(keyPtr) {
+      const entry = cliValues.get(texts.read(keyPtr));
+      if (!entry || entry.kind === "null") return 0n;
+      if (entry.kind === "int") return entry.v;
+      if (entry.kind === "bool") return BigInt(entry.v);
+      return 0n;
+    },
+    __faber_rt_v1_cli_get_ptr(keyPtr) {
+      const entry = cliValues.get(texts.read(keyPtr));
+      if (!entry || entry.kind === "null") return 0;
+      if (entry.kind === "bool") return entry.v;
+      if (entry.kind === "text") return texts.intern(entry.v);
+      if (entry.kind === "bytes") {
+        const items = Array.from(UTF8_ENCODER.encode(entry.v), BigInt);
+        return handles.alloc({ kind: "array", elemKind: 1, items });
+      }
+      if (entry.kind === "list") {
+        if (entry.listKind === "int") {
+          return handles.alloc({ kind: "array", elemKind: 1, items: entry.items.slice() });
+        }
+        if (entry.listKind === "bytes") {
+          const rows = entry.items.map((s) =>
+            BigInt(handles.alloc({ kind: "array", elemKind: 1, items: Array.from(UTF8_ENCODER.encode(s), BigInt) }))
+          );
+          return handles.alloc({ kind: "array", elemKind: 3, items: rows });
+        }
+        const strs = entry.items.map((s) => BigInt(texts.intern(s)));
+        return handles.alloc({ kind: "array", elemKind: 4, items: strs });
+      }
+      return 0;
+    },
+
     // --- Tuples (iuncta) ---
     __faber_rt_v1_tuple_new(len) {
       return handles.alloc({
@@ -4851,7 +5176,7 @@ export function buildFaberHost({
     const importObject = buildImportsForModule(mod);
     const instance = new WebAssembly.Instance(mod, importObject);
     instanceRef = instance;
-    return { module: mod, instance, exports: instance.exports, answer, texts, handles, createSession };
+    return { module: mod, instance, exports: instance.exports, answer, texts, handles, createSession, getExitCode: () => exitCode };
   }
 
   async function instantiateAsync(input) {
@@ -4872,10 +5197,10 @@ export function buildFaberHost({
     const importObject = buildImportsForModule(mod);
     const instance = await WebAssembly.instantiate(mod, importObject);
     instanceRef = instance;
-    return { module: mod, instance, exports: instance.exports, answer, texts, handles, createSession };
+    return { module: mod, instance, exports: instance.exports, answer, texts, handles, createSession, getExitCode: () => exitCode };
   }
 
-  return { instantiate, instantiateAsync, answer, texts, handles, createSession };
+  return { instantiate, instantiateAsync, answer, texts, handles, createSession, getExitCode: () => exitCode };
 }
 
 export function instantiateFaber(input, options = {}) {
