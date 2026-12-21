@@ -622,6 +622,8 @@ function formatDisplayElem(kind, bits, texts, handles, displayTokens, quoteStrin
   }
 }
 
+const TEXT_HANDLE_BASE = 0x40000000;
+
 function createTextStore(getMemory, decodedMemCache = new Map()) {
   const strings = [""]; // handle 0 = ""
   const byValue = new Map([["", 0]]);
@@ -631,14 +633,16 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
     const s = typeof str === "string" ? str : String(str);
     const existing = byValue.get(s);
     if (existing !== undefined) return existing;
-    const id = strings.length;
+    const id = TEXT_HANDLE_BASE + strings.length;
     strings.push(s);
     byValue.set(s, id);
     return id;
   }
 
   function read(handle) {
-    if (handle >= 0 && handle < strings.length) return strings[handle];
+    if (handle === 0) return "";
+    const idx = handle - TEXT_HANDLE_BASE;
+    if (Number.isInteger(idx) && idx > 0 && idx < strings.length) return strings[idx];
     return "";
   }
 
@@ -670,7 +674,15 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
   }
 
   function tryRead(handle) {
-    if (Number.isInteger(handle) && handle > 0 && handle < strings.length) return strings[handle];
+    if (typeof handle === "bigint") {
+      if (handle <= BigInt(TEXT_HANDLE_BASE) || handle >= BigInt(TEXT_HANDLE_BASE + strings.length)) {
+        return null;
+      }
+      return strings[Number(handle) - TEXT_HANDLE_BASE];
+    }
+    if (Number.isInteger(handle) && handle > TEXT_HANDLE_BASE && handle < TEXT_HANDLE_BASE + strings.length) {
+      return strings[handle - TEXT_HANDLE_BASE];
+    }
     return null;
   }
 
@@ -2425,8 +2437,7 @@ export function buildFaberHost({
         errPayload = BigInt(payload);
         return;
       }
-      const n = Number(payload);
-      const text = texts.tryRead(n);
+      const text = texts.tryRead(BigInt(payload));
       const rendered = text !== null && text.length > 0 ? text : String(payload);
       throw faberError(`uncaught faber error: ${payload}`, `error: ${rendered}`, 70);
     },

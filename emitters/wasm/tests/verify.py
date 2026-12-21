@@ -3395,6 +3395,21 @@ console.log("ok");
     print("[PASS] qstack_arith, wide_op, inf_binop, UTF-8 ordering, and aggregateEq host checks (#578)")
 
 
+def test_host_diagnostics():
+    """Verify host.mjs CLI diagnostics, exit codes, start-section traps, and Compile/LinkError passthrough."""
+    script = WASM_DIR / "tests" / "host_diagnostics_test.mjs"
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"host diagnostics test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -3439,6 +3454,7 @@ if __name__ == "__main__":
     test_issue_578_regressions()
     test_refusal()
     test_browser_seams_and_fail_closed()
+    test_host_diagnostics()
     test_call_answer_routes()
     test_console_io()
     test_pair_elision()
