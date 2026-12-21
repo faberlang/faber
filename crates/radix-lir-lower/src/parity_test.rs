@@ -2011,7 +2011,7 @@ fn word_division_and_remainder_parity() {
 fn remaining_classified_refusals() {
     use radix_mir::{
         MirClosureEnvironment, MirClosureEnvironmentId, MirDeviceBlockOp, MirIntrinsic,
-        MirProvider, MirProviderKind, MirRuntimeCall, MirShapeExpr,
+        MirProvider, MirProviderKind, MirRuntimeCall,
     };
     let mut types = TypeTable::new();
     let int = MirType::semantic(types.primitive(Primitive::Int));
@@ -2388,18 +2388,6 @@ fn remaining_classified_refusals() {
             "runtime-call-type-check",
         ),
         (
-            MirIntrinsic::ShapedCompare(radix_mir::MirShapedCompare {
-                op: radix_types::shaped_compare::ShapedCompareOp::Below,
-                family: radix_types::shaped_compare::ShapedFamily::Tensor,
-                broadcast: radix_types::shaped_compare::ShapedCompareBroadcast::ShapeScalar,
-                element: int,
-                shape,
-            }),
-            vec![MirOperand::Place(place(2)), operand(1)],
-            boolean,
-            "runtime-call-shaped",
-        ),
-        (
             MirIntrinsic::Scan(radix_mir::MirScanOp {
                 ordered: false,
                 op: radix_mir::MirReduceOp::Sum,
@@ -2463,12 +2451,6 @@ fn remaining_classified_refusals() {
             "runtime-call-device",
         ),
         (
-            MirIntrinsic::TensorShapeSize(MirShapeExpr::Literal(2)),
-            vec![],
-            int,
-            "runtime-call-tensor",
-        ),
-        (
             MirIntrinsic::GpuBuiltin(radix_types::MirKernelBuiltin::GlobalInvocationX),
             vec![],
             u32ty,
@@ -2500,7 +2482,7 @@ fn remaining_classified_refusals() {
             "runtime-call-char" => program.functions[0].locals.push(local(2, char_ty)),
             "runtime-call-suspend" => program.functions[0].locals.push(local(2, promise)),
             "runtime-call-complex" => program.functions[0].locals.push(local(2, complex)),
-            "runtime-call-shaped" | "runtime-call-thread" | "runtime-call-scan" => {
+            "runtime-call-thread" | "runtime-call-scan" => {
                 program.functions[0].locals.push(local(2, tensor))
             }
             _ => {}

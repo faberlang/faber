@@ -977,7 +977,7 @@ impl FnLowerer<'_> {
             MirIntrinsic::Atomic(op) => {
                 self.lower_atomic(destination, *op, &call.args, cursor, completed)
             }
-            other => Err(refuse(intrinsic_family(other), &self.name)),
+            other => self.lower_tensor_or_refuse(destination, call, other, cursor, completed),
         }
     }
 

@@ -16,7 +16,7 @@ use radix_lir::{
 };
 use radix_mir::{
     MirAggregateItem, MirCollectionOp, MirConversion, MirConversionFlavor, MirOperand, MirPlace,
-    MirShapedCompare, MirType,
+    MirType,
 };
 use radix_types::{CharClassification, WordBitOp};
 
@@ -781,6 +781,16 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        if self.try_lower_tensor_collection_op(
+            destination,
+            op,
+            args,
+            return_ty,
+            cursor,
+            completed,
+        )? {
+            return Ok(());
+        }
         if self.try_lower_array_lift(destination, op, args, return_ty, cursor, completed)? {
             return Ok(());
         }
@@ -2090,7 +2100,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn is_opaque_ptr_elem(repr: &ValueRepr) -> bool {
+    pub(crate) fn is_opaque_ptr_elem(repr: &ValueRepr) -> bool {
         matches!(
             repr,
             ValueRepr::Physical(_)
@@ -2116,6 +2126,8 @@ impl FnLowerer<'_> {
                         | HandleKind::Complex
                         | HandleKind::Interval
                         | HandleKind::AtomicCell
+                        | HandleKind::Tensor
+                        | HandleKind::TensorEdgePolicy
                 )
         ) || matches!(repr, ValueRepr::Scalar(s) if s.ty == Ty::I128)
     }
@@ -3732,54 +3744,6 @@ impl FnLowerer<'_> {
         self.write_opt_dest(
             destination,
             LoweredValue::Scalar(out_val, dst_info),
-            cursor,
-            completed,
-        )
-    }
-
-    pub(crate) fn lower_shaped_compare(
-        &mut self,
-        destination: &Option<MirPlace>,
-        cmp: &MirShapedCompare,
-        args: &[MirOperand],
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
-        let [lhs_op, rhs_op] = args else {
-            return Err(refuse("runtime-call-shaped", &self.name));
-        };
-        if let Some(ValueRepr::RuntimeArray(info)) =
-            self.peek_operand_repr(lhs_op, &cursor.block_vals)
-            && Self::is_opaque_ptr_elem(&info.elem)
-        {
-            return Err(refuse("runtime-call-shaped", &self.name));
-        }
-        if let Some(ValueRepr::RuntimeArray(info)) =
-            self.peek_operand_repr(rhs_op, &cursor.block_vals)
-            && Self::is_opaque_ptr_elem(&info.elem)
-        {
-            return Err(refuse("runtime-call-shaped", &self.name));
-        }
-        let lhs = self.lower_typed_operand(lhs_op, cursor, completed, None)?;
-        let rhs = self.lower_typed_operand(rhs_op, cursor, completed, None)?;
-        let (LoweredValue::RuntimeArray { handle: lh }, LoweredValue::RuntimeArray { handle: rh }) =
-            (lhs, rhs)
-        else {
-            return Err(refuse("runtime-call-shaped", &self.name));
-        };
-        let imp = self.imports.array_compare();
-        let ord = self.call_rt_import_val(&mut cursor.insts, imp, &[lh, rh], Ty::I64);
-        let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-        let pred = match cmp.op {
-            radix_types::shaped_compare::ShapedCompareOp::Below => CmpOp::SLt,
-            radix_types::shaped_compare::ShapedCompareOp::BelowEq => CmpOp::SLe,
-            radix_types::shaped_compare::ShapedCompareOp::Above => CmpOp::SGt,
-            radix_types::shaped_compare::ShapedCompareOp::AboveEq => CmpOp::SGe,
-        };
-        let res = self.emit_cmp(&mut cursor.insts, pred, ord, zero);
-        self.write_opt_dest(
-            destination,
-            LoweredValue::Scalar(res, bool_info()),
             cursor,
             completed,
         )

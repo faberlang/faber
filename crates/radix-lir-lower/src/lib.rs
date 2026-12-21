@@ -1694,19 +1694,23 @@ impl FnLowerer<'_> {
                 }
                 return match &value.kind {
                     MirValueKind::Operand(op) => {
-                        let val =
+                        let v =
                             self.lower_typed_operand(op, cursor, completed_blocks, Some(&repr))?;
-                        self.coerce_to_repr(val, &repr, cursor, completed_blocks)
+                        self.coerce_to_repr(v, &repr, cursor, completed_blocks)
                     }
                     MirValueKind::Binary { op, lhs, rhs } => {
                         self.lower_handle_binary(*op, lhs, rhs, &repr, cursor, completed_blocks)
                     }
                     MirValueKind::Closure(_) => Err(refuse("closure-value", &self.name)),
-                    MirValueKind::TensorExtent { .. } => Err(refuse("tensor-extent", &self.name)),
                     _ => Err(refuse("non-scalar-value-op", &self.name)),
                 };
             }
             ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
+                if let Some(res) =
+                    self.try_lower_tensor_handle_value(value, &repr, cursor, completed_blocks)?
+                {
+                    return Ok(res);
+                }
                 return match &value.kind {
                     MirValueKind::Operand(op) => {
                         let val =
@@ -1746,7 +1750,6 @@ impl FnLowerer<'_> {
                         }
                     }
                     MirValueKind::Closure(_) => Err(refuse("closure-value", &self.name)),
-                    MirValueKind::TensorExtent { .. } => Err(refuse("tensor-extent", &self.name)),
                     _ => Err(refuse("non-scalar-value-op", &self.name)),
                 };
             }
@@ -2044,7 +2047,9 @@ impl FnLowerer<'_> {
             }
             MirValueKind::Closure(_) => return Err(refuse("closure-value", &self.name)),
             MirValueKind::Option(_) => return Err(refuse("option-op", &self.name)),
-            MirValueKind::TensorExtent { .. } => return Err(refuse("tensor-extent", &self.name)),
+            MirValueKind::TensorExtent { tensor, axis } => {
+                return self.lower_tensor_extent(tensor, *axis, cursor, completed_blocks);
+            }
         };
         Ok(LoweredValue::Scalar(val, info))
     }
@@ -3009,14 +3014,10 @@ fn lower_function(
     for block in &func.blocks {
         for stmt in &block.statements {
             if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
-                && (matches!(
+                && matches!(
                     call.intrinsic,
                     radix_mir::MirIntrinsic::ThreadReduce(_) | radix_mir::MirIntrinsic::Scan(_)
-                ) || matches!(
-                    &call.intrinsic,
-                    radix_mir::MirIntrinsic::ShapedCompare(cmp)
-                        if matches!(cmp.family, radix_types::shaped_compare::ShapedFamily::Tensor)
-                ))
+                )
             {
                 return Err(refuse(emit::intrinsic_family(&call.intrinsic), &name));
             }
@@ -4401,6 +4402,8 @@ mod scalar_math;
 mod sermo_ops;
 mod structural_eq;
 mod structural_eq_helper;
+mod tensor;
+mod tensor_ops;
 mod text_windowing;
 mod valor_construct;
 mod wide;
