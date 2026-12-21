@@ -86,6 +86,7 @@ pub fn reject_unbounded_integer_for_plugin(
     if (target == "rust" && plugin == "faber-emit-rust")
         || (matches!(target, "wasm" | "wasm-text") && plugin == "faber-emit-wasm")
         || (target == "isa" && plugin == "faber-emit-isa")
+        || (target == "python" && plugin == "faber-emit-python")
     {
         return Ok(());
     }

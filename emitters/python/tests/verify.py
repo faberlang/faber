@@ -140,7 +140,7 @@ main {
 }
 ''', status=70) == (
         b"9223372036854775807\n",
-        b"error: 9223372036854775808 does not fit in `i64` (declaration of `limit`)\n",
+        b"error: 9223372036854775808 does not fit in `i64` (declaration of `limit`) (integer overflow)\n",
     )
 
     # Exercise _Shifted directly against the emitted runtime (large runtime
@@ -507,7 +507,7 @@ try:
     raise AssertionError("expected _Byte overflow trap")
 except SystemExit as exc:
     assert exc.code == 70, exc.code
-assert buf.getvalue() == "error: 200 does not fit in `i8` (declaration of `x`)\n", buf.getvalue()
+assert buf.getvalue() == "error: 200 does not fit in `i8` (declaration of `x`) (integer overflow)\n", buf.getvalue()
 
 # _expand default for generic float tensor elements.
 assert _expand({}, [2], "float") == [0.0, 0.0]
@@ -552,6 +552,93 @@ finally:
     sys.argv = orig_argv
 '''
     run("python3", "-c", wave9_check, scalar_script)
+
+    wave10_check = r'''
+import copy, io, runpy, sys
+from contextlib import redirect_stderr
+m = runpy.run_path(sys.argv[1])
+_store, _store_inf, _store_ranged = m["_store"], m["_store_inf"], m["_store_ranged"]
+_Byte, _shift, _put, _filled = m["_Byte"], m["_shift"], m["_put"], m["_filled"]
+
+# _store_inf keeps arbitrary-precision integers and coerces _Byte/_Shifted.
+assert _store_inf(1 << 200) == (1 << 200)
+assert type(_store_inf(_Byte(65))) is int and _store_inf(_Byte(65)) == 65
+assert _store_inf(_shift(1, 1025, True)) == (1 << 1025)
+
+# _store_ranged coerces _Byte before checking bounds.
+stored_r = _store_ranged(_Byte(5), "u8", "trapping", 1, 10, "")
+assert type(stored_r) is int and stored_r == 5
+assert _store_ranged(_Byte(20), "u8", "saturating", 1, 10, "") == 10
+
+# _store places negative-unsigned detail before (integer overflow) on declarations
+# and after (integer overflow) on assignments/non-declarations.
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(-1, "u64", "checked", " (declaration of `result`)")
+    raise AssertionError("expected negative unsigned declaration trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: -1 does not fit in `u64` (declaration of `result`) (a negative value cannot be stored in an unsigned slot) (integer overflow)\n", buf.getvalue()
+
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(-1, "u8", "checked", " (assignment to `x`)")
+    raise AssertionError("expected negative unsigned assignment trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: -1 does not fit in `u8` (assignment to `x`) (integer overflow) (a negative value cannot be stored in an unsigned slot)\n", buf.getvalue()
+
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(_shift(-1, 100000, True), "u64", "checked", " (declaration of `result`)")
+    raise AssertionError("expected shifted negative unsigned declaration trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue().endswith(" (declaration of `result`) (a negative value cannot be stored in an unsigned slot) (integer overflow)\n"), buf.getvalue()
+
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(_shift(-1, 100000, True), "u64", "checked", " (assignment to `x`)")
+    raise AssertionError("expected shifted negative unsigned assignment trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue().endswith(" (assignment to `x`) (integer overflow) (a negative value cannot be stored in an unsigned slot)\n"), buf.getvalue()
+
+# _put and _filled deepcopy list elements so tensor rows do not alias.
+row = [1.0, 2.0]
+t = _filled(row, [2], [2], "vector")
+row[0] = 99.0
+assert t[0] == [1.0, 2.0] and t[1] == [1.0, 2.0]
+t[0][1] = 88.0
+assert t[1] == [1.0, 2.0]
+_put(t, [2], [1], row, "vector")
+row[1] = 77.0
+assert t[1] == [99.0, 2.0]
+'''
+    run("python3", "-c", wave10_check, scalar_script)
+
+    assert execute("inf_values", r'''
+fn identity(inf x) → inf { return x }
+main {
+    let inf big ← 9223372036854775807
+    console.out ⇇ "§\n"(identity(big) + 1)
+}
+''') == (b"9223372036854775808\n", b"")
+
+    assert execute("size_generic", r'''
+fn take<size M, size N>(tensor<f32, [M, N]> value) → tensor<f32, [M, N]> {
+    return value
+}
+main {
+    let tensor<f32, [2, 2]> grid ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> same ← take<size 2, size 2>(grid)
+    console.out ⇇ "§x§\n"(same.shape()[0], same.shape()[1])
+}
+''') == (b"2x2\n", b"")
 
     assert execute("escapes", r'''
 main {
