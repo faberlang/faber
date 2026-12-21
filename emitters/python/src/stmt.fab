@@ -345,7 +345,7 @@ fn store_int(state.Emitter em, int type_atom, string value, string context) → 
 }
 
 fn supported_binding_type(string ty) → bool {
-    return ["int", "bool", "b8", "char", "string", "ascii", "option", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func"].contains(ty)
+    return ["int", "bool", "b8", "char", "string", "ascii", "option", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func", "map", "set", "promise"].contains(ty)
 }
 
 @ public
@@ -726,14 +726,14 @@ fn local_lines(mut state.Emitter em, int node, string indent) → list<string> �
 
         if em.atom(local[7]) ≢ "#false" then throw "unsupported uninitialized local"
 
-        if ¬ ["int", "bool", "b8", "string", "ascii", "option", "char", "array", "bounded-array", "tuple", "promise", "float", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor", "sparse"].contains(em.type_name(hir.parse_int_atom(em.tree, local[3]))) then throw "unsupported local type"
+        if ¬ supported_binding_type(em.type_name(hir.parse_int_atom(em.tree, local[3]))) then throw "unsupported local type"
 
         if em.atom(local[5]) ≡ "#true" then return ["§§ = [None]"(indent, em.cell(local[1]))]
 
         return ["§§ = None"(indent, em.bind(local[1]))]
     }
 
-    if ¬ ["int", "bool", "b8", "string", "ascii", "option", "char", "array", "bounded-array", "tuple", "promise", "float", "f32", "f64", "d64", "func", "param", "record", "struct", "enum", "union", "tensor", "sparse"].contains(em.type_name(hir.parse_int_atom(em.tree, local[3]))) then throw "unsupported local type"
+    if ¬ supported_binding_type(em.type_name(hir.parse_int_atom(em.tree, local[3]))) then throw "unsupported local type"
 
     let _ e ← em.kids(local[4])
 
@@ -1096,6 +1096,8 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
 
         let _ mode ← em.atom(parts[1])
         let _ src_tag ← expr_type_tag(em, parts[7])
+        let _ src_op_type ← em.operand_type(parts[7])
+        mut bool is_map ← false
 
         if mode ≡ "range" {
             if materialize_reusable {
@@ -1106,7 +1108,23 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
                 source ← range_source(mut em, parts[7], false)
             }
         }
-        elif ["from", "ref"].contains(mode) and ["string", "ascii", "array", "bounded-array", "tensor"].contains(em.operand_type(parts[7])) {
+        elif ["from", "ref"].contains(mode) and src_op_type ≡ "map" {
+            is_map ← true
+            is_factory ← "map"
+            let _ map_expr ← expr.emit_expr(mut em, parts[7])
+            let _ map_coords ← em.kids(parts[2])
+
+            if map_coords.length() ≡ 2 {
+                source ← "(§).items()"(map_expr)
+            }
+            elif map_coords.length() ≡ 1 {
+                source ← "(§).values()"(map_expr)
+            }
+            else {
+                throw "unsupported loop coordinates"
+            }
+        }
+        elif ["from", "ref"].contains(mode) and ["string", "ascii", "array", "bounded-array", "tensor", "set"].contains(src_op_type) {
             source ← expr.emit_expr(mut em, parts[7])
         }
         elif mode ≡ "from" and src_tag ≡ "cursor" {
@@ -1138,7 +1156,9 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
         let _ coords ← em.kids(parts[2])
 
         if coords.length() ≡ 2 {
-            if em.operand_type(parts[7]) ≡ "tensor" then throw "unsupported tensor coordinates"
+            if src_op_type ≡ "tensor" then throw "unsupported tensor coordinates"
+
+            if src_op_type ≡ "set" then throw "unsupported set coordinates"
 
             if is_async ≡ "1" then throw "unsupported async cursor coordinates"
 
@@ -1147,7 +1167,8 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
             if coord.length() ≢ 3 then throw "unsupported coordinate binding"
 
             binding ← "§, §"(em.bind(coord[1]), binding)
-            has_coord ← "1"
+
+            if ¬ is_map then has_coord ← "1"
         }
         elif coords.length() ≢ 1 then throw "unsupported loop coordinates"
 
@@ -1329,6 +1350,7 @@ fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<strin
     }
 
     mut string cur_indent ← indent
+    mut list<string> map_try_indents ← []
 
     for range 0 ‥ specs.length() let k {
         let _ spec ← specs[k]
@@ -1338,6 +1360,12 @@ fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<strin
         if ["1", "sync-replay", "async-replay"].contains(spec[3]) then iter_expr ← "§()"(iter_expr)
 
         if spec[7] ≡ "1" then iter_expr ← "enumerate(§)"(iter_expr)
+
+        if spec[3] ≡ "map" {
+            map_try_indents.append(cur_indent)
+            lines.append(cur_indent + "try:")
+            cur_indent ← cur_indent + "    "
+        }
 
         lines.append("§§ § in §:"(cur_indent, kw, spec[1], iter_expr))
         cur_indent ← cur_indent + "    "
@@ -1370,6 +1398,14 @@ fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<strin
 
     for from emit_block_scoped(mut em, inner_body, cur_indent, "") let line {
         lines.append(line)
+    }
+
+    for reverse 0 ‥ map_try_indents.length() let idx {
+        let _ try_indent ← map_try_indents[idx]
+        lines.append(try_indent + "except RuntimeError as _map_err:")
+        lines.append(try_indent + "    if 'dictionary changed size' in str(_map_err):")
+        lines.append(try_indent + "        _trap('map changed size during iteration', 70, 'ERR026')")
+        lines.append(try_indent + "    raise")
     }
 
     em.loop_depth ← em.loop_depth - specs.length()
@@ -1684,6 +1720,21 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
                     if index.length() ≡ 3 and em.operand_type(index[1]) ≡ "tensor" {
                         let _ input ← em.kids(index[1])
                         out.append("§_put(§, §, §, §, §)"(indent, expr.emit_expr(mut em, index[1]), em.tensor_shape(input[3]), expr.emit_expr(mut em, index[2]), expr.emit_expr(mut em, assign[2]), state.literal(em.tensor_element(input[3]))))
+                        continue
+                    }
+
+                    if index.length() ≡ 3 and em.operand_type(index[1]) ≡ "map" {
+                        let _ base_tmp ← "_place_§"(body)
+                        let _ key_tmp ← "_key_§"(body)
+                        mut string rhs ← expr.emit_expr(mut em, assign[2])
+
+                        if em.operand_type(assign[1]) ≡ "f32" {
+                            rhs ← "_f32(§)"(rhs)
+                        }
+
+                        out.append("§§ = §"(indent, base_tmp, expr.emit_expr(mut em, index[1])))
+                        out.append("§§ = §"(indent, key_tmp, expr.emit_expr(mut em, index[2])))
+                        out.append("§§[§] = §"(indent, base_tmp, key_tmp, rhs))
                         continue
                     }
 
