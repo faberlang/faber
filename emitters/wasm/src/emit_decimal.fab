@@ -39,14 +39,14 @@ import from "./units" let ug
 
 @ public
 fn host_kind_code(string k) → int {
-    if k ≡ "d64" then return 3
+    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" then return 3
 
     return es.host_kind_code(k)
 }
 
 @ public
 fn wty_for_kind(string k) → int {
-    if k ≡ "d64" then return binary.VAL_I32
+    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" then return binary.VAL_I32
 
     return es.wty_for_kind(k)
 }
@@ -764,6 +764,12 @@ fn emit_console_value_tail_in(
         return
     }
 
+    if akind ≡ "vector" or akind ≡ "matrix" {
+        st.call(mod.imp_vec_text)
+        st.call(mod.imp_diagnostic_nota_ptr)
+        return
+    }
+
     if akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" or akind ≡ "tuple" or akind ≡ "complex" or akind ≡ "queue" or akind ≡ "stack" or akind ≡ "heap" or akind ≡ "range" or akind ≡ "array" {
         if ¬try_emit_ranged_container_display(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind) {
             ej.emit_display_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind)
@@ -808,6 +814,11 @@ fn emit_format_arg_text_tail_in(
 ) → void {
     if akind ≡ "d64" {
         st.call(mod.imp_d64_to_string)
+        return
+    }
+
+    if akind ≡ "vector" or akind ≡ "matrix" {
+        st.call(mod.imp_vec_text)
         return
     }
 
@@ -1035,6 +1046,8 @@ fn emit_produced_ty_in(
     let int lty ← st.find_local_ty_id(def_id)
 
     if lty ≺ 0 then return ty
+
+    if ty ≺ 0 then return -1
 
     # `emit_path` already wraps/unwraps to match `ty` whenever either side is option.
     if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty) ≡ "option" then return ty
@@ -2119,8 +2132,26 @@ fn emit_true_div_zero_check(
 }
 
 @ public
-fn emit_mod_zero_check(mut es.FnState st, mut mb.WasmModule mod, string op) → void {
-    if op ≢ "mod" and op ≢ "rem" then return
+fn emit_mod_zero_check(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    string op,
+    int lty,
+    int rty
+) → void {
+    let bool is_rem ← op ≡ "mod" or op ≡ "rem"
+    let bool is_div ← op ≡ "div" or op ≡ "floor-div"
+
+    if ¬is_rem and ¬is_div then return
+
+    let list<int> lmw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, lty)
+    let list<int> rmw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, rty)
+    let bool is_mod ← lmw[0] ≻ 0 or rmw[0] ≻ 0
+
+    if is_div and ¬is_mod then return
 
     let int rhs_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_set(rhs_loc)
@@ -2129,11 +2160,42 @@ fn emit_mod_zero_check(mut es.FnState st, mut mb.WasmModule mod, string op) → 
     st.op(binary.OP_IF)
     st.op(binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
-    es.emit_text_const(mut st, mut mod, "modular division failed")
+    es.emit_text_const(mut st, mut mod, when is_mod then "modular division failed" else "integer division failed")
     st.i32_const(1)
     st.call(mod.imp_trap)
     st.op(binary.OP_UNREACHABLE)
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_END)
     st.local_get(rhs_loc)
+}
+
+@ public
+fn emit_wide_binary_op_in(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string raw_op,
+    int width,
+    int lhs_node,
+    int rhs_node
+) → void {
+    let string op ← eo.normalize_eq_op(raw_op)
+
+    if op ≡ "mod" or op ≡ "rem" {
+        let int lty ← when hir.kid_count(htree, lhs_node) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, lhs_node, 3)) else -1
+        let int rty ← when hir.kid_count(htree, rhs_node) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rhs_node, 3)) else -1
+        let list<int> lmw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, lty)
+        let list<int> rmw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, rty)
+        let bool is_mod ← lmw[0] ≻ 0 or rmw[0] ≻ 0
+        st.i32_const(when is_mod then binary.OP_I64_REM_S else 0x181)
+        st.i32_const(width)
+        st.call(mod.imp_wide_op)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        return
+    }
+
+    eso.emit_wide_binary_op(mut st, mod, mut err, raw_op, width)
 }

@@ -50,6 +50,8 @@ import from "./emit_state" let es
 
 import from "./emit_types" let et
 
+import from "./emit_vector" let ev
+
 import from "./fragment_cache" let fc
 
 import from "./hir"
@@ -1133,6 +1135,7 @@ class WasmEmitter {
                 self.emit_join_wide(mut st, pty, ty_id)
             }
 
+            ev.emit_vec_copy_if_needed(mut st, self.mod, self.type_kind(ty_id))
             st.local_set(lidx)
 
             # A copy binding owns its container. Mutable reference parameters still
@@ -1683,6 +1686,7 @@ class WasmEmitter {
                 self.emit_join_wide(mut st, pty, lty)
             }
 
+            ev.emit_vec_copy_if_needed(mut st, self.mod, self.type_kind(lty))
             el.emit_assign_local_store(mut st, self.mod, def_id, lidx, keep_val)
             return
         }
@@ -2270,6 +2274,15 @@ class WasmEmitter {
             return
         }
 
+        if ev.is_vec_kind(ckind) {
+            let string ekind ← self.type_kind(ev.vec_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, cty))
+            self.emit_expr(mut st, iks[1])
+            self.emit_vec_coords(mut st, ckind, iks[2])
+            self.emit_expr(mut st, rhs_expr)
+            ev.emit_index_set_tail(mut st, self.mod, ekind, keep_val)
+            return
+        }
+
         if ckind ≢ "array" {
             self.set_err("wasm_unsupported_assign_not_yet", ckind, «unsupported index assignment target: §»(ckind))
             return
@@ -2512,6 +2525,11 @@ class WasmEmitter {
                 }
             }
 
+            return
+        }
+
+        if ev.is_vec_kind(self.type_kind(self.expr_type(ks[1]))) {
+            self.emit_vec_select(mut st, ks[1], ks[2], else_node, ty_id)
             return
         }
 
@@ -2975,6 +2993,13 @@ class WasmEmitter {
         let string tk ← self.type_kind(ty_id)
         let string ek ← when tk ≡ "option" then self.option_elem_kind(ty_id) else tk
 
+        if ev.is_vec_kind(ek) or op ≡ "__faber_glyph_transpose" {
+            self.emit_expr(mut st, ks[2])
+            ev.emit_unary_tail(mut st, mut self.mod, op, ek)
+            self.emit_wrap_if_option(mut st, ty_id, ek)
+            return
+        }
+
         if ek ≡ "complex" and op ≡ "neg" {
             self.emit_expr(mut st, ks[2])
             eet.emit_complex_neg(mut st, self.mod)
@@ -3088,7 +3113,7 @@ class WasmEmitter {
         self.emit_wide_operand(mut st, lhs)
         self.emit_wide_operand(mut st, rhs)
         mut es.EmitErr err ← es.new_emit_err()
-        eso.emit_wide_binary_op(mut st, self.mod, mut err, op, width)
+        ed.emit_wide_binary_op_in(self.htree, self.type_nodes, mut self.resolved_types, mut st, self.mod, mut err, op, width, lhs, rhs)
         self.sync_err(err)
     }
 
@@ -3146,6 +3171,11 @@ class WasmEmitter {
                 self.emit_wrap_if_option(mut st, res_ty_id, when tk ≡ "queue" or tk ≡ "stack" then tk else rtk)
                 return
             }
+        }
+
+        if ev.is_vec_kind(tk) or ev.is_vec_kind(rtk) {
+            self.emit_vec_binary(mut st, op, lhs_node, rhs_node, lty, rty, tk, rtk, res_ty_id)
+            return
         }
 
         if op ≡ "true-div" {
@@ -3232,7 +3262,7 @@ class WasmEmitter {
                     eso.emit_bits_shift_tail(mut st, mut self.mod, op, width)
                 }
                 else {
-                    ed.emit_mod_zero_check(mut st, mut self.mod, op)
+                    ed.emit_mod_zero_check(self.htree, self.type_nodes, mut self.resolved_types, mut st, mut self.mod, op, lty, rty)
                     mut es.EmitErr err ← es.new_emit_err()
                     eso.emit_i64_binop_ex(mut st, mut self.mod, mut err, op, width ≡ 64)
                     self.sync_err(err)
@@ -4010,6 +4040,9 @@ class WasmEmitter {
         if ecli.try_emit_struct_remap_cast(self.trees, mut self.units, self.cur_unit, mut st, self.mod, src_ty, target_ty, sk_raw, tk) then return
 
         let string sk ← ecli.resolve_conv_src_kind(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, src_ty, sk_raw, tk)
+
+        if ev.try_emit_conversion(self.htree, self.units[self.cur_unit].root_node, self.type_nodes, mut self.resolved_types, mut st, mut self.mod, target_ty, sk, tk) then return
+
         let string dst_opt_ek ← when tk ≡ "option" and sk ≢ "option" then self.option_elem_kind(target_ty) else ""
         ecol.emit_conversion_cast_dispatch(self.htree, self.units, self.cur_unit, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, mut err, src_ty, target_ty, conv_node, sk, tk, dst_opt_ek)
         self.sync_err(err)
@@ -4336,6 +4369,11 @@ class WasmEmitter {
 
         if rkind ≡ "match" {
             self.emit_match_method(mut st, recv, mname, aks)
+            return
+        }
+
+        if ev.is_vec_kind(rkind) {
+            self.emit_vec_method(mut st, recv, recv_ty, mname, aks, res_ty)
             return
         }
 
@@ -5596,6 +5634,13 @@ class WasmEmitter {
 
         let int obj_ty ← when obj_kn ≽ 4 then hir.parse_int_atom(self.htree, hir.kid_at(self.htree, obj_node, 3)) else -1
 
+        if ev.is_vec_kind(self.type_kind(obj_ty)) {
+            let string rk ← self.type_kind(res_ty_id)
+            self.emit_expr(mut st, obj_node)
+            ev.emit_field_tail(mut st, mut self.mod, fname, rk)
+            return
+        }
+
         if self.type_kind(obj_ty) ≡ "complex" {
             self.emit_expr(mut st, obj_node)
             mut es.EmitErr err ← es.new_emit_err()
@@ -6036,6 +6081,108 @@ class WasmEmitter {
         st.call(self.mod.imp_set_from_array)
     }
 
+    fn emit_vec_pack(mut es.FnState st, int ty) → int {
+        let string k ← self.type_kind(ty)
+        return ev.emit_pack_arg(self.htree, self.type_nodes, mut self.resolved_types, mut st, k, ty)
+    }
+
+    fn emit_vec_arg(mut es.FnState st, int arg) → int {
+        let int loc ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_arg_value(mut st, arg)
+        let int k ← self.emit_vec_pack(mut st, ev.arg_expr_ty(self.htree, arg))
+        st.local_set(loc)
+        return loc * 16 + k
+    }
+
+    fn emit_vec_coords(mut es.FnState st, string ckind, int idx_expr) → void {
+        if ckind ≡ "vector" {
+            st.i64_const(-1)
+            self.emit_int_operand(mut st, ev.vector_index_single(self.htree, idx_expr))
+            return
+        }
+
+        let list<int> rc ← ev.matrix_index_pair(self.htree, idx_expr)
+
+        if rc.length() ≡ 2 {
+            self.emit_int_operand(mut st, rc[0])
+            self.emit_int_operand(mut st, rc[1])
+            return
+        }
+
+        self.emit_expr(mut st, idx_expr)
+        ev.emit_mat_coord_from_list(mut st, self.mod)
+    }
+
+    fn emit_vec_select(mut es.FnState st, int cond, int th, int el_n, int ty_id) → void {
+        let int ml ← st.alloc_local(-1, binary.VAL_I32)
+        let int al ← st.alloc_local(-1, binary.VAL_I64)
+        let int bl ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_expr(mut st, cond)
+        st.local_set(ml)
+        let int tty ← ev.expr_or_block_ty(self.htree, th, ty_id)
+        self.emit_block_value(mut st, th, tty)
+        let int ak ← self.emit_vec_pack(mut st, tty)
+        st.local_set(al)
+        let int ety ← ev.expr_or_block_ty(self.htree, el_n, ty_id)
+
+        if hir.head_sym(self.htree, el_n) ≡ "block" {
+            self.emit_block_value(mut st, el_n, ety)
+        }
+        else {
+            self.emit_expr(mut st, el_n)
+        }
+
+        let int bk ← self.emit_vec_pack(mut st, ety)
+        st.local_set(bl)
+        ev.emit_select_tail(mut st, self.mod, ml, al, ak, bl, bk)
+    }
+
+    fn emit_vec_binary(mut es.FnState st, string op, int l, int r, int lty, int rty, string tk, string rtk, int res_ty) → void {
+        let int al ← st.alloc_local(-1, binary.VAL_I64)
+        let int bl ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_expr(mut st, l)
+        let int ak ← self.emit_vec_pack(mut st, lty)
+        st.local_set(al)
+        self.emit_expr(mut st, r)
+        let int bk ← self.emit_vec_pack(mut st, rty)
+        st.local_set(bl)
+        ev.emit_vec_bin_from_stack(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, al, ak, bl, bk, op, lty, rty, res_ty)
+    }
+
+    fn emit_vec_method(mut es.FnState st, int recv, int recv_ty, string mname, list<int> aks, int res_ty) → void {
+        if mname ≡ "to_list" or mname ≡ "ad_listam" {
+            self.emit_expr(mut st, recv)
+            ev.emit_vec_to_list(mut st, self.mod)
+            return
+        }
+
+        let int rl ← st.alloc_local(-1, binary.VAL_I32)
+        self.emit_expr(mut st, recv)
+        st.local_set(rl)
+
+        let string rk ← self.type_kind(res_ty)
+
+        if ev.is_unary_method(mname) and aks.length() ≡ 1 {
+            ev.emit_method_unary_tail(mut st, mut self.mod, rl, mname, rk)
+            return
+        }
+
+        if ev.is_binary_method(mname) and aks.length() ≽ 2 {
+            let int b ← self.emit_vec_arg(mut st, aks[1])
+            ev.emit_method_binary_from_locs(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, rl, b / 16, b % 16, mname, recv_ty, res_ty)
+            return
+        }
+
+        if ev.is_ternary_method(mname) and aks.length() ≽ 3 {
+            let int a1 ← self.emit_vec_arg(mut st, aks[1])
+            let int a2 ← self.emit_vec_arg(mut st, aks[2])
+            ev.emit_method_ternary_tail(mut st, mut self.mod, rl, a1 / 16, a1 % 16, a2 / 16, a2 % 16, mname, rk)
+            return
+        }
+
+        self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on vector/matrix»(mname))
+    }
+
     fn emit_index_on_loaded(mut es.FnState st, int cty, int idx_expr, int res_ty) → void {
         let string ckind ← self.type_kind(cty)
         let bool is_range_idx ← self.type_kind(self.expr_type(idx_expr)) ≡ "range" or (hir.kid_count(self.htree, idx_expr) ≽ 5 and hir.head_sym(self.htree, hir.kid_at(self.htree, idx_expr, 4)) ≡ "range")
@@ -6087,6 +6234,12 @@ class WasmEmitter {
         if ckind ≡ "tuple" {
             self.emit_int_operand(mut st, idx_expr)
             eet.emit_tuple_index_tail(mut st, self.mod, self.type_kind(res_ty))
+            return
+        }
+
+        if ev.is_vec_kind(ckind) {
+            self.emit_vec_coords(mut st, ckind, idx_expr)
+            ev.emit_index_get_tail(mut st, self.mod, self.type_kind(res_ty))
             return
         }
 
