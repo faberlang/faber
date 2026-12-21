@@ -136,7 +136,10 @@ fn ensure_no_pending_escape(
     fn_name: &str,
 ) -> Result<(), LowerError> {
     for slot in slots {
-        if matches!(state.get(&slot), Some(ChannelOrigin::Pending { .. })) {
+        if matches!(
+            state.get(&slot),
+            Some(ChannelOrigin::Pending { .. } | ChannelOrigin::Ambiguous)
+        ) {
             return Err(refuse("ad-handler-ambiguous", fn_name));
         }
     }
