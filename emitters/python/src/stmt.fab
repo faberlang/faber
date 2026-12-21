@@ -873,24 +873,6 @@ fn try_tensor_dim_exprs(state.Emitter em, int type_atom) → list<string> {
     return try_tensor_dim_exprs_at(em, type_atom, -1)
 }
 
-fn is_signed_int_text(string raw) → bool {
-    if raw.length() ≡ 0 then return false
-
-    mut int start ← 0
-
-    if raw.starts_with("-") or raw.starts_with("+") {
-        if raw.length() ≡ 1 then return false
-
-        start ← 1
-    }
-
-    for range start ‥ raw.length() let i {
-        if ¬ "0123456789".contains(raw[i ‥ i + 1]) then return false
-    }
-
-    return true
-}
-
 fn normalize_signed_int_text(string raw) → string {
     return when raw.starts_with("+") then raw[1 ‥ raw.length()] else raw
 }
@@ -914,7 +896,7 @@ fn dim_index_expr_at(state.Emitter em, list<int> indices, int dim, int site_node
         let _ base ← dim_index_expr_at(em, indices, hir.parse_int_atom(em.tree, dkids[1]), site_node, depth + 1)
         let _ offset ← em.atom(dkids[2])
 
-        if base ≡ "" or ¬ is_signed_int_text(offset) then return ""
+        if base ≡ "" or ¬ state.is_signed_int_text(offset) then return ""
 
         return "(§ + §)"(base, normalize_signed_int_text(offset))
     }
@@ -1104,6 +1086,42 @@ fn tensor_shape_is_symbolic(state.Emitter em, int type_atom) → bool {
     return false
 }
 
+fn is_byte_endian_tensor_conversion(state.Emitter em, int conv_node, int target_type_atom) → bool {
+    if em.tag(conv_node) ≢ "conversion" then return false
+
+    let _ ck ← em.kids(conv_node)
+
+    if ck.length() ≺ 2 then return false
+
+    if ck.length() ≽ 4 and ¬ hir.is_nil(em.tree, ck[3]) and em.tag(ck[3]) ≡ "parameters" and em.kids(ck[3]).length() ≻ 1 then return true
+
+    let _ dst_ty ← em.type_node(unwrap_ref_type(em, target_type_atom))
+    let _ dst_kids ← em.kids(dst_ty)
+
+    if em.tag(dst_ty) ≡ "tensor" and dst_kids.length() ≽ 2 {
+        let _ dst_el ← em.type_node(dst_kids[1])
+
+        if em.tag(dst_el) ≡ "bits" and em.kids(dst_el).length() ≽ 2 and em.atom(em.kids(dst_el)[1]) ≡ "b8" then return false
+    }
+
+    let _ src_ek ← em.kids(ck[1])
+
+    if src_ek.length() ≺ 4 then return false
+
+    let _ src_ty ← em.type_node(src_ek[3])
+    let _ src_tag ← em.tag(src_ty)
+
+    if src_tag ≡ "primitive" and em.kids(src_ty).length() ≽ 2 and em.atom(em.kids(src_ty)[1]) ≡ "bytes" then return true
+
+    if ["array", "bounded-array", "ranged-array"].contains(src_tag) and em.kids(src_ty).length() ≽ 2 {
+        let _ el_ty ← em.type_node(em.kids(src_ty)[1])
+
+        if em.tag(el_ty) ≡ "bits" and em.kids(el_ty).length() ≽ 2 and em.atom(em.kids(el_ty)[1]) ≡ "b8" then return true
+    }
+
+    return false
+}
+
 fn tensor_list_convert(mut state.Emitter em, int target_type_atom, string src_code, bool allow_symbolic) → string ⇥ string {
     return tensor_list_convert_at(mut em, target_type_atom, src_code, allow_symbolic, -1)
 }
@@ -1123,7 +1141,7 @@ fn tensor_list_convert_at(mut state.Emitter em, int target_type_atom, string src
 
     if dims.length() ≻ 0 {
         let _ shape ← "[§]"(dims.join(", "))
-        return "(lambda _raw, _sh: (lambda _vs: § if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure(f'tensor conversion expected {math.prod(_sh)} elements, got {len(_vs)}', 65)))(§))(§, §)"(wrap, flat, src_code, shape)
+        return "(lambda _raw, _sh: (lambda _neg: (_ for _ in ()).throw(_Failure(f'size lift must be non-negative: {_neg}', 70)))(next(_d for _d in _sh if _d < 0)) if any(_d < 0 for _d in _sh) else (lambda _vs: § if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure(f'tensor conversion expected {math.prod(_sh)} elements, got {len(_vs)}', 65)))(§))(§, §)"(wrap, flat, src_code, shape)
     }
 
     if allow_symbolic and tensor_shape_is_symbolic(em, target_type_atom) {
@@ -2088,7 +2106,7 @@ fn local_lines(mut state.Emitter em, int node, string indent, list<int> loop_mut
             val ← "_recover(lambda: §, lambda: §)"(parsed, expr.emit_expr(mut em, parts[3]))
         }
     }
-    elif em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "tensor" and em.tag(e[4]) ≡ "conversion" and em.kids(e[4]).length() ≽ 2 and ["array", "bounded-array", "ranged-array"].contains(em.operand_type(em.kids(e[4])[1])) and has_dynamic_tensor_dim(em, local[3]) and try_tensor_dim_exprs_at(em, local[3], local[4]).length() ≻ 0 {
+    elif em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "tensor" and em.tag(e[4]) ≡ "conversion" and em.kids(e[4]).length() ≽ 2 and ¬ is_byte_endian_tensor_conversion(em, e[4], local[3]) and ["array", "bounded-array", "ranged-array"].contains(em.operand_type(em.kids(e[4])[1])) and has_dynamic_tensor_dim(em, local[3]) and try_tensor_dim_exprs_at(em, local[3], local[4]).length() ≻ 0 {
         let _ inner_src ← em.kids(e[4])[1]
         let _ inner_code ← expr.emit_expr(mut em, inner_src)
         val ← tensor_list_convert_at(mut em, local[3], inner_code, false, local[4])
@@ -3080,7 +3098,7 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                     mut string ret_val ← ""
                     let _ r_ek ← em.kids(parts[1])
 
-                    if return_type_atom ≽ 0 and r_ek.length() ≡ 5 and em.type_name(hir.parse_int_atom(em.tree, return_type_atom)) ≡ "tensor" and em.tag(r_ek[4]) ≡ "conversion" and em.kids(r_ek[4]).length() ≽ 2 and ["array", "bounded-array", "ranged-array"].contains(em.operand_type(em.kids(r_ek[4])[1])) and tensor_shape_is_symbolic(em, return_type_atom) {
+                    if return_type_atom ≽ 0 and r_ek.length() ≡ 5 and em.type_name(hir.parse_int_atom(em.tree, return_type_atom)) ≡ "tensor" and em.tag(r_ek[4]) ≡ "conversion" and em.kids(r_ek[4]).length() ≽ 2 and ¬ is_byte_endian_tensor_conversion(em, r_ek[4], return_type_atom) and ["array", "bounded-array", "ranged-array"].contains(em.operand_type(em.kids(r_ek[4])[1])) and tensor_shape_is_symbolic(em, return_type_atom) {
                         let _ ck ← em.kids(r_ek[4])
                         let _ ret_src ← ck[1]
                         let _ ret_src_code ← expr.emit_expr(mut em, ret_src)
@@ -3231,9 +3249,19 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
             if em.tag(e[4]) ≡ "panic" {
                 let _ failure ← em.kids(e[4])
 
-                if failure.length() ≢ 2 or em.operand_type(failure[1]) ≢ "string" then throw "unsupported panic"
+                if failure.length() ≢ 2 then throw "invalid panic"
 
-                out.append("§_abort(§)"(indent, expr.emit_expr(mut em, failure[1])))
+                let _ panic_val ← expr.emit_expr(mut em, failure[1])
+
+                if em.operand_type(failure[1]) ≡ "string" {
+                    out.append("§_abort(§)"(indent, panic_val))
+                }
+                else {
+                    let _ pv_tmp ← "_pv_§"(e[4])
+                    out.append("§§ = §"(indent, pv_tmp, panic_val))
+                    out.append("§_trap(_FAULT_DISPLAY[§.name][1], _ABORT_EXIT_CODES.get(_FAULT_DISPLAY[§.name][0], 70), _FAULT_DISPLAY[§.name][0]) if isinstance(§, _Object) and §.name in _FAULT_DISPLAY else _abort(str(§))"(indent, pv_tmp, pv_tmp, pv_tmp, pv_tmp, pv_tmp, pv_tmp))
+                }
+
                 continue
             }
 
@@ -3408,7 +3436,7 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                             let _ off_expr ← when off_terms.length() ≡ 0 then "0" else off_terms.join(" + ")
                             let _ offs_tmp ← "_offs_§"(body)
                             out.append("§§ = [§ §]"(indent, offs_tmp, off_expr, loop_parts.join(" ")))
-                            out.append("§if len(§) != len(§): _trap('tensor copy shape mismatch')"(indent, offs_tmp, src_tmp))
+                            out.append("§if len(§) != len(§): _trap('tensor copy into shape mismatch')"(indent, offs_tmp, src_tmp))
                             out.append("§for _off, _val in zip(§, §): §[_off] = _val"(indent, offs_tmp, src_tmp, base_tmp))
                             continue
                         }
@@ -3447,7 +3475,7 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
 
                         let _ off_tmp ← "_off_§"(body)
                         out.append("§§ = §"(indent, off_tmp, off_terms.join(" + ")))
-                        out.append("§if len(§) != §: _trap('tensor copy shape mismatch')"(indent, src_tmp, tail_size))
+                        out.append("§if len(§) != §: _trap('tensor copy into shape mismatch')"(indent, src_tmp, tail_size))
                         out.append("§§[§:§ + §] = §"(indent, base_tmp, off_tmp, off_tmp, tail_size, src_tmp))
                         continue
                     }
@@ -3456,7 +3484,7 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                     let _ src_tmp ← "_src_§"(body)
                     out.append("§§ = §"(indent, dst_tmp, expr.emit_expr(mut em, copy[1])))
                     out.append("§§ = §"(indent, src_tmp, expr.emit_expr(mut em, copy[2])))
-                    out.append("§if len(§) != len(§): _trap('tensor copy shape mismatch')"(indent, dst_tmp, src_tmp))
+                    out.append("§if len(§) != len(§): _trap('tensor copy into shape mismatch')"(indent, dst_tmp, src_tmp))
                     out.append("§§[:] = §"(indent, dst_tmp, src_tmp))
                     continue
                 }
