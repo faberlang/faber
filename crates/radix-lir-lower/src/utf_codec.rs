@@ -318,6 +318,24 @@ impl FnLowerer<'_> {
         (idx, out, fail)
     }
 
+    /// Encode a single validated Unicode scalar value `cp` into a length-prefixed
+    /// arena buffer `[len: i64 LE, utf8_bytes...]` suitable for `text_from_bytes`.
+    pub(super) fn encode_utf8_cp_buf(
+        &mut self,
+        cp: ValId,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> ValId {
+        let total = self.emit_const(&mut cur.insts, Constant::I64(12));
+        let buf = self.arena_buf(&mut cur.insts, total, 8);
+        let data = self.emit_ptr_offset(&mut cur.insts, buf, 8);
+        let out = self.i64_slot(&mut cur.insts, 0);
+        self.write_utf8_cp(cp, data, out, cur, comp);
+        let olen = self.load_i64(&mut cur.insts, out);
+        self.store_i64(&mut cur.insts, buf, olen);
+        buf
+    }
+
     fn write_utf8_cp(
         &mut self,
         cp: ValId,

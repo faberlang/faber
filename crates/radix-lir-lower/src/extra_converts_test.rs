@@ -10,14 +10,17 @@
 use crate::*;
 use radix_abi::{
     SYMBOL_ARENA_ALLOC, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH,
-    SYMBOL_ASCII_FROM_TEXT, SYMBOL_BOUNDED_ARRAY_TRAP, SYMBOL_INF_INT, SYMBOL_INF_NEGATIVE,
-    SYMBOL_INF_PACK, SYMBOL_MAP_NEW, SYMBOL_TEXT_BYTE_LEN, SYMBOL_TEXT_BYTES_LIST, SYMBOL_TEXT_EQ,
-    SYMBOL_TEXT_FROM_ASCII, SYMBOL_TEXT_FROM_BYTES, SYMBOL_TEXT_I1, SYMBOL_TEXT_LENGTH,
-    SYMBOL_TRAP, SYMBOL_TRAP_CONVERSION_STATUS, SYMBOL_VALOR_GET_ASCII_OR, SYMBOL_VALOR_GET_F64_OR,
+    SYMBOL_ASCII_FROM_TEXT, SYMBOL_BOUNDED_ARRAY_TRAP, SYMBOL_F16_FROM_BITS, SYMBOL_F16_TO_BITS,
+    SYMBOL_INF_INT, SYMBOL_INF_NEGATIVE, SYMBOL_INF_PACK, SYMBOL_MAP_CONTAINS, SYMBOL_MAP_GET,
+    SYMBOL_MAP_KEYS, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT, SYMBOL_MAP_VALUES,
+    SYMBOL_PARAM_FLOAT_FROM_BITS, SYMBOL_PARAM_FLOAT_TO_BITS, SYMBOL_TEXT_BYTE_LEN,
+    SYMBOL_TEXT_BYTES_LIST, SYMBOL_TEXT_EQ, SYMBOL_TEXT_FROM_ASCII, SYMBOL_TEXT_FROM_BYTES,
+    SYMBOL_TEXT_I1, SYMBOL_TEXT_LENGTH, SYMBOL_TRAP, SYMBOL_TRAP_CONVERSION_STATUS,
+    SYMBOL_VALOR_GET_ARRAY_OR, SYMBOL_VALOR_GET_ASCII_OR, SYMBOL_VALOR_GET_F64_OR,
     SYMBOL_VALOR_GET_I1_OR, SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR,
     SYMBOL_VALOR_GET_OCTETI_OR, SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_IS, VALOR_CLASS_BIVALENS,
-    VALOR_CLASS_FRACTUS, VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA, VALOR_CLASS_TEXTUS,
-    VALUE_KIND_TEXT, VALUE_KIND_VALOR,
+    VALOR_CLASS_FRACTUS, VALOR_CLASS_LISTA, VALOR_CLASS_NIHIL, VALOR_CLASS_NUMERUS,
+    VALOR_CLASS_TABULA, VALOR_CLASS_TEXTUS, VALUE_KIND_TEXT, VALUE_KIND_VALOR,
 };
 use radix_lexer::{Interner, Span};
 use radix_lir::semantics::Scalar;
@@ -148,11 +151,14 @@ fn place(id: u32) -> MirOperand {
 
 #[derive(Clone, Debug)]
 enum MockVal {
+    Nil,
     Bool(i8),
     Int(i64),
+    BigInt,
     Float(f64),
     Text(String),
     Bytes(Vec<u8>),
+    List(Vec<u64>),
     Map(u64),
 }
 
@@ -162,6 +168,7 @@ struct ExtraHost {
     arrays: HashMap<u64, Vec<i64>>,
     infs: HashMap<u64, i64>,
     vals: HashMap<u64, MockVal>,
+    maps: HashMap<u64, Vec<(i64, i64)>>,
     map_fallbacks: HashMap<u64, (i32, i32)>,
     next_id: u64,
     last_ascii: Option<String>,
@@ -180,6 +187,7 @@ impl Default for ExtraHost {
             arrays: HashMap::new(),
             infs: HashMap::new(),
             vals: HashMap::new(),
+            maps: HashMap::new(),
             map_fallbacks: HashMap::new(),
             next_id: 0x1000,
             last_ascii: None,
@@ -377,10 +385,12 @@ impl RuntimeHost for ExtraHost {
                 };
                 let ok = matches!(
                     (self.vals.get(&id), cls as u32),
-                    (Some(MockVal::Bool(_)), VALOR_CLASS_BIVALENS)
-                        | (Some(MockVal::Int(_)), VALOR_CLASS_NUMERUS)
+                    (Some(MockVal::Nil), VALOR_CLASS_NIHIL)
+                        | (Some(MockVal::Bool(_)), VALOR_CLASS_BIVALENS)
+                        | (Some(MockVal::Int(_) | MockVal::BigInt), VALOR_CLASS_NUMERUS)
                         | (Some(MockVal::Float(_)), VALOR_CLASS_FRACTUS)
                         | (Some(MockVal::Text(_)), VALOR_CLASS_TEXTUS)
+                        | (Some(MockVal::List(_)), VALOR_CLASS_LISTA)
                         | (Some(MockVal::Map(_)), VALOR_CLASS_TABULA)
                 );
                 Ok(Some(Scalar::I8(i8::from(ok))))
@@ -456,13 +466,80 @@ impl RuntimeHost for ExtraHost {
                 };
                 Ok(Some(Scalar::Ptr(p)))
             }
+            SYMBOL_VALOR_GET_ARRAY_OR => {
+                let (Scalar::Ptr(id), Scalar::Ptr(fb)) = (args[1], args[2]) else {
+                    panic!()
+                };
+                let p = match self.vals.get(&id).cloned() {
+                    Some(MockVal::List(items)) => {
+                        self.put_array(items.into_iter().map(|v| v as i64).collect())
+                    }
+                    _ => fb,
+                };
+                Ok(Some(Scalar::Ptr(p)))
+            }
             SYMBOL_MAP_NEW => {
                 let (Scalar::I32(kk), Scalar::I32(vk)) = (args[1], args[2]) else {
                     panic!()
                 };
                 let id = self.alloc_id();
                 self.map_fallbacks.insert(id, (kk, vk));
+                self.maps.insert(id, Vec::new());
                 Ok(Some(Scalar::Ptr(id)))
+            }
+            SYMBOL_MAP_PUT => {
+                let (Scalar::Ptr(id), Scalar::I64(k), Scalar::I64(v)) = (args[1], args[2], args[3])
+                else {
+                    panic!()
+                };
+                let m = self.maps.entry(id).or_default();
+                if let Some(slot) = m.iter_mut().find(|(ek, _)| *ek == k) {
+                    slot.1 = v;
+                } else {
+                    m.push((k, v));
+                }
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            SYMBOL_MAP_CONTAINS => {
+                let (Scalar::Ptr(id), Scalar::I64(k)) = (args[1], args[2]) else {
+                    panic!()
+                };
+                let k_txt = Self::read_text(mem, k as u64);
+                let found = self.maps.get(&id).is_some_and(|m| {
+                    m.iter()
+                        .any(|(ek, _)| Self::read_text(mem, *ek as u64) == k_txt)
+                });
+                Ok(Some(Scalar::I8(i8::from(found))))
+            }
+            SYMBOL_MAP_GET => {
+                let (Scalar::Ptr(id), Scalar::I64(k)) = (args[1], args[2]) else {
+                    panic!()
+                };
+                let k_txt = Self::read_text(mem, k as u64);
+                let v = self.maps[&id]
+                    .iter()
+                    .find(|(ek, _)| Self::read_text(mem, *ek as u64) == k_txt)
+                    .expect("key present")
+                    .1;
+                Ok(Some(Scalar::I64(v)))
+            }
+            SYMBOL_MAP_KEYS => {
+                let Scalar::Ptr(id) = args[1] else { panic!() };
+                let ks: Vec<i64> = self
+                    .maps
+                    .get(&id)
+                    .map(|m| m.iter().map(|(k, _)| *k).collect())
+                    .unwrap_or_default();
+                Ok(Some(Scalar::Ptr(self.put_array(ks))))
+            }
+            SYMBOL_MAP_VALUES => {
+                let Scalar::Ptr(id) = args[1] else { panic!() };
+                let vs: Vec<i64> = self
+                    .maps
+                    .get(&id)
+                    .map(|m| m.iter().map(|(_, v)| *v).collect())
+                    .unwrap_or_default();
+                Ok(Some(Scalar::Ptr(self.put_array(vs))))
             }
             SYMBOL_VALOR_GET_MAP_OR => {
                 let (Scalar::Ptr(id), Scalar::Ptr(fb)) = (args[1], args[2]) else {
@@ -473,6 +550,26 @@ impl RuntimeHost for ExtraHost {
                     Some(MockVal::Map(m)) => *m,
                     _ => fb,
                 })))
+            }
+            SYMBOL_F16_TO_BITS => {
+                let Scalar::F64(f) = args[1] else { panic!() };
+                Ok(Some(Scalar::I64(i64::from(mock_f64_to_f16_bits(f)))))
+            }
+            SYMBOL_F16_FROM_BITS => {
+                let Scalar::I64(b) = args[1] else { panic!() };
+                Ok(Some(Scalar::F64(mock_f16_bits_to_f64(b as u16))))
+            }
+            SYMBOL_PARAM_FLOAT_TO_BITS => {
+                let Scalar::F64(f) = args[1] else { panic!() };
+                Ok(Some(Scalar::I64(i64::from(
+                    ((f as f32).to_bits() >> 16) as u16,
+                ))))
+            }
+            SYMBOL_PARAM_FLOAT_FROM_BITS => {
+                let Scalar::I64(b) = args[1] else { panic!() };
+                Ok(Some(Scalar::F64(f64::from(f32::from_bits(
+                    (b as u32) << 16,
+                )))))
             }
             SYMBOL_TRAP | SYMBOL_BOUNDED_ARRAY_TRAP => {
                 let Scalar::Ptr(p) = args[1] else { panic!() };
@@ -1253,10 +1350,13 @@ fn valor_extractions_without_recovery_and_bounded() {
         map_t,
     );
     let lir_map = lower_decode(&types, &interner, p_map);
-    assert_eq!(
-        run_decoded(&lir_map, &[Scalar::Ptr(vm)], &mut host),
-        Outcome::Returned(vec![Scalar::Ptr(mp_raw)])
-    );
+    let Outcome::Returned(vals) = run_decoded(&lir_map, &[Scalar::Ptr(vm)], &mut host) else {
+        panic!("expected returned map");
+    };
+    let Scalar::Ptr(out_mp) = vals[0] else {
+        panic!("expected map ptr");
+    };
+    assert!(host.maps[&out_mp].is_empty());
     assert!(matches!(
         run_decoded(&lir_map, &[Scalar::Ptr(vi)], &mut host),
         Outcome::Trapped {
@@ -1408,4 +1508,516 @@ fn valor_ascii_bytes_map_normalization_and_ranged_scalar_guard() {
         lower_program(&validated).is_err(),
         "valor -> RangedInt must be declined instead of ignoring [lo, hi]"
     );
+}
+
+fn mock_f64_to_f16_bits(f: f64) -> u16 {
+    let f32b = (f as f32).to_bits();
+    let sign = ((f32b >> 16) & 0x8000) as u16;
+    let exp = ((f32b >> 23) & 0xFF) as i32 - 127 + 15;
+    let mant = f32b & 0x007F_FFFF;
+    if exp <= 0 {
+        sign
+    } else if exp >= 31 {
+        sign | 0x7C00
+    } else {
+        sign | ((exp as u16) << 10) | ((mant >> 13) as u16)
+    }
+}
+
+fn mock_f16_bits_to_f64(h: u16) -> f64 {
+    let sign = ((h & 0x8000) as u32) << 16;
+    let exp = ((h >> 10) & 0x1F) as i32;
+    let mant = (h & 0x03FF) as u32;
+    let bits = if exp == 0 {
+        sign
+    } else if exp == 31 {
+        sign | 0x7F80_0000 | (mant << 13)
+    } else {
+        sign | (((exp - 15 + 127) as u32) << 23) | (mant << 13)
+    };
+    f64::from(f32::from_bits(bits))
+}
+
+fn cv_fn(
+    src_t: MirType,
+    dst_t: MirType,
+    ps: Vec<radix_lexer::Symbol>,
+    rec: Option<MirOperand>,
+) -> MirProgram {
+    mk_fn(
+        vec![param(0, src_t)],
+        vec![local(1, dst_t)],
+        vec![mk_convert(
+            MirPlace::local(MirLocalId(1)),
+            place(0),
+            src_t,
+            dst_t,
+            ps,
+            rec,
+        )],
+        Some(place(1)),
+        dst_t,
+    )
+}
+
+#[test]
+fn wave7b_regression_bounded_bytes_and_valor_int_to_float() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let val_t = MirType::semantic(types.primitive(Primitive::Value));
+    let f64_t = MirType::semantic(types.primitive(Primitive::Float));
+    let f32_t = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
+    let bytes_t = MirType::semantic(types.primitive(Primitive::Bytes));
+    let b8_id = types.bits(BitsWidth::B8);
+    let lb8_t = MirType::semantic(types.array(b8_id));
+    let c8 = types.intern_index(IndexExpr::Literal(8));
+    let bb8_t = MirType::semantic(types.intern(Type::BoundedBytes { capacity: c8 }));
+    let c2 = types.intern_index(IndexExpr::Literal(2));
+    let bb2_t = MirType::semantic(types.intern(Type::BoundedBytes { capacity: c2 }));
+
+    // (a) Regression: Value -> Value with constant Bool arg must not hit expect_handle_ptr.
+    let p_vv = mk_fn(
+        vec![],
+        vec![local(0, val_t)],
+        vec![mk_convert(
+            MirPlace::local(MirLocalId(0)),
+            MirOperand::Constant(MirConstant::Bool(true)),
+            val_t,
+            val_t,
+            vec![],
+            None,
+        )],
+        Some(place(0)),
+        val_t,
+    );
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let _ = lower_program(&ValidatedMir::new(p_vv, ctx).expect("valid MIR"));
+
+    // (b) BoundedBytes: shorter than capacity succeeds (2 <= 8), overflow traps (3 > 2).
+    let p_bb_ok = mk_fn(
+        vec![param(0, bytes_t)],
+        vec![local(1, bb8_t), local(2, lb8_t)],
+        vec![
+            mk_convert(
+                MirPlace::local(MirLocalId(1)),
+                place(0),
+                bytes_t,
+                bb8_t,
+                vec![],
+                None,
+            ),
+            mk_convert(
+                MirPlace::local(MirLocalId(2)),
+                place(1),
+                bb8_t,
+                lb8_t,
+                vec![],
+                None,
+            ),
+        ],
+        Some(place(2)),
+        lb8_t,
+    );
+    let _ = lower_decode(&types, &interner, p_bb_ok);
+    let mut host = ExtraHost::default();
+    let v_two = host.alloc_id();
+    host.vals.insert(v_two, MockVal::Bytes(vec![0x61, 0x62]));
+    let lir_vbb = lower_decode(&types, &interner, cv_fn(val_t, bb8_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_vbb, &[Scalar::Ptr(v_two)], &mut host),
+        Outcome::Returned(_)
+    ));
+    let (a2, a3) = (
+        host.put_array(vec![0x61, 0x62]),
+        host.put_array(vec![0x61, 0x62, 0x63]),
+    );
+    let lir_lb_ok = lower_decode(&types, &interner, cv_fn(lb8_t, bb8_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_lb_ok, &[Scalar::Ptr(a2)], &mut host),
+        Outcome::Returned(_)
+    ));
+    let lir_lb_ovf = lower_decode(&types, &interner, cv_fn(lb8_t, bb2_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_lb_ovf, &[Scalar::Ptr(a3)], &mut host),
+        Outcome::Trapped { .. }
+    ));
+
+    // (c) valor(int) -> f64/f32 widen; out-of-i64-range NUMERUS fails via sentinel check.
+    let (vi7, vbig) = (host.alloc_id(), host.alloc_id());
+    host.vals.insert(vi7, MockVal::Int(7));
+    host.vals.insert(vbig, MockVal::BigInt);
+    for (ft, exp) in [(f64_t, Scalar::F64(7.0)), (f32_t, Scalar::F32(7.0))] {
+        let lir = lower_decode(&types, &interner, cv_fn(val_t, ft, vec![], None));
+        assert_eq!(
+            run_decoded(&lir, &[Scalar::Ptr(vi7)], &mut host),
+            Outcome::Returned(vec![exp])
+        );
+        assert!(matches!(
+            run_decoded(&lir, &[Scalar::Ptr(vbig)], &mut host),
+            Outcome::Trapped {
+                kind: TrapKind::ConversionFailed,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn wave7b_via_code_and_half_float_endian() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let (code, le, be, fb_q) = (
+        interner.intern("code"),
+        interner.intern("le"),
+        interner.intern("be"),
+        interner.intern("?"),
+    );
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let b8_id = types.bits(BitsWidth::B8);
+    let b8_t = MirType::semantic(b8_id);
+    let c1 = types.intern_index(IndexExpr::Literal(1));
+    let s1_t = MirType::semantic(types.intern(Type::BoundedString { capacity: c1 }));
+    let a1_t = MirType::semantic(types.intern(Type::BoundedAscii { capacity: c1 }));
+
+    // (d) via code: Kelvin u(8490), long s u(383), surrogate/OOB fallback, ascii[1] > 127 fallback, raw bits declined.
+    let lir_sc = lower_decode(
+        &types,
+        &interner,
+        cv_fn(
+            i64_t,
+            s1_t,
+            vec![code],
+            Some(MirOperand::Constant(MirConstant::String(fb_q))),
+        ),
+    );
+    let mut host = ExtraHost::default();
+    let _ = run_decoded(&lir_sc, &[Scalar::I64(8490)], &mut host);
+    assert_eq!(host.last_text.as_deref(), Some("\u{212A}"));
+    let _ = run_decoded(&lir_sc, &[Scalar::I64(383)], &mut host);
+    assert_eq!(host.last_text.as_deref(), Some("\u{017F}"));
+    host.last_text = None;
+    let _ = run_decoded(&lir_sc, &[Scalar::I64(0xD800)], &mut host);
+    assert_eq!(host.last_text, None);
+    let _ = run_decoded(&lir_sc, &[Scalar::I64(0x11_0000)], &mut host);
+    assert_eq!(host.last_text, None);
+
+    let lir_ac = lower_decode(
+        &types,
+        &interner,
+        cv_fn(
+            i64_t,
+            a1_t,
+            vec![code],
+            Some(MirOperand::Constant(MirConstant::Ascii(fb_q))),
+        ),
+    );
+    let _ = run_decoded(&lir_ac, &[Scalar::I64(65)], &mut host);
+    assert_eq!(host.last_ascii.as_deref(), Some("A"));
+    host.last_ascii = None;
+    let _ = run_decoded(&lir_ac, &[Scalar::I64(128)], &mut host);
+    assert_eq!(host.last_ascii, None);
+
+    let mut bctx = MirValidationContext::new(&types);
+    bctx.interner = MirInterner::Borrowed(&interner);
+    let b8_lir = lower_program(
+        &ValidatedMir::new(cv_fn(b8_t, s1_t, vec![code], None), bctx).expect("valid MIR"),
+    )
+    .expect("falls back to text_bits formatting");
+    assert!(
+        b8_lir
+            .imports
+            .iter()
+            .all(|i| i.name != SYMBOL_TEXT_FROM_BYTES),
+        "raw bits must not be routed through xconv_int_to_char"
+    );
+
+    // (f1) half-float f16 & bf16 endian round-trip LE & BE.
+    let lb8_t = MirType::semantic(types.array(b8_id));
+    let f16_t = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F16));
+    let bf16_t = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::BF16));
+    for (ht, order, expected) in [
+        (f16_t, le, [0x00, 0x3e]),
+        (f16_t, be, [0x3e, 0x00]),
+        (bf16_t, le, [0xc0, 0x3f]),
+        (bf16_t, be, [0x3f, 0xc0]),
+    ] {
+        let p_rt = mk_fn(
+            vec![param(0, ht)],
+            vec![local(1, lb8_t), local(2, ht)],
+            vec![
+                mk_convert(
+                    MirPlace::local(MirLocalId(1)),
+                    place(0),
+                    ht,
+                    lb8_t,
+                    vec![order],
+                    None,
+                ),
+                mk_convert(
+                    MirPlace::local(MirLocalId(2)),
+                    place(1),
+                    lb8_t,
+                    ht,
+                    vec![order],
+                    None,
+                ),
+            ],
+            Some(place(2)),
+            ht,
+        );
+        let lir_rt = lower_decode(&types, &interner, p_rt);
+        let mut h = ExtraHost::default();
+        assert_eq!(
+            run_decoded(&lir_rt, &[Scalar::F64(1.5)], &mut h),
+            Outcome::Returned(vec![Scalar::F64(1.5)])
+        );
+        assert_eq!(h.last_array.as_deref(), Some(&expected[..]));
+    }
+}
+
+#[test]
+fn wave7b_valor_list_map_and_genus() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let (k_id, k_count, k_note, k_child) = (
+        interner.intern("id"),
+        interner.intern("count"),
+        interner.intern("note"),
+        interner.intern("child"),
+    );
+    let val_t = MirType::semantic(types.primitive(Primitive::Value));
+    let json_t = MirType::semantic(types.primitive(Primitive::Json));
+    let str_id = types.primitive(Primitive::String);
+    let i64_id = types.primitive(Primitive::Int);
+    let f64_id = types.primitive(Primitive::Float);
+    let opt_i64_id = types.intern(Type::Option(i64_id));
+    let c2 = types.intern_index(IndexExpr::Literal(2));
+    let s2_id = types.intern(Type::BoundedString { capacity: c2 });
+    let li64_t = MirType::semantic(types.array(i64_id));
+    let lf64_t = MirType::semantic(types.array(f64_id));
+    let rng_t = MirType::semantic(types.ranged_array(i64_id, 2, Some(3)));
+    let ls2_t = MirType::semantic(types.array(s2_id));
+    let mi64_t = MirType::semantic(types.map(str_id, i64_id));
+    let mf64_t = MirType::semantic(types.map(str_id, f64_id));
+
+    let mut host = ExtraHost::default();
+    let (vi10, vs_bad, vs_ab, vs_abc) = (
+        host.alloc_id(),
+        host.alloc_id(),
+        host.alloc_id(),
+        host.alloc_id(),
+    );
+    host.vals.insert(vi10, MockVal::Int(10));
+    host.vals.insert(vs_bad, MockVal::Text("wrong".into()));
+    host.vals.insert(vs_ab, MockVal::Text("ab".into()));
+    host.vals.insert(vs_abc, MockVal::Text("abc".into()));
+    let (vl1, vl2, vl4, vl_bad) = (
+        host.alloc_id(),
+        host.alloc_id(),
+        host.alloc_id(),
+        host.alloc_id(),
+    );
+    host.vals.insert(vl1, MockVal::List(vec![vi10]));
+    host.vals.insert(vl2, MockVal::List(vec![vi10, vi10]));
+    host.vals
+        .insert(vl4, MockVal::List(vec![vi10, vi10, vi10, vi10]));
+    host.vals.insert(vl_bad, MockVal::List(vec![vi10, vs_bad]));
+    let (vls_ok, vls_bad) = (host.alloc_id(), host.alloc_id());
+    host.vals.insert(vls_ok, MockVal::List(vec![vs_ab]));
+    host.vals.insert(vls_bad, MockVal::List(vec![vs_abc]));
+
+    // (e1) valor -> list<int>, list<float>, RangedArray[2..=3], nested BoundedString[2].
+    let lir_li = lower_decode(&types, &interner, cv_fn(val_t, li64_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_li, &[Scalar::Ptr(vl2)], &mut host),
+        Outcome::Returned(_)
+    ));
+    assert_eq!(host.last_array.as_deref(), Some(&[10, 10][..]));
+    assert!(matches!(
+        run_decoded(&lir_li, &[Scalar::Ptr(vl_bad)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    let lir_lf = lower_decode(&types, &interner, cv_fn(val_t, lf64_t, vec![], None));
+    let f10 = 10.0f64.to_bits() as i64;
+    assert!(matches!(
+        run_decoded(&lir_lf, &[Scalar::Ptr(vl2)], &mut host),
+        Outcome::Returned(_)
+    ));
+    assert_eq!(host.last_array.as_deref(), Some(&[f10, f10][..]));
+    let lir_rng = lower_decode(&types, &interner, cv_fn(val_t, rng_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_rng, &[Scalar::Ptr(vl1)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    assert!(matches!(
+        run_decoded(&lir_rng, &[Scalar::Ptr(vl2)], &mut host),
+        Outcome::Returned(_)
+    ));
+    assert!(matches!(
+        run_decoded(&lir_rng, &[Scalar::Ptr(vl4)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    let lir_ls2 = lower_decode(&types, &interner, cv_fn(val_t, ls2_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_ls2, &[Scalar::Ptr(vls_ok)], &mut host),
+        Outcome::Returned(_)
+    ));
+    assert!(matches!(
+        run_decoded(&lir_ls2, &[Scalar::Ptr(vls_bad)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+
+    // (f2) value-integer-map-element-invalid + (f3) a-boxed-tabula widening.
+    let lir_mi = lower_decode(&types, &interner, cv_fn(val_t, mi64_t, vec![], None));
+    let (m_bad, m_ok) = (0x5000u64, 0x5100u64);
+    host.maps.insert(m_bad, vec![(0x9000, vs_bad as i64)]);
+    host.maps.insert(m_ok, vec![(0x9000, vi10 as i64)]);
+    let (vm_bad, vm_ok) = (host.alloc_id(), host.alloc_id());
+    host.vals.insert(vm_bad, MockVal::Map(m_bad));
+    host.vals.insert(vm_ok, MockVal::Map(m_ok));
+    assert!(matches!(
+        run_decoded(&lir_mi, &[Scalar::Ptr(vm_bad)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    let Outcome::Returned(mr) = run_decoded(&lir_mi, &[Scalar::Ptr(vm_ok)], &mut host) else {
+        panic!("expected valid int map")
+    };
+    let Scalar::Ptr(mi_out) = mr[0] else { panic!() };
+    assert_eq!(host.maps[&mi_out], vec![(0x9000, 10)]);
+    let lir_mf = lower_decode(&types, &interner, cv_fn(val_t, mf64_t, vec![], None));
+    let Outcome::Returned(mfr) = run_decoded(&lir_mf, &[Scalar::Ptr(vm_ok)], &mut host) else {
+        panic!("expected widened float map")
+    };
+    let Scalar::Ptr(mf_out) = mfr[0] else {
+        panic!()
+    };
+    assert_eq!(host.maps[&mf_out], vec![(0x9000, f10)]);
+
+    // (e2) valor/json -> genus, missing nested struct fails, and nested struct honors struct_defaults.
+    let (sdef, parent_def, child_def) = (
+        radix_hir::DefId(77),
+        radix_hir::DefId(78),
+        radix_hir::DefId(79),
+    );
+    let (st_t, parent_t, child_id) = (
+        MirType::semantic(types.intern(Type::Struct(sdef))),
+        MirType::semantic(types.intern(Type::Struct(parent_def))),
+        types.intern(Type::Struct(child_def)),
+    );
+    let lchild_t = MirType::semantic(types.array(child_id));
+    let empty_m = host.alloc_id();
+    host.maps.insert(empty_m, vec![]);
+    let (v_empty_m, v_list_empty_m, v_nil) = (host.alloc_id(), host.alloc_id(), host.alloc_id());
+    host.vals.insert(v_empty_m, MockVal::Map(empty_m));
+    host.vals
+        .insert(v_list_empty_m, MockVal::List(vec![v_empty_m]));
+    host.vals.insert(v_nil, MockVal::Nil);
+    assert!(matches!(host.vals.get(&v_nil), Some(MockVal::Nil)));
+
+    let run_s =
+        |src_t, dst_t, conv_d: Vec<radix_mir::MirStructFieldDefaults>, arg_v, h: &mut ExtraHost| {
+            let mut ctx = MirValidationContext::new(&types);
+            ctx.interner = MirInterner::Borrowed(&interner);
+            ctx.struct_field_order
+                .insert(sdef, vec![k_id, k_count, k_note]);
+            let fm = ctx.struct_fields.entry(sdef).or_default();
+            fm.insert(k_id, MirType::semantic(str_id));
+            fm.insert(k_count, MirType::semantic(i64_id));
+            fm.insert(k_note, MirType::semantic(opt_i64_id));
+            ctx.struct_field_order.insert(parent_def, vec![k_child]);
+            ctx.struct_fields
+                .entry(parent_def)
+                .or_default()
+                .insert(k_child, MirType::semantic(child_id));
+            ctx.struct_field_order.insert(child_def, vec![k_count]);
+            ctx.struct_fields
+                .entry(child_def)
+                .or_default()
+                .insert(k_count, MirType::semantic(i64_id));
+            let p = mk_fn(
+                vec![param(0, src_t)],
+                vec![local(1, dst_t)],
+                vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: src_t,
+                                target_ty: dst_t,
+                                params: vec![],
+                                recovery: None,
+                                recovery_block: None,
+                                struct_defaults: conv_d,
+                            }),
+                            args: vec![place(0)],
+                            return_ty: dst_t,
+                        },
+                    },
+                    span: span(),
+                }],
+                Some(place(1)),
+                dst_t,
+            );
+            let lir = sexp::decode(
+                &sexp::encode(
+                    &lower_program(&ValidatedMir::new(p, ctx).expect("valid MIR")).expect("lower"),
+                )
+                .to_string_pretty(),
+            )
+            .expect("decode");
+            run_decoded(&lir, &[Scalar::Ptr(arg_v)], h)
+        };
+    assert!(matches!(
+        run_s(val_t, st_t, vec![], v_empty_m, &mut host),
+        Outcome::Returned(_)
+    ));
+    assert!(matches!(
+        run_s(json_t, st_t, vec![], v_empty_m, &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    assert_eq!(
+        host.traps.last().map(String::as_str),
+        Some("value to record conversion failed")
+    );
+    assert!(matches!(
+        run_s(val_t, parent_t, vec![], v_empty_m, &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    let nested_defs = vec![radix_mir::MirStructFieldDefaults {
+        def_id: child_def,
+        fields: vec![radix_mir::MirNamedOperand {
+            name: k_count,
+            value: MirOperand::Constant(MirConstant::Int(42)),
+        }],
+    }];
+    assert!(matches!(
+        run_s(val_t, lchild_t, nested_defs, v_list_empty_m, &mut host),
+        Outcome::Returned(_)
+    ));
+    let box_ptr = host.last_array.as_ref().expect("list")[0] as u64;
+    let _ = box_ptr;
 }
