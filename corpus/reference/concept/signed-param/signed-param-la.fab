@@ -5,10 +5,11 @@ explains = ["insignatus", "signatus"]
 kind = "concept"
 grammar = ["fab_file", "latex_explain_section", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "unsigned_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
 productions = ["signed_param", "unsigned_param"]
-category = "generic"
+category = "type"
 canonical = true
-summary = "The markers `signed` and `unsigned` constrain generic type parameters to fixed signed and unsigned integer widths."
-syntax = "fn keep_signed<signed I>(I value) → I"
+summary = "The integer sign domains `signed` and `unsigned`: `signed` may be negative, while `unsigned` covers counts, sizes, indices, and extents that cannot be negative."
+syntax = "signed | unsigned | signed[W] | unsigned[W]"
+related = ["numerus", "fractus"]
 locale = "en"
 
 [case.targets.c]
@@ -16,44 +17,77 @@ diagnostics = ["E1765"]
 
 +++ latex explain
 \subsection*{Model}
-\texttt{signed I} (Latin \texttt{signatus}) confines a type parameter to the
-fixed-width signed integers, and \texttt{unsigned U} (Latin
-\texttt{insignatus}) to the fixed-width unsigned ones. A signed
-value of width $W$ ranges over $[-2^{W-1},\, 2^{W-1}-1]$ and an unsigned one
-over $[0,\, 2^{W}-1]$, so the parameter is an index into those families, such as
-\texttt{i8}, \texttt{i16}, \texttt{i32}, \texttt{i64} and
-\texttt{u8}, \texttt{u16}, \texttt{u32}, \texttt{u64}:
-\[
-  \texttt{keep\_signed}\langle I\rangle : I \to I,
-  \qquad I \in \{\texttt{i8},\, \texttt{i16},\, \texttt{i32},\, \texttt{i64},\, \dots\}.
-\]
-The call fixes the width from its argument (\texttt{keep\_signed(small)} with an
-\texttt{i16}), and the body is valid at every admitted width. Operations that
-are exact on all of them, such as \texttt{a + 1}, are allowed. True division is
-not: its result is a float rather than an integer, so \texttt{÷} on values of
-these parameters is refused.
+Faber writes integer types by sign domain. \texttt{signed} (Latin
+\texttt{signatus}) admits negative and nonnegative exact integer values;
+\texttt{unsigned} (Latin \texttt{insignatus}) admits only nonnegative values.
+The retired spellings \texttt{int} and \texttt{numerus} are refused with
+\texttt{E1980} (\texttt{IntTypeSpellingRetired}).
+
+\textbf{Why these names.} \texttt{int} conflates two independent axes: whether a
+value may be negative, and how wide its storage is (a host \texttt{int} may be
+32-bit, 64-bit, or target-chosen). Faber expression-side numbers are exact
+mathematical values with no width of their own; width belongs to a separate
+layer: \texttt{signed[W]} / \texttt{unsigned[W]} (or \texttt{i8}…\texttt{i512},
+\texttt{u8}…\texttt{u512}), the unbounded integer \texttt{inf}, and the float
+types. \texttt{uint} would still repeat the width ambiguity and keep
+\texttt{int} as an implicit signed default. \texttt{signed} and
+\texttt{unsigned} name the actual domains symmetrically.
+
+\texttt{unsigned} states that a value cannot be negative. Counts, sizes,
+indices, ranges such as \texttt{0 ‥ N}, and extents have that invariant, so
+keeping it in the type lets the compiler and every target omit negative-domain
+checks; using \texttt{signed} for a provably nonnegative range would discard
+the fact and force checks downstream. Use \texttt{signed} when the value may
+be negative. Bare \texttt{signed} and \texttt{unsigned} default to \texttt{i64}
+and \texttt{u64} on the host.
+
+\textbf{Store policies compose with the domain.} Expression arithmetic is exact
+and the destination applies its policy once at the store. \texttt{trapping<W>}
+(or bare \texttt{W}) checks the value; \texttt{saturating<W>} clamps once at
+the store; \texttt{wrapping<W>} reduces modulo the width. An optional range
+(\texttt{lo ‥ hi} half-open, \texttt{lo … hi} inclusive) refines the
+destination and must respect the sign domain; a negative lower bound on an
+unsigned width is refused. An \texttt{unsigned} cell does not wrap on underflow
+the way C unsigned arithmetic does: modular reduction is always explicit
+\texttt{wrapping<W>}. Float \texttt{trapping} and \texttt{saturating} policies
+reject \texttt{NaN}; their ranges distinguish \texttt{0.0 ‥ ∞} (excludes
+$+\infty$) from \texttt{0.0 … ∞} (includes $+\infty$), and \texttt{wrapping}
+over floats is refused.
+
+In generic parameter lists, \texttt{signed I} (Latin \texttt{signatus I})
+confines a type parameter to the fixed-width signed integers and
+\texttt{unsigned U} to the fixed-width unsigned ones, so the call fixes the
+width from its argument. Bare \texttt{signed}/\texttt{unsigned} cannot witness
+those parameters; use concrete widths such as \texttt{i16} or \texttt{u8}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Use \texttt{signed} or \texttt{unsigned} when a function must keep
-        the exact integer width of its argument:
-        \texttt{fn keep\_signed<signed I>(I value) → I}.
-  \item Give an unsigned parameter an unsigned default,
-        \texttt{unsigned U = u32}.
-  \item Take a plain \texttt{int} instead when the width does not matter.
+  \item Use \texttt{unsigned} for counts, sizes, indices, and extents that
+        cannot be negative; use \texttt{signed} when the value may be negative.
+  \item Name an explicit width when storage matters:
+        \texttt{signed[W]}, \texttt{unsigned[W]}, \texttt{i64}, \texttt{u32}.
+  \item Use \texttt{trapping<W>}, \texttt{saturating<W>}, \texttt{wrapping<W>},
+        or a ranged policy when overflow at a store has a specific meaning.
+  \item For a width-preserving generic, write
+        \texttt{fn keep\_signed<signed I>(I value) → I} or
+        \texttt{fn keep\_unsigned<unsigned U = u32>(U value) → U}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
+  \item \textbf{Using the retired spelling (\texttt{E1980}):}
+        \texttt{let int x ← 1} is refused; write \texttt{signed} or
+        \texttt{unsigned} with the domain you mean.
   \item \textbf{Passing the wrong signedness (\texttt{E1252},
-        \texttt{E1299}):} a \texttt{u8} (or a bare \texttt{int}) for a
-        \texttt{signed} parameter is \texttt{E1252}; an \texttt{i16} for an
-        \texttt{unsigned} one is \texttt{E1299}.
-  \item \textbf{A default of the wrong signedness (\texttt{E1297}):}
-        \texttt{unsigned U = i32}; the signed counterpart is
-        \texttt{E1251}.
-  \item \textbf{Dividing with \texttt{÷} (\texttt{E1175}):} convert both
-        operands to a float first.
+        \texttt{E1299}):} a concrete \texttt{u8} for a \texttt{signed}
+        parameter is \texttt{E1252}; an \texttt{i16} for an \texttt{unsigned}
+        one is \texttt{E1299}. Bare \texttt{signed}/\texttt{unsigned} cannot
+        witness either generic.
+  \item \textbf{Leaving the policy to a bare width:} \texttt{wrapping<u8>},
+        \texttt{saturating<u8>}, and \texttt{trapping<u8>} are distinct store
+        policies; \texttt{unsigned} alone does not wrap.
+  \item \textbf{Dividing with \texttt{÷} (\texttt{E1175}):} true division of
+        integers yields a float; convert the operands first.
 \end{itemize}
 
 +++ faber
@@ -68,12 +102,15 @@ fn keep_unsigned<unsigned U = u32>(U value) → U {
 }
 
 main {
-    let i16 small ← -12
-    let u8 byte_value ← 200
-    console.out ⇇ "§\n"(keep_signed(small))
-    console.out ⇇ "§\n"(keep_unsigned(byte_value))
+    let signed balance ← -12
+    let unsigned count ← 200
+    let saturating<u8, 0 … 10> capped ← 12
+    let trapping<u8, 0 ‥ 8> slot ← 7
+    let wrapping<u8, 0 ‥ 8> cycle ← 12
+    let i16 small_signed ← balance
+    let u8 small_unsigned ← count
+    console.out ⇇ "§ § § § § § §\n"(balance, count, keep_signed(small_signed), keep_unsigned(small_unsigned), capped, slot, cycle)
 }
 
 +++ text stdout
--12
-200
+-12 200 -12 200 10 7 4

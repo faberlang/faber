@@ -17,6 +17,35 @@ fn disk_registry_resolves_core_terms() {
 }
 
 #[test]
+fn signed_and_unsigned_explanation_carries_rationale_and_store_policy_contract() {
+    let registry = Registry::load_for_locale(Some("en")).expect("embedded English registry");
+    let signed = render_plain(&registry.lookup("signed").expect("signed entry"));
+    for phrase in [
+        "Why these names",
+        "unsigned",
+        "signed[W]",
+        "Store policies compose with the domain",
+        "trapping",
+        "saturating",
+        "wrapping",
+    ] {
+        assert!(
+            signed.contains(phrase),
+            "signed explanation missing {phrase:?}"
+        );
+    }
+    let int = render_plain(&registry.lookup("int").expect("int explanation"));
+    for phrase in [
+        "Why it is rejected",
+        "Why signed versus unsigned",
+        "How policies interact",
+        "E1980",
+    ] {
+        assert!(int.contains(phrase), "int explanation missing {phrase:?}");
+    }
+}
+
+#[test]
 fn lookup_resolves_terms_aliases_and_legacy() {
     let registry = disk_registry();
     assert!(matches!(registry.lookup("≡"), Some(Lookup::Exact(entry)) if entry.term == "≡"));

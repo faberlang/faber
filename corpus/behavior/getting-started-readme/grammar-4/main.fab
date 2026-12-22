@@ -15,7 +15,7 @@ main {
     mut signed count ← 0
     mut signed a ← 0
     mut signed b ← 0
-    # string → int conversion, then store
+    # string → signed conversion, then store
     count ↤ "42"
     # typed initializer: convert to the written type (scalars, tensors, vectors, bytes)
     let signed typed ↤ "7"

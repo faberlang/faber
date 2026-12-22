@@ -24,7 +24,7 @@ carries no value to bind. \texttt{unknown} (also spelled \texttt{any}, and
 \texttt{object}) is the top type $\top$: every value inhabits it, and because it
 says nothing about the value the checker stops tracking one, which it reports as
 a warning (\texttt{W0023}). To use such a value you test it, as in
-\texttt{value ⊨ none}, or convert it, as in \texttt{value ↦ int ⊥ 0}.
+\texttt{value ⊨ none}, or convert it, as in \texttt{value ↦ signed ⊥ 0}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
@@ -40,12 +40,12 @@ a warning (\texttt{W0023}). To use such a value you test it, as in
 \begin{itemize}
   \item \textbf{Using an \texttt{unknown} value as a concrete one
         (\texttt{E1208}, \texttt{E1040}):} \texttt{value + 1} is not numeric,
-        and returning the value as an \texttt{int} does not match the
+        and returning the value as \texttt{signed} does not match the
         signature.
   \item \textbf{Expecting truthiness (\texttt{E0877}):} \texttt{if n} with an
         \texttt{int} is refused; write \texttt{n ≢ 0}.
   \item \textbf{Comparing across types (\texttt{E0872}):}
-        \texttt{flag ≡ 1} compares a \texttt{bool} with an \texttt{int};
+        \texttt{flag ≡ 1} compares a \texttt{bool} with \texttt{signed};
         equality needs identical types.
   \item \textbf{Treating \texttt{unknown} as a free pass:} a program that is
         full of it has lost the checking the other types provide; the warning
