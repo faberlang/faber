@@ -29,7 +29,7 @@ one is expected.
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Write \texttt{capture} on the literal and on its function type when the
-        body uses outer bindings: \texttt{(int) capture → int}.
+        body uses outer bindings: \texttt{(signed) capture → signed}.
   \item Ask for \texttt{capture} in a parameter type only when the callee
         needs to accept closures that capture; named top-level functions are
         accepted there too.

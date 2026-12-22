@@ -36,7 +36,7 @@ program still runs.
         targets keep working, and delete the annotation when the method lands.
   \item Always give the reason: it is quoted back in the diagnostic.
   \item A top-level function under \texttt{@ unstable} may omit its body:
-        \texttt{fn planned(int n) → int}.
+        \texttt{fn planned(signed n) → signed}.
 \end{itemize}
 
 \subsection*{Common Mistakes}

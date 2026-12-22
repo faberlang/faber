@@ -53,7 +53,7 @@ carried by the variant tags \texttt{returned} and \texttt{thrown}, read with
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Matching payload types instead of variant tags (\texttt{E0870}):}
-        writing \texttt{case int} / \texttt{case string} fails because
+        writing \texttt{case signed} / \texttt{case string} fails because
         \texttt{trapped<R, T>} is a tagged sum; arm heads must name
         \texttt{returned} and \texttt{thrown}.
   \item \textbf{Expecting \texttt{trap} to catch \texttt{panic} or \texttt{assert}:}

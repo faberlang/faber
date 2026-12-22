@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "endpoint"
 canonical = false
 summary = "ad sermo materialization runs a call-containing recovery only after a leaf failure."
-syntax = "ad 'runtime:echo' (payload) ↦ int ⊥ fallback()"
+syntax = "ad 'runtime:echo' (payload) ↦ signed ⊥ fallback()"
 related = ["ad", "conversio", "sermo"]
 locale = "en"
 

@@ -36,7 +36,7 @@ reads with \texttt{first}, \texttt{last}, \texttt{take} and
   \item Give the read a default with \texttt{coalesce}, as in
         \texttt{res.get(2) coalesce 0}.
   \item Narrow before using the value:
-        \texttt{if x ⊭ none \{ ... \}} makes \texttt{x} a plain \texttt{int}
+        \texttt{if x ⊭ none \{ ... \}} makes \texttt{x} a plain \texttt{signed}
         inside the block.
   \item Ask \texttt{is\_empty()} or \texttt{contains(x)} for yes/no questions
         instead of comparing \texttt{length()} or scanning by hand.
@@ -44,8 +44,8 @@ reads with \texttt{first}, \texttt{last}, \texttt{take} and
 
 \subsection*{Common Mistakes}
 \begin{itemize}
-  \item \textbf{Storing a read in a plain \texttt{int} (\texttt{E0974}):}
-        \texttt{let int a ← res.first()} is refused because the value may be
+  \item \textbf{Storing a read in a plain \texttt{signed} (\texttt{E0974}):}
+        \texttt{let signed a ← res.first()} is refused because the value may be
         \texttt{none}.
   \item \textbf{Comparing with \texttt{none} (\texttt{E0409}):}
         \texttt{none} names the null type, not the null value; write

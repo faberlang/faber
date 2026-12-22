@@ -22,7 +22,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • higher-order methods on copia (set) values — filter and map return new sets
-#   • a bracket literal takes the set cell's type: `let set<int> s ← [1, 2, 3]`
+#   • a bracket literal takes the set cell's type: `let set<signed> s ← [1, 2, 3]`
 #   • set iteration order is unspecified (design note) — print set-derived values
 #     through `sort via asc from`, which yields a sorted list
 #

@@ -20,8 +20,8 @@ import from "norma:console"
 # lista<T, [N]> — bounded array (BB-8R)
 # =============================================================================
 #
-# Latin spelling: lista<numerus, [8]>
-# English surface: list<int, [8]>
+# Latin spelling: lista<signatus, [8]>
+# English surface: list<signed, [8]>
 #
 # What this teaches:
 #   • `lista<T, [N]>` is a distinct type from unbounded `lista<T>`.

@@ -22,11 +22,11 @@ $[a, b)$, the inclusive glyph \texttt{…} is the closed interval $[a, b]$, and
 \texttt{3 ‥ 3} is empty. A range prints as it was written, \texttt{2‥5} or
 \texttt{2…5}, so two ranges with equal bounds but different glyphs print
 differently; a stepped range prints its step after \texttt{per}, as in
-\texttt{0…9 per 3}, and its type carries the step, \texttt{range<int, 3>}. A
+\texttt{0…9 per 3}, and its type carries the step, \texttt{range<signed, 3>}. A
 range is a value, not a list, and printing it does not enumerate it. Use it
 three ways: iterate with \texttt{for range r let i}, test membership with
 \texttt{n ∈ r}, and slice a list with \texttt{xs[r]}. \texttt{r.length()} is the
-number of members. A stored \texttt{range<int>} must ascend: a descending value
+number of members. A stored \texttt{range<signed>} must ascend: a descending value
 such as \texttt{5 ‥ 2} stops the program with the monotonic-bounds error,
 while \texttt{for range 5 ‥ 2} walks downward.
 
@@ -36,7 +36,7 @@ while \texttt{for range 5 ‥ 2} walks downward.
   \item Choose \texttt{‥} for an exclusive end and \texttt{…} for an inclusive
         one.
   \item Declare a stepped range with its step in the type,
-        \texttt{let range<int, 3> r ← 0 … 9 step 3}.
+        \texttt{let range<signed, 3> r ← 0 … 9 step 3}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
@@ -45,7 +45,7 @@ while \texttt{for range 5 ‥ 2} walks downward.
         \texttt{0...5} lex as member access; the glyphs are \texttt{‥} and
         \texttt{…}.
   \item \textbf{Storing a stepped range in a plain range type
-        (\texttt{E0877}):} \texttt{let range<int> r ← 0 … 9 step 3}; the type
+        (\texttt{E0877}):} \texttt{let range<signed> r ← 0 … 9 step 3}; the type
         needs its step.
   \item \textbf{Indexing a range (\texttt{E1169}):} \texttt{r[0]} is refused; a
         range is iterated or tested with \texttt{∈}, not indexed.

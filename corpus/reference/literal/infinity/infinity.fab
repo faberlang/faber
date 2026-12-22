@@ -39,7 +39,7 @@ it and \texttt{n ≢ n} is true; classify with \texttt{.nan()},
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Storing a non-finite literal in an integer-like cell
-        (\texttt{E0877}):} \texttt{let int a ← ∞}, \texttt{let int a ← NaN},
+        (\texttt{E0877}):} \texttt{let signed a ← ∞}, \texttt{let signed a ← NaN},
         and \texttt{let d64 a ← ∞}.
   \item \textbf{Taking \texttt{inf} for infinity (\texttt{E0877}):}
         \texttt{inf} is the opt-in unbounded integer type, so

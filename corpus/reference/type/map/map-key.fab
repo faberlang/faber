@@ -5,7 +5,7 @@ kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "ordo_decl", "discretio_decl", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "type_arguments", "type_argument", "assignment", "expr_stmt"]
 category = "map"
 summary = "An enum member is a map key and a set member, and a union variant is a map key."
-syntax = "map<Color, int> | set<Color> | map<Shape, int>"
+syntax = "map<Color, signed> | set<Color> | map<Shape, signed>"
 related = ["enum", "ordo", "map", "set", "discretio"]
 locale = "en"
 
@@ -20,7 +20,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • An `enum` member is a hashable value: `map<Color, int>` stores and
+#   • An `enum` member is a hashable value: `map<Color, signed>` stores and
 #     reads by `Color.red`, and `set<Color>` holds members
 #   • A union variant is a key too: its tag and payload make up the key,
 #     so the same variant with the same payload finds the same entry

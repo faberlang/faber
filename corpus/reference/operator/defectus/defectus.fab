@@ -94,7 +94,7 @@ main {
     console.out ⇇ "§ §\n"(safeQuarter(8), safeQuarter(6))
 
     # `⊥` never catches `panic`; this would still abort:
-    # let int e ← fatal(0) ⊥ 1
+    # let signed e ← fatal(0) ⊥ 1
     console.out ⇇ "§ §\n"(fatal(2) ⊥ 0, half(1) ⊥ (-1))
 }
 

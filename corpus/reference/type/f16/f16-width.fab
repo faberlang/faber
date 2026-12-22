@@ -22,7 +22,7 @@ stored value is the nearest half-precision number to the exact one, ties to
 even: \texttt{0.1} is stored as $0.099975586$, \texttt{π} as $3.140625$, and
 \texttt{2048.0 + 1.0} as $2048$, because $2049$ is a tie between $2048$ and
 $2050$. A literal beyond the range is refused (\texttt{E0886}). It is written
-as the bare width marker, never wrapped in \texttt{int<...>} or
+as the bare width marker, never wrapped in \texttt{signed<...>} or
 \texttt{float<...>}.
 
 Rounding is where host and kernel differ. On the host an expression over
@@ -44,7 +44,7 @@ Metal alike.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{The retired wrapped spelling (\texttt{E0429}):}
-        \texttt{int<f16>} and \texttt{float<f16>} are refused.
+        \texttt{signed<f16>} and \texttt{float<f16>} are refused.
   \item \textbf{Storing a wider float without a conversion
         (\texttt{E0877}):} \texttt{return a} where \texttt{a} is an
         \texttt{f32} and the function returns \texttt{f16}.

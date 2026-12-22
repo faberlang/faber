@@ -23,12 +23,12 @@ import from "norma:console"
 #
 # What this teaches:
 #   • `_` is the monomorphic hole: it infers exactly ONE inhabitant type.
-#     `let _ count ← 3` solves `count : int`.
+#     `let _ count ← 3` solves `count : signed`.
 #   • `∪` is the union hole: the slot accumulates a member type from every
 #     direct flow. `mut ∪ mixed ← 1` then `mixed ← "salve"` solves
-#     `mixed : int ∪ string` without authoring the member list by hand.
+#     `mixed : signed ∪ string` without authoring the member list by hand.
 #   • `list<∪>` learns heterogeneous element types the same way:
-#     `list<∪> nodes ← [1, "two", 3]` solves to `list<int ∪ string>`.
+#     `list<∪> nodes ← [1, "two", 3]` solves to `list<signed ∪ string>`.
 #   • `T ∪ none` (la `T ∪ nihil`) is a single OPTIONAL inhabitant,
 #     not a multi-member sum — a `_` hole solved to it emits no shape
 #     warning.
@@ -45,7 +45,7 @@ import from "norma:console"
 # See also: unio, nihil
 # =============================================================================
 
-# `_` infers exactly one inhabitant type from the initializer: `n` is `int`.
+# `_` infers exactly one inhabitant type from the initializer: `n` is `signed`.
 fn member_count(list<string ∪ signed> xs) → signed {
     let _ n ← xs.length()
 
@@ -85,11 +85,11 @@ test "the two hole kinds infer cleanly without shape warnings" {
     # `_`: exactly one inhabitant type.
     let _ count ← 3
 
-    # `∪`: every direct flow adds a member — solves to `int ∪ string`.
+    # `∪`: every direct flow adds a member — solves to `signed ∪ string`.
     mut ∪ mixed ← 1
     mixed ← "salve"
 
-    # `list<∪>`: heterogeneous elements solve to `list<int ∪ string>`.
+    # `list<∪>`: heterogeneous elements solve to `list<signed ∪ string>`.
     let list<∪> nodes ← [1, "two", 3]
 
     # `T ∪ none`: one optional inhabitant — `_` over it stays quiet.
@@ -110,11 +110,11 @@ main {
     # `_`: exactly one inhabitant type.
     let _ count ← 3
 
-    # `∪`: every direct flow adds a member — solves to `int ∪ string`.
+    # `∪`: every direct flow adds a member — solves to `signed ∪ string`.
     mut ∪ mixed ← 1
     mixed ← "salve"
 
-    # `list<∪>`: heterogeneous elements solve to `list<int ∪ string>`.
+    # `list<∪>`: heterogeneous elements solve to `list<signed ∪ string>`.
     let list<∪> nodes ← [1, "two", 3]
 
     # `T ∪ none`: one optional inhabitant — `_` over it stays quiet.
