@@ -4308,6 +4308,8 @@ impl Primitive {
         match self {
             Self::Ascii => "ascii",
             Self::String => "textus",
+            // Internal legacy conversion-fault label, paired with emitter runtime mappings;
+            // user-facing type formatting uses the localized signed surface instead.
             Self::Int => "numerus",
             Self::Float => "fractus",
             Self::Bool => "bivalens",
@@ -4354,6 +4356,7 @@ pub static PRIMITIVE_TYPE_SPECS: &[PrimitiveTypeSpec] = &[
         canonical: true,
     },
     PrimitiveTypeSpec {
+        // Internal legacy registry row; locale readers filter it and formatters use signatus.
         text: "numerus",
         primitive: Primitive::Int,
         canonical: true,
