@@ -75,6 +75,34 @@ fn diagnostic_lookup_rejects_dot_issue_queries() {
 }
 
 #[test]
+fn embedded_e1980_explains_retired_int_and_signed_unsigned_choice() {
+    let explanation = lookup_embedded_diagnostic("E1980", Some("en"))
+        .expect("diagnostic lookup")
+        .expect("E1980 explanation");
+    assert_eq!(explanation.locale, "en");
+    assert_eq!(
+        explanation.message,
+        "the integer type spelling `<spelling>` is retired"
+    );
+    let help = explanation.help.as_deref().expect("E1980 help");
+    for fragment in [
+        "signed",
+        "unsigned",
+        "counts, sizes, and extents",
+        "int",
+        "width",
+        "trapping",
+        "wrapping",
+        "saturating",
+    ] {
+        assert!(
+            help.contains(fragment),
+            "E1980 help missing {fragment:?}: {help}"
+        );
+    }
+}
+
+#[test]
 fn embedded_default_pack_resolves_flat_diagnostic_structurally() {
     let explanation = lookup_embedded_diagnostic("E0900", None)
         .expect("embedded lookup should not fail")

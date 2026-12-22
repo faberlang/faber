@@ -7,10 +7,10 @@ grammar = ["fab_file", "latex_explain_section", "program", "statement", "stateme
 productions = ["base_type"]
 category = "type"
 canonical = true
-summary = "Primitive integer number type."
-syntax = "numerus"
+summary = "Retired integer type spelling: `int` and `numerus` are replaced by `signed` and `unsigned`."
+syntax = "`int` / `numerus` — retired; write `signed` or `unsigned`"
 aliases = ["integer", "int"]
-related = ["fractus", "↦"]
+related = ["signatus", "insignatus", "↦"]
 locale = "en"
 
 [case.targets.c]
@@ -18,57 +18,81 @@ diagnostics = ["E1765"]
 
 +++ latex explain
 \subsection*{Model}
-\texttt{int} is the host integer, the signed 64-bit interval, and the sized
-forms \texttt{signed[W]} and \texttt{unsigned[W]} are its parameterized family.
-Integer expressions are exact: the host computes over $\mathbb{Z}$ with the
-smallest container that holds the result, and the cell that stores the value
-applies its policy once. The methods are the ordinary functions on
-$\mathbb{Z}$: \texttt{abs()} is $|x|$, \texttt{sign()} is
-$\operatorname{sgn}(x) \in \{-1, 0, 1\}$, and \texttt{minimum} and
-\texttt{maximum} are the meet and join of the order. Because the result is exact
-it can exceed the argument's own width, so \texttt{abs()} of an \texttt{i8} holding
-$-128$ is $128$, and storing that into an \texttt{i8} traps at the store, not
-inside \texttt{abs}. Division follows the same exactness: \texttt{/} floors
-(\texttt{-7 / 2} is $-4$), \texttt{\%} takes the divisor's sign, and true
-division is \texttt{÷}.
+\texttt{int} (Latin \texttt{numerus}) is a retired integer type spelling. The
+compiler recognizes it in type positions and reports \texttt{E1980}
+(\texttt{IntTypeSpellingRetired}) with a machine-applicable fix to the active
+signed surface and help choosing between \texttt{signed} and \texttt{unsigned}.
+
+\textbf{Why it is rejected.} \texttt{int} conflates two independent axes:
+whether a value may be negative, and how wide its storage is. Across hosts an
+\texttt{int} may mean 32 bits, 64 bits, or a target-chosen natural width, while
+Faber expression-side numbers are exact mathematical values with no width of
+their own. Width is a separate layer: \texttt{signed[W]} /
+\texttt{unsigned[W]} (or \texttt{i64}, \texttt{u32}, \texttt{inf} for the
+unbounded integer), and the float types. \texttt{uint} would repeat the same
+width ambiguity and keep \texttt{int} as an implicit signed default.
+
+\textbf{Why signed versus unsigned.} \texttt{signed} (Latin \texttt{signatus})
+admits negative and nonnegative exact integer values; \texttt{unsigned} (Latin
+\texttt{insignatus}) admits only nonnegative values. Counts, sizes, indices,
+ranges such as \texttt{0 ‥ N}, and extents can never be negative, so
+\texttt{unsigned} keeps that invariant in the type and lets the compiler and
+every target omit negative-domain checks. Use \texttt{signed} when the value
+may be negative. An \texttt{unsigned} cell does not wrap like C unsigned;
+modular behavior is the explicit \texttt{wrapping<W>} store policy.
+
+\textbf{How policies interact.} \texttt{trapping<W>} (also the bare width)
+checks the exact value at the store; \texttt{saturating<W>} clamps once at the
+store; \texttt{wrapping<W>} reduces modulo the width or range. A range
+(\texttt{lo ‥ hi} half-open, \texttt{lo … hi} inclusive) refines the
+destination and must respect the sign domain. Arithmetic itself stays exact;
+the destination policy applies once at the store. Float ranges distinguish
+\texttt{0.0 ‥ ∞} (excludes $+\infty$) from \texttt{0.0 … ∞} (includes
+$+\infty$), reject \texttt{NaN} under \texttt{trapping} and
+\texttt{saturating}, and refuse \texttt{wrapping}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Call the methods on the value: \texttt{value.abs()},
-        \texttt{value.sign()}, \texttt{value.minimum(3)},
-        \texttt{value.maximum(3)}.
-  \item Clamp with a pair: \texttt{x.maximum(lo).minimum(hi)}.
-  \item Store an intermediate in an inferred or wider destination when it may
-        outgrow the operand's width.
+  \item Write \texttt{let signed delta ← -3} when negative values are possible,
+        and \texttt{let unsigned count ← 7} for counts, sizes, indices, and
+        extents that cannot be negative.
+  \item Add an explicit width where storage matters:
+        \texttt{signed[W]} / \texttt{unsigned[W]} or \texttt{i64} /
+        \texttt{u32}; bare \texttt{signed} / \texttt{unsigned} default to
+        \texttt{i64} / \texttt{u64} on the host.
+  \item Choose a store policy explicitly:
+        \texttt{trapping<u8, 0 ‥ 8>}, \texttt{saturating<u8, 0 … 8>}, or
+        \texttt{wrapping<u8, 0 ‥ 8>}.
+  \item Run \texttt{faber explain E1980} and \texttt{faber explain signed} for
+        the diagnostic and the full domain/policy reference.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
-  \item \textbf{Using other languages' names (\texttt{E0547}):}
-        \texttt{.signum()} and \texttt{.min()} do not exist; the spellings are
-        \texttt{sign()} and \texttt{minimum()}.
-  \item \textbf{Mixing a float into an integer method (\texttt{E0825}):}
-        \texttt{value.minimum(2.5)} on an \texttt{int} is an argument type
-        mismatch.
-  \item \textbf{Storing a true quotient in an integer (\texttt{E0877}):}
-        \texttt{let int h ← -7 ÷ 2} holds $-3.5$ before the store, and an
-        \texttt{int} cannot take it.
-  \item \textbf{Forgetting the store check:} \texttt{abs()} of the lowest
-        value is exact, but a destination of the same width cannot hold it and
-        the store fails at run time.
+  \item \textbf{Still writing \texttt{int} or \texttt{numerus}
+        (\texttt{E1980}):} replace it with \texttt{signed} or
+        \texttt{unsigned}; the fix selects \texttt{signed} and the help names
+        the nonnegative \texttt{unsigned} alternative.
+  \item \textbf{Assuming \texttt{unsigned} wraps:} it is a sign domain; write
+        \texttt{wrapping<W>} for modular reduction.
+  \item \textbf{Mixing up policy and domain:}
+        \texttt{u8<0 ‥ 8>} needs a policy word
+        (\texttt{trapping<u8, 0 ‥ 8>}, \texttt{E0730}).
+  \item \textbf{Forgetting a range's sign domain:} a negative lower bound such
+        as \texttt{-1 ‥ 5} is refused on an unsigned width.
 \end{itemize}
 
 +++ faber
 import from "norma:console"
 
 main {
-    let signed value ← -7
-    let signed absolutus ← value.abs()
-    let signed signum ← value.sign()
-    let signed minor ← value.minimum(3)
-    let signed maior ← value.maximum(3)
-    console.out ⇇ "§ § § §\n"(absolutus, signum, minor, maior)
+    let signed delta ← -3
+    let unsigned count ← 7
+    let saturating<u8, 0 … 8> capped ← 12
+    let trapping<u8, 0 ‥ 4> slot ← 3
+    let wrapping<u8, 0 ‥ 8> cycle ← 12
+    console.out ⇇ "§ § § § §\n"(delta, count, capped, slot, cycle)
 }
 
 +++ text stdout
-7 -1 -7 3
+-3 7 8 3 4

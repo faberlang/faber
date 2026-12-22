@@ -157,6 +157,36 @@ return `false`; empty shapes evaluate vacuously to `true`. Non-shaped operands
 elements, shape mismatches, and element-type mismatches are rejected with
 structured diagnostics (`E1726`–`E1730`).
 
+## Numbers: `signed` and `unsigned`
+
+Integer types name the **sign domain**, not a machine width. `signed` (la
+`signatus`) admits negative and nonnegative exact integer values; `unsigned`
+(la `insignatus`) admits only nonnegative values. `int` and `numerus` are
+retired: the compiler recognizes them and reports `E1980` with a fix to the
+active signed spelling and a choice between `signed` and `unsigned`.
+
+- **Why not `int`/`uint`?** `int` hides both whether negatives are allowed and
+  how wide the storage is (a host `int` may be 32-bit, 64-bit, or target-chosen).
+  Faber expression-side numbers are exact mathematical values with no width;
+  widths are a separate layer: `signed[W]` / `unsigned[W]`, `i8`…`i512`,
+  `u8`…`u512`, and unbounded `inf`. Bare `signed` / `unsigned` default to
+  `i64` / `u64` on the host.
+- **Which to write?** Use `unsigned` for counts, sizes, indices, and extents
+  that cannot be negative—the compiler and targets can omit negative-domain
+  checks instead of rechecking them everywhere. Use `signed` when the value may
+  be negative. `unsigned` is **not** C unsigned: it does not wrap implicitly.
+- **Policies are destination stores, not sign domains.** `trapping<W>` (or bare
+  `W`), `saturating<W>`, and `wrapping<W>` act once when a value is stored or
+  converted; integer arithmetic itself stays exact. Use `wrapping<W>` for
+  explicit modular reduction and `saturating<W>` for explicit clamping.
+- **Ranges refine policies.** `trapping|saturating|wrapping<W, lo ‥ hi>` or
+  `lo … hi` bounds the destination; ranges must respect the sign domain
+  (`-1 ‥ 5` on an unsigned width is refused). Float `trapping`/`saturating`
+  policies reject `NaN` and distinguish `0.0 ‥ ∞` (excludes `+∞`) from
+  `0.0 … ∞` (includes `+∞`); `wrapping` over floats is refused. See
+  [references/grammar.md](references/grammar.md#numeric-model) and
+  `faber explain signed`, `faber explain E1980`.
+
 ## Common wrong guesses (mainstream-language priors)
 
 These are wrong, and each fails at parse or check. Examples are `en` (the
@@ -168,7 +198,7 @@ product default); `la` spellings differ (`print` is `nota`, `fn` is `functio`).
 | `let T t ← e ↦ T` with a typed destination | use `↤`: `let tensor<f32, [4]> t ↤ [1.0, 1.5, 2.0, -3.0]`, `mut signed n ↤ "42" ⊥ 0`, `let list<b8> raw ↤ floats via le`, `count ↤ "42"`. Both compile, but repeating `T` after `↦` is redundant; `via` / `⊥` follow `↤` directly. Keep `↦` only where no typed destination exists (an argument, a sub-expression, `let _`) |
 | `out[:] = x`, `memcpy`, whole `←` into a `mut` tensor param | in-place writes use the into statement `target ⇇ value` (tensor storage: writes into the existing writable storage; `Sink<T>`: adds one exactly typed item, `console.out ⇇ "§\n"(x)`; the `(value, target)` pair decides — one statement, no chain; Copy-Into in `references/grammar.md`). Inside a kernel a whole-tensor `←` into a `mut` tensor param is `E1561` (a kernel param is a device buffer; write it with `⇇`); on the host it is an ordinary rebind. Program output is `console.out ⇇ "§\n"(x)` after `import from "norma:console"`; the `print x` statement is Faber 1.x compatibility syntax (`W0064`) |
 | `bytes`, `byte` | not types, just unknown names: `list<b8>` (short `lb8`) for a byte string, `b8` for a raw byte |
-| `int` | not a type: integer values are `signed` (may be negative) or `unsigned` (counts, sizes, and extents that cannot be negative); `signed[W]` / `unsigned[W]` fix the width |
+| `int` | not a type (`E1980`): integer values are `signed` (may be negative) or `unsigned` (counts, sizes, and extents that cannot be negative); `signed[W]` / `unsigned[W]` fix the width. See **Numbers: `signed` and `unsigned`** above |
 | `print(x)` / `println(x)` | line output is `console.out ⇇ "§\n"(x)` after `import from "norma:console"`; the statement `print x` (la `nota x`) is Faber 1.x compatibility syntax (`W0064`). `print(x)` is legal only with a `print` function in scope (a failable `print(string)`, e.g. `import from "norma:console" let { print }`), else `E0508`. `println` does not exist |
 | `==`, `!=`, `!x`, `~x`, `&&`, `\|\|`, `->`, `<-` | glyphs and words: `≡` / `≢`, `¬` (logical NOT), `∼` (bitwise NOT), `and` / `or` (la `et` / `aut`), return type after `→`, store `←`. `==` / `!=` in comparison position is `E0381` and recovers as `≡` / `≢`; a condition without its `{ … }` block is `E0366`; `!x`, `~x`, `<-`, and `let signed x -> 5` emit `E1851`, `&&` / `\|\|` are `E0080`; `fn f(signed a) -> signed { … }` leaves the function without a body (`E0327`); with `let list<signed> xs ← [1]`, `xs.map(fn (signed x) -> signed ∴ x + 1)` reports `E0119` (write `→`) |
 | `async fn f() { … }`, `f(): Promise<T>` | the posture word follows the parameter list: `fn f() async → signed` (la `fiet`; stream postures `generator` / `stream`, la `fiunt` / `flumen`); the call yields `async<T>`, or `async<T ⇥ E>` when failable (`→` there is `E0432`). A discarded failable promise, unused initialized binding or owned parameter is `E1820`. Entry is `main async { … }` (la `incipit fiet`) beside `main { … }`; a posture annotation above the declaration is `E0297` / `E0293` |

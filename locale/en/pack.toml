@@ -9018,4 +9018,4 @@ help = "upgrade the emitter plugin or remove constructs requiring `{missing}`"
 
 [diagnostics.E1980]
 message = "the integer type spelling `{spelling}` is retired"
-help = "use `{signatus}` when the value can be negative, or `{insignatus}` for counts, sizes, and extents that cannot be negative"
+help = "use `{signatus}` when the value may be negative, or `{insignatus}` for counts, sizes, and extents that cannot be negative; `int` is rejected because it mixed sign with an unspecified width, while Faber numbers are exact expression values and width plus `trapping`, `wrapping`, or `saturating` store policy belong at the destination"

@@ -6,6 +6,14 @@ description: "Construct types, match variants, and convert values."
 # Types and dispatch
 
 Read `faber` first. Declarations are top-level; use a type slot on bindings.
+
+Integer types name the sign domain: `signed` may be negative; `unsigned` admits
+only nonnegative values and is the right choice for counts, sizes, indices, and
+extents, letting targets omit negative-domain checks. `int`/`numerus` are
+retired (`E1980`). Width is separate (`signed[W]`, `unsigned[W]`, `i64`, `u32`,
+`inf`), and `trapping`, `saturating`, and `wrapping` (with optional ranges) are
+destination store policies, not sign domains; `unsigned` does not wrap like C
+unsigned. See `faber skill read faber` and `references/grammar.md` in that skill.
 A class has per-instance `let` (write-once) and `mut` fields, and type-level
 `const` fields. Construct with `Person { name ← "Ada", age ← 3 }`;
 fields are public unless annotated otherwise. An inferred record can be

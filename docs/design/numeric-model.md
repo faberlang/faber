@@ -1,3 +1,30 @@
+# Integer sign domains: signed and unsigned
+
+Faber names integer types by their sign domain. `signed` (Latin `signatus`) admits negative and nonnegative exact integer values; `unsigned` (Latin `insignatus`) admits only nonnegative values. The retired spellings `int` (English) and `numerus` (Latin) are refused with `E1980` (`IntTypeSpellingRetired`), which points at the active signed surface and explains the signed/unsigned choice.
+
+## Why signed and unsigned, not int/uint
+
+- **`int` conflates two independent axes.** It says neither whether negatives are allowed nor how wide the storage is; across hosts `int` means 32 bits, 64 bits, or an implementation-chosen natural width. Faber's expression-side numbers are exact mathematical values with no width of their own. Width belongs to a separate layer (`i64`, `u32`, `signed[W]`, `unsigned[W]`, `inf`) or to target lowering.
+- **`unsigned` states a nonnegative invariant in the type.** Counts, sizes, indices, ranges like `0 ‥ N`, and extents cannot be negative. Keeping that fact in the type lets the compiler and every target omit negative-domain checks; using `signed` for a provably nonnegative range would discard the fact and force checks downstream. `signed` remains the right domain when a value may be negative.
+- **`uint` repeats `int`'s problem.** It would still hide the width and keep `int` as an implicit signed default. `signed` and `unsigned` are symmetric domain names that compose with explicit widths and store policies.
+
+## Layers and interaction with store policies
+
+Integer types have three orthogonal layers:
+
+1. **Sign domain:** `signed` or `unsigned`.
+2. **Width or representation:** bare defaults (`signed` defaults to `i64` and `unsigned` to `u64` on the host), fixed widths (`signed[W]`/`unsigned[W]`, `i8`…`i512`, `u8`…`u512`), or the unbounded integer `inf`.
+3. **Destination store policy:** `trapping` (also the bare-width default), `saturating`, or `wrapping`, optionally refined by a range (`lo ‥ hi` half-open, `lo … hi` inclusive).
+
+Expression arithmetic is exact ("math in the ether"). `+`, `-`, and `*` compute the exact mathematical result and widen across static containers; the destination applies its policy once when the value is stored. Sign domain does not choose arithmetic behavior by itself: an `unsigned` cell does **not** wrap on underflow the way C unsigned arithmetic does. Modular behavior is always the explicit `wrapping<W>` store policy. Conversely, `trapping`, `saturating`, and `wrapping` describe stores into a destination cell, not the value read out of it.
+
+- **`trapping<W>`** checks the exact value at the store and aborts when it does not fit. With a range, it checks both ends; for floats, trapping rejects non-finite values, and `NaN` is never in any range.
+- **`saturating<W>`** clamps once at the store to the width or range. For a float range with half-open `‥ ∞`, `+∞` clamps to the width's maximum finite value, while `saturating` still traps on `NaN` because there is no position to clamp it to.
+- **`wrapping<W>`** reduces the exact value modulo the width or range span (`hi - lo` offset by `lo` for `lo ‥ hi`). Wrapping over a float is refused by name.
+- **Ranges refine the destination and must respect the sign domain.** A negative lower bound such as `-1 ‥ 5` is refused on an unsigned width; integer widths, ranges, and witness ends intersect, and an empty intersection fails every store under every policy, including `saturating` and `wrapping`. Float ranges distinguish `0.0 ‥ ∞` (excludes `+∞`) from `0.0 … ∞` (includes `+∞`); `-0.0` equals `0.0` for bounds and is preserved when already in range. `inf` is an unbounded integer, never the float `∞`.
+
+This separation is why a sign-domain word is the right name instead of a width word: changing `unsigned` to `signed` changes which values are representable; changing `u8` to `saturating<u8>` changes what happens at a store; changing the range narrows where that store policy applies.
+
 # TypeScript integer numeric model
 
 The TypeScript backend implements 64-bit integer cells with a split carrier rather than mapping every integer to `bigint`. This preserves a fast JavaScript-number path for ordinary values while keeping integer cells exact beyond JavaScript's safe-integer range. It changes only the backend representation; Faber's integer semantics and source syntax are unchanged.
@@ -9,7 +36,7 @@ The operator ruling of 2026-11-05 reverses the earlier TypeScript-only rule that
 | Faber integer cell | TypeScript carrier | Range and behavior |
 | --- | --- | --- |
 | `i8`–`i32`, `u8`–`u32` | `number` | Values remain numbers; normal width and store-policy checks apply. |
-| `i64`, `u64`, bare `int` / `numerus` (default `i64`) | `number | bigint` | Exact values in [−(2^53−1), 2^53−1] use `number`; exact values outside that interval use `bigint`, subject to the cell's signed/unsigned 64-bit bounds and store policy. |
+| `i64`, `u64`, bare `signed` / `unsigned` (defaults `i64` / `u64`) | `number | bigint` | Exact values in [−(2^53−1), 2^53−1] use `number`; exact values outside that interval use `bigint`, subject to the cell's signed/unsigned 64-bit bounds and store policy. |
 | `inf` | `bigint` | Unbounded integer values use the existing always-BigInt carrier. |
 
 The split applies to trapping, wrapping and saturating 64-bit integer cells. Narrower integer cells stay on `number`; the implementation does not make every numeric cell a BigInt.
@@ -113,7 +140,7 @@ The parameterized `bits[W]` family (`W ∈ 1..=65535`, static `size` expressions
 
 **The rule.** A value read from any cell is a number. A cell's policy (`saturating`, `wrapping`, `trapping`, or a range on one of them)
 governs stores into that cell only. At every store the destination traps, clamps or reduces the exact value, whatever policy the source
-had: `saturating<u8> c ← x` with `x: int` clamps, `int ← s` with `s: saturating<u8>` widens without a check, `u8 ← s` is a checked
+had: `saturating<u8> c ← x` with `x: signed` clamps, `signed ← s` with `s: saturating<u8>` widens without a check, `u8 ← s` is a checked
 narrowing that traps, `wrapping<u8> ← s` reduces. An `inf` destination is total. This holds at every store row of ruling 21, `↑ ↓`
 included, and a check is still omitted where the range rule proves the value fits.
 
@@ -136,9 +163,9 @@ that cannot fail needed `↦` where one that can (`trapping<u8, 0 ‥ 200>`) did
   modulo 2^W whatever its integer operands are. The difference is unobservable (reduction is a homomorphism), and it is what keeps
   64-bit hash and rotate code (FNV, SHA-512's `rotate_right64`) inside ruling 17's cap and what a 32-bit device needs.
 - **A3. Compile-time known values.** A literal, a named `const` (module, block, `genus` member or imported), or an expression made only
-  of those. There is no flow analysis: `let int x ← 300; let u8 c ← x` stays a run-time check, so the compile-time check never depends on
+  of those. There is no flow analysis: `let signed x ← 300; let u8 c ← x` stays a run-time check, so the compile-time check never depends on
   the optimiser. The store check of such a value happens at compile time: a misfit into a trapping cell is a compile error, and a
-  `saturating` or `wrapping` cell applies its policy. So `const int K = 300` makes `u8 c ← K` a compile error and
+  `saturating` or `wrapping` cell applies its policy. So `const signed K = 300` makes `u8 c ← K` a compile error and
   `saturating<u8> c ← K` gives 255.
 - **A4. Inferred slots.** `let _ c ← e` takes the range-rule type of `e` without the policy. `mut _ c ← e` with an initialiser whose
   static type carries a policy is a named compile error, because the policy matters only to later stores and a silent plain type would

@@ -8702,4 +8702,4 @@ help = "plugin emissorem renova aut structuras quae `{missing}` requirunt remove
 
 [diagnostics.E1980]
 message = "nomen generis numeri `{spelling}` antiquatum est"
-help = "adhibe `{signatus}` si valor negativus esse potest, aut `{insignatus}` pro numeris, magnitudinibus, et spatiis quae negativa esse non possunt"
+help = "adhibe `{signatus}` si valor negativus esse potest, aut `{insignatus}` pro numeris, magnitudinibus, et spatiis quae negativa esse non possunt; nomen antiquum signum cum latitudine non definita miscuit, cum valores Faber in expressionibus exacti sint sine latitudine et latitudo cum politia `trapping`, `wrapping`, aut `saturating` in destinatione applicetur"
