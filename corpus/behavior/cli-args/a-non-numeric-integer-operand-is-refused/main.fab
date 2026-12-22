@@ -7,7 +7,7 @@ args = ["not-a-number"]
 
 [case.expect]
 exit_nonzero = true
-stderr_contains = ["invalid numerus value 'not-a-number' for operand 'count'", "Usage: tool"]
+stderr_contains = ["invalid signatus value 'not-a-number' for operand 'count'", "Usage: tool"]
 
 [case.targets.c]
 diagnostics = ["E1765"]

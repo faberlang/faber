@@ -29,7 +29,7 @@ main {
 
     let f32 pos_inf ← 1.0 / 0.0
     let f32 neg_inf ← -1.0 / 0.0
-    let f32 quiet_nan ← 0.0 / 0.0
+    let f32 quiet_nan ← (2143289344 ∷ u32 ↦ b32) ↦ f32
     let list<f32> f32_values ← [0.0, -0.0, pos_inf, neg_inf, quiet_nan, 1.5]
     let tensor<f32, [6]> f32_t ← f32_values ↦ tensor<f32, [6]>
     let list<b8> f32_le ← f32_t ↦ list<b8> via le
