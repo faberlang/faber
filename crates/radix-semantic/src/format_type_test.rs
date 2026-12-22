@@ -13,6 +13,25 @@ use radix_lexer::Interner;
 use radix_parser::parse;
 
 #[test]
+fn format_integer_primitive_uses_current_locale_spelling() {
+    let interner = Interner::new();
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let name = |_| "unused".to_owned();
+    assert_eq!(
+        format_faber_type(integer, &types, &interner, &name),
+        "signatus"
+    );
+    for (locale, expected) in [("en", "signed"), ("la", "signatus")] {
+        let pack = load_pack(locale);
+        assert_eq!(
+            format_faber_type_for_locale(integer, &types, &interner, Some(&pack), &name),
+            expected
+        );
+    }
+}
+
+#[test]
 fn format_faber_type_renders_indexed_tensor() {
     let interner = Interner::new();
     let mut types = TypeTable::new();

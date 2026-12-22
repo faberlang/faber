@@ -4308,7 +4308,7 @@ impl Primitive {
         match self {
             Self::Ascii => "ascii",
             Self::String => "textus",
-            Self::Int => "numerus",
+            Self::Int => "numerus", // Internal legacy conversion-fault label only.
             Self::Float => "fractus",
             Self::Bool => "bivalens",
             Self::None => "nihil",
@@ -4354,7 +4354,7 @@ pub static PRIMITIVE_TYPE_SPECS: &[PrimitiveTypeSpec] = &[
         canonical: true,
     },
     PrimitiveTypeSpec {
-        text: "numerus",
+        text: "numerus", // Internal legacy registry row; formatters use signatus.
         primitive: Primitive::Int,
         canonical: true,
     },

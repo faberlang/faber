@@ -48,6 +48,8 @@ pub struct TensorElementSpec {
 /// fixed integers and binary floats other than `bf16`; decimal, unbounded, and nonnumeric
 /// elements are outside this fixture catalog, not necessarily outside the language's tensor
 /// element rules.
+// Legacy numerus labels below are internal-only stable fixture keys, not type spellings;
+// generated source uses `faber` and formatters do not consume these labels.
 pub const SPECS: &[TensorElementSpec] = &[
     TensorElementSpec {
         label: "numerus",
