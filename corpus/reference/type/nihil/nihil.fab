@@ -39,15 +39,15 @@ cannot stand on the right of \texttt{⊨}.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Using \texttt{none} as a value (\texttt{E0409}):}
-        \texttt{let int ∪ none a ← none}; the value is \texttt{null}.
+        \texttt{let signed ∪ none a ← none}; the value is \texttt{null}.
   \item \textbf{Using \texttt{null} as a type (\texttt{E0427}):}
-        \texttt{int ∪ null}; the union is \texttt{T ∪ none}.
+        \texttt{signed ∪ null}; the union is \texttt{T ∪ none}.
   \item \textbf{Testing against the value (\texttt{E0420}):}
         \texttt{x ⊨ null} tests types, and \texttt{null} is a value; compare
         a value with \texttt{x ≡ null}, or test the type with
         \texttt{x ⊨ none}.
-  \item \textbf{Using the \texttt{?} suffix (\texttt{E0428}):} \texttt{int?} is
-        replaced by \texttt{int ∪ none}.
+  \item \textbf{Using the \texttt{?} suffix (\texttt{E0428}):} \texttt{signed?} is
+        replaced by \texttt{signed ∪ none}.
 \end{itemize}
 
 +++ faber

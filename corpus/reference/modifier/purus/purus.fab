@@ -31,7 +31,7 @@ function types.
   \item Mark computations that must stay deterministic \texttt{pure}, and
         keep input and output in the entry.
   \item Write the qualifier on callback types,
-        \texttt{type PureCallback = (int) pure → int}, so only
+        \texttt{type PureCallback = (signed) pure → signed}, so only
         effect-free functions are accepted.
   \item An unmarked same-module function that has no effects already coerces to
         a \texttt{pure} type, so a helper needs no annotation for that alone.

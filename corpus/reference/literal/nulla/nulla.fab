@@ -30,7 +30,7 @@ side. The two names are never interchangeable: \texttt{none} is the type and
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Declare an optional value with its union:
-        \texttt{let int ∪ none absent ← null}.
+        \texttt{let signed ∪ none absent ← null}.
   \item Test with \texttt{⊨ none} and \texttt{⊭ none}, or narrow with
         \texttt{≢ null} and use the value in the branch.
   \item Supply a default with \texttt{x coalesce 7}.
@@ -39,15 +39,15 @@ side. The two names are never interchangeable: \texttt{none} is the type and
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Storing \texttt{null} in a plain type (\texttt{E0877}):}
-        \texttt{let int a ← null} needs \texttt{int ∪ none}.
+        \texttt{let signed a ← null} needs \texttt{signed ∪ none}.
   \item \textbf{Putting the wrong name in the wrong place (\texttt{E0409},
         \texttt{E0420}):} \texttt{none} is not a value, and \texttt{x ⊨ null}
         tests a type against a value.
   \item \textbf{Using other nullable spellings (\texttt{E0428},
-        \texttt{E0427}):} \texttt{int?} and \texttt{int ∪ null} are refused.
+        \texttt{E0427}):} \texttt{signed?} and \texttt{signed ∪ null} are refused.
   \item \textbf{Using an optional without a check (\texttt{E0539},
         \texttt{E0974}):} \texttt{p.x} on a nullable \texttt{p}, or storing an
-        \texttt{int ∪ none} into an \texttt{int}.
+        \texttt{signed ∪ none} into an \texttt{signed}.
   \item \textbf{Writing the retired tests (\texttt{E1886}, \texttt{E1885}):}
         \texttt{is none} and prefix \texttt{not} are gone; use \texttt{⊨} and
         \texttt{⊭}.

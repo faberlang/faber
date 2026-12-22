@@ -51,7 +51,7 @@ show annotated code.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Writing the declaration on the annotation's line
-        (\texttt{E0353}):} \texttt{@ public fn f() → int \{ ... \}} is refused
+        (\texttt{E0353}):} \texttt{@ public fn f() → signed \{ ... \}} is refused
         because the line form ends at the newline.
   \item \textbf{Inventing an annotation name (\texttt{E1451}):} a name that is
         neither a compiler family nor a declared \texttt{@ annotation}

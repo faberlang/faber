@@ -26,7 +26,7 @@ be one, the other, or both, as \texttt{double} is.
 \begin{itemize}
   \item Mark small numeric helpers \texttt{static} and compose them:
         \texttt{double(n) + 1} stays allocation-free.
-  \item Use scalars and bounded buffers such as \texttt{list<int, [4]>} inside
+  \item Use scalars and bounded buffers such as \texttt{list<signed, [4]>} inside
         such a function; they have a fixed size.
   \item Write the qualifier on function types as well, so a callback type
         promises it, as \texttt{StaticCallback} does.

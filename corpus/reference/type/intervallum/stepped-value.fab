@@ -20,7 +20,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • The step of `0…10 step 2` lives in the value's type: `range<int, 2>`.
+#   • The step of `0…10 step 2` lives in the value's type: `range<signed, 2>`.
 #   • `length()` counts the members the step produces: `0…10 step 2` has 6.
 #   • `contains(v)` is true only for members on the step: 4 yes, 3 no.
 #

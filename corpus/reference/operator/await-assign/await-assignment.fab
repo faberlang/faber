@@ -29,24 +29,24 @@ the promise. It needs an asynchronous context, \texttt{async} or
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Keep the declaration word and add \texttt{↢}:
-        \texttt{let int x ↢ f()}, or \texttt{mut} when the name changes
+        \texttt{let signed x ↢ f()}, or \texttt{mut} when the name changes
         later.
   \item Let the type be inferred with \texttt{let \_ x ↢ f()}.
   \item Settle a stored promise in a later declaration:
-        \texttt{let async<int> p ← f()} then
-        \texttt{let int x ↢ p}.
+        \texttt{let async<signed> p ← f()} then
+        \texttt{let signed x ↢ p}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Awaiting something that is not a promise
-        (\texttt{E0834}):} \texttt{let int x ↢ simple()} on an ordinary
+        (\texttt{E0834}):} \texttt{let signed x ↢ simple()} on an ordinary
         call is refused.
   \item \textbf{Using it outside an asynchronous context
         (\texttt{E0833}):} in a plain function the glyph is refused.
   \item \textbf{Treating it as an operator (\texttt{E0397},
         \texttt{E1208}):} a bare \texttt{x ↢ f()} is a parse error, and in
-        \texttt{let int x ↢ f() + 1} the addition is applied to the promise
+        \texttt{let signed x ↢ f() + 1} the addition is applied to the promise
         before the await.
   \item \textbf{Destructuring with it (\texttt{E0110}):}
         \texttt{let [a, b] ↢ p} is refused; destructuring uses \texttt{←}.

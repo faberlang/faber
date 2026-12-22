@@ -27,7 +27,7 @@ import from "norma:console"
 # What this teaches:
 #   • `m[k]` is the read where the programmer knows the entry is there; a
 #     missing key kills the run
-#   • `m.get(k)` returns `int ∪ none`: the value, or `none` when missing
+#   • `m.get(k)` returns `signed ∪ none`: the value, or `none` when missing
 #   • `m.at(k)` is the failable read: a missing key reports on the error
 #     channel, so a `⊥` default or a `catch` handler takes it
 #   • map order is unspecified — sort `keys`/`values` before printing them
@@ -41,7 +41,7 @@ import from "norma:console"
 # See also: reads-three-ways, methodi-accessus, tabula
 # =============================================================================
 
-# The map lives in a `mut map<string, int> m ← empty` binding (type slot
+# The map lives in a `mut map<string, signed> m ← empty` binding (type slot
 # written): put, delete and the bracket store all change it.
 # EXPECTED stdout: see reads-map.expected
 

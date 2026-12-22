@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "endpoint"
 canonical = false
 summary = "A handler that fails on its alternate exit is caught inside do/catch as the thrown text."
-syntax = "do { let int b ← call 'm:fail' (4) ↦ int } catch e { print \"caught §\"(e) }"
+syntax = "do { let signed b ← call 'm:fail' (4) ↦ signed } catch e { print \"caught §\"(e) }"
 related = ["ad", "call", "iace", "cape"]
 locale = "en"
 

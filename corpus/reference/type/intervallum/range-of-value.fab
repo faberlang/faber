@@ -20,7 +20,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • A `for range` source may be a value whose type is `intervallum<int>`,
+#   • A `for range` source may be a value whose type is `intervallum<signed>`,
 #     not only a literal `lo‥hi` range expression.
 #   • The stored interval is materialized and walked in order: `2‥5` yields
 #     `2, 3, 4` (exclusive end) and `2…5` yields `2, 3, 4, 5` (inclusive end).

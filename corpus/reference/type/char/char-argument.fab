@@ -7,7 +7,7 @@ grammar = ["fab_file", "latex_explain_section", "program", "statement", "stateme
 productions = ["literal"]
 category = "literal"
 summary = "Built-in one-scalar char type: literals, comparisons, classification predicates and conversions."
-syntax = "'<letter>' | c.upper() | c.digit() | c ↦ int | c ↦ string"
+syntax = "'<letter>' | c.upper() | c.digit() | c ↦ signed | c ↦ string"
 aliases = ["littera"]
 related = ["char", "string", "↦"]
 locale = "en"
@@ -25,7 +25,7 @@ code points. A single-quoted literal of one ASCII letter adopts the type
 value, a \texttt{let} field and a \texttt{mut} field. Seven predicates classify
 a \texttt{char} and return \texttt{bool}: \texttt{upper()}, \texttt{lower()},
 \texttt{digit()}, \texttt{letter()}, \texttt{space()}, \texttt{control()} and
-\texttt{ascii()}. Conversions are explicit: \texttt{c ↦ int} reads a digit,
+\texttt{ascii()}. Conversions are explicit: \texttt{c ↦ signed} reads a digit,
 \texttt{c ↦ string} gives the one-letter string, \texttt{n ↦ char} accepts a
 single digit, and \texttt{via code} moves between a \texttt{char} and its
 code point.

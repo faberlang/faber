@@ -35,7 +35,7 @@ whole values and returns one \texttt{bool}.
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Compare numbers of different types with \texttt{≅}:
-        \texttt{port ≅ count} for a \texttt{u8} and an \texttt{int}.
+        \texttt{port ≅ count} for a \texttt{u8} and an \texttt{signed}.
   \item Keep \texttt{≡} for values of one type, and use \texttt{≈} when a
         relative tolerance is the real question.
   \item Check a sign boundary or a large integer against a float with
