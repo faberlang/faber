@@ -9,7 +9,7 @@ locale = "en"
 no_expected = "rejects"
 diagnostic = "E0754"
 summary = "A map type takes two type parameters: key and value."
-syntax = "map<int> — rejected"
+syntax = "map<signed> — rejected"
 related = ["tabula", "map"]
 
 [case.expect]

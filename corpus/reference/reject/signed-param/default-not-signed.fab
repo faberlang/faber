@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params",
 category = "generic"
 canonical = false
 summary = "Decline: a signed generic parameter rejects a default type that is not i8, i16, i32 or i64 with SEM011:signed_param_default_not_signed."
-syntax = "fn id<signed I = int>()"
+syntax = "fn id<signed I = signed>()"
 related = ["signed-param"]
 locale = "en"
 diagnostics = ["E1251"]

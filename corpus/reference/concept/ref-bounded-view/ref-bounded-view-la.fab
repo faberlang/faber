@@ -20,7 +20,7 @@ importa ex "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `ref list<int, [4]> b ← a` borrows the bounded buffer in place: the
+#   • `ref list<signed, [4]> b ← a` borrows the bounded buffer in place: the
 #     view reads through `a`'s storage, no copy is taken on any target.
 #   • read-only — a write through the view is refused (SEM056
 #     assign_through_ref; see ref-bounded-view-write-through-reject).

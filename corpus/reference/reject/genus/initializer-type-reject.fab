@@ -22,7 +22,7 @@ import from "norma:console"
 # genus — a field initializer has the wrong type for the declared field
 # =============================================================================
 # Each field initializer in a construction literal must match the type the
-# genus declares for that field. A `text` initializer for an `int` field is a
+# genus declares for that field. A `text` initializer for a `signed` field is a
 # check error, so a mismatched value never enters a genus.
 
 class A { mut signed x }

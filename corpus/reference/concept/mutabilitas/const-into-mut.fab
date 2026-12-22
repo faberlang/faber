@@ -5,7 +5,7 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "functio_decl", "param_list", "parameter", "func_modifier", "argument_list", "argument"]
 category = "binding"
 summary = "MU-1 baseline: mutation through a mut into a mut param lands."
-syntax = "fn poke(mut list<int> xs)"
+syntax = "fn poke(mut list<signed> xs)"
 related = ["in", "lista"]
 locale = "en"
 

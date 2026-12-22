@@ -5,8 +5,8 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "additive_expr", "expression", "literal", "nota_stmt"]
 category = "list"
 canonical = false
-summary = "Elementwise addition of list<int> cells keeps split-carrier integers exact past the JavaScript safe-integer boundary."
-syntax = "<list<int>> + <list<int>>"
+summary = "Elementwise addition of list<signed> cells keeps split-carrier integers exact past the JavaScript safe-integer boundary."
+syntax = "<list<signed>> + <list<signed>>"
 related = ["lista", "+", "numerus"]
 locale = "en"
 

@@ -7,7 +7,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "A nested closure owns its own `return`, `stop` inside an inner ordinary `for` ends the reduction, and `stop` inside a nested carried reduction ends only the inner reduction."
-syntax = "reduce from rows carry 0 as total let row { let int sub ← reduce from row carry 0 as acc let x { if x < 0 { stop } return acc + x } return total + sub }"
+syntax = "reduce from rows carry 0 as total let row { let signed sub ← reduce from row carry 0 as acc let x { if x < 0 { stop } return acc + x } return total + sub }"
 related = ["reduce", "for"]
 
 [case.targets.c]

@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "
 category = "generic"
 canonical = false
 summary = "A nested application lays out its argument's instance and points at it."
-syntax = "Box<Box<int>> { value = Box<int> { value = 5 } }"
+syntax = "Box<Box<signed>> { value = Box<signed> { value = 5 } }"
 related = ["generic", "genus", "instance"]
 locale = "en"
 

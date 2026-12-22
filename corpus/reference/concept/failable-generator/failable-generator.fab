@@ -22,7 +22,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • A generator declares its own `⇥` error channel exactly like a free
-#     function: `fn gen(int n) generator → int ⇥ string`. The `⇥` channel
+#     function: `fn gen(signed n) generator → signed ⇥ string`. The `⇥` channel
 #     belongs to the generator, not to the values it yields.
 #   • Both generator postures carry the channel the same way. `generator`
 #     and `stream` differ in how they are driven, not in how a

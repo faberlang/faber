@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "generic"
 canonical = false
 summary = "A bare natural in a generic call's argument list is not a size: the size marker is required, as `axis` is."
-syntax = "make<int, size 4>(xs)"
+syntax = "make<signed, size 4>(xs)"
 related = ["tensor", "size", "generic", "axis"]
 locale = "en"
 no_expected = "rejects"
@@ -18,7 +18,7 @@ check_only = true
 +++ faber
 
 # An explicit size argument says what the number means, the way `axis 1` does:
-# `make<int, size 4>(xs)`. A bare `4` is SEM057 size_marker_required; write
+# `make<signed, size 4>(xs)`. A bare `4` is SEM057 size_marker_required; write
 # `size 4` (or `size [4]` for a whole shape).
 
 fn make<T, size N>(list<T> xs) → tensor<T, [N]> ⇥ string {

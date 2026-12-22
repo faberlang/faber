@@ -26,7 +26,7 @@ A generic declaration is one definition quantified over types, so
 The body is checked once with $T$ abstract. It may move, store and return
 values of type $T$, but it cannot assume any operation on them: \texttt{value
 + 1} on an unconstrained $T$ is refused. Each call instantiates $T$ from its
-arguments, or from explicit ones such as \texttt{f<int>(x)}, and is checked at
+arguments, or from explicit ones such as \texttt{f<signed>(x)}, and is checked at
 that type.
 
 The angle-bracket list is ordered by kind: type parameters first, then
@@ -52,11 +52,11 @@ followed only by parameters that also have one.
         \texttt{signed I}, or take a concrete type.
   \item \textbf{Misordering the list (\texttt{E0337}, \texttt{E0332}):}
         \texttt{<size N, T>} puts a size before a type, and
-        \texttt{<T = int, U>} leaves a defaulted parameter before a plain one.
+        \texttt{<T = signed, U>} leaves a defaulted parameter before a plain one.
   \item \textbf{Forgetting to declare the parameter (\texttt{E0528}):}
         \texttt{fn f(T v)} without \texttt{<T>} names an unknown type.
   \item \textbf{Miscounting arguments (\texttt{E1324}, \texttt{E1332}):}
-        \texttt{f<int, string>(1)} supplies more type arguments than declared,
+        \texttt{f<signed, string>(1)} supplies more type arguments than declared,
         and a size that no argument or result fixes cannot be inferred.
   \item \textbf{Writing the old prefix form:} \texttt{prae typus T} is gone;
         it is a parse error (\texttt{E0174}).

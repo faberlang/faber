@@ -5,7 +5,7 @@ kind = "concept"
 grammar = ["fab_file", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "value_marker", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "assignment", "place", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "nota_stmt"]
 category = "binding"
 summary = "E9: a plain bind aliases a container; copy deep-duplicates it, nested elements included."
-syntax = "mut map<string, int> n ← m; mut map<string, int> o ← copy m"
+syntax = "mut map<string, signed> n ← m; mut map<string, signed> o ← copy m"
 related = ["fixum", "lista", "tabula", "copia"]
 locale = "en"
 
@@ -18,9 +18,9 @@ import from "norma:console"
 # =============================================================================
 # mutabilitas — alias on bind vs deep copy (E9)
 # =============================================================================
-# A plain bind ALIASES a container: `mut map<string, int> n ← m` makes `n` and
+# A plain bind ALIASES a container: `mut map<string, signed> n ← m` makes `n` and
 # `m` one value, so a store through either is seen through both. `copy` says
-# how a binding is INITIALIZED: `mut map<string, int> o ← copy m` duplicates
+# how a binding is INITIALIZED: `mut map<string, signed> o ← copy m` duplicates
 # the source deeply, nested elements included — mutating a list or set inside
 # the copy never shows through the source. Each half below re-seeds its source
 # (`s ← [1]`, `q ← empty`) so the alias pair and the copy pair start equal.

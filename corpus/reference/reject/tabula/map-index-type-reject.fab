@@ -9,7 +9,7 @@ locale = "en"
 no_expected = "rejects"
 diagnostic = "E0950"
 summary = "A map read is indexed by the declared key type, not by an integer."
-syntax = "m[1] on map<string, int> — rejected"
+syntax = "m[1] on map<string, signed> — rejected"
 related = ["tabula", "index"]
 
 [case.expect]
@@ -20,7 +20,7 @@ import from "norma:console"
 
 # Map index-type rejection
 # Map reads require an index matching the map's declared key type.
-# An integer index is refused for map<string, int>.
+# An integer index is refused for map<string, signed>.
 #
 main {
     let map<string, signed> m ← empty

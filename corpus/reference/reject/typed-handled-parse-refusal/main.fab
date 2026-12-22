@@ -6,7 +6,7 @@ grammar = ["fab_file", "incipit_stmt", "nota_stmt", "conversio_expr", "literal"]
 category = "conversion"
 canonical = false
 summary = "Rust refuses a failable parse in a typed handled channel."
-syntax = "trap { throw variant ConversionFault.Failed { from = \"text\", to = \"int\" }; \"xx\" ↦ int }"
+syntax = "trap { throw variant ConversionFault.Failed { from = \"text\", to = \"int\" }; \"xx\" ↦ signed }"
 related = ["↦", "trap"]
 locale = "en"
 diagnostics = ["E1761"]

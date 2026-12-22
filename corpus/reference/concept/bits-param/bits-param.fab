@@ -48,11 +48,11 @@ parameter that happens to be called \texttt{bits}, which is why
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Passing a number (\texttt{E1110}):} \texttt{keep(n)} with an
-        \texttt{int}, or the literal \texttt{keep(4)}, makes \texttt{int} the
+        \texttt{signed}, or the literal \texttt{keep(4)}, makes \texttt{signed} the
         witness, and a number type is not a raw-bits width. Convert with
         \texttt{↦} first.
   \item \textbf{A default that is not a bit width (\texttt{E1109}):}
-        \texttt{<bits B = int>}.
+        \texttt{<bits B = signed>}.
   \item \textbf{Arithmetic on the parameter (\texttt{E1107}):}
         \texttt{value + value} reports that bits have no arithmetic; use a
         bitwise operator, or convert to a number of the same width.

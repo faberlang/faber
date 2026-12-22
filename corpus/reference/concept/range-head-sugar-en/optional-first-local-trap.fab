@@ -7,7 +7,7 @@ category = "reduction"
 grammar = ["reducta_expr", "implied_range"]
 canonical = false
 summary = "A first reduction evaluates local initializers after finding a match."
-syntax = "reduce via first inclusive <end> let <binder> { let int x ← <value> return <predicate> }"
+syntax = "reduce via first inclusive <end> let <binder> { let signed x ← <value> return <predicate> }"
 related = ["reduce", "first"]
 
 [case.expect]

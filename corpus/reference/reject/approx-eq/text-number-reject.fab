@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "comparison"
 canonical = false
 summary = "`≅` compares numbers with numbers or text with text; text beside a number is a compile error."
-syntax = "<string> ≅ <int> — rejected"
+syntax = "<string> ≅ <signed> — rejected"
 related = ["≡", "≅", "string"]
 locale = "en"
 no_expected = "rejects"
@@ -24,7 +24,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • `≅` crosses carriers within one domain: numbers with numbers, text with
-#     text. A string beside an int has no shared value to compare.
+#     text. A string beside a signed has no shared value to compare.
 #
 # Common mistakes:
 #   • Expecting "42" ≅ 42 to parse the text; convert explicitly with `↦`.

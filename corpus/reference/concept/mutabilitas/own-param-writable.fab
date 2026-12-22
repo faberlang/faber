@@ -7,7 +7,7 @@ grammar = ["fab_file", "latex_explain_section", "program", "incipit_stmt", "stat
 productions = ["owned_type", "call_marker"]
 category = "binding"
 summary = "An own parameter is the callee's own value: it is writable by method call, field store, reassignment, and element store."
-syntax = "fn fill(own list<int> xs) → int { xs.append(9) }"
+syntax = "fn fill(own list<signed> xs) → signed { xs.append(9) }"
 related = ["lista"]
 locale = "en"
 

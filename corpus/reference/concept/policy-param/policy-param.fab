@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params",
 category = "generic"
 canonical = true
 summary = "A `via V` generic parameter selects a compile-time policy inside angle brackets and forwards across generic callers."
-syntax = "fn tag<via V>(int x) → int — call sites pass `<via max>` inside angle brackets"
+syntax = "fn tag<via V>(signed x) → signed — call sites pass `<via max>` inside angle brackets"
 related = ["generic", "generic-defaults"]
 locale = "en"
 

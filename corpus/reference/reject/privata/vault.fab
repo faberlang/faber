@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "class"
 canonical = false
 summary = "Sibling module exporting a class with `@ private` members and a same-module constructor function."
-syntax = "@ public class V { @ private mut int a }"
+syntax = "@ public class V { @ private mut signed a }"
 related = ["privata", "genus"]
 locale = "en"
 

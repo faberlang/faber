@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "set"
 canonical = false
 summary = "Empty-collection marker with an empty-named binding (null-like shadowing)."
-syntax = "mut list<int> empty ← empty"
+syntax = "mut list<signed> empty ← empty"
 related = ["vacua", "lista", "tabula", "copia"]
 locale = "en"
 
@@ -36,7 +36,7 @@ import from "norma:console"
 #   mut map<K,V> t ← empty
 #   mut list<T> res ← empty
 #   mut set<T> visi ← empty
-#   mut list<int> empty ← empty   (binding legal; RHS is the marker)
+#   mut list<signed> empty ← empty   (binding legal; RHS is the marker)
 #
 # EXPECTED OUTPUT:
 #   Smoke asserts exit 0 only.

@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "
 category = "generic"
 canonical = false
 summary = "Lists use the concrete layout identity of an applied generic genus."
-syntax = "list<Box<int>>"
+syntax = "list<Box<signed>>"
 related = ["generic", "genus", "lista"]
 locale = "en"
 

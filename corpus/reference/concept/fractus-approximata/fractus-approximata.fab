@@ -55,7 +55,7 @@ main {
     console.out ⇇ "§\n"(fuzzy)
     console.out ⇇ "§\n"(exact_promo)
 
-    # Cross-width and int↔float honesty rows follow the joined f64 formula.
+    # Cross-width and signed↔float honesty rows follow the joined f64 formula.
     let i64 above_precision ← 9007199254740993
     let u64 below_precision ← 9007199254740992
     let f64 float_boundary ← 9007199254740992.0

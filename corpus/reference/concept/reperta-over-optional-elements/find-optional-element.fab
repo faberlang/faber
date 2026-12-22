@@ -20,8 +20,8 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `find` over `list<int ∪ none>` returns `int ∪ none`, the same shape it
-#     returns over `list<int>`. The result is not an optional of an optional.
+#   • `find` over `list<signed ∪ none>` returns `signed ∪ none`, the same shape it
+#     returns over `list<signed>`. The result is not an optional of an optional.
 #   • A matching element that is itself `none` and a search that matches
 #     nothing both read `none`; the first matching `7` reads `7`.
 #

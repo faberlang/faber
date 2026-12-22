@@ -4,8 +4,8 @@ term = "¶"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "incipit_stmt", "block_stmt", "fixum_decl", "sit_decl", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "format"
-summary = "A named preset belongs to instants; an int subject takes a layout, so \"iso\" is refused."
-syntax = "<int> ¶ \"iso\""
+summary = "A named preset belongs to instants; a signed subject takes a layout, so \"iso\" is refused."
+syntax = "<signed> ¶ \"iso\""
 aliases = ["format"]
 related = ["scriptum", "textus", "instans"]
 locale = "en"
@@ -26,7 +26,7 @@ import from "norma:console"
 # What this teaches:
 #   • The presets `iso`, `date`, and `time` render instants; numbers format
 #     through a layout instead.
-#   • Asking an int for the `"iso"` preset has no meaning, so the program is
+#   • Asking a signed for the `"iso"` preset has no meaning, so the program is
 #     refused at check time rather than at run time.
 #
 # Common mistakes:

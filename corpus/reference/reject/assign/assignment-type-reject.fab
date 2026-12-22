@@ -27,7 +27,7 @@ import from "norma:console"
 #   • `←` checks the value against the place; it does not retype the place
 #
 # Common mistakes:
-#   • storing a string into an `int` binding — `assignment_type_mismatch`
+#   • storing a string into a `signed` binding — `assignment_type_mismatch`
 #
 # See also: assignatio, fixum
 # =============================================================================

@@ -22,7 +22,7 @@ check_only = true
 # Decline rows (reject reason in each comment):
 #   1. `map<f64, string>` — a float key (NaN is not equal to itself):
 #      SEM010 tabula_key_not_hashable
-#   2. `set<list<int>>` — a mutable collection as a set element:
+#   2. `set<list<signed>>` — a mutable collection as a set element:
 #      SEM010 copia_element_not_hashable
 #
 # What is hashable: text, integers, booleans, and tuples or classes whose

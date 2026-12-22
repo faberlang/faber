@@ -8,7 +8,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Conversion policy words are lower-case; title-case spellings like Floor and Hex are refused as unknown hints."
-syntax = "x ↦ int via Floor — rejected; write via floor"
+syntax = "x ↦ signed via Floor — rejected; write via floor"
 related = ["↦", "via"]
 locale = "en"
 

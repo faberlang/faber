@@ -22,7 +22,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • A method on a class declares its own `⇥` error channel exactly like a
-#     free function: `fn withdraw(int n) → int ⇥ string`.
+#     free function: `fn withdraw(signed n) → signed ⇥ string`.
 #   • A caller recovers in one of two ways. `do { } catch err { }` handles the
 #     failure for a whole block of calls; `⊥ default` handles one call and
 #     yields the default instead. Both leave the program running.

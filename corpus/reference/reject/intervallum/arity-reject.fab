@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "range"
 canonical = false
 summary = "The range type takes one bound and at most one step, never three parameters."
-syntax = "range<int, 2, 3> — rejected"
+syntax = "range<signed, 2, 3> — rejected"
 related = ["intervallum", "range"]
 locale = "en"
 no_expected = "rejects"
@@ -22,7 +22,7 @@ check_only = true
 # extra argument has no position the range type could store it in.
 #
 # DELIBERATE: the declaration below is the rejected form, kept on purpose to
-# pin SEM008 intervallum_arity. The accepted spelling is range<int, 2>.
+# pin SEM008 intervallum_arity. The accepted spelling is range<signed, 2>.
 
 main {
     let range<signed, 2, 3> bad ← 0‥10

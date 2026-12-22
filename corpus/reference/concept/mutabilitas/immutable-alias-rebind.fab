@@ -5,7 +5,7 @@ kind = "concept"
 grammar = ["fab_file", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "varia_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "assignment", "place", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "nota_stmt"]
 category = "binding"
 summary = "An immutable collection alias keeps the collection selected when it is bound, even if its source name is later rebound."
-syntax = "let list<int> b ← a; a ← [2]"
+syntax = "let list<signed> b ← a; a ← [2]"
 related = ["fixum", "lista"]
 locale = "en"
 

@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "identifier"
 canonical = false
 summary = "Class fields and member reads spelled with keyword names."
-syntax = "mut int class; k.class"
+syntax = "mut signed class; k.class"
 related = ["genus", "nota"]
 locale = "en"
 

@@ -24,9 +24,9 @@ check_only = true
 # the diagnostic. The accepted spellings are:
 #   • a length:        if values.length() <= 4 { ... }
 #   • a width / range: if n is u32 { ... }   (an `is` test)
-#   • a union member:  match v { case int let n ... case string let s ... }
+#   • a union member:  match v { case signed let n ... case string let s ... }
 
-# A length bound is not a member of list<int>.
+# A length bound is not a member of list<signed>.
 fn classify(list<signed> values) → string {
     match values {
         case list<signed, [4]> {
@@ -38,7 +38,7 @@ fn classify(list<signed> values) → string {
     }
 }
 
-# An integer width is not a member of int.
+# An integer width is not a member of signed.
 fn width(signed n) → string {
     match n {
         case u32 let w {
