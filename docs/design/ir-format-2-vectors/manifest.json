@@ -1,0 +1,163 @@
+{
+  "spec": "docs/design/ir-format-2-spec.md",
+  "format": [
+    2,
+    0
+  ],
+  "protocol_major": 2,
+  "bfab_v1_toc_packing": {
+    "formula": "(format << 16) | revision",
+    "legacy_169_u32": 169,
+    "format_2_0_u32": 131072,
+    "format_2_0_hex": "0x00020000",
+    "item_index_format_header": 1,
+    "item_index_requires": 5,
+    "item_index_first_section": 8
+  },
+  "bfab_acceptance_thresholds": {
+    "max_bfab_to_text_size_ratio": 0.65,
+    "max_text_overhead_vs_legacy_169_ratio": 1.35,
+    "max_encode_ms_per_100kb_release": 15.0,
+    "max_decode_ms_per_100kb_release": 15.0
+  },
+  "vectors": [
+    {
+      "name": "valid-plain",
+      "file": "valid-plain.hir.fab",
+      "kind": "fab-document",
+      "expect": "valid",
+      "format": [
+        2,
+        0
+      ],
+      "requires": [],
+      "byte_len": 20839,
+      "sha256": "0e73be6f687f21a3be5d7234fe629ea32ad0208bea35984527df22a8e2f11c9e",
+      "notes": "Standalone plain HIR document (format 2 0, empty requires)"
+    },
+    {
+      "name": "valid-rational",
+      "file": "valid-rational.hir.fab",
+      "kind": "fab-document",
+      "expect": "valid",
+      "format": [
+        2,
+        0
+      ],
+      "requires": [
+        "rational-v1"
+      ],
+      "byte_len": 14893,
+      "sha256": "e989de640d3553de0c193c13cb434a08e426f09451d48c41e9c75b6737a436fa",
+      "notes": "Standalone rational HIR document (format 2 0, requires rational-v1)"
+    },
+    {
+      "name": "valid-minimal-bare",
+      "file": "valid-minimal-bare.sexp",
+      "kind": "bare-sexp",
+      "expect": "valid",
+      "format": [
+        2,
+        0
+      ],
+      "requires": [],
+      "byte_len": 112,
+      "sha256": "8fd208fcee2e28de229952ba6eb6582a4871680eea8b7e96a8e2cdf10ffc3748",
+      "notes": "Minimal bare Format-2 HIR envelope without .fab wrapper"
+    },
+    {
+      "name": "valid-unknown-advisory-key",
+      "file": "valid-unknown-advisory-key.sexp",
+      "kind": "bare-sexp",
+      "expect": "valid",
+      "format": [
+        2,
+        0
+      ],
+      "requires": [],
+      "byte_len": 214,
+      "sha256": "e9602237e9c5ca397ab98bdd4d4abb80843b4141c9c10e4fbd7877428706cca5",
+      "notes": "Forward-compatibility vector: unknown advisory field and unknown optional root section must be structurally validated and skipped"
+    },
+    {
+      "name": "invalid-missing-format",
+      "file": "invalid-missing-format.sexp",
+      "kind": "bare-sexp",
+      "expect": "invalid",
+      "expected_error": "malformed_missing_format_header",
+      "byte_len": 76,
+      "sha256": "78c268d8b926aa6041021ab06ace061ba81f281a5ec4f66cf3525b1facaaed4b",
+      "notes": "Missing `(format 2 0)` header at child 1"
+    },
+    {
+      "name": "invalid-unsupported-format",
+      "file": "invalid-unsupported-format.sexp",
+      "kind": "bare-sexp",
+      "expect": "invalid",
+      "expected_error": "E1933",
+      "byte_len": 91,
+      "sha256": "764fc4aa25bc37c5daec4973519b1e6f0a95fd3bdaa46449353afb6b2504b93f",
+      "notes": "Unsupported Format major `3` in `(format 3 0)`"
+    },
+    {
+      "name": "invalid-unsupported-revision",
+      "file": "invalid-unsupported-revision.sexp",
+      "kind": "bare-sexp",
+      "expect": "invalid",
+      "expected_error": "E1933",
+      "byte_len": 91,
+      "sha256": "d3a8f35c28028c14a78427892bb210210fa0d09926c618e71235a9b477894c0a",
+      "notes": "Unsupported Format 2 revision `1` in `(format 2 1)`"
+    },
+    {
+      "name": "invalid-unsorted-keys",
+      "file": "invalid-unsorted-keys.sexp",
+      "kind": "bare-sexp",
+      "expect": "invalid",
+      "expected_error": "malformed_unsorted_keys",
+      "byte_len": 129,
+      "sha256": "0fa312ef8204243e9d9546bf86a7cbcd0fd1d84b0232d33f68ebd258dbb43556",
+      "notes": "Record keys out of raw UTF-8 ascending order (`path` before `content-hash`)"
+    },
+    {
+      "name": "invalid-duplicate-keys",
+      "file": "invalid-duplicate-keys.sexp",
+      "kind": "bare-sexp",
+      "expect": "invalid",
+      "expected_error": "malformed_duplicate_key",
+      "byte_len": 121,
+      "sha256": "bd786c95f405b79fc159145ff3024cf299014b6c4865c092da37a87e11511984",
+      "notes": "Duplicate key `path` in `source` record"
+    },
+    {
+      "name": "invalid-forbidden-meta",
+      "file": "invalid-forbidden-meta.sexp",
+      "kind": "bare-sexp",
+      "expect": "invalid",
+      "expected_error": "malformed_forbidden_meta",
+      "byte_len": 128,
+      "sha256": "43a0e5ad7b2dd3e7fb23ce1ba9add64512a019b17a71717738c5b29b73f2eb4c",
+      "notes": "Forbidden `(meta ...)` extension bag inside record"
+    },
+    {
+      "name": "invalid-unsupported-requires",
+      "file": "invalid-unsupported-requires.sexp",
+      "kind": "bare-sexp",
+      "expect": "invalid",
+      "expected_error": "E1979",
+      "byte_len": 134,
+      "sha256": "7b763fb5b838fca7471e0624fbb3858ee83f97f0c14269cc6fe9ffdaf852c2d0",
+      "notes": "Required feature `future-feature-v1` not in consumer feature set (refuse pre-body)"
+    },
+    {
+      "name": "invalid-unsorted-requires",
+      "file": "invalid-unsorted-requires.sexp",
+      "kind": "bare-sexp",
+      "expect": "invalid",
+      "expected_error": "malformed_unsorted_requires",
+      "byte_len": 146,
+      "sha256": "9e67b608b5631f261450b06dcdab58cbee4892d20cca766390c9c59b90aed449",
+      "notes": "Unsorted tags inside `(requires (...))`"
+    }
+  ]
+}

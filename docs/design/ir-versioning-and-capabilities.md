@@ -1,9 +1,8 @@
-# IR Versioning & Capabilities Contract (Format Major, Tagged Optional Fields & `requires`)
+# IR Versioning & Capabilities Contract (Format 2 Keyed Records, `requires`, & `PROTOCOL_MAJOR = 2`)
 
-- **Tracking**: [#770](https://github.com/faberlang/faber/issues/770) (part of [#195](https://github.com/faberlang/faber/issues/195), Epic [#14](https://github.com/faberlang/faber/issues/14))
-- **Status**: **Target design specification** (no compiler, codec, cache, or plugin behavior is changed by this document)
-- **Next implementation step**: [#771](https://github.com/faberlang/faber/issues/771) — multi-version schema and per-program feature-set negotiation in [`faber-emitter-protocol`](../../crates/faber-emitter-protocol/src/lib.rs)
-- **Related specs**: [Compiler ownership & canonical IR](canonical-ir-and-backend-ownership.md), [BFAB v1 specification](bfab-v1-spec.md), [LIR wire schema 1](lir-wire-v1.md), [Document Signing v1](document-signing-v1.md)
+- **Tracking**: [#1328](https://github.com/faberlang/faber/issues/1328), [#1330](https://github.com/faberlang/faber/issues/1330) (superseding transitional Format-1 sketches from [#770](https://github.com/faberlang/faber/issues/770) / [#771](https://github.com/faberlang/faber/issues/771))
+- **Status**: **Frozen Phase 0 Contract** — updated 2026-12-22 for straight-to-Format-2 (`[2, 0]`) canonical IR, packed BFAB v1 TOC version tuples, and `PROTOCOL_MAJOR = 2` capabilities (no transitional positional Format 1 bridge and no `(meta ...)` bag). See [Format 2 Canonical IR Wire Specification](ir-format-2-spec.md) for the authoritative record grammar, frozen key registry, BFAB `item_index` offsets, and conformance vectors.
+- **Related specs**: [Format 2 Canonical IR Wire Specification](ir-format-2-spec.md), [Compiler ownership & canonical IR](canonical-ir-and-backend-ownership.md), [BFAB v1 specification](bfab-v1-spec.md), [LIR wire schema 1](lir-wire-v1.md), [Document Signing v1](document-signing-v1.md)
 
 ---
 
@@ -208,21 +207,23 @@ This contract requires **zero changes** to the [BFAB v1 container specification]
 | --- | ---: | --- |
 | `header.format_version` | `u16` LE | Unchanged (`1`) — versions only the BFAB container and token stream. |
 | `TOC[i].name` | `[u8; 15]` | Tier name (`"hir"`, `"air"`, `"mir"`, `"lir"`, `"kir"`). |
-| `TOC[i].tier_schema_version` | `u32` LE | Carries the tier's canonical `format` major (e.g., `1`), or the legacy sequential schema integer (e.g., `169`) for legacy sections. |
+| `TOC[i].tier_schema_version` | `u32` LE | Packs `(format << 16) \| revision` — e.g., Format `[2, 0]` encodes as `0x0002_0000` (`131072`), while legacy sequential schemas (`<= 65535`, such as `169`) sit naturally in `format == 0`. |
 | `TOC[i].encoding_flags` | `u32` LE | Bit `0` (`SECTION_FLAG_ITEM_INDEX = 0x0000_0001`) enables O(1) header & `requires` seek. |
-| Section `token_stream` root | varint | Exact same S-expression tree as UTF-8 text: `(<tier> (format <u32>) (requires (...)) ...)`. |
+| Section `token_stream` root | varint | Exact same S-expression tree as UTF-8 text: `(<tier> (format 2 0) (requires (...)) ...)`. |
 
 ### Streaming & direct-seek friendliness
 
-With `SECTION_FLAG_ITEM_INDEX` set, [`handroll::bfab`](../../crates/handroll/src/bfab.rs) records every **depth-1 and depth-2** node in strict pre-order inside `item_index` (matching [`bfab-v1-spec.md` §5](bfab-v1-spec.md) and [`bfab_roundtrip_test.rs`](../../crates/radix-hir-fhir/src/sexp/envelope/bfab_roundtrip_test.rs)). Because the canonical header `(format <u32>)` always has exactly two depth-2 children (`format` and `<u32>`), the prefix indices are fixed:
+With `SECTION_FLAG_ITEM_INDEX` set, [`handroll::bfab`](../../crates/handroll/src/bfab.rs) records every **depth-1 and depth-2** node in strict pre-order inside `item_index` (matching [`bfab-v1-spec.md` §5](bfab-v1-spec.md)). Because the Format-2 header `(format 2 0)` always has three depth-2 children (`format`, `2`, `0`), the prefix indices are fixed:
 
 - `item_index[0]` → tier head symbol (e.g., `hir`, depth 1)
-- `item_index[1]` → `(format <u32>)` (depth 1; or legacy `(header ...)` / `(schema ...)`)
-- `item_index[2]` → `format` (depth 2 child of `(format <u32>)`)
-- `item_index[3]` → `<u32>` (depth 2 child of `(format <u32>)`)
-- `item_index[4]` → `(requires (<tag> ...))` (depth 1)
+- `item_index[1]` → `(format 2 0)` (depth 1; cross-checked against packed `TOC[i].tier_schema_version`)
+- `item_index[2]` → `format` (depth 2 child of `(format 2 0)`)
+- `item_index[3]` → `2` (depth 2 child of `(format 2 0)`)
+- `item_index[4]` → `0` (depth 2 child of `(format 2 0)`)
+- `item_index[5]` → `(requires (<tag> ...))` (depth 1)
+- `item_index[8]` → first sorted root section record (depth 1)
 
-A BFAB reader can validate container/section SHA-256 integrity, seek directly to `item_index[1]` and `item_index[4]`, and perform both `format` negotiation and `program.requires ⊆ emitter.features` admission **without decoding the rest of the section payload**. (Readers that also handle legacy headers inspect `item_index[1]` first, since a legacy header may have a different number of depth-2 children — for example HIR's `(header 169 <hash>)` has three.)
+A BFAB reader can validate container/section SHA-256 integrity, unpack `TOC[i].tier_schema_version` at TOC scan time, seek directly to `item_index[1]` and `item_index[5]`, and perform both `(format, revision)` verification and `program.requires ⊆ emitter.features` admission **without decoding the rest of the section payload**. (See [Format 2 Canonical IR Wire Specification](ir-format-2-spec.md) §5 for full details.)
 
 ### Signing boundary preserved
 
@@ -276,7 +277,7 @@ When negotiating a tier between the host compiler and an emitter plugin:
 
 ---
 
-## 8. Concrete Wire Examples
+## 8. Concrete Wire Examples (Format 2, `[2, 0]`)
 
 ### 8.1 Text S-expression headers
 
@@ -284,31 +285,37 @@ Plain program (no optional semantic features used; default optional flags omitte
 
 ```lisp
 (hir
-  (format 1)
+  (format 2 0)
   (requires ())
-  (source-identity ...)
-  (function "main" ...))
+  (interner)
+  (module)
+  (source (path "plain.fab"))
+  (type-table))
 ```
 
-Program using exact rationals and targeted breaks, plus an optional advisory hint (`is-arena`) that older `format 1` readers may safely skip:
+Program using exact rationals and targeted breaks, plus an optional advisory field (`doc-hint`) directly on the keyed record (no `(meta ...)` bag):
 
 ```lisp
 (hir
-  (format 1)
+  (format 2 0)
   (requires (rational-v1 targeted-break-v1))
-  (source-identity ...)
-  (function "scale"
-    ...
-    (meta
-      (doc-hint "generated helper")
-      (is-arena #true))))
+  (interner ...)
+  (module
+    (items
+      ((item
+        (def (def user 0))
+        (id (hir-id 1))
+        (kind (function (doc-hint "generated helper") (is-arena #true) (name "scale")))
+        (span (span 0 42))))))
+  (source (path "scale.fab"))
+  (type-table ...))
 ```
 
 Notice that:
 
 - Tags inside `(requires (...))` are sorted ascending (`rational-v1` < `targeted-break-v1`).
-- Tags inside `(meta ...)` are sorted ascending (`doc-hint` < `is-arena`).
-- An older `format 1` reader that does not know `doc-hint` or `is-arena` skips them without error, while checking `rational-v1` and `targeted-break-v1` against its supported `features`.
+- Keys inside every keyed record (`function`, `item`, root sections) are sorted ascending in raw UTF-8 byte order; `(meta ...)` is permanently rejected.
+- An older Format-2 reader that does not know `doc-hint` skips it after bounded structural validation, while checking `rational-v1` and `targeted-break-v1` against its supported `features`.
 
 ### 8.2 BFAB v1 TOC & `ITEM_INDEX` mapping
 
@@ -327,7 +334,7 @@ Header (offset 0..56):
 TOC[0] (offset 56..128):
   name_len            = 3
   name                = "hir\0\0\0\0\0\0\0\0\0\0\0\0"
-  tier_schema_version = 1                 (HIR canonical format major)
+  tier_schema_version = 131072            ((2 << 16) | 0 = 0x0002_0000)
   encoding_flags      = 0x0000_0001       (SECTION_FLAG_ITEM_INDEX)
   byte_offset         = 128
   byte_len            = <section byte len>
@@ -335,74 +342,40 @@ TOC[0] (offset 56..128):
 
 Section[0] token_stream (root = ListSmall / ListVarint):
   item_index[0] -> Symbol("hir")                              (depth 1)
-  item_index[1] -> (format 1)                                 (depth 1; disambiguates from legacy)
+  item_index[1] -> (format 2 0)                               (depth 1; cross-checked with TOC)
   item_index[2] -> Symbol("format")                           (depth 2)
-  item_index[3] -> 1                                          (depth 2)
-  item_index[4] -> (requires (rational-v1 targeted-break-v1)) (depth 1; O(|requires|) gate)
-  item_index[5] -> Symbol("requires")                         (depth 2)
-  item_index[6] -> (rational-v1 targeted-break-v1)            (depth 2; elements are depth 3)
-  item_index[7] -> (source-identity ...)                      (depth 1; remaining forms follow)
+  item_index[3] -> 2                                          (depth 2)
+  item_index[4] -> 0                                          (depth 2)
+  item_index[5] -> (requires (rational-v1 targeted-break-v1)) (depth 1; O(|requires|) gate)
+  item_index[6] -> Symbol("requires")                         (depth 2)
+  item_index[7] -> (rational-v1 targeted-break-v1)            (depth 2; elements are depth 3)
+  item_index[8] -> (interner ...)                             (depth 1; sorted root sections follow)
 ```
 
-### 8.3 `capabilities` JSON descriptors
+### 8.3 `capabilities` JSON descriptors (`PROTOCOL_MAJOR = 2`)
 
-Legacy-only descriptor (exact live shape accepted by [`RawCapabilities`](../../crates/faber-emitter-protocol/src/lib.rs) today):
+Format-2 descriptor (`protocol_version: 2`, numeric list-of-pairs `tiers`, no `supports_rational` or `wire_shape_hash`):
 
 ```json
 {
-  "protocol_version": 1,
+  "protocol_version": 2,
   "target": "example",
   "output_extension": "ex",
-  "supports_rational": false,
-  "input_tiers": [
-    { "tier": "hir", "schema_version": 169 }
-  ]
-}
-```
-
-Illustrative transitional dual-capable descriptor (target shape to be finalized in [#771](https://github.com/faberlang/faber/issues/771)):
-
-```json
-{
-  "protocol_version": 1,
-  "target": "example",
-  "output_extension": "ex",
-  "input_tiers": [
-    {
-      "tier": "hir",
-      "schema_version": 169,
-      "formats": [1],
+  "tiers": {
+    "hir": {
+      "formats": [[2, 0]],
       "features": ["partial-output-v1", "rational-v1"]
     }
-  ]
+  }
 }
 ```
-
-Illustrative canonical-only descriptor (no sequential `schema_version`, no `wire_shape_hash`):
-
-```json
-{
-  "protocol_version": 1,
-  "target": "example",
-  "output_extension": "ex",
-  "input_tiers": [
-    {
-      "tier": "hir",
-      "formats": [1],
-      "features": ["partial-output-v1", "rational-v1"]
-    }
-  ]
-}
-```
-
-> **Note:** Exact JSON field names for multi-version canonical declarations (`formats` vs. `schema_versions`, per-tier `features` typing, and legacy `supports_rational` bridging) are finalized and fixture-tested in [#771](https://github.com/faberlang/faber/issues/771).
 
 ### 8.4 Pre-dispatch missing-feature diagnostic
 
-When a program requires `rational-v1` and `targeted-break-v1`, and the selected `example` plugin advertises `hir` `format 1` with `features: ["partial-output-v1"]`, the compiler refuses **before** opening plugin `stdin` and reports all missing features with their source spans (exact diagnostic code allocated in [#771](https://github.com/faberlang/faber/issues/771)):
+When a program requires `rational-v1` and `targeted-break-v1`, and the selected `example` plugin advertises `hir` `[2, 0]` with `features: ["partial-output-v1"]`, the compiler refuses **before** opening plugin `stdin` and reports all missing features with their source spans (`E1979`):
 
 ```text
-error[emitter_missing_features] target=example tier=hir format=1 missing=rational-v1,targeted-break-v1: plugin `example` does not support required IR feature(s)
+error[E1979] target=example tier=hir format=2.0 missing=rational-v1,targeted-break-v1: plugin `example` does not support required IR feature(s)
   --> src/calc.fab:14:9  (`rational-v1` required here)
   --> src/calc.fab:29:13 (`targeted-break-v1` required here)
 ```
