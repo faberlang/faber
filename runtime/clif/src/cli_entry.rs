@@ -159,7 +159,7 @@ fn scalar(arena: *const Arena, field: &Field<'_>, text: &str) -> Result<Cell, St
     };
     let kind = match field.kind {
         Kind::Text => "textus",
-        Kind::Int => "numerus",
+        Kind::Int => "signatus",
         Kind::Float => "fractus",
         Kind::Bool => "bivalens",
         Kind::Bytes => "bytes",
