@@ -32,12 +32,13 @@ class CheckReleaseBuildParity(unittest.TestCase):
             broken = recipe[:start] + "--features prebuilt-clif-runtime" + recipe[start + len(features):]
             self.assertTrue(any(f"cargo {command}" in problem for problem in PARITY.recipe_build_problems(broken)))
 
-    def test_recipe_pins_warnings_denied(self):
+    def test_recipe_does_not_deny_warnings(self):
         recipe = RECIPE.read_text(encoding="utf-8")
         self.assertEqual(PARITY.recipe_warning_problems(recipe), [])
-        self.assertTrue(PARITY.recipe_warning_problems(recipe.replace(" -D warnings", "")))
-        commented = recipe.replace(" -D warnings", "") + "\n# -D warnings\n"
-        self.assertTrue(PARITY.recipe_warning_problems(commented))
+        with_deny = recipe.replace('RELEASE_RUSTFLAGS="${RUSTFLAGS:-}"', 'RELEASE_RUSTFLAGS="${RUSTFLAGS:-} -D warnings"')
+        self.assertTrue(PARITY.recipe_warning_problems(with_deny))
+        commented = recipe + "\n# RELEASE_RUSTFLAGS=\"-D warnings\"\n"
+        self.assertEqual(PARITY.recipe_warning_problems(commented), [])
 
     def test_recipe_neutralizes_encoded_rustflags(self):
         recipe = RECIPE.read_text(encoding="utf-8")
@@ -95,7 +96,7 @@ class CheckReleaseBuildParity(unittest.TestCase):
             )
             self.assertEqual((markers / "encoded").read_text(encoding="utf-8"), "<unset>")
             rustflags = (markers / "rustflags").read_text(encoding="utf-8")
-            self.assertIn("-D warnings", rustflags)
+            self.assertNotIn("-D warnings", rustflags)
             self.assertIn("--remap-path-prefix", rustflags)
             self.assertIn("=/cargo/registry", rustflags)
             self.assertIn("=/cargo/git", rustflags)

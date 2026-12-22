@@ -68,17 +68,15 @@ def recipe_build_problems(recipe: str) -> list[str]:
 
 
 def recipe_warning_problems(recipe: str) -> list[str]:
-    # The recipe owns the warnings policy, so a release build and a local
-    # release-gate build fail on the same warnings instead of depending on the
-    # lane's environment.
+    # Release builds should not hard-fail on compiler warnings (e.g. dead code
+    # or platform-gated unused variables) while PR CI is zero-compile.
     for line in recipe.splitlines():
         code = line.split("#", 1)[0]
         if code.strip().startswith("RELEASE_RUSTFLAGS") and "-D warnings" in code:
-            return []
-    return [
-        f"{RECIPE.name}: release RUSTFLAGS must deny warnings (-D warnings) "
-        "so lane and local builds compile one configuration"
-    ]
+            return [
+                f"{RECIPE.name}: release RUSTFLAGS must not hard-deny warnings (-D warnings)"
+            ]
+    return []
 
 
 def recipe_encoded_flags_problems(recipe: str) -> list[str]:
