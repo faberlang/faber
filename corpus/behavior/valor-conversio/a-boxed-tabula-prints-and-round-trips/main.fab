@@ -11,10 +11,10 @@ import from "norma:console"
 # A map boxed into a value prints with quoted keys and extracts back to its
 # own map type or a widening one.
 main {
-    let map<string, int> scores ← { "alpha": 10 }
+    let map<string, signed> scores ← { "alpha": 10 }
     let value m ← scores ↦ value
     console.out ⇇ "§\n"(m)
-    let map<string, int> back ← m ↦ map<string, int>
+    let map<string, signed> back ← m ↦ map<string, signed>
     console.out ⇇ "§\n"(back.get("alpha") coalesce 0)
     let map<string, float> widened ← m ↦ map<string, float>
     console.out ⇇ "§\n"(widened.get("alpha") coalesce 0.0)

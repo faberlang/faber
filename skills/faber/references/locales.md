@@ -32,9 +32,9 @@ Differences that matter when writing source:
   the Latin surface `retorta` is accepted only in `la`.
 - Locale sealing covers type names: Latin is a pack like any other, with no
   canonical-Latin fallback. A Latin type word in a non-Latin file (la
-  `numerus`, `textus`, `lista`, or `nihil` as a type, in place of `int`,
+  `signatus`, `textus`, `lista`, or `nihil` as a type, in place of `signed`,
   `string`, `list`, `none`) is `E0438` (probe: an `en`
-  file with `let numerus x ← 1`), and the help names the file locale's
+  file with `let signatus x ← 1`), and the help names the file locale's
   spelling. Use the pack's `[types]` row. User-declared or imported
   names that look like Latin type words are not rejected.
 - The null value and the null type are separate words in every pack: in
@@ -62,7 +62,7 @@ nota = "print"
 
 [types]
 textus = "string"
-numerus = "int"
+signatus = "signed"
 ```
 
 The key is the stable identity. The value is the spelling accepted for that

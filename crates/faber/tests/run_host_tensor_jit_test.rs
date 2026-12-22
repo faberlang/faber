@@ -358,9 +358,9 @@ fn lockstep_equal_shape_independent_tensors_run_on_clif_jit() {
     fs::write(
         &path,
         r#"main {
-    let tensor<int, [3]> xs ← [10, 20, 30] ↦ tensor<int, [3]>
-    let tensor<int, [3]> ys ← [1, 2, 3] ↦ tensor<int, [3]>
-    mut int total ← 0
+    let tensor<signed, [3]> xs ← [10, 20, 30] ↦ tensor<signed, [3]>
+    let tensor<signed, [3]> ys ← [1, 2, 3] ↦ tensor<signed, [3]>
+    mut signed total ← 0
     for from xs with ys at [i] let x with y {
         total ← total + i * 100 + x + y
     }

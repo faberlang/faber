@@ -10,7 +10,7 @@ exit = 0
 +++ faber
 import from "norma:console"
 
-fn convert_small(int a, int b, int c) → signed[24] {
+fn convert_small(signed a, signed b, signed c) → signed[24] {
     return (a * b * c) ↦ signed[24] ⊥ 9
 }
 

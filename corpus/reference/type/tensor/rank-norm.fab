@@ -36,8 +36,8 @@ import from "norma:console"
 
 main {
     let list<f32> flat ← [3.0, 4.0, 0.0, 0.0, 0.0, 0.0]
-    let list<int> plane ← [2, 3]
-    let list<int> block ← [1, 2, 3]
+    let list<signed> plane ← [2, 3]
+    let list<signed> block ← [1, 2, 3]
     let tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>
     let tf32[1, 2, 3] cube ← flat ↦ tensor<f32, [1, 2, 3]>
     console.out ⇇ "§\n"(grid.length())

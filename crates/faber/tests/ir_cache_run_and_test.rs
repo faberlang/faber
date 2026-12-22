@@ -128,20 +128,20 @@ fn write_diamond_run_package(root: &Path, base_val: i64, main_offset: i64) {
     fs::write(
         src.join("shared.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → int {{\n  return {base_val}\n}}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → signed {{\n  return {base_val}\n}}\n"
         ),
     )
     .expect("shared");
     fs::write(
         src.join("left.fab"),
         "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n\
-         @ public\nfn left_val() → int {\n  return shared.base() + 1\n}\n",
+         @ public\nfn left_val() → signed {\n  return shared.base() + 1\n}\n",
     )
     .expect("left");
     fs::write(
         src.join("right.fab"),
         "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n\
-         @ public\nfn right_val() → int {\n  return shared.base() + 3\n}\n",
+         @ public\nfn right_val() → signed {\n  return shared.base() + 3\n}\n",
     )
     .expect("right");
     fs::write(
@@ -150,7 +150,7 @@ fn write_diamond_run_package(root: &Path, base_val: i64, main_offset: i64) {
             "+++\nlocale = \"en\"\n+++\n\n\
              import from \"./left\" let left\n\
              import from \"./right\" let right\n\
-             main {{\n  let int ? ← left.left_val() + right.right_val() + {main_offset}\n}}\n"
+             main {{\n  let signed ? ← left.left_val() + right.right_val() + {main_offset}\n}}\n"
         ),
     )
     .expect("main");
@@ -171,7 +171,7 @@ fn write_test_package(root: &Path, base_val: i64, expected_sum: i64, include_ext
     fs::write(
         src.join("lib.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → int {{\n  return {base_val}\n}}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → signed {{\n  return {base_val}\n}}\n"
         ),
     )
     .expect("lib");
@@ -207,7 +207,7 @@ fn write_local_library(lib_dir: &Path, val: i64) {
     fs::write(
         src.join("val.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn ext_val() → int {{\n  return {val}\n}}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn ext_val() → signed {{\n  return {val}\n}}\n"
         ),
     )
     .expect("lib val");
@@ -353,7 +353,7 @@ fn test_ir_cache_cold_warm_invalidation_corrupt_and_parity() {
     // 9. Compile error fails closed, matches --no-ir-cache, and publishes zero generations.
     fs::write(
         pkg.join("src/math.proba"),
-        "test \"bad\" { let int x ← \"nope\" }\n",
+        "test \"bad\" { let signed x ← \"nope\" }\n",
     )
     .expect("write bad proba");
     let (clean_err, _) = run_faber(
@@ -400,7 +400,7 @@ fn test_ir_cache_warning_bypass_and_standalone_opt_out() {
     .expect("manifest");
     fs::write(
         pkg.join("src/lib.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn classify(int n) → int {\n\
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn classify(signed n) → signed {\n\
          if n ≻ 0 { return 1 }\n  if n ≺ 0 { return -1 }\n  return 0\n}\n",
     )
     .expect("lib");
@@ -622,7 +622,7 @@ fn run_ir_cache_cold_warm_edit_warning_error_bypass_and_standalone() {
     // 7. Compile error matches --no-ir-cache byte-for-byte and publishes nothing.
     fs::write(
         pkg.join("src/main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nmain {\n  let int x ← \"bad\"\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nmain {\n  let signed x ← \"bad\"\n}\n",
     )
     .expect("bad main");
     let (clean_err, _) = run_faber(&home, &["run", "--no-ir-cache", pkg_str], true, false, None);
@@ -793,7 +793,7 @@ fn run_ir_cache_warning_and_deny_warnings_match_clean() {
     .expect("manifest");
     fs::write(
         pkg.join("src/main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nfn branch(int n) → int {\n\
+        "+++\nlocale = \"en\"\n+++\n\nfn branch(signed n) → signed {\n\
          if n ≻ 0 { return 1 }\n  if n ≺ 0 { return -1 }\n  return 0\n}\n\n\
          main {\n  print branch(3)\n}\n",
     )

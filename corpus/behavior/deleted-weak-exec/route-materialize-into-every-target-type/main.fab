@@ -15,7 +15,7 @@ incipit {
     sit textus p ← ad 'solum:iunge' ([tmp, "route-materialize-arms.bin"]) ↦ textus
     sit vacuum w ← ad 'solum:conde' ([p, "xyz"]) ↦ vacuum
     console.out ⇇ "§\n"(ad 'solum:lege' (p) ↦ textus)
-    console.out ⇇ "§\n"(ad 'solum:mensura' (p) ↦ numerus)
+    console.out ⇇ "§\n"(ad 'solum:mensura' (p) ↦ signatus)
     sit lista<b8> raw ← ad 'solum:hauri' (p) ↦ lista<b8>
     console.out ⇇ "§\n"(raw[0] ↦ u8)
     sit valor any ← ad 'solum:mensura' (p) ↦ valor

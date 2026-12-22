@@ -326,7 +326,10 @@ pub(crate) fn numeric_conversion(
             if width.is_wide_int()
     );
     let target_is_u64 = super::is_trapping_u64(resolve(table, target));
-    let target_is_bare_int = matches!(resolve(table, target), Type::Primitive(Primitive::Int));
+    let target_is_bare_int = matches!(
+        resolve(table, target),
+        Type::Primitive(Primitive::Int | Primitive::Signed)
+    );
     let target = num_of(table, target)?;
     let source = match resolve(table, source) {
         Type::WitnessRangedInt { width, .. } => {
@@ -980,21 +983,25 @@ pub(crate) fn tensor_identity_conversion(
 /// conversion. This is not an elementwise cast: declared element types select later operations.
 /// Keep this separate from the same-carrier dense/sparse representation plan.
 ///
-/// The unbounded numeric primitives retag against each other, and the integer family (the
-/// unbounded `numerus` plus every sized integer width) retags within itself. WHY: the widened
-/// integer carrier holds every element exactly, so the declared width only selects later
-/// operations and its range check lands at a sized store (`tensor_integer_store`), the same
-/// widen-at-operation, check-at-store rule the lift arms use. A sized float or decimal element
-/// is never a retag: a float target converts elementwise through the float bridge and a decimal
-/// cell is its scaled mantissa, so those pairs keep their own rows (or their named refusal).
+/// The unbounded numeric primitives retag against each other, and the integer family
+/// (unbounded signed integer and every sized width) retags within itself. WHY: the widened
+/// carrier holds each element exactly, so the declared width only selects later operations
+/// and its range check lands at a sized store (`tensor_integer_store`), matching the lift
+/// arms' widen-at-operation, check-at-store rule. A sized float or decimal element is never
+/// a retag: a float target converts elementwise and a decimal cell is its scaled mantissa,
+/// so those pairs keep their own rows.
 pub(crate) fn numeric_tensor_retag(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
     let (Type::Tensor(from, _), Type::Tensor(to, _)) =
         (resolve(table, source), resolve(table, target))
     else {
         return false;
     };
-    let unbounded =
-        |element: &Type| matches!(element, Type::Primitive(Primitive::Int | Primitive::Float));
+    let unbounded = |element: &Type| {
+        matches!(
+            element,
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
+        )
+    };
     let integer = |element: &Type| {
         super::trapping_int_width(element).is_some_and(|w| w.integer_range().is_some())
     };
@@ -5884,7 +5891,7 @@ fn value_member_tests(table: &TypeTable, target: TypeId) -> Option<(Vec<MemberTe
     let inf = matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::Inf));
     let integer = matches!(
         ty,
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+        Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _)
     );
     let mut tests = member_tests(table, target)?;
     if matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::U64)) {

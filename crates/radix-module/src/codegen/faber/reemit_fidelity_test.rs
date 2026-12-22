@@ -154,7 +154,7 @@ fn parameterized_via_slots_round_trip_verbatim() {
         "    return prefix<via W>(xs)\n",
         "}\n\n",
         "@ public\n",
-        "fn ordered<via V>(list<int> xs) → list<int> {\n",
+        "fn ordered<via V>(list<signed> xs) → list<signed> {\n",
         "    return sort via V from xs\n",
         "}\n\n",
         "@ public\n",
@@ -334,7 +334,7 @@ fn sort_expression_round_trips_in_latin_and_english_and_typechecks() {
     let cases = [
         (
             "la",
-            "functio f(lista<numerus> xs, tabula<textus, numerus> m) → vacuum {\n    sit lista<numerus> a ← ordinata via ascendens ex xs\n    sit lista<textus> k ← ordinata via descendens de m\n    sit lista<numerus> b ← ordinata via ascendens ex xs sit p {\n        redde p\n    }\n    sit lista<textus> s ← ordinata via ascendens de m\n    itera ex s sit n {\n        scribe n\n    }\n    varia numerus ordinata ← 1\n    varia numerus ascendens ← 2\n    varia lista<numerus> ys ← [3, 1]\n    ys.ordina()\n}\n",
+            "functio f(lista<signatus> xs, tabula<textus, numerus> m) → vacuum {\n    sit lista<signatus> a ← ordinata via ascendens ex xs\n    sit lista<textus> k ← ordinata via descendens de m\n    sit lista<signatus> b ← ordinata via ascendens ex xs sit p {\n        redde p\n    }\n    sit lista<textus> s ← ordinata via ascendens de m\n    itera ex s sit n {\n        scribe n\n    }\n    varia signatus ordinata ← 1\n    varia signatus ascendens ← 2\n    varia lista<signatus> ys ← [3, 1]\n    ys.ordina()\n}\n",
             [
                 "ordinata via ascendens ex xs",
                 "ordinata via descendens de m",
@@ -343,7 +343,7 @@ fn sort_expression_round_trips_in_latin_and_english_and_typechecks() {
         ),
         (
             "en",
-            "fn f(list<int> xs, map<string, int> m) → none {\n    let list<int> a ← sort via asc from xs\n    let list<string> k ← sort via desc ref m\n    let list<int> b ← sort via asc from xs let p {\n        return p\n    }\n    let list<string> s ← sort via asc ref m\n    for from s let n {\n        print n\n    }\n    mut int sort ← 1\n    mut int asc ← 2\n    mut list<int> ys ← [3, 1]\n    ys.sort()\n}\n",
+            "fn f(list<signed> xs, map<string, int> m) → none {\n    let list<signed> a ← sort via asc from xs\n    let list<string> k ← sort via desc ref m\n    let list<signed> b ← sort via asc from xs let p {\n        return p\n    }\n    let list<string> s ← sort via asc ref m\n    for from s let n {\n        print n\n    }\n    mut signed sort ← 1\n    mut signed asc ← 2\n    mut list<signed> ys ← [3, 1]\n    ys.sort()\n}\n",
             [
                 "sort via asc from xs",
                 "sort via desc ref m",
@@ -420,7 +420,7 @@ fn sort_expression_round_trips_in_latin_and_english_and_typechecks() {
 fn trap_body_comments_survive_round_trip() {
     for source in [
         "functio f() { sit ∪ r ← capta {\n# trap body\n1\n} }\n",
-        "functio f() { sit ∪ r ← capta {\n# preamble\nsit numerus x ← 1\n# trap body\n# second tail comment\nx\n# block end\n} }\n",
+        "functio f() { sit ∪ r ← capta {\n# preamble\nsit signatus x ← 1\n# trap body\n# second tail comment\nx\n# block end\n} }\n",
     ] {
         let first = emit_once(source);
         let second = emit_once(&first);
@@ -434,11 +434,11 @@ fn trap_body_comments_survive_round_trip() {
 
 #[test]
 fn access_marked_parameter_forms_keep_their_inner_type() {
-    let source = "genus Box { varia numerus value }\nfunctio update(varia Box box, de lista<numerus> items, varia numerus count, de li32 compact) { tacet }\n";
+    let source = "genus Box { varia signatus value }\nfunctio update(varia Box box, de lista<signatus> items, varia signatus count, de li32 compact) { tacet }\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("varia Box box"), "{emitted}");
-    assert!(emitted.contains("de lista<numerus> items"), "{emitted}");
-    assert!(emitted.contains("varia numerus count"), "{emitted}");
+    assert!(emitted.contains("de lista<signatus> items"), "{emitted}");
+    assert!(emitted.contains("varia signatus count"), "{emitted}");
     assert!(emitted.contains("de li32 compact"), "{emitted}");
 }
 
@@ -448,10 +448,10 @@ fn access_marked_parameter_forms_keep_their_inner_type() {
 /// spelling.
 #[test]
 fn bare_numeric_markers_re_emit_unchanged() {
-    let source = "functio f(u8 a, f32 b, numerus n, exactus<u16> c, lista<i32> xs, u8 ∪ textus u) → f64 {\n    discerne u {\n        casu u8 sit v { tacet }\n        casu textus { tacet }\n    }\n    sit d64 d ← 1\n    redde b ↦ f64\n}\n";
+    let source = "functio f(u8 a, f32 b, signatus n, exactus<u16> c, lista<i32> xs, u8 ∪ textus u) → f64 {\n    discerne u {\n        casu u8 sit v { tacet }\n        casu textus { tacet }\n    }\n    sit d64 d ← 1\n    redde b ↦ f64\n}\n";
     let emitted = assert_idempotent(source);
     for expected in [
-        "f(u8 a, f32 b, numerus n, exactus<u16> c, lista<i32> xs,",
+        "f(u8 a, f32 b, signatus n, exactus<u16> c, lista<i32> xs,",
         "casu u8 sit v",
         "sit d64 d",
         "b ↦ f64",
@@ -706,7 +706,7 @@ locale = "la"
 
 #[test]
 fn canonical_revalidation_rejects_swapped_same_typed_sites() {
-    let source = "functio swap() → numerus {\n    sit lista<exactus<u32>> first ← vacua\n    sit lista<u32> second ← vacua\n    redde 0\n}\n";
+    let source = "functio swap() → signatus {\n    sit lista<exactus<u32>> first ← vacua\n    sit lista<u32> second ← vacua\n    redde 0\n}\n";
     let latin = crate::locale::latin_locale_pack();
     let session = Session::new(
         Config::default()
@@ -778,7 +778,7 @@ fn optional_union_over_function_alias_keeps_the_alias_spelling() {
         );
         result.output.expect("successful output").code
     };
-    let source = "type Op = (int) → int ∪ none\n\nfn maybe(int x) → int ∪ none {\n    return null\n}\n\nmain {\n    let Op ∪ none f ← maybe\n}\n";
+    let source = "type Op = (signed) → signed ∪ none\n\nfn maybe(signed x) → signed ∪ none {\n    return null\n}\n\nmain {\n    let Op ∪ none f ← maybe\n}\n";
     let first = emit(source);
     assert!(
         first.contains("let Op ∪ none f"),
@@ -898,7 +898,7 @@ fn field_walk_multi_arm_match_preserves_all_arms_and_intrinsic_projection() {
             .with_latin_locale()
             .with_resolved_locale_pack(pack.clone()),
     );
-    let source = "class Exhibit {\n    let string ∪ int title\n    let string ∪ int rank\n}\nmain {\n    let Exhibit p ← Exhibit { title = \"field walk\", rank = 7 }\n    mut list<string> rows ← empty\n    for from p at [field] let item {\n        match item {\n            case string as s { rows.append(\"§=§\"(field, s)) }\n            case int as n { rows.append(\"§=§\"(field, n)) }\n        }\n    }\n}\n";
+    let source = "class Exhibit {\n    let string ∪ signed title\n    let string ∪ signed rank\n}\nmain {\n    let Exhibit p ← Exhibit { title = \"field walk\", rank = 7 }\n    mut list<string> rows ← empty\n    for from p at [field] let item {\n        match item {\n            case string as s { rows.append(\"§=§\"(field, s)) }\n            case signed as n { rows.append(\"§=§\"(field, n)) }\n        }\n    }\n}\n";
     let en_result = reemit_faber(&session, &pack, "field-walk-match.fab", source);
     assert!(
         en_result.success(),
@@ -911,7 +911,7 @@ fn field_walk_multi_arm_match_preserves_all_arms_and_intrinsic_projection() {
     );
     let en_code = en_result.output.expect("en output").code;
     assert!(en_code.contains("case string let s"), "missing string arm:\n{en_code}");
-    assert!(en_code.contains("case int let n"), "missing int arm:\n{en_code}");
+    assert!(en_code.contains("case signed let n"), "missing signed arm:\n{en_code}");
     assert_eq!(en_code.matches("rows.append(").count(), 2, "missing append:\n{en_code}");
 
     let latin = crate::locale::latin_locale_pack();
@@ -927,7 +927,7 @@ fn field_walk_multi_arm_match_preserves_all_arms_and_intrinsic_projection() {
     );
     let la_code = la_result.output.expect("la output").code;
     assert!(la_code.contains("casu textus sit s"), "missing textus arm:\n{la_code}");
-    assert!(la_code.contains("casu numerus sit n"), "missing numerus arm:\n{la_code}");
+    assert!(la_code.contains("casu signatus sit n"), "missing signatus arm:\n{la_code}");
     assert_eq!(la_code.matches("rows.appende(").count(), 2, "missing appende:\n{la_code}");
 }
 
@@ -940,7 +940,7 @@ fn nested_field_walk_preserves_canonical_intrinsics_across_locales() {
             .with_latin_locale()
             .with_resolved_locale_pack(pack.clone()),
     );
-    let source = "class Inner {\n    let string ∪ int leaf\n    let string ∪ int count\n}\nclass Outer {\n    let Inner first\n    let Inner second\n}\nmain {\n    let Outer o ← Outer {\n        first = Inner { leaf = \"a\", count = 1 },\n        second = Inner { leaf = \"b\", count = 2 }\n    }\n    mut list<string> rows ← empty\n    for from o at [outer_field] let inner {\n        for from inner at [inner_field] let item {\n            match item {\n                case string as s { rows.append(\"§.§=§\"(outer_field, inner_field, s)) }\n                case int as n { rows.append(\"§.§=§\"(outer_field, inner_field, n)) }\n            }\n        }\n    }\n}\n";
+    let source = "class Inner {\n    let string ∪ signed leaf\n    let string ∪ signed count\n}\nclass Outer {\n    let Inner first\n    let Inner second\n}\nmain {\n    let Outer o ← Outer {\n        first = Inner { leaf = \"a\", count = 1 },\n        second = Inner { leaf = \"b\", count = 2 }\n    }\n    mut list<string> rows ← empty\n    for from o at [outer_field] let inner {\n        for from inner at [inner_field] let item {\n            match item {\n                case string as s { rows.append(\"§.§=§\"(outer_field, inner_field, s)) }\n                case signed as n { rows.append(\"§.§=§\"(outer_field, inner_field, n)) }\n            }\n        }\n    }\n}\n";
     let latin = crate::locale::latin_locale_pack();
     let la_result = reemit_faber(&session, &latin, "nested-field-walk.fab", source);
     assert!(
@@ -954,7 +954,7 @@ fn nested_field_walk_preserves_canonical_intrinsics_across_locales() {
     );
     let la_code = la_result.output.expect("la nested output").code;
     assert!(la_code.contains("casu textus sit s"), "missing textus arm:\n{la_code}");
-    assert!(la_code.contains("casu numerus sit n"), "missing numerus arm:\n{la_code}");
+    assert!(la_code.contains("casu signatus sit n"), "missing signatus arm:\n{la_code}");
     assert_eq!(
         la_code.matches("rows.appende(").count(),
         2,
@@ -971,7 +971,7 @@ fn zero_field_walk_reemits_authored_body() {
             .with_latin_locale()
             .with_resolved_locale_pack(pack.clone()),
     );
-    let source = "class Empty { const int COUNT = 0 }\nmain {\n    let Empty p ← Empty {}\n    for from p at [field] let item {\n        print \"unreachable\"\n    }\n}\n";
+    let source = "class Empty { const signed COUNT = 0 }\nmain {\n    let Empty p ← Empty {}\n    for from p at [field] let item {\n        print \"unreachable\"\n    }\n}\n";
     let result = reemit_faber(&session, &pack, "empty-field-walk.fab", source);
     assert!(
         result.success(),
@@ -1071,7 +1071,7 @@ fn explicit_entry_keeps_main_wrapper() {
 #[test]
 fn negated_type_check_uses_infix_non_is() {
     // `<expr> non est <ty>`; a prefix `non` re-parses as `(non expr) est ty`.
-    let code = assert_idempotent("functio probe(numerus x) → bivalens {\n    redde x ⊭ textus\n}\n");
+    let code = assert_idempotent("functio probe(signatus x) → bivalens {\n    redde x ⊭ textus\n}\n");
     assert!(
         code.contains("x ⊭ textus"),
         "negated type check must keep the infix spelling:\n{code}"
@@ -1192,7 +1192,7 @@ fn axis_sugar_reemits_as_authored() {
         );
         result.output.expect("emit should produce output").code
     };
-    let source = "fn f(tf32[2, 3] g) → void {\n    let tf32[3] d ← g.sum(axis 0)\n    let tf32[2] m ← g.mean(axis 1)\n    let tf32[2] hi ← g.max(axis 1)\n    let tf32[2] lo ← g.min(axis 1)\n    let tensor<int ∪ none, [2]> winner ← g.argmax(axis 1)\n    let tensor<int ∪ none, [2]> loser ← g.argmin(axis 1)\n}\n";
+    let source = "fn f(tf32[2, 3] g) → void {\n    let tf32[3] d ← g.sum(axis 0)\n    let tf32[2] m ← g.mean(axis 1)\n    let tf32[2] hi ← g.max(axis 1)\n    let tf32[2] lo ← g.min(axis 1)\n    let tensor<signed ∪ none, [2]> winner ← g.argmax(axis 1)\n    let tensor<signed ∪ none, [2]> loser ← g.argmin(axis 1)\n}\n";
     let first = emit(source);
     assert!(first.contains("g.sum(axis 0)"), "authored sum axis must survive:\n{first}");
     assert!(first.contains("g.mean(axis 1)"), "authored mean axis must survive:\n{first}");
@@ -1231,7 +1231,7 @@ fn nested_thread_metadata_survives_reemission() {
     // K8-R: each `filum` lane binder rides its own loop head; dropping or
     // moving one changes which iterations the independence proof composes.
     let code = assert_idempotent(
-        "incipit {\n    varia tensor<numerus, [2]> rows ← vacua\n    varia tensor<numerus, [3]> cols ← vacua\n    varia tensor<numerus, [2, 3]> grid ← vacua\n    itera ex rows apud [i] filum lane sit row {\n        itera ex cols apud [j] filum lane sit col {\n            grid[[i, j]] ← row + col\n        }\n    }\n}\n",
+        "incipit {\n    varia tensor<signatus, [2]> rows ← vacua\n    varia tensor<signatus, [3]> cols ← vacua\n    varia tensor<signatus, [2, 3]> grid ← vacua\n    itera ex rows apud [i] filum lane sit row {\n        itera ex cols apud [j] filum lane sit col {\n            grid[[i, j]] ← row + col\n        }\n    }\n}\n",
     );
     assert!(
         code.contains("itera ex rows apud [i] filum lane sit row")
@@ -1431,7 +1431,7 @@ fn unstable_availability_projects_through_en_pack() {
             .as_ref()
             .expect("emission locale pack"),
         "nondum.fab",
-        "interface tempus {\n  @ unstable { target = rs, ratio = \"not implemented\" }\n  fn siste(int handle) → void\n}\n",
+        "interface tempus {\n  @ unstable { target = rs, ratio = \"not implemented\" }\n  fn siste(signed handle) → void\n}\n",
     );
     assert!(
         result.success(),
@@ -1487,7 +1487,7 @@ fn require_throw_guards_re_sugar() {
     // `requirit <cond> iace variant …` re-emits in guard form, not as the
     // desugared `si non (…) { iace … }`.
     let code = assert_idempotent(
-        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    requirit x ≽ 1 iace finge Malum { nuntius = \"parvum\" }\n    redde x\n}\n",
+        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(signatus x) → signatus ⇥ Err {\n    requirit x ≽ 1 iace finge Malum { nuntius = \"parvum\" }\n    redde x\n}\n",
     );
     assert!(code.contains("requirit x ≽ 1 iace"), "require guard must re-sugar:\n{code}");
     assert!(!code.contains("si non"), "desugared conditional must not surface:\n{code}");
@@ -1498,7 +1498,7 @@ fn authored_negated_conditional_stays_braced() {
     // A structurally identical authored `si non … { iace … }` must NOT be
     // re-sugared into a guard — only lowered guards carry the marker.
     let code = assert_idempotent(
-        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    si ¬ (x ≽ 1) {\n        iace finge Malum { nuntius = \"parvum\" }\n    }\n    redde x\n}\n",
+        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(signatus x) → signatus ⇥ Err {\n    si ¬ (x ≽ 1) {\n        iace finge Malum { nuntius = \"parvum\" }\n    }\n    redde x\n}\n",
     );
     assert!(
         code.contains("si ¬ (x ≽ 1)"),
@@ -1512,7 +1512,7 @@ fn require_comparison_direction_is_preserved() {
     // The guard condition re-emits with its authored operator; no
     // canonicalization to a negated opposite direction.
     let code = assert_idempotent(
-        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    requirit x ≺ 10 iace finge Malum { nuntius = \"nimium\" }\n    redde x\n}\n",
+        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(signatus x) → signatus ⇥ Err {\n    requirit x ≺ 10 iace finge Malum { nuntius = \"nimium\" }\n    redde x\n}\n",
     );
     assert!(
         code.contains("requirit x ≺ 10 iace"),
@@ -1526,7 +1526,7 @@ fn ambiguous_local_variant_guard_qualifies_with_union() {
     // re-parse ambiguously (SEM001/SEM008 on gradus qwen35moe.fab), so the
     // union-qualified two-part spelling re-emits exactly where authored.
     let code = assert_idempotent(
-        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\ndiscretio AliudErr {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    requirit x ≽ 1 iace finge Err.Malum { nuntius = \"parvum\" }\n    redde x\n}\n",
+        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\ndiscretio AliudErr {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(signatus x) → signatus ⇥ Err {\n    requirit x ≽ 1 iace finge Err.Malum { nuntius = \"parvum\" }\n    redde x\n}\n",
     );
     assert!(
         code.contains("iace finge Err.Malum { nuntius = \"parvum\" }"),
@@ -1592,8 +1592,8 @@ fn authored_match_wildcard_arm_stays_case() {
 fn discard_binding_round_trips() {
     // la fixture: `sit T ? ← expr` is a discard binding, not a bare effect
     // call; the arrow count must survive (gradus generation.fab elision).
-    let la = assert_idempotent("functio vacua() → numerus {\n    sit numerus ? ← 6 * 7\n    redde 1\n}\n");
-    assert!(la.contains("sit numerus ? ← 6 * 7"), "la discard binding must survive:\n{la}");
+    let la = assert_idempotent("functio vacua() → signatus {\n    sit signatus ? ← 6 * 7\n    redde 1\n}\n");
+    assert!(la.contains("sit signatus ? ← 6 * 7"), "la discard binding must survive:\n{la}");
 
     // en fixture: `let T ? ← expr` keeps the authored declaration form.
     let pack_path = crate::locale::workspace_locale_pack_path("en");
@@ -1607,7 +1607,7 @@ fn discard_binding_round_trips() {
             .as_ref()
             .expect("emission locale pack"),
         "discard-en.fab",
-        "fn probe() → int {\n    let int ? ← 6 * 7\n    return 1\n}\n",
+        "fn probe() → signed {\n    let signed ? ← 6 * 7\n    return 1\n}\n",
     );
     assert!(
         result.success(),
@@ -1619,7 +1619,10 @@ fn discard_binding_round_trips() {
             .collect::<Vec<_>>()
     );
     let code = result.output.expect("emit").code;
-    assert!(code.contains("let int ? ← 6 * 7"), "en discard binding must survive:\n{code}");
+    assert!(
+        code.contains("let signed ? ← 6 * 7"),
+        "en discard binding must survive:\n{code}"
+    );
 }
 
 #[test]
@@ -1661,13 +1664,13 @@ fn typed_discard_convert_round_trip() {
     // Exact prior work reproducer: `let int ? ← foo + 1` wraps `foo + 1` in
     // an implicit store during typecheck; both same-locale format and cross-
     // locale conversion must preserve the typed discard without E0044.
-    let minimal = "main {\n    let int foo ← 7\n    let int ? ← foo + 1\n}\n";
+    let minimal = "main {\n    let signed foo ← 7\n    let signed ? ← foo + 1\n}\n";
     let minimal_en = convert(&en, &en, "minimal-en.fab", minimal);
-    assert!(minimal_en.contains("let int ? ← foo + 1"), "{minimal_en}");
+    assert!(minimal_en.contains("let signed ? ← foo + 1"), "{minimal_en}");
     assert_eq!(convert(&en, &en, "minimal-en.fab", &minimal_en), minimal_en);
 
     let minimal_la = convert(&en, &la, "minimal-la.fab", minimal);
-    assert!(minimal_la.contains("sit numerus ? ← foo + 1"), "{minimal_la}");
+    assert!(minimal_la.contains("sit signatus ? ← foo + 1"), "{minimal_la}");
     assert_eq!(convert(&la, &en, "minimal-la-en.fab", &minimal_la), minimal_en);
 
     let minimal_de = convert(&en, &de, "minimal-de.fab", minimal);
@@ -1678,29 +1681,29 @@ fn typed_discard_convert_round_trip() {
     // (`_`), await (`↢` and `← await`), destructuring `?`, and comments across
     // `en -> la -> en` and `en -> de -> en`.
     let full = "\
-fn fetch() async → int {
+fn fetch() async → signed {
     return 7
 }
 
 main async {
-    let int foo ← 7
+    let signed foo ← 7
     let u8 b ← 1
     let d64 da ← 1.5
     let d64 db ← 2.5
     let f64 frac ← 3.2
-    let list<int> pair ← [1, 2]
+    let list<signed> pair ← [1, 2]
     # leading discard comment
-    let int ? ← foo + 1 # inline discard comment
+    let signed ? ← foo + 1 # inline discard comment
     let u8 ? ← b + 1
     let d64 ? ← da + db
     let inf ? ← foo + 1
-    let inf ? ← foo ↦ int
-    let inf ? ← foo ∷ int
-    let int ? ← ⌊frac⌋
+    let inf ? ← foo ↦ signed
+    let inf ? ← foo ∷ signed
+    let signed ? ← ⌊frac⌋
     let _ ? ← foo + 1
     let _ ? ← da + db
-    let int ? ↢ fetch()
-    let int ? ← await fetch()
+    let signed ? ↢ fetch()
+    let signed ? ← await fetch()
     let _ ? ↢ fetch()
     let _ ? ← await fetch()
     let [first, ?] ← pair
@@ -1710,17 +1713,17 @@ main async {
     let full_en = convert(&en, &en, "full-en.fab", full);
     for expected in [
         "# leading discard comment",
-        "let int ? ← foo + 1 # inline discard comment",
+        "let signed ? ← foo + 1 # inline discard comment",
         "let u8 ? ← b + 1",
         "let d64 ? ← da + db",
         "let inf ? ← foo + 1",
-        "let inf ? ← foo ↦ int",
+        "let inf ? ← foo ↦ signed",
         "let inf ? ← foo ∷ int",
-        "let int ? ← ⌊frac⌋",
+        "let signed ? ← ⌊frac⌋",
         "let _ ? ← foo + 1",
         "let _ ? ← da + db",
-        "let int ? ↢ fetch()",
-        "let int ? ← await fetch()",
+        "let signed ? ↢ fetch()",
+        "let signed ? ← await fetch()",
         "let _ ? ↢ fetch()",
         "let _ ? ← await fetch()",
         "let [first, ?] ← pair",
@@ -1735,17 +1738,17 @@ main async {
 
     let full_la = convert(&en, &la, "full-la.fab", full);
     for expected in [
-        "sit numerus ? ← foo + 1 # inline discard comment",
+        "sit signatus ? ← foo + 1 # inline discard comment",
         "sit u8 ? ← b + 1",
         "sit d64 ? ← da + db",
         "sit inf ? ← foo + 1",
-        "sit inf ? ← foo ↦ numerus",
+        "sit inf ? ← foo ↦ signatus",
         "sit inf ? ← foo ∷ numerus",
-        "sit numerus ? ← ⌊frac⌋",
+        "sit signatus ? ← ⌊frac⌋",
         "sit _ ? ← foo + 1",
         "sit _ ? ← da + db",
-        "sit numerus ? ↢ fetch()",
-        "sit numerus ? ← exspecta fetch()",
+        "sit signatus ? ↢ fetch()",
+        "sit signatus ? ← exspecta fetch()",
         "sit _ ? ↢ fetch()",
         "sit _ ? ← exspecta fetch()",
         "sit [first, ?] ← pair",
@@ -1784,7 +1787,7 @@ main async {
     );
 
     // `let T ? ↤ expr` is refused at parse time (no concrete conversion destination).
-    let convert_store_discard = "main {\n    let f64 x ← 1.5\n    let int ? ↤ x\n}\n";
+    let convert_store_discard = "main {\n    let f64 x ← 1.5\n    let signed ? ↤ x\n}\n";
     let rejected = reemit_faber(&session_for(&en), &la, "convert-store-discard.fab", convert_store_discard);
     assert!(!rejected.success());
     assert!(
@@ -1804,10 +1807,10 @@ main async {
 #[test]
 fn await_composed_forms_keep_their_authored_surface() {
     let code = assert_idempotent(
-        "functio fetch() fiet → numerus {\n    redde 7\n}\n\nfunctio stream() flumen → numerus {\n    sit numerus first ↢ fetch()\n    cede first\n}\n\nfunctio forward() fiet → numerus {\n    redde exspecta fetch()\n}\n\nincipit fiet {\n    sit numerus arrow ↢ fetch()\n    varia numerus mutable ↢ forward()\n    sit numerus ? ↢ fetch()\n    nota arrow + mutable\n}\n",
+        "functio fetch() fiet → signatus {\n    redde 7\n}\n\nfunctio stream() flumen → signatus {\n    sit signatus first ↢ fetch()\n    cede first\n}\n\nfunctio forward() fiet → signatus {\n    redde exspecta fetch()\n}\n\nincipit fiet {\n    sit signatus arrow ↢ fetch()\n    varia signatus mutable ↢ forward()\n    sit signatus ? ↢ fetch()\n    nota arrow + mutable\n}\n",
     );
     assert!(
-        code.contains("functio stream() flumen → numerus"),
+        code.contains("functio stream() flumen → signatus"),
         "composed async generator posture must survive:\n{code}"
     );
     assert!(
@@ -1816,15 +1819,15 @@ fn await_composed_forms_keep_their_authored_surface() {
     );
     assert!(code.contains("incipit fiet {"), "composed async entry must survive:\n{code}");
     assert!(
-        code.contains("sit numerus arrow ↢ fetch()"),
+        code.contains("sit signatus arrow ↢ fetch()"),
         "immutable await-directed assignment must survive:\n{code}"
     );
     assert!(
-        code.contains("varia numerus mutable ↢ forward()"),
+        code.contains("varia signatus mutable ↢ forward()"),
         "mutable await-directed assignment must survive:\n{code}"
     );
     assert!(
-        code.contains("sit numerus ? ↢ fetch()"),
+        code.contains("sit signatus ? ↢ fetch()"),
         "discard await-directed assignment must survive:\n{code}"
     );
 }
@@ -1835,23 +1838,23 @@ fn composed_async_surface_round_trips_across_locales() {
     // of the full composed async surface succeeds without CODEGEN006 and
     // preserves the composed forms in every locale.
     let la_source = "\
-functio fetch() fiet → numerus {
+functio fetch() fiet → signatus {
     redde 7
 }
 
-functio stream() flumen → numerus {
-    sit numerus first ↢ fetch()
+functio stream() flumen → signatus {
+    sit signatus first ↢ fetch()
     cede first
 }
 
-functio forward() fiet → numerus {
+functio forward() fiet → signatus {
     redde exspecta fetch()
 }
 
 incipit fiet {
-    sit numerus a ↢ fetch()
-    varia numerus b ↢ forward()
-    sit numerus ? ↢ fetch()
+    sit signatus a ↢ fetch()
+    varia signatus b ↢ forward()
+    sit signatus ? ↢ fetch()
     exspecta fetch()
     nota a + b
 }
@@ -1888,12 +1891,12 @@ incipit fiet {
     // la -> en
     let en_code = convert(&la_pack, &en_pack, "async-la-to-en.fab", la_source);
     for needle in [
-        "fn stream() stream → int",
+        "fn stream() stream → signed",
         "return await fetch()",
         "main async {",
-        "let int a ↢ fetch()",
-        "mut int b ↢ forward()",
-        "let int ? ↢ fetch()",
+        "let signed a ↢ fetch()",
+        "mut signed b ↢ forward()",
+        "let signed ? ↢ fetch()",
         "await fetch()",
     ] {
         assert!(en_code.contains(needle), "la->en output missing `{needle}`:\n{en_code}");
@@ -1902,12 +1905,12 @@ incipit fiet {
     // en -> la
     let back_la_from_en = convert(&en_pack, &la_pack, "async-en-to-la.fab", &en_code);
     for needle in [
-        "functio stream() flumen → numerus",
+        "functio stream() flumen → signatus",
         "redde exspecta fetch()",
         "incipit fiet {",
-        "sit numerus a ↢ fetch()",
-        "varia numerus b ↢ forward()",
-        "sit numerus ? ↢ fetch()",
+        "sit signatus a ↢ fetch()",
+        "varia signatus b ↢ forward()",
+        "sit signatus ? ↢ fetch()",
         "exspecta fetch()",
     ] {
         assert!(
@@ -1970,7 +1973,7 @@ fn array_destructuring_reemits_as_pattern() {
 
 #[test]
 fn object_destructuring_reemits_as_pattern() {
-    let source = "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    sit {x, y ut z} ← fac()\n    nota x + z\n}\n";
+    let source = "genus Punctum {\n    varia signatus x\n    varia signatus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    sit {x, y ut z} ← fac()\n    nota x + z\n}\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("sit {x, y ut z} ← fac()\n"), "{emitted}");
 }
@@ -1994,7 +1997,7 @@ fn enum_members_keep_their_authored_qualification() {
 
 #[test]
 fn canonical_revalidation_refuses_an_emitter_that_changes_meaning() {
-    let source = "functio duplex(numerus x) → numerus {\n    redde x + x\n}\n";
+    let source = "functio duplex(signatus x) → signatus {\n    redde x + x\n}\n";
     let latin = crate::locale::latin_locale_pack();
     let session = Session::new(
         Config::default()
@@ -2046,7 +2049,7 @@ fn canonical_revalidation_refuses_an_emitter_that_changes_meaning() {
 
 #[test]
 fn canonical_revalidation_accepts_layout_only_changes() {
-    let source = "functio duplex(numerus x) → numerus {\n    redde x + x\n}\n";
+    let source = "functio duplex(signatus x) → signatus {\n    redde x + x\n}\n";
     let latin = crate::locale::latin_locale_pack();
     let session = Session::new(
         Config::default()
@@ -2061,7 +2064,7 @@ fn canonical_revalidation_accepts_layout_only_changes() {
         AnalyzeRequest { cli_program: None, contract: prepared.contract },
     )
     .expect("analyze layout source");
-    let relaid = "# comment\n\nfunctio duplex(numerus x) → numerus { redde (x + x) }\n";
+    let relaid = "# comment\n\nfunctio duplex(signatus x) → signatus { redde (x + x) }\n";
     crate::driver::faber_format::compile::revalidate_emitted_output(&session, "layout.fab", relaid, &analysis, &latin)
         .expect("layout, trivia, and redundant parentheses do not change meaning");
 }
@@ -2147,7 +2150,7 @@ fn closure_body_breakability_explicit_do_blocks_remain_nested() {
 
 #[test]
 fn closure_body_breakability_revalidation_rejects_added_do_scope() {
-    let source = "functio f() { functio () → numerus { redde 1 } }\n";
+    let source = "functio f() { functio () → signatus { redde 1 } }\n";
     let latin = crate::locale::latin_locale_pack();
     let session = Session::new(
         Config::default()
@@ -2162,7 +2165,7 @@ fn closure_body_breakability_revalidation_rejects_added_do_scope() {
         AnalyzeRequest { cli_program: None, contract: prepared.contract },
     )
     .expect("analyze closure");
-    let changed = "functio f() { functio () → numerus { fac { redde 1 } } }\n";
+    let changed = "functio f() { functio () → signatus { fac { redde 1 } } }\n";
     let diagnostic = crate::driver::faber_format::compile::revalidate_emitted_output(
         &session,
         "closure.fab",
@@ -2176,14 +2179,14 @@ fn closure_body_breakability_revalidation_rejects_added_do_scope() {
 
 #[test]
 fn plain_do_block_keeps_its_breakable_scope() {
-    let source = "incipit {\n    varia numerus m ← 0\n    varia bivalens first ← verum\n    itera ∞ dum first aut m ≺ 6 {\n      first ← falsum\n      fac {\n        fac {\n            m ↑\n            si m ≽ 2 {\n                rumpe\n            }\n        }\n      }\n    }\n    nota m\n}\n";
+    let source = "incipit {\n    varia signatus m ← 0\n    varia bivalens first ← verum\n    itera ∞ dum first aut m ≺ 6 {\n      first ← falsum\n      fac {\n        fac {\n            m ↑\n            si m ≽ 2 {\n                rumpe\n            }\n        }\n      }\n    }\n    nota m\n}\n";
     let emitted = assert_idempotent(source);
     assert_eq!(emitted.matches("fac {").count(), 2, "{emitted}");
 }
 
 #[test]
 fn switch_attached_catch_stays_attached() {
-    let source = "functio electio(bivalens malum) → numerus {\n    elige malum {\n        casu verum {\n            iace \"x\"\n        }\n        ceterum {\n            redde 2\n        }\n    } cape err {\n        redde 0\n    }\n}\n\nincipit {\n    nota electio(verum)\n}\n";
+    let source = "functio electio(bivalens malum) → signatus {\n    elige malum {\n        casu verum {\n            iace \"x\"\n        }\n        ceterum {\n            redde 2\n        }\n    } cape err {\n        redde 0\n    }\n}\n\nincipit {\n    nota electio(verum)\n}\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("} cape err {"), "{emitted}");
     assert!(!emitted.contains("fac {"), "{emitted}");
@@ -2324,7 +2327,7 @@ fn template_application_keeps_guillemets_when_the_text_holds_quotes() {
 /// as call syntax after a statement-head `nota`.
 #[test]
 fn same_precedence_left_chain_re_emits_without_parens() {
-    let source = "incipit {\n    sit numerus m ← 9\n    nota m + 1 - 1\n    nota m - 1 - 1\n    nota m / 2 * 3\n    nota m - (1 - 1)\n}\n";
+    let source = "incipit {\n    sit signatus m ← 9\n    nota m + 1 - 1\n    nota m - 1 - 1\n    nota m / 2 * 3\n    nota m - (1 - 1)\n}\n";
     let emitted = assert_idempotent(source);
     for expected in ["nota m + 1 - 1", "nota m - 1 - 1", "nota m / 2 * 3", "nota m - (1 - 1)"] {
         assert!(emitted.contains(expected), "missing `{expected}` in:\n{emitted}");
@@ -2344,9 +2347,9 @@ fn latin_reshape_method_is_not_a_shape_type_use() {
 /// witness is the erased bare carrier, so only the authored form has them.
 #[test]
 fn typed_channel_annotation_keeps_its_arguments() {
-    let source = "@ ad '@demo/numeri:twice'\nfunctio twice(numerus n) → numerus {\n    redde n * 2\n}\n\nincipit {\n    sit sermo<numerus, numerus> t ← ad '@demo/numeri:twice' (5)\n    sit sermo loose ← t\n    nota loose ↦ numerus\n}\n";
+    let source = "@ ad '@demo/numeri:twice'\nfunctio twice(signatus n) → signatus {\n    redde n * 2\n}\n\nincipit {\n    sit sermo<signatus, numerus> t ← ad '@demo/numeri:twice' (5)\n    sit sermo loose ← t\n    nota loose ↦ signatus\n}\n";
     let emitted = assert_idempotent(source);
-    assert!(emitted.contains("sermo<numerus, numerus> t"), "{emitted}");
+    assert!(emitted.contains("sermo<signatus, numerus> t"), "{emitted}");
     assert!(emitted.contains("sermo loose"), "{emitted}");
 }
 
@@ -2405,7 +2408,7 @@ fn inferred_constructor_tensor_zero_reemits_as_the_hole() {
 #[test]
 fn inferred_constructor_class_fields_reemit_as_the_hole() {
     let code = emit_en_idempotent(
-        "class Punctum {\n    mut int x = 0\n    mut int y = 0\n}\n\nfn origo() → Punctum {\n    return _ { x = 7, y = 9 }\n}\n",
+        "class Punctum {\n    mut signed x = 0\n    mut signed y = 0\n}\n\nfn origo() → Punctum {\n    return _ { x = 7, y = 9 }\n}\n",
     );
     assert!(
         code.contains("return _ { x = 7, y = 9 }"),
@@ -2416,7 +2419,7 @@ fn inferred_constructor_class_fields_reemit_as_the_hole() {
 #[test]
 fn inferred_constructor_at_an_optional_slot_reemits_as_the_hole() {
     let code = emit_en_idempotent(
-        "class Punctum {\n    mut int x = 0\n    mut int y = 0\n}\n\nfn origo() → Punctum ∪ none {\n    return _ { x = 7, y = 9 }\n}\n\nfn pondus() → map<string, int> ∪ none {\n    return _ { \"a\": 3 }\n}\n",
+        "class Punctum {\n    mut signed x = 0\n    mut signed y = 0\n}\n\nfn origo() → Punctum ∪ none {\n    return _ { x = 7, y = 9 }\n}\n\nfn pondus() → map<string, int> ∪ none {\n    return _ { \"a\": 3 }\n}\n",
     );
     assert!(
         code.contains("return _ { x = 7, y = 9 }"),
@@ -2453,11 +2456,11 @@ fn list_counts_re_emit_in_canonical_brackets() {
     // Legacy `magnitudo` (en `size`) list counts rewrite to canonical `[...]`.
     // The authored bounds and glyph survive while range-glyph spacing is
     // canonicalized: `[N]`, half-open `[2 ‥ 5]`, inclusive `[1 … ∞]`.
-    let source = "functio f(lista<numerus, magnitudo 4> a, lista<numerus, magnitudo 2‥5> b, lista<numerus, magnitudo 1…∞> c) → numerus { redde 0 }\n";
+    let source = "functio f(lista<signatus, magnitudo 4> a, lista<signatus, magnitudo 2‥5> b, lista<signatus, magnitudo 1…∞> c) → signatus { redde 0 }\n";
     let emitted = assert_idempotent(source);
-    assert!(emitted.contains("lista<numerus, [4]> a"), "{emitted}");
-    assert!(emitted.contains("lista<numerus, [2 ‥ 5]> b"), "{emitted}");
-    assert!(emitted.contains("lista<numerus, [1 … ∞]> c"), "{emitted}");
+    assert!(emitted.contains("lista<signatus, [4]> a"), "{emitted}");
+    assert!(emitted.contains("lista<signatus, [2 ‥ 5]> b"), "{emitted}");
+    assert!(emitted.contains("lista<signatus, [1 … ∞]> c"), "{emitted}");
 }
 
 #[test]
@@ -2942,7 +2945,7 @@ fn conversion_comparisons_and_arithmetic_reemit() {
             .with_resolved_locale_pack(pack.clone()),
     );
     let source = "main {
-let int n ← 2
+let signed n ← 2
 print n ↦ f64 ≡ 2.0
 let f64 total ← (n ↦ f64) + 1.0
 print total
@@ -2959,7 +2962,7 @@ print total
 #[test]
 fn function_type_children_preserve_aliases_across_locales() {
     let en = english_pack();
-    let source = "type Op = (int) → int ∪ none\ntype Factory = (Op) → Op ∪ none\nmain {}\n";
+    let source = "type Op = (signed) → signed ∪ none\ntype Factory = (Op) → Op ∪ none\nmain {}\n";
     for locale in ["la", "ar", "th-TH"] {
         let target =
             crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
@@ -3135,12 +3138,12 @@ fn associated_size_forwarding_preserves_const_fields() {
             .with_target(Target::HirFaber)
             .with_resolved_locale_pack(pack.clone()),
     );
-    let body = "class P<size M> { const size N = M\n const int K = 4 }";
+    let body = "class P<size M> { const size N = M\n const signed K = 4 }";
     let result = reemit_faber(&session, &pack, "size-forward.fab", body);
     assert!(result.success(), "{:?}", result.diagnostics);
     let emitted = result.output.unwrap().code;
     assert!(emitted.contains("const size N = M"), "{emitted}");
-    assert!(emitted.contains("const int K = 4"), "{emitted}");
+    assert!(emitted.contains("const signed K = 4"), "{emitted}");
     let again = reemit_faber(&session, &pack, "size-forward.fab", &emitted);
     assert!(again.success(), "{:?}", again.diagnostics);
     assert_eq!(emitted, again.output.unwrap().code);
@@ -3193,7 +3196,7 @@ fn named_policy_member_is_not_localized() {
             .with_target(Target::HirFaber)
             .with_resolved_locale_pack(en.clone()),
     );
-    let source = "enum Strategy { summa, other }\nfn tag<via V ∈ Strategy>(int x) → int { return x }\nmain { let int x ← tag<via summa>(1) }";
+    let source = "enum Strategy { summa, other }\nfn tag<via V ∈ Strategy>(signed x) → signed { return x }\nmain { let signed x ← tag<via summa>(1) }";
     let out = reemit_faber(&session, &la, "named-policy.fab", source);
     assert!(out.success(), "{:?}", out.diagnostics);
     let latin = out.output.unwrap().code;
@@ -3206,7 +3209,7 @@ fn named_policy_member_is_not_localized() {
     let back = reemit_faber(&la_session, &en, "named-policy.fab", &latin);
     assert!(back.success(), "{:?}\n{latin}", back.diagnostics);
     assert!(back.output.unwrap().code.contains("tag<via summa>(1)"));
-    let invalid = "fn tag<via V>(int x) → int { return x }\nmain { let int x ← tag<via summa>(1) }";
+    let invalid = "fn tag<via V>(signed x) → signed { return x }\nmain { let signed x ← tag<via summa>(1) }";
     let refused = reemit_faber(&session, &en, "foreign-policy.fab", invalid);
     assert!(!refused.success(), "foreign policy spelling must remain invalid");
     assert!(

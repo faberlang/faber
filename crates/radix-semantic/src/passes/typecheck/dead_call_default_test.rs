@@ -21,15 +21,15 @@ fn count(source: &str) -> usize {
 /// A function over `params` whose body is `body`, returning the counter `n`.
 fn int_fn(params: &str, body: &str) -> String {
     format!(
-        "functio g(numerus a) → numerus {{ redde a }}\n\
-         functio f({params}) → numerus {{\n    varia numerus n ← 0\n{body}\n    redde n\n}}"
+        "functio g(signatus a) → signatus {{ redde a }}\n\
+         functio f({params}) → signatus {{\n    varia signatus n ← 0\n{body}\n    redde n\n}}"
     )
 }
 
 #[test]
 fn a_loop_bounded_slice_default_is_recorded() {
     let source = int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 0‥xs.longitudo() sit i {\n        n ← xs.apud(i) ⊥ 0\n    }",
     );
     assert_eq!(count(&source), 1);
@@ -37,8 +37,8 @@ fn a_loop_bounded_slice_default_is_recorded() {
 
 #[test]
 fn a_proven_default_inside_an_error_channel_is_recorded() {
-    let source = "functio h(lista<numerus> xs) → numerus ⇥ textus {\n\
-                  varia numerus n ← 0\n\
+    let source = "functio h(lista<signatus> xs) → signatus ⇥ textus {\n\
+                  varia signatus n ← 0\n\
                   itera ab 0‥xs.longitudo() sit i {\n\
                       n ← xs.apud(i) ⊥ 0\n\
                   }\n\
@@ -50,7 +50,7 @@ fn a_proven_default_inside_an_error_channel_is_recorded() {
 #[test]
 fn dead_default_survives_an_unrelated_typecheck_error() {
     let source = int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 0‥xs.longitudo() sit i {\n        n ← xs.apud(i) ⊥ 0\n    }\n    n ← \"bad\"",
     );
     let result = test_support::analyze_source_la(&source);
@@ -73,7 +73,7 @@ fn dead_default_survives_an_unrelated_typecheck_error() {
 #[test]
 fn an_unproven_slice_default_is_not_recorded() {
     let source = int_fn(
-        "lista<numerus> xs, numerus k",
+        "lista<signatus> xs, signatus k",
         "    n ← (xs.sectio(k, k + 1) ⊥ []).longitudo()",
     );
     assert_eq!(count(&source), 0);
@@ -84,7 +84,7 @@ fn a_proven_and_an_unproven_call_together_do_not_make_a_dead_default() {
     // The inner slice is proven against `xs`; the outer one reads a computed
     // window and keeps its handler, so the default is still reachable.
     let source = int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 0‥xs.longitudo() sit i {\n        n ← (xs.sectio(i, i + 1).sectio(0, 1) ⊥ []).longitudo()\n    }",
     );
     assert_eq!(count(&source), 0);
@@ -92,9 +92,9 @@ fn a_proven_and_an_unproven_call_together_do_not_make_a_dead_default() {
 
 #[test]
 fn a_while_loop_with_a_mutable_index_records_no_default() {
-    let source = "functio rev(lista<numerus> xs) → lista<numerus> {\n\
-                  varia numerus i ← xs.longitudo()\n\
-                  varia lista<numerus> out ← []\n\
+    let source = "functio rev(lista<signatus> xs) → lista<signatus> {\n\
+                  varia signatus i ← xs.longitudo()\n\
+                  varia lista<signatus> out ← []\n\
                   itera ∞ dum i ≻ 0 {\n\
                       i ← i - 1\n\
                       out ← out + (xs.sectio(i, i + 1) ⊥ [])\n\

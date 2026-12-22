@@ -6,5 +6,5 @@ diagnostics = ["E0657"]
 +++ faber
 import from "norma:console"
 
-main { let list<int, 1‥∞> a ← [1]
+main { let list<signed, 1‥∞> a ← [1]
  console.out ⇇ "§\n"( a) }

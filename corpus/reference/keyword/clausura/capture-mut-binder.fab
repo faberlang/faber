@@ -37,13 +37,13 @@ import from "norma:console"
 # See also: shared-capture, capture-field-write, clausura
 
 main {
-    let list<int> xs ← [1, 2, 3]
+    let list<signed> xs ← [1, 2, 3]
 
     for from xs let mut x {
-        let (int) capture → int bump ← fn (int n) capture → int ∴ n + x
+        let (signed) capture → signed bump ← fn (signed n) capture → signed ∴ n + x
         x ← x + 1
         console.out ⇇ "§\n"(bump(10))
-        let () capture → int step ← fn () capture → int {
+        let () capture → signed step ← fn () capture → signed {
             x ← x + 10
             return x
         }

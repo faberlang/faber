@@ -7,19 +7,19 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn remainder(int x) → int {
+fn remainder(signed x) → signed {
     return (x / 64) % 64
 }
 
-fn negative_divisor(int x) → int {
+fn negative_divisor(signed x) → signed {
     return (x / 64) % -64
 }
 
-fn word_remainder(int x, wrapping<u64> divisor) → int {
+fn word_remainder(signed x, wrapping<u64> divisor) → signed {
     return (x / 64) % divisor
 }
 
-fn wide_remainder(int x) → int {
+fn wide_remainder(signed x) → signed {
     return (x + 9223372036854775807) % 1000
 }
 

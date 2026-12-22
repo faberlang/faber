@@ -23,7 +23,7 @@ import from "norma:process"
 import from "norma:value"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -35,7 +35,7 @@ fn run_cmd(list<string> argv) → RunResult ⇥ string {
         throw "failed to execute command: §"(argv.join(" "))
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn require_true(bool cond, string label) → void ⇥ string {
@@ -65,7 +65,7 @@ fn expect_translate_ok(string bin, list<string> args, string dest, string label)
     require_true(value.get(obj, "verified") ↦ bool ⊥ false, "§ verified"(label))
 }
 
-fn expect_refused(string bin, list<string> args, string dest, string expected_stage, string expected_reason, int expected_exit, string label) → void ⇥ string {
+fn expect_refused(string bin, list<string> args, string dest, string expected_stage, string expected_reason, signed expected_exit, string label) → void ⇥ string {
     mut list<string> argv ← [bin, "translate"]
 
     for from args let a {

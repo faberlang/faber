@@ -36,7 +36,7 @@ fn expect_validate_err(string src, string expected_name) → void {
 }
 
 main {
-    mut int checks ← 0
+    mut signed checks ← 0
 
     # 1. Unsupported schema
     expect_decode_err("(air (schema 2) (types) (origins) (functions) (companions))", "unsupported-schema")

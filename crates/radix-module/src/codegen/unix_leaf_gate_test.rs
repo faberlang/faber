@@ -110,7 +110,7 @@ locale = "en"
 import from "norma:fs/lock"
 
 main {
-    let int g ← lock.acquire("/tmp/test.lock", false, 0)
+    let signed g ← lock.acquire("/tmp/test.lock", false, 0)
     lock.release(g)
 }
 "#;

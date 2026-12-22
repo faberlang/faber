@@ -9,9 +9,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit _ xs ← [1, 2, 3] ∷ lista<numerus>
-    sit numerus factor ← 3
-    console.out ⇇ "§\n"(xs.mappata(functio (numerus x) captura ∴ x * factor))
+    sit _ xs ← [1, 2, 3] ∷ lista<signatus>
+    sit signatus factor ← 3
+    console.out ⇇ "§\n"(xs.mappata(functio (signatus x) captura ∴ x * factor))
 }
 
 +++ text stdout

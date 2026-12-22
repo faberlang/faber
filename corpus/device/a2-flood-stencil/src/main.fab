@@ -108,14 +108,14 @@ import from "./check"
 import from "./reference"
 
 # Steps of the default run and of the loop run (the budget's n).
-const int RUN_STEPS = 20
+const signed RUN_STEPS = 20
 
-const int LOOP_STEPS = 12
+const signed LOOP_STEPS = 12
 
 # The seeded time step of the default run, in seconds.
 const float RUN_DT = 2.0
 
-fn terrain_z(int x, int y) → float {
+fn terrain_z(signed x, signed y) → float {
     let float n ← 8.0
     let float fx ← x ↦ float
     let float fy ← y ↦ float
@@ -175,7 +175,7 @@ main {
         for exclusive 8 let x {
             let float z ← terrain_z(x, y)
             elev_list.append(z ↦ f32)
-            mut int kind ← 0
+            mut signed kind ← 0
 
             if z ≺ 0.0 {
                 kind ← 1
@@ -192,8 +192,8 @@ main {
     let params.Params p ← params.make_params(meta, flip)
     let float g ← p.g ↦ float
     let float dx ← p.dx ↦ float
-    mut int depth_bad ← 0
-    mut int clock_bad ← 0
+    mut signed depth_bad ← 0
+    mut signed clock_bad ← 0
     mut tensor<vector<f32, [4]>, [size H, size W]> a ← tensor<vector<f32, [4]>, [size H, size W]> {}
     mut tensor<vector<f32, [4]>, [size H, size W]> b ← tensor<vector<f32, [4]>, [size H, size W]> {}
     mut tensor<f32, [8]> clock ← tf32[8] {}

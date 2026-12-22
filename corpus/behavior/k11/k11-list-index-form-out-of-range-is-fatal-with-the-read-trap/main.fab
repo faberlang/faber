@@ -12,8 +12,8 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio store(numerus i) → vacuum ⇥ textus {
-    varia lista<numerus> items ← [1, 2]
+functio store(signatus i) → vacuum ⇥ textus {
+    varia lista<signatus> items ← [1, 2]
     items[i] ← 3
 }
 

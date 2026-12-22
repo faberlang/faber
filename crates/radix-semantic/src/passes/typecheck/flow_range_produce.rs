@@ -952,7 +952,8 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(ty);
         matches!(
             self.types.get(resolved),
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
+                | Type::SizedNumeric(Primitive::Int, _)
         )
     }
 
@@ -965,7 +966,7 @@ impl TypeChecker<'_> {
             resolved = self.types.peel_access_marker(resolved).1;
             match self.types.get(resolved) {
                 Type::Alias(_, inner) => resolved = self.resolve_inferred_type(*inner),
-                Type::Primitive(Primitive::Int)
+                Type::Primitive(Primitive::Int | Primitive::Signed)
                 | Type::SizedNumeric(Primitive::Int, _)
                 | Type::RangedInt {
                     policy: radix_types::IntPolicy::Trapping,

@@ -5,7 +5,7 @@ diagnostics = ["E0869"]
 
 +++ faber
 incipit {
-    sit numerus n ← -1
+    sit signatus n ← -1
 
     discerne n {
         casu -1 { tacet }

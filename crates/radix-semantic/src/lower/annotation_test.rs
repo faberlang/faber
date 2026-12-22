@@ -72,7 +72,7 @@ fn concrete_collections_stay_admitted() {
         "stack<textus>",
         "queue<textus, magnitudo 8>",
         "stack<textus, magnitudo 8>",
-        "tabulae<textus, numerus>",
+        "tabulae<textus, signatus>",
     ] {
         assert_member_is_concrete(member);
     }

@@ -20,18 +20,18 @@ fn has_trap_probe(dump: &str) -> bool {
 
 #[test]
 fn constant_nonzero_divisor_emits_no_trap_probe() {
-    let dump = dump("fn half(int n) → f64 {\n    return n ÷ 2\n}\nmain {\n    print half(7)\n}");
+    let dump = dump("fn half(signed n) → f64 {\n    return n ÷ 2\n}\nmain {\n    print half(7)\n}");
     assert!(!has_trap_probe(&dump), "{dump}");
 }
 
 #[test]
 fn variable_divisor_keeps_the_trap_probe() {
-    let dump = dump("fn over(int n, int d) → f64 {\n    return n ÷ d\n}\nmain {\n    print over(7, 2)\n}");
+    let dump = dump("fn over(signed n, signed d) → f64 {\n    return n ÷ d\n}\nmain {\n    print over(7, 2)\n}");
     assert!(has_trap_probe(&dump), "{dump}");
 }
 
 #[test]
 fn constant_zero_divisor_keeps_the_trap_probe() {
-    let dump = dump("fn zero(int n) → f64 {\n    return n ÷ 0\n}\nmain {\n    print zero(7)\n}");
+    let dump = dump("fn zero(signed n) → f64 {\n    return n ÷ 0\n}\nmain {\n    print zero(7)\n}");
     assert!(has_trap_probe(&dump), "{dump}");
 }

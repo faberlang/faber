@@ -47,10 +47,10 @@ import from "norma:console"
 # (whitelist: lista/methodi-mutatio.fab).
 
 main {
-    mut list<int> res ← [3, 1, 2] ∷ list<int>
+    mut list<signed> res ← [3, 1, 2] ∷ list<signed>
     res.append(4)
-    let int ∪ none primusremotus ← res.remove_first()
-    let int ∪ none ultimusremotus ← res.remove_last()
+    let signed ∪ none primusremotus ← res.remove_first()
+    let signed ∪ none ultimusremotus ← res.remove_last()
     res.reverse()
     res.sort()
     console.out ⇇ "§\n"(res)

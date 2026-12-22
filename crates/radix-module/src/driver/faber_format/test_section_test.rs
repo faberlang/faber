@@ -26,12 +26,12 @@ locale = "en"
 
 +++ faber
 @ public
-fn add(int a, int b) → int {
+fn add(signed a, signed b) → signed {
     return a + b
 }
 
 @ public
-fn unused_export(int x) → int {
+fn unused_export(signed x) → signed {
     return x
 }
 
@@ -67,7 +67,7 @@ describe "add" {
 
     // Round-trip back to English against the Latin sibling program.
     let latin_doc = format!(
-        "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ publica\nfunctio add(numerus a, numerus b) → numerus {{\n    redde a + b\n}}\n\n+++ faber test\n{latin_test}"
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ publica\nfunctio add(signatus a, signatus b) → signatus {{\n    redde a + b\n}}\n\n+++ faber test\n{latin_test}"
     );
     let back =
         reemit_faber_test_section(&session_for(&la), &en, "add_la.fab", &latin_doc).expect("test section present");
@@ -90,14 +90,14 @@ locale = "en"
 @ public
 class Vault {
     @ private
-    mut int secret
+    mut signed secret
 
     @ private
     fn bump() → void {
         self.secret ← self.secret + 1
     }
 
-    fn value() → int {
+    fn value() → signed {
         return self.secret
     }
 }
@@ -128,17 +128,17 @@ locale = "en"
 
 +++ faber
 @ public
-fn helper() → int {
+fn helper() → signed {
     return 1
 }
 
 @ public
-fn add(int a, int b) → int {
+fn add(signed a, signed b) → signed {
     return a + b
 }
 
 +++ faber test
-fn helper() → int {
+fn helper() → signed {
     return 2
 }
 
@@ -192,7 +192,7 @@ fn reemit_test_section_fails_closed_on_module_private_reach_with_physical_line()
 locale = \"en\"
 
 +++ faber
-fn secret() → int {
+fn secret() → signed {
     return 7
 }
 

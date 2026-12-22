@@ -5,9 +5,9 @@ diagnostics = ["E0528"]
 +++ faber
 import from "norma:console"
 
-type Strategy = int
+type Strategy = signed
 
-fn tag<via V ∈ Strategy>(int x) → int {
+fn tag<via V ∈ Strategy>(signed x) → signed {
     return x
 }
 

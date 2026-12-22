@@ -12,7 +12,7 @@ import from "./msl_expr"
 
 class FoldSpec {
     let body.FoldMeta meta
-    let int elem_id
+    let signed elem_id
     let string tag
     let string val_sc
     let string val_msl
@@ -192,7 +192,7 @@ fn emit_atomic_cas(mut msl_writer.Emitter em, body.AtomicMeta meta, string sc, s
 @ public {}
 fn emit_atomic(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.EmitError {
     let body.AtomicMeta meta ← em.decoded.atomics[stmt.meta]
-    let int place_id ← stmt.children[0]
+    let signed place_id ← stmt.children[0]
     let body.Node place ← em.node(place_id)
     let string base ← em.place_ident(place)
     let string idx ← em.place_index(place, msl_expr.emit(mut em, place.children[0]))
@@ -239,12 +239,12 @@ fn emit_atomic(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.
     }
 }
 
-fn is_pow2(int n) → bool {
+fn is_pow2(signed n) → bool {
     if n ≼ 0 {
         return false
     }
 
-    mut int v ← n
+    mut signed v ← n
 
     for ∞ while v ≻ 1 {
         if v % 2 ≢ 0 {
@@ -269,9 +269,9 @@ fn carries_fold_index(body.FoldMeta meta, string determinism, string val_sc) →
     return msl_types.is_float(val_sc) and determinism ≡ "Deterministic"
 }
 
-fn build_fold_spec(msl_writer.Emitter em, body.Node stmt, int stmt_id) → FoldSpec ⇥ protocol.EmitError {
+fn build_fold_spec(msl_writer.Emitter em, body.Node stmt, signed stmt_id) → FoldSpec ⇥ protocol.EmitError {
     let body.FoldMeta meta ← em.decoded.folds[stmt.meta]
-    let int elem_id ← stmt.children[0]
+    let signed elem_id ← stmt.children[0]
     let bool is_bool_op ← meta.op ≡ "All" or meta.op ≡ "Any"
     let string val_sc ← when meta.op ≡ "ArgMax" or meta.op ≡ "ArgMin" then em.node_type(elem_id).scalar else meta.ty
     let string val_msl ← when is_bool_op then "uint" else msl_types.msl_scalar(val_sc)
@@ -402,7 +402,7 @@ fn emit_fold_combine(mut msl_writer.Emitter em, FoldSpec spec, string av, string
     }
 }
 
-fn emit_shuffle_down_expr(mut msl_writer.Emitter em, FoldSpec spec, string var_name, int delta) → string {
+fn emit_shuffle_down_expr(mut msl_writer.Emitter em, FoldSpec spec, string var_name, signed delta) → string {
     if spec.is_64bit_val {
         em.need("simd_shuffle64")
         return "as_type<§{ty}>(kir_simd_shuffle_down_u64(as_type<ulong>(§{v}), §{d}u))"(ty: spec.acc_msl, v: var_name, d: delta)
@@ -445,8 +445,8 @@ fn emit_fold_elem_step(mut msl_writer.Emitter em, FoldSpec spec, string acc_v, s
     emit_fold_combine(mut em, spec, acc_v, acc_i, ev, "v§"(spec.meta.domain_index))
 }
 
-fn emit_simd_halving(mut msl_writer.Emitter em, FoldSpec spec, string sv, string si, int start_delta) → void {
-    mut int delta ← start_delta
+fn emit_simd_halving(mut msl_writer.Emitter em, FoldSpec spec, string sv, string si, signed start_delta) → void {
+    mut signed delta ← start_delta
 
     for ∞ while delta ≽ 1 {
         let string shv ← "§_shv"(spec.tag)
@@ -466,8 +466,8 @@ fn emit_simd_halving(mut msl_writer.Emitter em, FoldSpec spec, string sv, string
     }
 }
 
-fn emit_fold_serial(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int partials) → void ⇥ protocol.EmitError {
-    let int p ← when partials ≻ 0 then partials else 1
+fn emit_fold_serial(mut msl_writer.Emitter em, FoldSpec spec, string count_var, signed partials) → void ⇥ protocol.EmitError {
+    let signed p ← when partials ≻ 0 then partials else 1
     let string arr_v ← "§_v"(spec.tag)
     let string arr_i ← "§_i"(spec.tag)
     em.line("§{ty} §{v}[§{p}];"(ty: spec.acc_msl, v: arr_v, p: p))
@@ -508,7 +508,7 @@ fn emit_fold_serial(mut msl_writer.Emitter em, FoldSpec spec, string count_var, 
     em.line("const §{ty} v§{res} = §{val};"(ty: spec.res_msl, res: spec.meta.result, val: final_val))
 }
 
-fn emit_bool_fold_wg_reduce(mut msl_writer.Emitter em, FoldSpec spec, string acc, int lanes) → void {
+fn emit_bool_fold_wg_reduce(mut msl_writer.Emitter em, FoldSpec spec, string acc, signed lanes) → void {
     let bool is_all ← spec.meta.op ≡ "All"
     let string simd_op ← when is_all then "simd_all" else "simd_any"
     let string identity ← when is_all then "true" else "false"
@@ -520,7 +520,7 @@ fn emit_bool_fold_wg_reduce(mut msl_writer.Emitter em, FoldSpec spec, string acc
         return
     }
 
-    let int groups ← lanes / 32
+    let signed groups ← lanes / 32
     em.line("if (kir_sl == 0u) { kir_fold_v_bool[kir_tid.x / 32u] = §; }"(sg))
     em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
     em.line("if (kir_tid.x < 32u) {")
@@ -535,7 +535,7 @@ fn emit_bool_fold_wg_reduce(mut msl_writer.Emitter em, FoldSpec spec, string acc
     em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
 }
 
-fn emit_bool_fold(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int lanes, string start_expr) → void ⇥ protocol.EmitError {
+fn emit_bool_fold(mut msl_writer.Emitter em, FoldSpec spec, string count_var, signed lanes, string start_expr) → void ⇥ protocol.EmitError {
     let bool is_all ← spec.meta.op ≡ "All"
     let string identity ← when is_all then "true" else "false"
     let string comb_op ← when is_all then "&&" else "||"
@@ -574,7 +574,7 @@ fn emit_bool_fold(mut msl_writer.Emitter em, FoldSpec spec, string count_var, in
     }
 }
 
-fn emit_reg_partials(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int lanes, string lane_expr, int partials, int per_lane) → void ⇥ protocol.EmitError {
+fn emit_reg_partials(mut msl_writer.Emitter em, FoldSpec spec, string count_var, signed lanes, string lane_expr, signed partials, signed per_lane) → void ⇥ protocol.EmitError {
     let string id_val ← fold_identity(spec)
 
     for range 0 ‥ per_lane let j {
@@ -590,7 +590,7 @@ fn emit_reg_partials(mut msl_writer.Emitter em, FoldSpec spec, string count_var,
     em.depth ← em.depth + 1
 
     for range 0 ‥ per_lane let j {
-        let int off ← j * lanes
+        let signed off ← j * lanes
         let string idx_expr ← when off ≡ 0 then "§{b} + §{l}"(b: base, l: lane_expr) else "§{b} + §{l} + §{o}u"(b: base, l: lane_expr, o: off)
         em.line("{")
         em.depth ← em.depth + 1
@@ -610,11 +610,11 @@ fn emit_reg_partials(mut msl_writer.Emitter em, FoldSpec spec, string count_var,
 
     em.depth ← em.depth - 1
     em.line("}")
-    mut int step ← per_lane / 2
+    mut signed step ← per_lane / 2
 
     for ∞ while step ≽ 1 {
         for range 0 ‥ step let j {
-            let int hi ← j + step
+            let signed hi ← j + step
             emit_fold_combine(mut em, spec, "§{t}_v§{j}"(t: spec.tag, j: j), "§{t}_i§{j}"(t: spec.tag, j: j), "§{t}_v§{h}"(t: spec.tag, h: hi), "§{t}_i§{h}"(t: spec.tag, h: hi))
         }
 
@@ -641,9 +641,9 @@ fn emit_fold_subgroup_target_sum(mut msl_writer.Emitter em, FoldSpec spec, strin
     em.line("const float v§{res} = simd_sum(§{a});"(res: spec.meta.result, a: acc))
 }
 
-fn emit_fold_subgroup_fallback(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int p) → void ⇥ protocol.EmitError {
-    let int k ← when p ≻ 32 then p / 32 else 1
-    let int active_lanes ← when p ≺ 32 then p else 32
+fn emit_fold_subgroup_fallback(mut msl_writer.Emitter em, FoldSpec spec, string count_var, signed p) → void ⇥ protocol.EmitError {
+    let signed k ← when p ≻ 32 then p / 32 else 1
+    let signed active_lanes ← when p ≺ 32 then p else 32
     let string arr_v ← "§_v"(spec.tag)
     let string arr_i ← "§_i"(spec.tag)
     em.line("§{ty} §{v}[§{k}];"(ty: spec.acc_msl, v: arr_v, k: k))
@@ -706,13 +706,13 @@ fn emit_fold_subgroup_fallback(mut msl_writer.Emitter em, FoldSpec spec, string 
     em.line("const §{ty} v§{res} = §{val};"(ty: spec.res_msl, res: spec.meta.result, val: final_val))
 }
 
-fn emit_fold_subgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int partials) → void ⇥ protocol.EmitError {
+fn emit_fold_subgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_var, signed partials) → void ⇥ protocol.EmitError {
     if spec.meta.order_kind ≡ "Target" and spec.meta.op ≡ "Sum" and spec.val_sc ≡ "F32" {
         emit_fold_subgroup_target_sum(mut em, spec, count_var)
         return
     }
 
-    let int p ← when partials ≻ 0 then partials else 32
+    let signed p ← when partials ≻ 0 then partials else 32
 
     if p ≽ 32 and is_pow2(p) and p / 32 ≼ 16 {
         emit_reg_partials(mut em, spec, count_var, 32, "kir_sl", p, p / 32)
@@ -729,9 +729,9 @@ fn emit_fold_subgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_var
     emit_fold_subgroup_fallback(mut em, spec, count_var, p)
 }
 
-fn emit_wg_tree(mut msl_writer.Emitter em, FoldSpec spec, string sh_v, string sh_i, int p) → void {
+fn emit_wg_tree(mut msl_writer.Emitter em, FoldSpec spec, string sh_v, string sh_i, signed p) → void {
     let bool use_simd_tail ← em.ctx.wg_x ≽ 32 and p ≽ 2
-    let int tree_floor ← when use_simd_tail then 32 else 1
+    let signed tree_floor ← when use_simd_tail then 32 else 1
 
     if p / 2 ≽ tree_floor {
         em.line("for (uint §{t}_s = §{h}u; §{t}_s >= §{fl}u; §{t}_s >>= 1u) {"(t: spec.tag, h: p / 2, fl: tree_floor))
@@ -747,7 +747,7 @@ fn emit_wg_tree(mut msl_writer.Emitter em, FoldSpec spec, string sh_v, string sh
     }
 
     if use_simd_tail {
-        let int tail_w ← when p ≺ 32 then p else 32
+        let signed tail_w ← when p ≺ 32 then p else 32
         let string sv ← "§_sv"(spec.tag)
         let string si ← "§_si"(spec.tag)
         em.line("if (kir_tid.x < 32u) {")
@@ -775,7 +775,7 @@ fn emit_wg_tree(mut msl_writer.Emitter em, FoldSpec spec, string sh_v, string sh
     }
 }
 
-fn resolve_wg_partials(int partials, int wg_x) → int {
+fn resolve_wg_partials(signed partials, signed wg_x) → signed {
     if partials ≻ 0 {
         return partials
     }
@@ -787,8 +787,8 @@ fn resolve_wg_partials(int partials, int wg_x) → int {
     return 256
 }
 
-fn emit_wg_fast_tree(mut msl_writer.Emitter em, FoldSpec spec, string sh_v, string sh_i, int wg_x) → void {
-    mut int step ← wg_x / 2
+fn emit_wg_fast_tree(mut msl_writer.Emitter em, FoldSpec spec, string sh_v, string sh_i, signed wg_x) → void {
+    mut signed step ← wg_x / 2
 
     for ∞ while step ≽ 64 {
         em.line("if (kir_tid.x < §u) {"(step))
@@ -849,7 +849,7 @@ fn emit_wg_fast_tree(mut msl_writer.Emitter em, FoldSpec spec, string sh_v, stri
     em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
 }
 
-fn emit_fold_workgroup_fast(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int p, int wg_x) → void ⇥ protocol.EmitError {
+fn emit_fold_workgroup_fast(mut msl_writer.Emitter em, FoldSpec spec, string count_var, signed p, signed wg_x) → void ⇥ protocol.EmitError {
     emit_reg_partials(mut em, spec, count_var, wg_x, "kir_tid.x", p, p / wg_x)
     let string v0 ← "§_v0"(spec.tag)
     let string i0 ← "§_i0"(spec.tag)
@@ -910,9 +910,9 @@ fn emit_fold_workgroup_serial1(mut msl_writer.Emitter em, FoldSpec spec, string 
     em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
 }
 
-fn emit_fold_workgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int partials) → void ⇥ protocol.EmitError {
-    let int p ← resolve_wg_partials(partials, em.ctx.wg_x)
-    let int wg_x ← em.ctx.wg_x
+fn emit_fold_workgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_var, signed partials) → void ⇥ protocol.EmitError {
+    let signed p ← resolve_wg_partials(partials, em.ctx.wg_x)
+    let signed wg_x ← em.ctx.wg_x
     let bool pow2_wg ← wg_x ≽ 32 and is_pow2(wg_x)
 
     if p ≡ 1 and pow2_wg {
@@ -958,7 +958,7 @@ fn emit_fold_workgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_va
 }
 
 @ public {}
-fn emit_fold(mut msl_writer.Emitter em, body.Node stmt, int stmt_id) → void ⇥ protocol.EmitError {
+fn emit_fold(mut msl_writer.Emitter em, body.Node stmt, signed stmt_id) → void ⇥ protocol.EmitError {
     let FoldSpec spec ← build_fold_spec(em, stmt, stmt_id)
     let string count_expr ← em.size_expr(spec.meta.domain_count)
     let string count_var ← "§_n"(spec.tag)
@@ -975,7 +975,7 @@ fn emit_fold(mut msl_writer.Emitter em, body.Node stmt, int stmt_id) → void �
             return
         }
 
-        let int wg_x ← em.ctx.wg_x
+        let signed wg_x ← em.ctx.wg_x
 
         if wg_x ≽ 32 and is_pow2(wg_x) and wg_x ≼ 1024 {
             emit_bool_fold(mut em, spec, count_var, wg_x, "kir_tid.x")
@@ -983,7 +983,7 @@ fn emit_fold(mut msl_writer.Emitter em, body.Node stmt, int stmt_id) → void �
         }
     }
 
-    let int partials ← when spec.meta.order_kind ≡ "Defined" then spec.meta.partials else 0
+    let signed partials ← when spec.meta.order_kind ≡ "Defined" then spec.meta.partials else 0
 
     switch spec.meta.scope {
         case "Serial" {
@@ -1029,10 +1029,10 @@ fn scan_combine_expr(string op, string sc, string msl_ty, string a, string b) �
 }
 
 @ public {}
-fn emit_scan(mut msl_writer.Emitter em, body.Node stmt, int stmt_id) → void ⇥ protocol.EmitError {
+fn emit_scan(mut msl_writer.Emitter em, body.Node stmt, signed stmt_id) → void ⇥ protocol.EmitError {
     let body.ScanMeta meta ← em.decoded.scans[stmt.meta]
-    let int elem_id ← stmt.children[0]
-    let int out_place_id ← stmt.children[1]
+    let signed elem_id ← stmt.children[0]
+    let signed out_place_id ← stmt.children[1]
     let string sc ← em.node_type(elem_id).scalar
     let string msl_ty ← msl_types.msl_scalar(sc)
     let string tag ← "sc§"(stmt_id)

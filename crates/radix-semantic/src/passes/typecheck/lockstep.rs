@@ -238,7 +238,7 @@ pub(super) fn check_lockstep_expr(
         && sources.iter().zip(&element_tys).all(|(source, ty)| {
             !matches!(source.kind, HirExpressionKind::Range { .. })
                 || match checker.types.get(checker.resolve_inferred_type(*ty)) {
-                    Type::Primitive(Primitive::Int) => true,
+                    Type::Primitive(Primitive::Int | Primitive::Signed) => true,
                     Type::SizedNumeric(Primitive::Int, width) => width.is_unbounded(),
                     _ => false,
                 }
@@ -481,7 +481,7 @@ fn mir_guarded_range_carrier(checker: &TypeChecker<'_>, source: &HirExpression) 
             .peel_access_marker(checker.resolve_inferred_type(*element))
             .1;
         match checker.types.get(element) {
-            Type::Primitive(Primitive::Int) => true,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => true,
             Type::SizedNumeric(Primitive::Int, width) => {
                 width.integer_range().is_some_and(|(min, max)| {
                     min >= i128::from(i64::MIN) && max <= i128::from(i64::MAX)

@@ -96,7 +96,7 @@ fn unsigned_integer_signed_integer_range_unchanged() {
     analysis_accepts(
         r"
 incipit {
-    sit numerus max ← 9223372036854775807
+    sit signatus max ← 9223372036854775807
     nota max
 }
 ",
@@ -104,7 +104,7 @@ incipit {
     analysis_rejects(
         r"
 incipit {
-    sit numerus tooBig ← 9223372036854775808
+    sit signatus tooBig ← 9223372036854775808
     nota tooBig
 }
 ",

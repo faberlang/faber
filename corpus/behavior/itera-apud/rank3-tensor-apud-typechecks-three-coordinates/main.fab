@@ -14,9 +14,9 @@ importa ex "norma:console"
 functio cube(tensor<f32, [2, 3, 4]> t) → vacuum {
     itera ex t apud [i, j, k] sit cell {
         sit f32 x ← cell
-        sit numerus a ← i
-        sit numerus b ← j
-        sit numerus c ← k
+        sit signatus a ← i
+        sit signatus b ← j
+        sit signatus c ← k
         console.out ⇇ "§ § § §\n"("§"(x), "§"(a), "§"(b), "§"(c))
     }
 }

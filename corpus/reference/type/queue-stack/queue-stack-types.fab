@@ -28,23 +28,23 @@ import from "norma:console"
 # receiver operations are later queue-stack units, not this declaration probe.
 # =============================================================================
 
-type IntQueue = queue<int>
+type IntQueue = queue<signed>
 
-type BoundedIntQueue = queue<int, [8]>
+type BoundedIntQueue = queue<signed, [8]>
 
 type TextStack = stack<string>
 
 type BoundedTextStack = stack<string, [8]>
 
-fn accepts(queue<int> q, queue<int, [8]> bounded_q, stack<string> s, stack<string, [8]> bounded_s) → void {
+fn accepts(queue<signed> q, queue<signed, [8]> bounded_q, stack<string> s, stack<string, [8]> bounded_s) → void {
 }
 
 # =============================================================================
 # C2 receiver methods — FIFO/LIFO walkers and the settled asymmetry
 # =============================================================================
 
-fn queue_walk(queue<int> input) → int ∪ none {
-    mut queue<int> q ← copy input
+fn queue_walk(queue<signed> input) → signed ∪ none {
+    mut queue<signed> q ← copy input
     q.append(1)
     return q.remove_first()
 }
@@ -55,13 +55,13 @@ fn stack_walk(stack<string> input) → string ∪ none {
     return s.remove_last()
 }
 
-fn queue_length(queue<int> input) → int {
+fn queue_length(queue<signed> input) → signed {
     return input.length()
 }
 
 # Bounded push remains a recoverable alternate exit; an empty pop yields `null`.
-fn bounded_queue_push(queue<int, [2]> input) → void ⇥ string {
-    mut queue<int, [2]> q ← copy input
+fn bounded_queue_push(queue<signed, [2]> input) → void ⇥ string {
+    mut queue<signed, [2]> q ← copy input
     q.append(1)
 }
 
@@ -70,14 +70,14 @@ fn bounded_queue_push(queue<int, [2]> input) → void ⇥ string {
 # =============================================================================
 
 # `for from` reads a queue in insertion order (FIFO).
-fn queue_iteration(queue<int> input) → void {
+fn queue_iteration(queue<signed> input) → void {
     for from input let item {
         console.out ⇇ "§\n"(item)
     }
 }
 
 # `for from` reads a stack in removal order (top-first LIFO).
-fn stack_iteration(stack<int> input) → void {
+fn stack_iteration(stack<signed> input) → void {
     for from input let item {
         console.out ⇇ "§\n"(item)
     }
@@ -85,13 +85,13 @@ fn stack_iteration(stack<int> input) → void {
 
 # Empty pop is `T ∪ none`, so `coalesce` recovers a value instead of entering ⇥.
 # The in-place pop lands on a local copy, like the C2 walkers above.
-fn queue_pop_recover(queue<int> input) → int {
-    mut queue<int> q ← copy input
+fn queue_pop_recover(queue<signed> input) → signed {
+    mut queue<signed> q ← copy input
     return q.remove_first() coalesce 0
 }
 
-fn stack_pop_recover(stack<int> input) → int {
-    mut stack<int> s ← copy input
+fn stack_pop_recover(stack<signed> input) → signed {
+    mut stack<signed> s ← copy input
     return s.remove_last() coalesce 0
 }
 
@@ -99,22 +99,22 @@ fn stack_pop_recover(stack<int> input) → int {
 # C5 — numeric elementwise arithmetic, scalar broadcast, and bounded min capacity
 # =============================================================================
 
-fn queue_add(queue<int> left, queue<int> right) → queue<int> {
+fn queue_add(queue<signed> left, queue<signed> right) → queue<signed> {
     return left + right
 }
 
-fn queue_broadcast(int scalar, queue<int> values) → queue<int> {
+fn queue_broadcast(signed scalar, queue<signed> values) → queue<signed> {
     return scalar * values
 }
 
-fn stack_sub(stack<int> left, stack<int> right) → stack<int> {
+fn stack_sub(stack<signed> left, stack<signed> right) → stack<signed> {
     return left - right
 }
 
-fn bounded_queue_min(queue<int, [8]> left, queue<int, [3]> right) → queue<int, [3]> {
+fn bounded_queue_min(queue<signed, [8]> left, queue<signed, [3]> right) → queue<signed, [3]> {
     return left ⊘ right
 }
 
-fn bounded_stack_min(stack<int, [5]> left, stack<int, [2]> right) → stack<int, [2]> {
+fn bounded_stack_min(stack<signed, [5]> left, stack<signed, [2]> right) → stack<signed, [2]> {
     return left + right
 }

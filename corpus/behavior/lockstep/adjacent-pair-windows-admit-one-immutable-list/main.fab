@@ -11,8 +11,8 @@ importa ex "norma:console"
 # Adjacent half-open windows over one immutable list have the same length by
 # construction, so a lockstep walk over them is admitted.
 incipit {
-    sit lista<numerus> xs ← [1, 4, 6]
-    sit numerus n ← xs.longitudo()
+    sit lista<signatus> xs ← [1, 4, 6]
+    sit signatus n ← xs.longitudo()
 
     itera ex xs[0 ‥ n - 1] cum xs[1 ‥ n] sit left cum right {
         console.out ⇇ "§\n"(left + right)

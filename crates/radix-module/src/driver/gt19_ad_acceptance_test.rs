@@ -404,7 +404,7 @@ fn gt19_gather_scatter_backward_chain() {
     assert_eq!(
         materialize.args.len(),
         3,
-        "TensorFromFlat takes [seed, flat lista<u32>, shape lista<numerus>]"
+        "TensorFromFlat takes [seed, flat lista<u32>, shape lista<signatus>]"
     );
     let flat_local = gt19_local_of(&materialize.args[1]);
     let expected_list_ty = types

@@ -10,9 +10,9 @@ import from "norma:console"
 enum Choice { first, second }
 
 class Index {
-    let list<int> values
+    let list<signed> values
 
-    fn pick(Choice choice, list<int> other) → list<int> {
+    fn pick(Choice choice, list<signed> other) → list<signed> {
         match choice {
             case Choice.first { return self.values }
             case Choice.second { return other }
@@ -20,14 +20,14 @@ class Index {
     }
 }
 
-fn choose(Choice choice, list<int> a, list<int> b) → list<int> {
+fn choose(Choice choice, list<signed> a, list<signed> b) → list<signed> {
     match choice {
         case Choice.first { return a }
         case Choice.second { return b }
     }
 }
 
-fn mixed(bool flag, Choice choice, list<int> a, list<int> b) → list<int> {
+fn mixed(bool flag, Choice choice, list<signed> a, list<signed> b) → list<signed> {
     if flag { return a }
 
     match choice {
@@ -36,11 +36,11 @@ fn mixed(bool flag, Choice choice, list<int> a, list<int> b) → list<int> {
     }
 }
 
-fn direct(list<int> a) → list<int> { return a }
+fn direct(list<signed> a) → list<signed> { return a }
 
 main {
-    let list<int> a ← [1]
-    let list<int> b ← [2]
+    let list<signed> a ← [1]
+    let list<signed> b ← [2]
     let Index first ← Index { values = choose(Choice.first, a, b) }
     let Index second ← Index { values = mixed(false, Choice.second, a, b) }
     let Index third ← Index { values = direct(a) }

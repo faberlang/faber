@@ -782,7 +782,7 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("size the list<b32> buffer to the row-padded 32-bit word count for the tensor shape, or change the tensor shape".to_owned())
         }
         "float_to_integer_requires_rounding" => {
-            Some("write `x ↦ int via floor`, `via ceil`, `via half_even` (ties to the even neighbour) or `via trunc`; a `↤` site takes the same clause, `a ↤ x via trunc`; or round first with ⌊x⌋, ⌈x⌉ or ⌊x⌉ and convert the result".to_owned())
+            Some("write `x ↦ signed via floor`, `via ceil`, `via half_even` (ties to the even neighbour) or `via trunc`; a `↤` site takes the same clause, `a ↤ x via trunc`; or round first with ⌊x⌋, ⌈x⌉ or ⌊x⌉ and convert the result".to_owned())
         }
         "conversio_via_bits_retired" => {
             Some("write `x ↦ b32` to read a float as its bit pattern (b16, b32 or b64 by width) and `b32 ↦ f32` to build one; a pattern held in a number goes through its marker first, as in `u16 ↦ b16 ↦ f16`".to_owned())
@@ -791,7 +791,7 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("write the map with `string` keys; a conversion never parses keys, and `@ json` on a class defines the wire mapping".to_owned())
         }
         "code_hint_pair_mismatch" => {
-            Some("code reads a code point as string[1] or ascii[1] ↦ u32 via code or builds one as int ↦ string[1] or ascii[1] via code".to_owned())
+            Some("code reads a code point as string[1] or ascii[1] ↦ u32 via code or builds one as signed ↦ string[1] or ascii[1] via code".to_owned())
         }
         "conversio_via_policy_param_mismatch" => {
             Some("bind the via parameter to a hint compatible with this conversion".to_owned())
@@ -812,7 +812,7 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("increase N or convert the source to a width whose digit count fits".to_owned())
         }
         "ascii_pack_negative_source" => {
-            Some("convert to an unsigned numerus width before packing".to_owned())
+            Some("convert to an unsigned integer width before packing".to_owned())
         }
         "sparsa_collection_unsupported" => Some("densify or use an explicit sparse helper".to_owned()),
         "sparsa_tensor_element_mismatch" | "tensor_element_mismatch" => {
@@ -827,7 +827,7 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("declare the alternate-exit channel as textus or provide inline recovery".to_owned())
         }
         "ordo_conversio_string_member" => Some(
-            "only an ordo whose members are numbers converts to and from numerus; convert to textus for the member name".to_owned(),
+            "only an ordo whose members are numbers converts to and from signatus; convert to textus for the member name".to_owned(),
         ),
         "ordo_conversio_recovery_unsupported" => {
             Some("remove the `⊥` default; this ordo conversion cannot fail".to_owned())
@@ -918,10 +918,10 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("write _ for a monomorphic hole, or a concrete type".to_owned())
         }
         "range_step_must_be_numeric" => Some("use a numeric range step".to_owned()),
-        "intervallum_bound_required" => Some("use numerus, fractus, instans, or sized scalar bounds".to_owned()),
-        "intervallum_longitudo_bound" => Some("use numerus intervallum bounds for longitudo today".to_owned()),
+        "intervallum_bound_required" => Some("use signatus, fractus, instans, or sized scalar bounds".to_owned()),
+        "intervallum_longitudo_bound" => Some("use signatus intervallum bounds for longitudo today".to_owned()),
         "intervallum_helper_bound_unsupported" => {
-            Some("use bare numerus intervallum bounds for expansion helpers today".to_owned())
+            Some("use bare signatus intervallum bounds for expansion helpers today".to_owned())
         }
         "numeric_lista_operator_law" => Some(
             "apply +, - or ÷ elementwise between two lists, ⊙ or ⊘ for products and quotients, or any of + - * / % ÷ between a list and a scalar; use ↦ to align numeric widths"
@@ -984,13 +984,13 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("start the range at 0, or use a signed width such as i32".to_owned())
         }
         WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT => Some(
-            "write both ends as integer literals, such as list<int, size 1 ‥ 8>; a named or size end is not built yet".to_owned(),
+            "write both ends as integer literals, such as list<signed, size 1 ‥ 8>; a named or size end is not built yet".to_owned(),
         ),
         WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE => {
             Some("a length is a count: start the range at 0 or above".to_owned())
         }
         WidthLowerIssue::RANGED_LIST_POLICY_WORD => Some(
-            "write the range on the list, such as list<int, size 1 … 8>; it always traps, and saturating, trapping and wrapping take a number width".to_owned(),
+            "write the range on the list, such as list<signed, size 1 … 8>; it always traps, and saturating, trapping and wrapping take a number width".to_owned(),
         ),
         WidthLowerIssue::RANGED_WIDTH_UNSUPPORTED => Some(
             "use an integer width such as u8 or i32, or a float width such as f32 or f64".to_owned(),
@@ -999,10 +999,10 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "write integer bounds for an integer width, or a float width such as f32 or f64 for float bounds".to_owned(),
         ),
         WidthLowerIssue::LIST_COUNT_NEEDS_SIZE => Some(
-            "write list<int, size 4> for at most 4 elements, or list<int, size 1 … 8> for a range; a bare range bounds a value, not a count".to_owned(),
+            "write list<signed, size 4> for at most 4 elements, or list<signed, size 1 … 8> for a range; a bare range bounds a value, not a count".to_owned(),
         ),
         WidthLowerIssue::CAPACITY_NEEDS_SIZE => Some(
-            "write the capacity after size: queue<int, size 4>, stack<int, size 4>, string<size 8> or ascii<size 8>".to_owned(),
+            "write the capacity after size: queue<signed, size 4>, stack<signed, size 4>, string<size 8> or ascii<size 8>".to_owned(),
         ),
         "capacity_hole_requires_size" => {
             Some("write `size _` for an inferred count or capacity".to_owned())
@@ -1034,7 +1034,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("call load/store/exchange/compare_exchange on atomic<T>".to_owned())
         }
         "unsupported_atomic_method" => Some("use load, store, exchange, or compare_exchange".to_owned()),
-        "bitwise_method_requires_numerus_receiver" => Some("call bitwise methods on numerus receivers".to_owned()),
+        "bitwise_method_requires_numerus_receiver" => Some("call bitwise methods on signatus receivers".to_owned()),
         "deref_requires_reference" => Some("dereference a reference value".to_owned()),
         "densata_requires_sparsa_receiver" => Some("call densata on a sparsa value".to_owned()),
         "ascii_literal_template_application" => Some("use a textus formatting literal for template calls".to_owned()),
@@ -1316,7 +1316,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "same_width_integer_operands_required" => {
             Some("convert integer operands to the same width before applying this operator".to_owned())
         }
-        "postfix_inc_dec_numerus_operand" => Some("apply postfix increment/decrement to numerus values".to_owned()),
+        "postfix_inc_dec_numerus_operand" => Some("apply postfix increment/decrement to signatus values".to_owned()),
         "membership_requires_collection" => Some(
             "use a lista, copia or tabula as the right operand; narrow a nullable value first".to_owned(),
         ),
@@ -1367,7 +1367,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "vacua_requires_resolved_extents" => {
             Some("give the tensor, vector, or matrix literal extents, or write the typed zero with a resolved shape".to_owned())
         }
-        "textus_index_must_be_numerus_or_range" => Some("index textus with numerus or an integer range".to_owned()),
+        "textus_index_must_be_numerus_or_range" => Some("index textus with signatus or an integer range".to_owned()),
         "format_spec_malformed" => {
             Some("write the spec as [fill][align][sign][0][width][.precision][kind], e.g. \"08.2\"".to_owned())
         }
@@ -1377,9 +1377,9 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "format_type_unsupported" => {
             Some("¶ formats numbers, textus, and instans; write a function that returns textus".to_owned())
         }
-        "octeti_index_must_be_numerus_or_range" => Some("index octeti with numerus or an integer range".to_owned()),
+        "octeti_index_must_be_numerus_or_range" => Some("index octeti with signatus or an integer range".to_owned()),
         "window_requires_list" => Some("take a window [lo ‥ hi] only of a lista, textus or octeti".to_owned()),
-        "array_index_must_be_numerus" => Some("index lista values with numerus".to_owned()),
+        "array_index_must_be_numerus" => Some("index lista values with signatus".to_owned()),
         "indexing_requires_array_or_map" => {
             Some("index only lista, tabula, tensor, textus, or ignotum values".to_owned())
         }
@@ -1439,7 +1439,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "glyph_static_shape_required" => {
             Some("use literal vector widths or matrix/tensor shapes; shape-generic overload is deferred to Phase 2".to_owned())
         }
-        "glyph_op_numeric_element_required" => Some("use numeric element types (numerus, fractus, or sized numeric)".to_owned()),
+        "glyph_op_numeric_element_required" => Some("use numeric element types (signatus, fractus, or sized numeric)".to_owned()),
         "glyph_element_type_mismatch" => {
             Some("convert one operand with ↦ so both operands share the same element type".to_owned())
         }
@@ -1908,7 +1908,7 @@ fn semantic_invalid_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
         }
         "annotatio_unknown_target" => Some("use `target = fn` in v1".to_owned()),
         "annotatio_invalid_field_type" | "annotatio_method_unsupported" => {
-            Some("declare scalar fields only: `textus name`, `numerus n`, `fractus f`, or `bivalens flag`".to_owned())
+            Some("declare scalar fields only: `textus name`, `signatus n`, `fractus f`, or `bivalens flag`".to_owned())
         }
         "annotatio_unknown_contract" | "annotatio_not_a_contract" => {
             Some("import or declare the contract class with `@ annotation` before applying it".to_owned())
@@ -2067,7 +2067,7 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         WarningKind::UnprovenKernelIndex => DiagnosticSpec {
             code: "WARN033",
             help: Some(
-                "bound the index with a ranged type (such as `saturating<int, 0 ‥ N>`) or a bounds guard, or read with `get`",
+                "bound the index with a ranged type (such as `saturating<signed, 0 ‥ N>`) or a bounds guard, or read with `get`",
             ),
         },
         WarningKind::NarrowingAnnotationGuard => DiagnosticSpec {

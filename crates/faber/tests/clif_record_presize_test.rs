@@ -77,7 +77,7 @@ fn run_int_probe(label: &str, source: &str) -> ProbeRun {
                 assert_eq!(
                     cell[0],
                     radix_mir_clif::abi::TAG_INT,
-                    "{label} returned non-int tag"
+                    "{label} returned non-signed tag"
                 );
                 value = cell[1];
             });
@@ -166,17 +166,17 @@ locale = "en"
 
 +++ faber
 class Oct {{
-    let int f0
-    let int f1
-    let int f2
-    let int f3
-    let int f4
-    let int f5
-    let int f6
-    let int f7
+    let signed f0
+    let signed f1
+    let signed f2
+    let signed f3
+    let signed f4
+    let signed f5
+    let signed f6
+    let signed f7
 }}
 
-fn sum_oct(int x) → int {{
+fn sum_oct(signed x) → signed {{
     let Oct o ← Oct {{
         f0 ← x,
         f1 ← x + 1,
@@ -190,8 +190,8 @@ fn sum_oct(int x) → int {{
     return o.f0 + o.f1 + o.f2 + o.f3 + o.f4 + o.f5 + o.f6 + o.f7
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     for exclusive {n} let i {{
         total ← total + sum_oct(i)
     }}
@@ -208,17 +208,17 @@ locale = "en"
 
 +++ faber
 class Oct {{
-    let int f0
-    let int f1
-    let int f2
-    let int f3
-    let int f4
-    let int f5
-    let int f6
-    let int f7
+    let signed f0
+    let signed f1
+    let signed f2
+    let signed f3
+    let signed f4
+    let signed f5
+    let signed f6
+    let signed f7
 }}
 
-fn make_oct(int x) → Oct {{
+fn make_oct(signed x) → Oct {{
     let Oct o ← Oct {{
         f0 ← x,
         f1 ← x + 1,
@@ -232,15 +232,15 @@ fn make_oct(int x) → Oct {{
     return o
 }}
 
-fn probe() → int {{
+fn probe() → signed {{
     mut list<Oct> kept ← []
-    mut int total ← 0
+    mut signed total ← 0
     for exclusive {n} let i {{
         let Oct o ← make_oct(i)
         kept.append(o)
         total ← total + o.f0 + o.f1 + o.f2 + o.f3 + o.f4 + o.f5 + o.f6 + o.f7
     }}
-    mut int observed ← 0
+    mut signed observed ← 0
     for from kept let o {{
         observed ← observed + o.f0 + o.f1 + o.f2 + o.f3 + o.f4 + o.f5 + o.f6 + o.f7
     }}
@@ -336,7 +336,7 @@ fn make_empty() → Empty {
     return Empty {}
 }
 
-fn probe() → int {
+fn probe() → signed {
     let Empty a ← make_empty()
     let Empty b ← make_empty()
     if a ≡ b {
@@ -366,7 +366,7 @@ locale = "en"
 +++ faber
 class Empty {}
 
-fn probe() → int {
+fn probe() → signed {
     let Empty e ← Empty {}
     if e ≡ e {
         return 1
@@ -393,17 +393,17 @@ locale = "en"
 
 +++ faber
 class Config {
-    let int port
+    let signed port
     let string host optional
-    let int timeout optional
+    let signed timeout optional
     let bool tls
 }
 
-fn make_default(int port) → Config {
+fn make_default(signed port) → Config {
     return Config { port ← port, tls ← false }
 }
 
-fn probe() → int {
+fn probe() → signed {
     let Config a ← make_default(8080)
     let Config b ← Config { port ← 8080, tls ← false }
     let Config c ← Config { port ← 8080, host ← "localhost", tls ← false }
@@ -447,8 +447,8 @@ locale = "en"
 union Shape {
     Dot,
     Rect {
-        int w
-        int h
+        signed w
+        signed h
     }
 }
 
@@ -470,7 +470,7 @@ fn probe() → string {
     if d1 ≡ r1 {
         return "variant-tag-wrong"
     }
-    mut int area ← 0
+    mut signed area ← 0
     match r1 {
         case Dot {
             area ← -1
@@ -499,12 +499,12 @@ locale = "en"
 
 +++ faber
 class Box6 {
-    mut int a
-    let int b
-    let int c
-    mut int d
-    let int e
-    let int f
+    mut signed a
+    let signed b
+    let signed c
+    mut signed d
+    let signed e
+    let signed f
 }
 
 fn probe() → string {
@@ -540,7 +540,7 @@ locale = "en"
 
 +++ faber
 fn probe() → string {
-    let record<z: int, a: int, m: int, b: int, y: int, c: int> r ← record<z: int, a: int, m: int, b: int, y: int, c: int> { z ← 6, a ← 1, m ← 4, b ← 2, y ← 5, c ← 3 }
+    let record<z: signed, a: signed, m: signed, b: signed, y: signed, c: int> r ← record<z: signed, a: signed, m: signed, b: signed, y: signed, c: int> { z ← 6, a ← 1, m ← 4, b ← 2, y ← 5, c ← 3 }
     return "§"(r)
 }
 "#;
@@ -561,9 +561,9 @@ locale = "en"
 
 +++ faber
 class WideBox {
-    let int tag
+    let signed tag
     mut i128 big
-    let int note
+    let signed note
 }
 
 fn probe() → string {

@@ -41,13 +41,13 @@ import from "norma:console"
 #   10, 20, "Marcus", 0
 
 class Punctum {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 class Persona {
     mut string nomen
-    mut int aetas = 0
+    mut signed aetas = 0
 }
 
 main {

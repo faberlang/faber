@@ -31,12 +31,12 @@ check_only = true
 
 union Shape {
     Circle {
-        int r
+        signed r
     },
     Dot
 }
 
-fn area(Shape s) → int {
+fn area(Shape s) → signed {
     match s {
         case Circle let r {
             return r

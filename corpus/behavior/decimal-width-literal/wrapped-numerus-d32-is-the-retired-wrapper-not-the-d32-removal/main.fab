@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0429"]
 
 +++ faber
-incipit { sit numerus<d32> a ← 4.2 }
+incipit { sit signatus<d32> a ← 4.2 }

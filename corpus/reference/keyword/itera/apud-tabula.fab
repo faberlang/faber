@@ -40,7 +40,7 @@ import from "norma:console"
 #   key=value rows in sorted key order.
 
 main {
-    mut map<string, int> stock ← empty
+    mut map<string, signed> stock ← empty
     stock["pear"] ← 3
     stock["apple"] ← 5
     stock["fig"] ← 1

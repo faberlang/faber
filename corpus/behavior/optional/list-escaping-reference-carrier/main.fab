@@ -7,40 +7,40 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn identity(list<int> ∪ none value) → list<int> ∪ none {
+fn identity(list<signed> ∪ none value) → list<signed> ∪ none {
     return value
 }
 
-fn select(bool fresh, list<int> ∪ none value) → list<int> ∪ none {
+fn select(bool fresh, list<signed> ∪ none value) → list<signed> ∪ none {
     if fresh then return [90]
 
     return value
 }
 
-fn fallback() → list<int> {
+fn fallback() → list<signed> {
     console.out ⇇ "§\n"("fallback")
     return [7, 8, 9]
 }
 
-fn escape(list<int> ∪ none value) → list<int> {
+fn escape(list<signed> ∪ none value) → list<signed> {
     return identity(select(false, value)) coalesce fallback()
 }
 
-fn snapshot(copy list<int> value) → list<int> {
+fn snapshot(copy list<signed> value) → list<signed> {
     value.append(77)
     return value
 }
 
-fn mark(int value) → int {
+fn mark(signed value) → signed {
     console.out ⇇ "§\n"(value)
     return value
 }
 
 main {
-    mut list<int> xs ← [1]
-    let list<int> ∪ none view ← xs
-    mut list<int> chosen ← escape(view)
-    let list<int> saved ← snapshot(copy chosen)
+    mut list<signed> xs ← [1]
+    let list<signed> ∪ none view ← xs
+    mut list<signed> chosen ← escape(view)
+    let list<signed> saved ← snapshot(copy chosen)
     chosen[0] ← 5
     chosen.append(2)
     console.out ⇇ "§\n"(view)
@@ -51,15 +51,15 @@ main {
     console.out ⇇ "§\n"(view)
     console.out ⇇ "§\n"(xs)
 
-    mut list<int> ∪ none selected ← identity(select(true, view))
+    mut list<signed> ∪ none selected ← identity(select(true, view))
     selected!append(91)
     console.out ⇇ "§\n"(selected)
     console.out ⇇ "§\n"(xs)
 
-    mut list<int> ∪ none older ← null
+    mut list<signed> ∪ none older ← null
 
     for exclusive 260 let i {
-        let list<int> current ← [i]
+        let list<signed> current ← [i]
 
         if i ≡ 0 { older ← current }
 
@@ -71,15 +71,15 @@ main {
     console.out ⇇ "§\n"(older)
     console.out ⇇ "§\n"(selected)
 
-    let list<int> ∪ none absent ← null
+    let list<signed> ∪ none absent ← null
     console.out ⇇ "§\n"(escape(view).length())
     console.out ⇇ "§\n"(escape(absent).length())
     console.out ⇇ "§\n"(escape(view).length())
     console.out ⇇ "§\n"(escape(absent).length())
 
-    let list<int> kept ← view coalesce ([mark(71)] ↦ list<int>)
+    let list<signed> kept ← view coalesce ([mark(71)] ↦ list<signed>)
     console.out ⇇ "§\n"(kept.length())
-    let list<int> built ← absent coalesce ([mark(72)] ↦ list<int>)
+    let list<signed> built ← absent coalesce ([mark(72)] ↦ list<signed>)
     console.out ⇇ "§\n"(built.length())
 }
 

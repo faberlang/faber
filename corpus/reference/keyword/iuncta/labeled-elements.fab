@@ -56,19 +56,19 @@ element is written as a binary cup, \texttt{tuple<f32, string ∪ none>}.
 import from "norma:console"
 
 main {
-    let tuple<gx: string, gw: int> pair ← tuple<gx: string, gw: int> ["salve", 42]
+    let tuple<gx: string, gw: signed> pair ← tuple<gx: string, gw: signed> ["salve", 42]
     console.out ⇇ "§\n"(pair.gx)
     console.out ⇇ "§\n"(pair.gw)
     console.out ⇇ "§\n"(pair[0])
 
-    let tuple<gx: string, int> mixed ← tuple<gx: string, int> ["mundus", 7]
+    let tuple<gx: string, signed> mixed ← tuple<gx: string, signed> ["mundus", 7]
     console.out ⇇ "§\n"(mixed.gx)
     console.out ⇇ "§\n"(mixed[1])
 
-    let tuple<f32, _> hole ← tuple<f32, int> [1.0, 2]
+    let tuple<f32, _> hole ← tuple<f32, signed> [1.0, 2]
     console.out ⇇ "§\n"(hole[1])
 
-    let tuple<loss: _, int> labeled_hole ← tuple<f32, int> [1.0, 3]
+    let tuple<loss: _, signed> labeled_hole ← tuple<f32, signed> [1.0, 3]
     console.out ⇇ "§\n"(labeled_hole.loss)
     console.out ⇇ "§\n"(labeled_hole[1])
 
@@ -79,12 +79,12 @@ main {
     console.out ⇇ "§\n"(gx)
     console.out ⇇ "§\n"(gw)
 
-    let tuple<loss: f32, steps: int> metrics ← tuple<loss: f32, steps: int> [1.0, 4]
+    let tuple<loss: f32, steps: signed> metrics ← tuple<loss: f32, steps: signed> [1.0, 4]
     let {loss, rest leftover} ← metrics
     console.out ⇇ "§\n"(loss)
     console.out ⇇ "§\n"(leftover[0])
 
-    let tuple<string, int> plain ← pair
+    let tuple<string, signed> plain ← pair
     console.out ⇇ "§\n"(plain[1])
 }
 

@@ -5,13 +5,13 @@ locale = "en"
 check_only = true
 
 +++ faber
-fn value() async → int { return 1 }
+fn value() async → signed { return 1 }
 
 describe "async contexts" {
-    async_setup { let int a ↢ value() }
+    async_setup { let signed a ↢ value() }
     setup async { await value() }
     async_teardown { await value() }
     teardown async { await value() }
-    test "async" async { let int b ↢ value() }
+    test "async" async { let signed b ↢ value() }
     test "sync" { assert true }
 }

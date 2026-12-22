@@ -37,7 +37,7 @@ impl KeywordPack for EnModulePack {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "int").then_some("numerus")
+        (text == "signed").then_some("signatus")
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -101,7 +101,7 @@ fn latin_region_leading_comment_block_rides_the_declaration() {
 
 #[test]
 fn leading_comment_without_region_stays_on_first_statement() {
-    let result = parse_ok_la("# nota\nsit numerus x ← 1\n");
+    let result = parse_ok_la("# nota\nsit signatus x ← 1\n");
     let program = result.program.expect("program");
     assert!(program.region.is_none());
     assert!(
@@ -123,7 +123,7 @@ fn latin_region_after_import_is_misplaced() {
 #[test]
 fn latin_region_after_declaration_is_misplaced() {
     assert_parse_error_matches_la(
-        "sit numerus x ← 1\nregio geometria\n",
+        "sit signatus x ← 1\nregio geometria\n",
         ParseExpectation::Id(radix_diagnostics::DiagnosticId::ModuleDeclarationMisplaced),
     );
 }
@@ -139,7 +139,7 @@ fn second_latin_region_is_duplicate() {
 #[test]
 fn latin_region_word_stays_an_identifier_elsewhere() {
     let result = parse_ok_la(
-        "sit numerus regio ← 1\nfunctio f(numerus regio) → numerus {\n    redde regio\n}\n",
+        "sit signatus regio ← 1\nfunctio f(signatus regio) → signatus {\n    redde regio\n}\n",
     );
     assert_eq!(region_name(&result), None);
     assert_eq!(result.program.expect("program").statements.len(), 2);
@@ -147,7 +147,7 @@ fn latin_region_word_stays_an_identifier_elsewhere() {
 
 #[test]
 fn en_module_word_stays_an_identifier_elsewhere() {
-    let result = parse_en("let int module ← 1\nlet int other ← module\n");
+    let result = parse_en("let signed module ← 1\nlet signed other ← module\n");
     assert!(result.success(), "{:?}", result.errors);
     assert_eq!(region_name(&result), None);
     assert_eq!(result.program.expect("program").statements.len(), 2);

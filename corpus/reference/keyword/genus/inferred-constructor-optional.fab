@@ -30,19 +30,19 @@ import from "norma:console"
 # =============================================================================
 
 class Punctum {
-    mut int x = 0
-    mut int y = 0
+    mut signed x = 0
+    mut signed y = 0
 }
 
 fn origo() → Punctum ∪ none {
     return _ { x ← 7, y ← 9 }
 }
 
-fn abscissa(Punctum ∪ none p) → int {
+fn abscissa(Punctum ∪ none p) → signed {
     return p?x coalesce (-1)
 }
 
-fn pondus(map<string, int> ∪ none m) → int {
+fn pondus(map<string, signed> ∪ none m) → signed {
     return m?["a"] coalesce (-1)
 }
 
@@ -54,7 +54,7 @@ main {
     console.out ⇇ "§\n"(b?x coalesce (-1))
     console.out ⇇ "§\n"(b?y coalesce (-1))
     console.out ⇇ "§\n"(abscissa(_ { x ← 5 }))
-    let map<string, int> ∪ none m ← _ { "a": 3 }
+    let map<string, signed> ∪ none m ← _ { "a": 3 }
     console.out ⇇ "§\n"(m?["a"] coalesce (-1))
     console.out ⇇ "§\n"(pondus(_ { "a": 4 }))
 }

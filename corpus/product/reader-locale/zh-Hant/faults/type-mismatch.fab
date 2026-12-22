@@ -4,6 +4,6 @@ locale = "zh-Hant"
 +++ faber
 # Fault: text literal bound to an integer-typed constant (SEM010).
 入口 {
-  常數 整數 錯配 ← "文字"
+  常數 有號 錯配 ← "文字"
   顯示 錯配
 }

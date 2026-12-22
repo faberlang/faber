@@ -11,7 +11,7 @@ import from "norma:console"
 # still compiles and runs: materialization bounds the substitution depth of an
 # application lineage, not the package-wide count of distinct applications.
 class Cista<size N> {
-    mut int item
+    mut signed item
 }
 
 main {
@@ -80,7 +80,7 @@ main {
     let Cista<63> c63 ← Cista { item = 63 }
     let Cista<64> c64 ← Cista { item = 64 }
     let Cista<65> c65 ← Cista { item = 65 }
-    mut int total ← 0
+    mut signed total ← 0
     total ← total + c1.item
     total ← total + c2.item
     total ← total + c3.item

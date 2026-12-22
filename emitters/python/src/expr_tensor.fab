@@ -10,7 +10,7 @@ import from "./expr_values"
 import from "./expr_methods"
 
 @ public
-fn find_edge_policy(state.Emitter em, int call_expr_id) → list<string> ⇥ string {
+fn find_edge_policy(state.Emitter em, signed call_expr_id) → list<string> ⇥ string {
     let _ tep ← hir.find_child_by_tag(em.tree, em.tree.root, "tensor-edge-policies")
 
     if tep ≺ 0 then return []
@@ -161,12 +161,12 @@ fn emit_cross_entropy_int(string element, string base, string shape, string ids_
 }
 
 @ public
-fn emit_tensor_method(state.Emitter em, string operation, string shape, list<string> dims, string element, list<int> type_args, string base, list<string> args, list<string> arg_types) → string ⇥ string {
+fn emit_tensor_method(state.Emitter em, string operation, string shape, list<string> dims, string element, list<signed> type_args, string base, list<string> args, list<string> arg_types) → string ⇥ string {
     return emit_tensor_method_ex(em, operation, shape, dims, element, type_args, base, args, arg_types, [], [])
 }
 
 @ public
-fn emit_tensor_method_ex(state.Emitter em, string operation, string shape, list<string> dims, string element, list<int> type_args, string base, list<string> args, list<string> arg_types, list<string> arg_markers, list<string> arg_elems) → string ⇥ string {
+fn emit_tensor_method_ex(state.Emitter em, string operation, string shape, list<string> dims, string element, list<signed> type_args, string base, list<string> args, list<string> arg_types, list<string> arg_markers, list<string> arg_elems) → string ⇥ string {
     let _ is_float ← ["f16", "bf16", "f32", "f64"].contains(element)
     let _ has_axis_arg ← arg_markers.length() ≽ 1 and arg_markers[0] ≡ "axis"
 
@@ -335,7 +335,7 @@ fn emit_tensor_method_ex(state.Emitter em, string operation, string shape, list<
     }
 
     if args.length() ≡ 2 and operation ≡ "rope" {
-        mut int dim ← 0
+        mut signed dim ← 0
         mut bool half_split ← false
 
         for range 1 ‥ type_args.length() let i {
@@ -350,14 +350,14 @@ fn emit_tensor_method_ex(state.Emitter em, string operation, string shape, list<
                 else {
                     let _ sp ← raw.split(" ")
 
-                    if sp.length() ≽ 2 then dim ← sp[sp.length() - 1] ↦ int ⊥ 0
+                    if sp.length() ≽ 2 then dim ← sp[sp.length() - 1] ↦ signed ⊥ 0
                 }
             }
         }
 
         let _ last ← dims[dims.length() - 1]
 
-        if dim ≡ 0 then dim ← last ↦ int ⊥ 0
+        if dim ≡ 0 then dim ← last ↦ signed ⊥ 0
 
         if half_split {
             return "(lambda _x, _pos, _tab, _last, _dim: (lambda _out, _batch, _half: [_out.__setitem__((_r * _last + _k), §) or _out.__setitem__((_r * _last + _k + _half), §) for _r in range(_batch) for _k in range(_half) for _a, _b, _c, _s in [(_x[_r * _last + _k], _x[_r * _last + _k + _half], _tab[(_r * _half + _k) * 3 + 1], _tab[(_r * _half + _k) * 3 + 2])]] and None or _out)(list(_x), len(_x) // _last, _dim // 2))(§, §, §, §, §)"(expr_values.wrap_element_expr(element, "_a * _c - _b * _s"), expr_values.wrap_element_expr(element, "_a * _s + _b * _c"), base, args[0], args[1], last, dim)

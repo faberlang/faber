@@ -18,6 +18,6 @@ check_only = true
 # clean exit of a module with no `main`.
 
 @ public
-fn cents(int amount) → string {
+fn cents(signed amount) → string {
     return "§.§"(amount / 100, amount % 100)
 }

@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1347"]
 
 +++ faber
-functio w(lista<b8> b) → lista<numerus> { redde b ↦ lista<numerus> via le }
+functio w(lista<b8> b) → lista<signatus> { redde b ↦ lista<signatus> via le }

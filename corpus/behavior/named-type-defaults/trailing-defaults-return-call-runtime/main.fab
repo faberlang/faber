@@ -24,11 +24,11 @@ functio use_alias(Alias value) → textus {
     redde value
 }
 
-functio use_words(Words value) → numerus {
+functio use_words(Words value) → signatus {
     redde value.longitudo()
 }
 
-functio use_explicit(Alias<numerus> value) → numerus {
+functio use_explicit(Alias<signatus> value) → signatus {
     redde value
 }
 
@@ -40,7 +40,7 @@ functio make_maybe() → Maybe {
     redde finge Some { value = "salve" } ∷ Maybe
 }
 
-functio use_contract(Contract value) → numerus {
+functio use_contract(Contract value) → signatus {
     redde 1
 }
 

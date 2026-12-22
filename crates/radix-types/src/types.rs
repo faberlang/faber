@@ -5068,7 +5068,7 @@ fn is_numeric_carrier(ty: &Type) -> bool {
 }
 
 /// Diagnostic when `intervallum<T>` is declared with an unsupported bound `T`.
-pub const INTERVALLUM_BOUND_MSG: &str = "intervallum bound type must be numerus or instans";
+pub const INTERVALLUM_BOUND_MSG: &str = "intervallum bound type must be signatus or instans";
 
 /// v1 `intervallum<T>` bound types: `numerus` (default + sized) and `instans` (default + sized).
 #[must_use]

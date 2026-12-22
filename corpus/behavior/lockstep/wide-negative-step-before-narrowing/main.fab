@@ -9,7 +9,7 @@ stderr_contains = "range step must be positive"
 diagnostics = ["E1765"]
 
 +++ faber
-fn walk(int n) → void {
+fn walk(signed n) → void {
     for exclusive 0 step (n - 9223372036854775807) let i { }
 }
 

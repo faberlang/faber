@@ -10,11 +10,11 @@ import from "norma:console"
 
 # `is` on a generic parameter tests the type the call instantiated.
 fn is_int<T>(T x) → bool {
-    return x ⊨ int
+    return x ⊨ signed
 }
 
 main {
-    console.out ⇇ "§\n"(is_int<int>(3))
+    console.out ⇇ "§\n"(is_int<signed>(3))
     console.out ⇇ "§\n"(is_int<string>("a"))
     console.out ⇇ "§\n"(is_int<float>(1.5))
 }

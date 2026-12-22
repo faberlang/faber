@@ -9,8 +9,8 @@ check_only = true
 @ public
 class Box {
     @ private
-    let int secret
+    let signed secret
     @ private
-    let int hidden
-    let int open
+    let signed hidden
+    let signed open
 }

@@ -6,7 +6,7 @@ target = "clif"
 +++ faber
 import from "norma:console"
 
-fn bound(int n) → int { return n }
+fn bound(signed n) → signed { return n }
 
 main {
     for from [1, 2, 3] with exclusive bound(3) let x with i {
@@ -21,7 +21,7 @@ main {
         console.out ⇇ "§ §\n"(x, i)
     }
 
-    let list<int> empty ← []
+    let list<signed> empty ← []
 
     for from empty with exclusive bound(-1) let x with i {
         console.out ⇇ "§ §\n"(x, i)

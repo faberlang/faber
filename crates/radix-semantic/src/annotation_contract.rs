@@ -142,7 +142,7 @@ impl ContractFieldType {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Text => Primitive::String.canonical_name(),
-            Self::Int => Primitive::Int.canonical_name(),
+            Self::Int => Primitive::Signed.canonical_name(),
             Self::Float => Primitive::Float.canonical_name(),
             Self::Bool => Primitive::Bool.canonical_name(),
         }
@@ -153,7 +153,9 @@ impl ContractFieldType {
     pub fn from_builtin_head(head: BuiltinTypeHead) -> Option<Self> {
         match head {
             BuiltinTypeHead::Primitive(Primitive::String) => Some(Self::Text),
-            BuiltinTypeHead::Primitive(Primitive::Int) => Some(Self::Int),
+            BuiltinTypeHead::Primitive(Primitive::Int)
+            | BuiltinTypeHead::Signed
+            | BuiltinTypeHead::Unsigned => Some(Self::Int),
             BuiltinTypeHead::Primitive(Primitive::Float) => Some(Self::Float),
             BuiltinTypeHead::Primitive(Primitive::Bool) => Some(Self::Bool),
             _ => None,

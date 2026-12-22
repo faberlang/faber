@@ -33,9 +33,9 @@ locale = "en"
 
 @ public
 class Counter {
-    mut int total
+    mut signed total
 
-    fn bump(int by) → int {
+    fn bump(signed by) → signed {
         self.total ← self.total + by
         return self.total
     }
@@ -48,7 +48,7 @@ enum Grade {
 }
 
 @ public
-fn classify(int total) → Grade {
+fn classify(signed total) → Grade {
     if total ≻ 10 {
         return Grade.high
     }
@@ -380,7 +380,7 @@ class Box<T> {
 }
 
 @ public
-fn wrap(int n) → Box<int> {
+fn wrap(signed n) → Box<signed> {
     return Box { value = n }
 }
 "#;
@@ -392,7 +392,7 @@ locale = "en"
 import from "geolib:counter" counter
 
 main {
-    let counter.Box<int> boxed ← counter.wrap(7)
+    let counter.Box<signed> boxed ← counter.wrap(7)
     print boxed.get()
 }
 "#;
@@ -493,7 +493,7 @@ locale = "en"
 
 @ public
 class Holder {
-    mut int total
+    mut signed total
 
     fn pick<U>(U u) → U {
         return u
@@ -613,7 +613,7 @@ locale = "en"
 +++
 
 @ public
-fn announce(int n) → int {
+fn announce(signed n) → signed {
     print n
     return n
 }
@@ -800,21 +800,21 @@ locale = "en"
 +++
 
 class Scratch {
-    let int bias
+    let signed bias
 }
 
 union InternalStep {
     Ready {
-        int offset
+        signed offset
     },
     Done
 }
 
 @ public
 class Counter {
-    mut int total
+    mut signed total
 
-    fn bump(int by) → int {
+    fn bump(signed by) → signed {
         let Scratch s ← Scratch { bias = 1 }
         self.total ← self.total + by + s.bias
         return self.total
@@ -831,7 +831,7 @@ enum Grade {
 union Reading {
     Empty,
     Measured {
-        int value
+        signed value
         string tag
     }
 }
@@ -842,7 +842,7 @@ fn seed() → Counter {
 }
 
 @ public
-fn sample(int raw) → Reading {
+fn sample(signed raw) → Reading {
     let InternalStep step ← variant InternalStep.Ready { offset = 2 }
     match step {
         case InternalStep.Ready let offset {
@@ -855,7 +855,7 @@ fn sample(int raw) → Reading {
 }
 
 @ public
-fn summarize(Reading r) → int {
+fn summarize(Reading r) → signed {
     match r {
         case Reading.Measured let value, tag {
             if tag ≡ "ok" {
@@ -877,7 +877,7 @@ locale = "en"
 import from "geolib:counter" counter
 
 class LocalBox {
-    let int weight
+    let signed weight
 }
 
 enum LocalTier {
@@ -888,11 +888,11 @@ enum LocalTier {
 union LocalEvent {
     Quiet,
     Ping {
-        int delta
+        signed delta
     }
 }
 
-fn describe_local(LocalEvent ev) → int {
+fn describe_local(LocalEvent ev) → signed {
     match ev {
         case LocalEvent.Ping let delta {
             return delta
@@ -908,7 +908,7 @@ main {
     let LocalTier tier ← LocalTier.large
     let LocalEvent ev ← variant LocalEvent.Ping { delta = boxed.weight }
     let counter.Counter seeded ← counter.seed()
-    let int bumped ← seeded.bump(describe_local(ev))
+    let signed bumped ← seeded.bump(describe_local(ev))
     let counter.Reading reading ← counter.sample(bumped)
     let counter.Grade grade ← counter.Grade.high
     match reading {
@@ -1249,7 +1249,7 @@ locale = "en"
 
 @ public
 class BaseUnit {
-    let int factor
+    let signed factor
 }
 "#;
 
@@ -1260,7 +1260,7 @@ locale = "en"
 import from "geolib:base" base
 
 @ public
-fn scale(base.BaseUnit unit, int n) → int {
+fn scale(base.BaseUnit unit, signed n) → signed {
     return unit.factor * n
 }
 "#;
@@ -1413,11 +1413,11 @@ locale = "en"
 
 @ public
 class BaseUnit {
-    let int factor
+    let signed factor
 }
 
 @ public
-fn extra() → int {
+fn extra() → signed {
     return 1
 }
 "#;
@@ -1444,10 +1444,10 @@ locale = "en"
 
 @ public
 class ZeroGhost {
-    fn remap(vector<int, size 1> coord) → vector<int, size 1> {
-        return [0] ↦ vector<int, size 1>
+    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {
+        return [0] ↦ vector<signed, size 1>
     }
-    fn transform(vector<int, size 1> coord, f32 value) → f32 {
+    fn transform(vector<signed, size 1> coord, f32 value) → f32 {
         return -value
     }
 }
@@ -1695,12 +1695,12 @@ locale = "en"
 
 @ public
 class Pair {
-    let int a
-    let int b
+    let signed a
+    let signed b
 }
 
 @ public
-fn sum_pair(Pair p) → int {
+fn sum_pair(Pair p) → signed {
     return p.a + p.b
 }
 "#;
@@ -1770,8 +1770,8 @@ locale = "en"
 +++
 
 @ public
-fn sum_range(int limit) → int {
-    mut int acc ← 0
+fn sum_range(signed limit) → signed {
+    mut signed acc ← 0
     for range 0…limit let i {
         acc ← acc + i
     }
@@ -1829,8 +1829,8 @@ locale = "en"
 
 @ public
 class Pair {
-    let int left
-    let int right
+    let signed left
+    let signed right
 }
 "#;
     let helper_source = r#"+++
@@ -1840,7 +1840,7 @@ locale = "en"
 import from "./dep" dep
 
 @ public
-fn take_left(dep.Pair p) → int {
+fn take_left(dep.Pair p) → signed {
     return p.left
 }
 "#;
@@ -1881,9 +1881,9 @@ locale = "en"
 
 @ public
 class Pair {
-    let int left
-    let int right
-    let int extra
+    let signed left
+    let signed right
+    let signed extra
 }
 "#;
     let main_added = r#"+++
@@ -1919,9 +1919,9 @@ locale = "en"
 
 @ public
 class Pair {
-    let int right
-    let int left
-    let int extra
+    let signed right
+    let signed left
+    let signed extra
 }
 "#;
     fs::write(&dep_path, dep_reordered).expect("reorder fields in dep.fab");
@@ -1944,8 +1944,8 @@ locale = "en"
 
 @ public
 class Pair {
-    let int right
-    let int left
+    let signed right
+    let signed left
     let float extra
 }
 "#;
@@ -1991,7 +1991,7 @@ locale = "en"
 +++
 
 @ public
-fn bump(int x) → int {
+fn bump(signed x) → signed {
     return x + 1
 }
 "#;
@@ -2101,7 +2101,7 @@ locale = "en"
 
 @ public
 class Holder {
-    mut int total
+    mut signed total
 
     fn pick<U>(U u) → U {
         return u
@@ -2212,7 +2212,7 @@ locale = "en"
 +++
 
 @ public
-fn add_one(int x) → int {
+fn add_one(signed x) → signed {
     return x + 1
 }
 "#,
@@ -2277,11 +2277,11 @@ locale = "en"
 
 @ public
 class Item {
-    let int base
+    let signed base
 }
 
 @ public
-fn score(Item item) → int {
+fn score(Item item) → signed {
     return item.base * 2
 }
 "#;
@@ -2295,7 +2295,7 @@ import from "./shared" shared
 
 @ public
 class Box {
-    let int value
+    let signed value
 }
 
 @ public
@@ -2304,18 +2304,18 @@ enum Tag {
     high
 }
 
-fn _apply((int) capture → int f, int x) → int {
+fn _apply((signed) capture → signed f, signed x) → signed {
     return f(x)
 }
 
 @ public
-fn compute(Box b) → int {
-    let int bias ← shared.score(shared.Item { base = b.value })
-    return _apply(fn (int n) capture → int ∴ n + bias, 3)
+fn compute(Box b) → signed {
+    let signed bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (signed n) capture → signed ∴ n + bias, 3)
 }
 
 @ public
-fn label(Tag t) → int {
+fn label(Tag t) → signed {
     switch t {
         case Tag.low {
             return 10
@@ -2334,7 +2334,7 @@ import from "./shared" shared
 
 @ public
 class Box {
-    let int value
+    let signed value
 }
 
 @ public
@@ -2343,18 +2343,18 @@ enum Tag {
     high
 }
 
-fn _apply((int) capture → int f, int x) → int {
+fn _apply((signed) capture → signed f, signed x) → signed {
     return f(x)
 }
 
 @ public
-fn compute(Box b) → int {
-    let int bias ← shared.score(shared.Item { base = b.value })
-    return _apply(fn (int n) capture → int ∴ n + bias + 100, 5)
+fn compute(Box b) → signed {
+    let signed bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (signed n) capture → signed ∴ n + bias + 100, 5)
 }
 
 @ public
-fn label(Tag t) → int {
+fn label(Tag t) → signed {
     switch t {
         case Tag.low {
             return 30
@@ -2373,8 +2373,8 @@ import from "./left" left
 import from "./right" right
 
 main {
-    let int a ← left.compute(left.Box { value = 4 })
-    let int b ← right.compute(right.Box { value = 6 })
+    let signed a ← left.compute(left.Box { value = 4 })
+    let signed b ← right.compute(right.Box { value = 6 })
     print a + b + left.label(left.Tag.high) + right.label(right.Tag.low)
 }
 "#;
@@ -2444,12 +2444,12 @@ locale = "en"
 +++
 
 @ public
-fn alpha() → int {
+fn alpha() → signed {
     return 11
 }
 
 @ public
-fn beta() → int {
+fn beta() → signed {
     return 29
 }
 "#;
@@ -2572,12 +2572,12 @@ fn local_host_mir_rejects_dangling_definition_callee_fail_closed() {
 locale = "en"
 +++
 
-fn inner(int x) → int {
+fn inner(signed x) → signed {
     return x + 1
 }
 
 @ public
-fn outer(int x) → int {
+fn outer(signed x) → signed {
     return inner(x) * 2
 }
 "#;
@@ -2753,17 +2753,17 @@ locale = "en"
 +++
 
 @ public
-fn alpha(int x) → int {
+fn alpha(signed x) → signed {
     return x + 1
 }
 
 @ public
-fn beta(int x) → int {
+fn beta(signed x) → signed {
     return x + 2
 }
 
 @ public
-fn gamma(int x) → int {
+fn gamma(signed x) → signed {
     return x + 3
 }
 "#;
@@ -2774,7 +2774,7 @@ locale = "en"
 import from "./lib" let { alpha, beta }
 
 @ public
-fn run(int x) → int {
+fn run(signed x) → signed {
     return alpha(x) + beta(x)
 }
 "#;
@@ -2785,7 +2785,7 @@ locale = "en"
 import from "./lib" let { beta, alpha }
 
 @ public
-fn run(int x) → int {
+fn run(signed x) → signed {
     return alpha(x) + beta(x)
 }
 "#;
@@ -2796,7 +2796,7 @@ locale = "en"
 import from "./lib" let { alpha, gamma }
 
 @ public
-fn run(int x) → int {
+fn run(signed x) → signed {
     return alpha(x) + gamma(x)
 }
 "#;

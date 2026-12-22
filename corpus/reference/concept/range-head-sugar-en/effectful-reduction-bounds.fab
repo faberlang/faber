@@ -16,32 +16,32 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn lower_bound() → int {
+fn lower_bound() → signed {
     console.out ⇇ "§\n"("start")
     return 3
 }
 
-fn upper_bound() → int {
+fn upper_bound() → signed {
     console.out ⇇ "§\n"("end")
     return 0
 }
 
-fn stride() → int {
+fn stride() → signed {
     console.out ⇇ "§\n"("step")
     return 1
 }
 
-fn negative() → int {
+fn negative() → signed {
     console.out ⇇ "§\n"("negative")
     return -3
 }
 
-fn zero() → int {
+fn zero() → signed {
     console.out ⇇ "§\n"("zero")
     return 0
 }
 
-fn identity(int value) → int {
+fn identity(signed value) → signed {
     return value
 }
 

@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio fetch(numerus n) fiet → numerus {
+functio fetch(signatus n) fiet → signatus {
     redde n
 }
 

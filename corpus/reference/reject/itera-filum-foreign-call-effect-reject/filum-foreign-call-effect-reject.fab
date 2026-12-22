@@ -18,7 +18,7 @@ stderr_contains = "foreign_call_effect"
 
 # This intentionally refused thread loop is not independent. A foreign host call has no body the proof can inspect; perform it outside the lane loop.
 @ nucleum
-functio kernel(de tensor<numerus, [4]> src, ignotum host) → vacuum {
+functio kernel(de tensor<signatus, [4]> src, ignotum host) → vacuum {
     itera ex src apud [i] filum lane sit value { host.execute(value) }
 }
 incipit {}

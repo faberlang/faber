@@ -11,7 +11,7 @@ const UNKNOWN_HINT: radix_diagnostics::DiagnosticId =
     radix_diagnostics::DiagnosticId::ConversionViaUnknownHint;
 
 const INTEGER_TARGETS: [&str; 12] = [
-    "numerus",
+    "signatus",
     "i8",
     "i16",
     "i32",

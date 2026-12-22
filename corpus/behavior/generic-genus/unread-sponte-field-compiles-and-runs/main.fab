@@ -14,11 +14,11 @@ class Holder<T> {
     mut T item optional
 }
 
-fn consume(Holder<int> value) → void {
+fn consume(Holder<signed> value) → void {
 }
 
 main {
-    let Holder<int> h ← Holder<int> {}
+    let Holder<signed> h ← Holder<signed> {}
     consume(h)
     console.out ⇇ "§\n"("ok")
 }

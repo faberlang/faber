@@ -15,7 +15,7 @@ main {
 
     console.out ⇇ "§\n"("-")
 
-    mut int seen ← 0
+    mut signed seen ← 0
 
     # a zero bound on the shared walk runs nothing
     for exclusive 0 with exclusive 0 let i with j {

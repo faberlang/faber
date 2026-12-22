@@ -7,5 +7,5 @@ math = "@demo/math"
 
 +++ faber
 @ answer 'math:scale'
-fn scale(int n) → int { return n }
+fn scale(signed n) → signed { return n }
 main { let _ ? ← call 'math:scael' (1) }

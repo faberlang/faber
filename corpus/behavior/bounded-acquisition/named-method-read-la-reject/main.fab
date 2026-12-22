@@ -4,6 +4,6 @@ diagnostics = ["E1666"]
 
 +++ faber
 incipit {
-    sit lista<lista<numerus, [4]>> valores ← [[1]]
-    sit lista<numerus, [4]> ∪ nihil primum ← valores.primus()
+    sit lista<lista<signatus, [4]>> valores ← [[1]]
+    sit lista<signatus, [4]> ∪ nihil primum ← valores.primus()
 }

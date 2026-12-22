@@ -3,4 +3,4 @@ locale = "la"
 diagnostics = ["E0547"]
 
 +++ faber
-functio f(textus ∪ nihil x) → numerus { redde ubi x ⊭ nihil ergo 0 secus x.longitudo() }
+functio f(textus ∪ nihil x) → signatus { redde ubi x ⊭ nihil ergo 0 secus x.longitudo() }

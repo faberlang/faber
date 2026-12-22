@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn load(int x) async → int ⇥ string {
+fn load(signed x) async → signed ⇥ string {
     console.out ⇇ "load:§\n"(x)
 
     if x ≺ 0 {
@@ -17,31 +17,31 @@ fn load(int x) async → int ⇥ string {
     return x
 }
 
-fn relay(int x) async → void ⇥ string {
-    let int ? ↢ load(x)
+fn relay(signed x) async → void ⇥ string {
+    let signed ? ↢ load(x)
     console.out ⇇ "relay-ok:§\n"(x)
 }
 
-fn ping() async → int {
+fn ping() async → signed {
     console.out ⇇ "ping\n"
     return 9
 }
 
 main async {
     do {
-        let int ? ↢ load(5)
+        let signed ? ↢ load(5)
         let _ ? ↢ load(7)
-        let int ? ← await load(9)
+        let signed ? ← await load(9)
         console.out ⇇ "ok-done\n"
     }
     catch e {
         console.out ⇇ "unexpected:§\n"(e)
     }
 
-    let int ? ↢ ping()
+    let signed ? ↢ ping()
 
     do {
-        let int ? ↢ load(-2)
+        let signed ? ↢ load(-2)
         console.out ⇇ "unreachable-assign\n"
     }
     catch e {
@@ -57,7 +57,7 @@ main async {
     }
 
     do {
-        let int ? ← await load(-4)
+        let signed ? ← await load(-4)
         console.out ⇇ "unreachable-arrow\n"
     }
     catch e {

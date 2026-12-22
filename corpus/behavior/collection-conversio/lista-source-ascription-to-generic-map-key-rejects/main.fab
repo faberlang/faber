@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1342"]
 
 +++ faber
-functio selecta<K, V>(lista<numerus> src) → tabula<K, V> {
+functio selecta<K, V>(lista<signatus> src) → tabula<K, V> {
   redde src ∷ tabula<K, V>
 }

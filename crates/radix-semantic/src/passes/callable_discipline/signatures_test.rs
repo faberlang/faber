@@ -8,13 +8,13 @@ fn settled_contracts_only_override_unlabeled_local_callables() {
 
     let fixture = analyze_source_la(
         r"
-functio ordinaria() → numerus { redde 1 }
-functio signata() generis → numerus { redde 1 }
+functio ordinaria() → signatus { redde 1 }
+functio signata() generis → signatus { redde 1 }
 genus Faber {
-    functio ordinaria() → numerus { redde 1 }
-    functio signata() generis → numerus { redde 1 }
+    functio ordinaria() → signatus { redde 1 }
+    functio signata() generis → signatus { redde 1 }
 }
-implendum Opus { functio ordinaria() → numerus }
+implendum Opus { functio ordinaria() → signatus }
 ",
     );
     assert!(fixture.success(), "{:?}", fixture.diagnostics);

@@ -64,7 +64,7 @@ main {
 
     mut tensor<f32, [size N]> stencil_dst ← tf32[size N] {}
     stencil(stencil_src, mut stencil_dst)
-    mut int stencil_bad ← 0
+    mut signed stencil_bad ← 0
     mut f32 stencil_sum ← 0.0
 
     for exclusive 257 let i {
@@ -102,7 +102,7 @@ main {
     copy(copy_src, mut copy_dst)
     mut tensor<f32, [1]> copy_device_sum ← tf32[1] {}
     checksum(copy_dst, mut copy_device_sum)
-    mut int copy_bad ← 0
+    mut signed copy_bad ← 0
     mut f32 copy_host_sum ← 0.0
 
     for exclusive 257 let i {

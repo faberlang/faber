@@ -16,7 +16,7 @@ fn render_vowel(list<f64> freqs, list<f64> bws) → f64 {
     let f64 pi ← 3.14159265358979323846
     let f64 sample_rate ← 24000.0
     let f64 fundamental ← 120.0
-    let int n ← 128
+    let signed n ← 128
     mut list<f64> a ← [0.0, 0.0, 0.0]
     mut list<f64> b ← [0.0, 0.0, 0.0]
     mut list<f64> c ← [0.0, 0.0, 0.0]

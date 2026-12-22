@@ -182,15 +182,15 @@ fn list_bits_sugar_does_not_reserve_value_identifiers() {
     use crate::test_support::assert_accepts_la;
     for name in ["lb8", "lb16", "lb32", "lb64"] {
         assert_accepts_la(&format!(
-            "functio {name}(numerus x) → numerus {{ redde x }}\n\
-             functio probe(numerus {name}) → numerus {{ redde {name} }}\n\
-             functio indexed(lista<numerus> {name}) → numerus {{ redde {name}[0] }}\n\
-             functio local() → numerus {{\n\
-                 sit lista<numerus> {name} ← [7]\n\
+            "functio {name}(signatus x) → signatus {{ redde x }}\n\
+             functio probe(signatus {name}) → signatus {{ redde {name} }}\n\
+             functio indexed(lista<signatus> {name}) → signatus {{ redde {name}[0] }}\n\
+             functio local() → signatus {{\n\
+                 sit lista<signatus> {name} ← [7]\n\
                  redde indexed({name})\n\
              }}\n\
              incipit {{\n\
-                 sit numerus value ← {name}(probe(local()))\n\
+                 sit signatus value ← {name}(probe(local()))\n\
                  nota value\n\
              }}\n"
         ));

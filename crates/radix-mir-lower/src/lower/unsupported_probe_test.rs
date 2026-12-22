@@ -53,7 +53,7 @@ macro_rules! aggregate_probe {
 /// (SEM010, E0938) for the same span.
 #[test]
 fn unsupported_probe_list_source_to_ledger_refuses() {
-    let source = "incipit { sit lista<numerus> xs ← [1] sit _ x ← xs ∷ tabulae<textus, numerus> }";
+    let source = "incipit { sit lista<signatus> xs ← [1] sit _ x ← xs ∷ tabulae<textus, numerus> }";
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -78,7 +78,7 @@ fn unsupported_probe_list_source_to_ledger_refuses() {
 /// analysis keeps exactly the source's own diagnostics and no SEM011.
 #[test]
 fn unsupported_probe_error_source_stays_silent() {
-    let source = "genus Punctum { sit numerus g } incipit { sit Punctum p ← Punctum { g = 1 } sit _ x ← p.nihil ∷ lista<numerus> }";
+    let source = "genus Punctum { sit signatus g } incipit { sit Punctum p ← Punctum { g = 1 } sit _ x ← p.nihil ∷ lista<signatus> }";
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -95,11 +95,11 @@ fn unsupported_probe_error_source_stays_silent() {
     assert!(!codes.iter().any(|code| *code == "SEM011"), "{codes:?}");
 }
 
-aggregate_probe!(unsupported_probe_array_source, "incipit { sit _ x ← 1 ∷ lista<numerus> }");
+aggregate_probe!(unsupported_probe_array_source, "incipit { sit _ x ← 1 ∷ lista<signatus> }");
 aggregate_probe!(unsupported_probe_record, "incipit { sit _ x ← 1 ∷ ratio<g: numerus> }");
 aggregate_probe!(unsupported_probe_map, "incipit { sit _ x ← 1 ∷ tabula<textus, numerus> }");
 aggregate_probe!(unsupported_probe_vector, "incipit { sit _ x ← 1 ∷ vector<f32, magnitudo 4> }");
-aggregate_probe!(unsupported_probe_set, "incipit { sit _ x ← 1 ∷ copia<numerus> }");
+aggregate_probe!(unsupported_probe_set, "incipit { sit _ x ← 1 ∷ copia<signatus> }");
 aggregate_probe!(
     unsupported_probe_enum,
     "discretio Color { ruber } incipit { sit _ x ← 1 ∷ Color }"
@@ -107,15 +107,15 @@ aggregate_probe!(
 aggregate_probe!(unsupported_probe_complex, "incipit { sit _ x ← 1 ∷ complexus<f32> }");
 aggregate_probe!(
     unsupported_probe_struct,
-    "genus Punctum { sit numerus g } incipit { sit _ x ← 1 ∷ Punctum }"
+    "genus Punctum { sit signatus g } incipit { sit _ x ← 1 ∷ Punctum }"
 );
 aggregate_probe!(
     unsupported_probe_call_to_list,
-    "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ lista<numerus> }"
+    "functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ lista<signatus> }"
 );
 aggregate_probe!(
     unsupported_probe_call_to_record,
-    "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ ratio<g: numerus> }"
+    "functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ ratio<g: numerus> }"
 );
 aggregate_probe!(
     unsupported_probe_call_to_complex,
@@ -123,7 +123,7 @@ aggregate_probe!(
 );
 aggregate_probe!(
     unsupported_probe_text_to_list,
-    "incipit { sit _ x ← \"quinque\" ∷ lista<numerus> }"
+    "incipit { sit _ x ← \"quinque\" ∷ lista<signatus> }"
 );
 aggregate_probe!(
     unsupported_probe_variant_call_to_non_enum_target,
@@ -131,7 +131,7 @@ aggregate_probe!(
 );
 aggregate_probe!(
     unsupported_probe_param_source_to_list,
-    "functio f<T>(T x) → lista<numerus> { redde x ∷ lista<numerus> }"
+    "functio f<T>(T x) → lista<signatus> { redde x ∷ lista<signatus> }"
 );
 
 /// A nested ascription carrying object entries gets no blanket exemption:
@@ -139,7 +139,7 @@ aggregate_probe!(
 /// instead of staying silent for MIR.
 #[test]
 fn unsupported_probe_nested_constructor_to_other_target() {
-    let source = "genus Punctum { sit numerus g } genus Altera { sit textus t } incipit { sit _ x ← ({ g = 1 } ∷ Punctum) ∷ Altera }";
+    let source = "genus Punctum { sit signatus g } genus Altera { sit textus t } incipit { sit _ x ← ({ g = 1 } ∷ Punctum) ∷ Altera }";
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -161,13 +161,13 @@ fn unsupported_probe_nested_constructor_to_other_target() {
 
 #[test]
 fn unsupported_probe_existing_list_value_is_identity() {
-    lower_source("incipit { sit lista<numerus> xs ← [1, 2] sit _ ys ← xs ∷ lista<numerus> }")
+    lower_source("incipit { sit lista<signatus> xs ← [1, 2] sit _ ys ← xs ∷ lista<signatus> }")
         .unwrap_or_else(|errors| panic!("identity ascription failed: {errors:?}"));
 }
 
 #[test]
 fn unsupported_probe_array_literal_accepts() {
-    lower_source("incipit { sit _ x ← [1, 2] ∷ lista<numerus> }")
+    lower_source("incipit { sit _ x ← [1, 2] ∷ lista<signatus> }")
         .unwrap_or_else(|errors| panic!("array literal ascription failed: {errors:?}"));
 }
 
@@ -203,7 +203,7 @@ fn unsupported_probe_json_object_accepts_for_map() {
 
 #[test]
 fn unsupported_probe_generic_call_refines_list_target() {
-    lower_source("functio mk<T>(T v) → lista<T> { redde [v] } incipit { sit _ x ← mk(1) ∷ lista<numerus> }")
+    lower_source("functio mk<T>(T v) → lista<T> { redde [v] } incipit { sit _ x ← mk(1) ∷ lista<signatus> }")
         .unwrap_or_else(|errors| panic!("generic refinement failed: {errors:?}"));
 }
 
@@ -228,7 +228,7 @@ fn unsupported_probe_wrong_target_variant_call_is_refused() {
     // A variant call to a non-matching nominal target is refused during the
     // source check (expected-target mismatch), never left silent for MIR.
     let source =
-        "discretio Color { ruber } genus Altera { sit numerus g } incipit { sit _ x ← finge Color.ruber {} ∷ Altera }";
+        "discretio Color { ruber } genus Altera { sit signatus g } incipit { sit _ x ← finge Color.ruber {} ∷ Altera }";
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -248,13 +248,13 @@ fn unsupported_probe_ignotum_sources_refuse_in_semantics() {
     for source in [
         "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ ratio<g: numerus> }",
         "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ tabula<textus, numerus> }",
-        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ lista<numerus> }",
+        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ lista<signatus> }",
         "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ vector<f32, magnitudo 4> }",
-        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ copia<numerus> }",
+        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ copia<signatus> }",
         "discretio Color { ruber } incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ Color }",
         "discretio Color { ruber } functio f() → ignotum { redde 1 } incipit { sit _ x ← f() ∷ Color }",
         "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ complexus<f32> }",
-        "genus Punctum { sit numerus g } incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ Punctum }",
+        "genus Punctum { sit signatus g } incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ Punctum }",
     ] {
         assert_semantic_aggregate_refusal(source);
     }
@@ -352,7 +352,7 @@ fn unsupported_probe_json_object_to_document_lowers() {
 /// before MIR lowering, so the array branch's non-array refusal stays internal.
 #[test]
 fn unsupported_probe_json_object_to_list_refuses_in_semantics() {
-    let outcome = probe_source("incipit { sit _ x ← { \"k\": 1 } ∷ lista<numerus> }");
+    let outcome = probe_source("incipit { sit _ x ← { \"k\": 1 } ∷ lista<signatus> }");
     let ProbeOutcome::Semantic(errors) = outcome else {
         panic!("expected a semantic refusal, got {outcome:?}");
     };
@@ -398,7 +398,7 @@ fn unsupported_probe_json_object_other_targets() {
 /// unit variants still pass the complete checked-source lowering pipeline.
 #[test]
 fn payload_variant_paths() {
-    let declaration = "discretio Porta { PortaNumerus { numerus numerus }, sine } ";
+    let declaration = "discretio Porta { PortaNumerus { signatus numerus }, sine } ";
     let outcome = probe_source(&format!("{declaration} incipit {{ sit _ x ← Porta.PortaNumerus }}"));
     let ProbeOutcome::Semantic(errors) = outcome else {
         panic!("expected a semantic refusal, got {outcome:?}");
@@ -460,13 +460,13 @@ fn map_fields_record_lowers_through_real_pipeline() {
 #[test]
 fn map_fields_class_lowers_with_static_field_excluded() {
     let source =
-        "genus P { sit numerus a fixum numerus k = 3 } functio copia(P p) → P { redde mapa ex p sit x { redde x } }";
+        "genus P { sit signatus a fixum signatus k = 3 } functio copia(P p) → P { redde mapa ex p sit x { redde x } }";
     assert_eq!(lower_source(source), Ok(()));
 }
 
 #[test]
 fn map_fields_rebuilds_from_captured_locals() {
-    let source = "functio copia(ratio<a: numerus, b: numerus> r) → ratio<a: numerus, b: numerus> { redde mapa ex r sit x { redde x } }";
+    let source = "functio copia(ratio<a: signatus, b: numerus> r) → ratio<a: signatus, b: numerus> { redde mapa ex r sit x { redde x } }";
     super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner(
         source,
         "la",

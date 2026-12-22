@@ -32,8 +32,8 @@ import from "norma:console"
 # See also: ad, sermo, scrinium, meus, tuus, cursor
 # =============================================================================
 
-fn count_items(channel s) → int {
-    mut int n ← 0
+fn count_items(channel s) → signed {
+    mut signed n ← 0
 
     for from s.receive<string>().iterator() let item {
         console.out ⇇ "§\n"(item.data)

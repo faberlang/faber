@@ -49,7 +49,7 @@ fn text_right_operand_is_rejected_for_a_text_left() {
 #[test]
 fn text_right_operand_is_rejected_whatever_the_left_operand() {
     rejects(
-        "incipit { sit numerus n ← 5\n sit textus t ← \"abc\"\n nota n ∈ t }",
+        "incipit { sit signatus n ← 5\n sit textus t ← \"abc\"\n nota n ∈ t }",
         DiagnosticId::MembershipOverText,
         Some("textus"),
     );
@@ -76,7 +76,7 @@ fn ascii_right_operand_is_rejected() {
 #[test]
 fn list_element_mismatch_keeps_its_issue() {
     rejects(
-        "incipit { sit lista<numerus> xs ← [1, 2]\n nota \"a\" ∈ xs }",
+        "incipit { sit lista<signatus> xs ← [1, 2]\n nota \"a\" ∈ xs }",
         DiagnosticId::MembershipOperandTypeMismatch,
         None,
     );
@@ -85,7 +85,7 @@ fn list_element_mismatch_keeps_its_issue() {
 #[test]
 fn integer_right_operand_rejects() {
     rejects(
-        "incipit { sit numerus x ← 5\n nota x ∈ 5 }",
+        "incipit { sit signatus x ← 5\n nota x ∈ 5 }",
         DiagnosticId::MembershipRequiresCollection,
         Some("numerus"),
     );
@@ -103,7 +103,7 @@ fn bool_right_operand_rejects() {
 #[test]
 fn nullable_list_right_operand_rejects() {
     rejects(
-        "incipit { sit lista<numerus> ∪ nihil m ← [1]\n nota 1 ∈ m }",
+        "incipit { sit lista<signatus> ∪ nihil m ← [1]\n nota 1 ∈ m }",
         DiagnosticId::MembershipRequiresCollection,
         None,
     );
@@ -121,7 +121,7 @@ fn nullable_list_with_wrong_element_rejects_as_nullable() {
 #[test]
 fn tuple_right_operand_rejects() {
     rejects(
-        "functio probe(iuncta<numerus, numerus> t) → bivalens { redde 1 ∈ t }",
+        "functio probe(iuncta<signatus, numerus> t) → bivalens { redde 1 ∈ t }",
         DiagnosticId::MembershipRequiresCollection,
         None,
     );

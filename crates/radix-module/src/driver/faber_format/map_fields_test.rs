@@ -14,7 +14,7 @@ functio copia(ratio<nomen: textus, quantitas: numerus> r) → ratio<nomen: textu
     redde mapa ex r sit v {
         discerne v {
             casu textus ut s { redde s }
-            casu numerus ut n { redde n }
+            casu signatus ut n { redde n }
         }
     }
 }

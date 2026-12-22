@@ -60,13 +60,13 @@ fn uncaught_name_hole_failable_await_traps_on_clif_jit() {
     const CHILD: &str = "RADIX_AWAIT_NAME_HOLE_UNCAUGHT_JIT_CHILD";
     if std::env::var_os(CHILD).is_some() {
         let source = "\
-fn load(int x) async → int ⇥ string {
+fn load(signed x) async → signed ⇥ string {
     if x ≺ 0 { throw \"neg\" }
     return x
 }
 
 main async {
-    let int ? ↢ load(-2)
+    let signed ? ↢ load(-2)
 }
 ";
         faber_cli::package::register_clif_runtime();

@@ -13,7 +13,7 @@ importa ex "norma:console"
 
 functio probe(_ u) → vacuum {
     discerne u {
-        casu numerus sit i {
+        casu signatus sit i {
             console.out ⇇ "§\n"(i)
         }
         casu textus sit s {

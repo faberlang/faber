@@ -12,8 +12,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus, [8]> xs ← vacua
-    sit numerus n ← xs.longitudo()
+    sit lista<signatus, [8]> xs ← vacua
+    sit signatus n ← xs.longitudo()
     sit bivalens empty ← xs.vacua()
     console.out ⇇ "§\n"(n)
     console.out ⇇ "§\n"(empty)

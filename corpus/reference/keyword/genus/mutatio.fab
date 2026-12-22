@@ -44,10 +44,10 @@ import from "norma:console"
 #   1, 2, origo, 1, 9, origo, 5, 9, finis, 2, 1, 2, origo, 7, 2, origo
 
 class Punctum {
-    let int x
-    mut int y
+    let signed x
+    mut signed y
     let string nomen
-    let list<int> gradus
+    let list<signed> gradus
 }
 
 fn origo() → Punctum {

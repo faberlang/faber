@@ -14,7 +14,7 @@ main {
     let value small ← 7 ↦ value
     console.out ⇇ "§\n"(boxed ↦ inf)
     console.out ⇇ "§\n"(word ↦ inf ⊥ 8)
-    console.out ⇇ "§\n"(small ↦ int ⊥ 9)
+    console.out ⇇ "§\n"(small ↦ signed ⊥ 9)
 }
 
 +++ text stdout

@@ -78,15 +78,15 @@ fn empty_block() → string {
     return "(block (statements) " + "#nil (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil)"
 }
 
-fn expr_node(int id, string ty, string kind) → string {
+fn expr_node(signed id, string ty, string kind) → string {
     return "(expression " + "§"(id) + " (span 0 0) " + ty + " " + kind + ")"
 }
 
-fn int_expr(int id, int value) → string {
+fn int_expr(signed id, signed value) → string {
     return expr_node(id, "1", "(literal (int " + "§"(value) + "))")
 }
 
-fn stmt_node(int id, string payload) → string {
+fn stmt_node(signed id, string payload) → string {
     return "(statement " + "§"(id) + " (span 0 0) " + payload + ")"
 }
 
@@ -162,7 +162,7 @@ fn test_all_statements() → void ⇥ envelope.HirError {
 fn test_all_literals_and_ops() → void ⇥ envelope.HirError {
     let string interns ← "\"s\" \"42\" \"3.5\" \"pi\" \"a\" \"b\" \"pat\" \"g\" \"k\""
     mut list<string> stmts ← []
-    mut int sid ← 1
+    mut signed sid ← 1
     let list<string> lits ← [
         "(literal (int 99))",
         "(literal (int-text 42 \"42\"))",
@@ -317,7 +317,7 @@ fn test_all_expressions_and_patterns() → void ⇥ envelope.HirError {
         "(shaped-conversion-assign (span 0 0) (span 0 0) " + int_expr(87, 1) + " " + int_expr(88, 2) + " (parameters \"p\") " + "#nil)"
     ]
     mut list<string> stmts ← []
-    mut int sid ← 1
+    mut signed sid ← 1
 
     for from exprs let kind {
         stmts.append(stmt_node(sid, "(expr " + expr_node(1000 + sid, "1", kind) + ")"))
@@ -337,10 +337,10 @@ fn test_all_expressions_and_patterns() → void ⇥ envelope.HirError {
     let body.Expression match_expr ← hir.decode_expression(unit.tables, blk.statements[13].expression)
     assert match_expr.kind ≡ "match"
     let sexp.Tree tree ← unit.tables.artifact.tree
-    let int arms_node ← sexp.kid_at(tree, match_expr.payload, 2)
-    let int arm0 ← sexp.kid_at(tree, arms_node, 1)
-    let int pats_node ← sexp.kid_at(tree, arm0, 1)
-    let int or_pat_node ← sexp.kid_at(tree, pats_node, 1)
+    let signed arms_node ← sexp.kid_at(tree, match_expr.payload, 2)
+    let signed arm0 ← sexp.kid_at(tree, arms_node, 1)
+    let signed pats_node ← sexp.kid_at(tree, arm0, 1)
+    let signed or_pat_node ← sexp.kid_at(tree, pats_node, 1)
     let body.Pattern root_pat ← hir.decode_pattern(unit.tables, or_pat_node)
 
     match root_pat {

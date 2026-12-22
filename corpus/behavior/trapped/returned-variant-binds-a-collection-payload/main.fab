@@ -10,7 +10,7 @@ importa ex "norma:console"
 
 # The `returned` arm of a trapped carrier binds the collection payload and
 # projects it.
-functio make() → lista<numerus> {
+functio make() → lista<signatus> {
     redde [1, 2]
 }
 

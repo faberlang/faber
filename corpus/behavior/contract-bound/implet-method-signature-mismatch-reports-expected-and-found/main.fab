@@ -5,7 +5,7 @@ diagnostics = ["E0893"]
 
 +++ faber
 implendum Legens {
-    functio lege() → numerus
+    functio lege() → signatus
 }
 
 genus Charta implet Legens {

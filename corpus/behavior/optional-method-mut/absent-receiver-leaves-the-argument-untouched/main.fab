@@ -12,7 +12,7 @@ import from "norma:console"
 # when the receiver is present. An absent receiver skips the call and leaves
 # the argument alone; a present one lets the callee replace it.
 class Replacer {
-    fn replace(mut list<int> xs) → int {
+    fn replace(mut list<signed> xs) → signed {
         xs ← [7]
         return xs.length()
     }
@@ -21,11 +21,11 @@ class Replacer {
 main {
     let Replacer ∪ none present ← Replacer {}
     let Replacer ∪ none absent ← null
-    mut list<int> xs ← []
-    let int ∪ none skipped ← absent?replace(mut xs)
+    mut list<signed> xs ← []
+    let signed ∪ none skipped ← absent?replace(mut xs)
     console.out ⇇ "§\n"(skipped)
     console.out ⇇ "§\n"(xs.length())
-    let int ∪ none changed ← present?replace(mut xs)
+    let signed ∪ none changed ← present?replace(mut xs)
     console.out ⇇ "§\n"(changed)
     console.out ⇇ "§\n"(xs)
     xs ← []

@@ -22,23 +22,23 @@ import from "norma:process"
 
 import from "norma:value"
 
-const int DEFAULT_BUDGET = 12
+const signed DEFAULT_BUDGET = 12
 
-const int DEFAULT_TOP = 25
+const signed DEFAULT_TOP = 25
 
 @ public
 class FnScore {
     let string crate_name
     let string file
     let string name
-    let int line
-    let int score
+    let signed line
+    let signed score
 }
 
 @ public
 class Options {
-    let int budget
-    let int top
+    let signed budget
+    let signed top
     let bool include_tests
     let bool gate
     let bool help
@@ -80,12 +80,12 @@ fn crate_of(string path) → string {
     return base
 }
 
-fn value_to_int(value raw) → int {
-    if raw ⊨ int then return raw ↦ int ⊥ 0
+fn value_to_int(value raw) → signed {
+    if raw ⊨ signed then return raw ↦ signed ⊥ 0
 
     if raw ⊨ float {
         let float f ← raw ↦ float ⊥ 0.0
-        return f ↦ int via trunc ⊥ 0
+        return f ↦ signed via trunc ⊥ 0
     }
 
     return 0
@@ -101,8 +101,8 @@ fn collect_function_spaces(value space, bool inside_function, string crate_name,
         if ¬ inside_function {
             let value metrics ← value.get(space, "metrics")
             let value cyclomatic ← value.get(metrics, "cyclomatic")
-            let int score ← value_to_int(value.get(cyclomatic, "sum"))
-            let int start_line ← value_to_int(value.get(space, "start_line"))
+            let signed score ← value_to_int(value.get(cyclomatic, "sum"))
+            let signed start_line ← value_to_int(value.get(space, "start_line"))
             let string label ← raw_name.length() ≡ 0 ✓ "<anonymous>" ✗ raw_name
             out.append(FnScore { crate_name = crate_name, file = path, name = label, line = start_line, score = score })
         }
@@ -129,17 +129,17 @@ fn extract_file_scores(value doc, string crate_name, string path) → list<FnSco
 }
 
 @ public
-fn percentile(list<int> sorted_vals, f64 q) → int {
-    let int n ← sorted_vals.length()
+fn percentile(list<signed> sorted_vals, f64 q) → signed {
+    let signed n ← sorted_vals.length()
 
     if n ≡ 0 then return 0
 
-    let int scaled ← ⌊q * (n ↦ f64)⌋
-    let int idx ← scaled ⊓ (n - 1)
+    let signed scaled ← ⌊q * (n ↦ f64)⌋
+    let signed idx ← scaled ⊓ (n - 1)
     return sorted_vals[idx]
 }
 
-fn repeat_spaces(int count) → string {
+fn repeat_spaces(signed count) → string {
     mut string out ← ""
 
     for exclusive count {
@@ -150,8 +150,8 @@ fn repeat_spaces(int count) → string {
 }
 
 @ public
-fn pad_right(string text, int width) → string {
-    let int gap ← width - text.length()
+fn pad_right(string text, signed width) → string {
+    let signed gap ← width - text.length()
 
     if gap ≼ 0 then return text
 
@@ -159,8 +159,8 @@ fn pad_right(string text, int width) → string {
 }
 
 @ public
-fn pad_left(string text, int width) → string {
-    let int gap ← width - text.length()
+fn pad_left(string text, signed width) → string {
+    let signed gap ← width - text.length()
 
     if gap ≼ 0 then return text
 
@@ -168,27 +168,27 @@ fn pad_left(string text, int width) → string {
 }
 
 @ public
-fn format_percent_tenths(int count, int total) → string {
+fn format_percent_tenths(signed count, signed total) → string {
     if total ≼ 0 then return "0.0"
 
-    let int tenths ← ⌊1000.0 * (count ↦ f64) ÷ (total ↦ f64) + 0.5⌋
+    let signed tenths ← ⌊1000.0 * (count ↦ f64) ÷ (total ↦ f64) + 0.5⌋
     return "§.§"(tenths / 10, tenths % 10)
 }
 
 @ public
-fn census(string label, list<int> scores) → string {
-    let list<int> vals ← sort via asc from scores
-    let int n ← vals.length()
-    let int p50 ← percentile(vals, 0.50)
-    let int p90 ← percentile(vals, 0.90)
-    let int p95 ← percentile(vals, 0.95)
-    let int p99 ← percentile(vals, 0.99)
-    let int max_val ← n ≻ 0 ✓ vals[n - 1] ✗ 0
+fn census(string label, list<signed> scores) → string {
+    let list<signed> vals ← sort via asc from scores
+    let signed n ← vals.length()
+    let signed p50 ← percentile(vals, 0.50)
+    let signed p90 ← percentile(vals, 0.90)
+    let signed p95 ← percentile(vals, 0.95)
+    let signed p99 ← percentile(vals, 0.99)
+    let signed max_val ← n ≻ 0 ✓ vals[n - 1] ✗ 0
     return "§ n=§  p50=§  p90=§  p95=§  p99=§  max=§"(pad_right(label, 28), pad_left("§"(n), 6), pad_left("§"(p50), 4), pad_left("§"(p90), 4), pad_left("§"(p95), 4), pad_left("§"(p99), 4), pad_left("§"(max_val), 4))
 }
 
-fn parse_non_negative_int(string flag, string raw) → int ⇥ string {
-    let int parsed ↤ raw ⊥ (-1)
+fn parse_non_negative_int(string flag, string raw) → signed ⇥ string {
+    let signed parsed ↤ raw ⊥ (-1)
 
     if parsed ≺ 0 {
         throw "invalid § value: §"(flag, raw)
@@ -197,7 +197,7 @@ fn parse_non_negative_int(string flag, string raw) → int ⇥ string {
     return parsed
 }
 
-fn require_flag_value(list<string> argv, int index, string flag) → string ⇥ string {
+fn require_flag_value(list<string> argv, signed index, string flag) → string ⇥ string {
     if index + 1 ≽ argv.length() {
         throw "option § requires an integer value"(flag)
     }
@@ -207,12 +207,12 @@ fn require_flag_value(list<string> argv, int index, string flag) → string ⇥ 
 
 @ public
 fn parse_args(list<string> argv) → Options ⇥ string {
-    mut int budget ← DEFAULT_BUDGET
-    mut int top ← DEFAULT_TOP
+    mut signed budget ← DEFAULT_BUDGET
+    mut signed top ← DEFAULT_TOP
     mut bool include_tests ← false
     mut bool gate ← false
     mut bool help ← false
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ argv.length() {
         let string arg ← argv[i]
@@ -255,7 +255,7 @@ fn parse_args(list<string> argv) → Options ⇥ string {
     return Options { budget = budget, top = top, include_tests = include_tests, gate = gate, help = help }
 }
 
-fn print_ranked(list<FnScore> items, int top) → void {
+fn print_ranked(list<FnScore> items, signed top) → void {
     for from items at [idx] let f {
         if idx ≽ top {
             break
@@ -294,7 +294,7 @@ main {
 
     mut list<FnScore> prod ← []
     mut list<FnScore> tests ← []
-    mut int files ← 0
+    mut signed files ← 0
 
     for ∞ while true {
         let string ∪ none raw_line ← console.read_line()
@@ -331,7 +331,7 @@ main {
             }
         }
         catch err {
-            let int preview_len ← 80 ⊓ line.length()
+            let signed preview_len ← 80 ⊓ line.length()
             console.warn_line("warning: skipping unparseable line: §"(line.slice(0, preview_len)))
         }
     }
@@ -342,13 +342,13 @@ main {
     }
 
     print "=== complexity census · § files · rust-code-analysis cyclomatic ==="(files)
-    mut list<int> prod_scores ← []
-    mut map<string, list<int>> by_crate ← {}
+    mut list<signed> prod_scores ← []
+    mut map<string, list<signed>> by_crate ← {}
     mut list<string> crate_names ← []
 
     for from prod let f {
         prod_scores.append(f.score)
-        let list<int> ∪ none existing ← by_crate.get(f.crate_name)
+        let list<signed> ∪ none existing ← by_crate.get(f.crate_name)
 
         if existing ⊨ none {
             crate_names.append(f.crate_name)
@@ -363,7 +363,7 @@ main {
     let list<string> sorted_crates ← sort via asc from crate_names
 
     for from sorted_crates let crate_name {
-        let list<int> scores ← by_crate[crate_name]
+        let list<signed> scores ← by_crate[crate_name]
         print census(crate_name, scores)
     }
 
@@ -376,7 +376,7 @@ main {
     print_ranked(over, opts.top)
 
     if opts.include_tests and tests.length() ≻ 0 {
-        let list<int> test_scores ← tests.map(fn (FnScore f) ∴ f.score)
+        let list<signed> test_scores ← tests.map(fn (FnScore f) ∴ f.score)
         print ""
         print "=== test surfaces (separate census) ==="
         print census("POOLED (tests)", test_scores)

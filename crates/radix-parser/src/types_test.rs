@@ -51,8 +51,8 @@ fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeEx
 #[test]
 fn policy_generic_argument_rejects_glyphs() {
     for source in [
-        "functio f(Heap<numerus, via ∑> x) → vacuum {}",
-        "incipit { sit Heap<numerus, via ∑> x ← empty }",
+        "functio f(Heap<signatus, via ∑> x) → vacuum {}",
+        "incipit { sit Heap<signatus, via ∑> x ← empty }",
     ] {
         parse_errors_include_issue(
             source,
@@ -64,7 +64,7 @@ fn policy_generic_argument_rejects_glyphs() {
 
 #[test]
 fn rejects_postfix_array_param_type() {
-    let result = parse_program_la("functio sum(numerus[] items) → numerus { redde 0 }");
+    let result = parse_program_la("functio sum(bivalens[] items) → bivalens { redde 0 }");
     assert!(
         !result.success(),
         "postfix array param type must be rejected, got {:?}",
@@ -132,8 +132,9 @@ fn invalid_type_tensor_sugar_angle_form_carries_sugar_discriminator() {
 
 #[test]
 fn parses_own_and_copy_type_position_markers() {
-    let result =
-        parse_ok_la("sit lista<numerus> owned ← own vacua\nsit lista<numerus> copied ← copy vacua");
+    let result = parse_ok_la(
+        "sit lista<signatus> owned ← own vacua\nsit lista<signatus> copied ← copy vacua",
+    );
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(owned) = &program.statements[0].kind else {
         panic!("expected owned binding");
@@ -154,7 +155,7 @@ fn parses_own_and_copy_type_position_markers() {
 #[test]
 fn parses_own_copy_markers_on_function_params() {
     let result =
-        parse_ok_la("functio f(own lista<numerus> xs, copy lista<numerus> ys) → vacuum {}");
+        parse_ok_la("functio f(own lista<signatus> xs, copy lista<signatus> ys) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -171,13 +172,13 @@ fn parses_own_copy_markers_on_function_params() {
 
 #[test]
 fn own_and_copy_remain_binding_names() {
-    let _ = parse_ok_la("incipit { sit numerus own ← 1\n sit numerus copy ← 2 }");
+    let _ = parse_ok_la("incipit { sit signatus own ← 1\n sit signatus copy ← 2 }");
 }
 
 #[test]
 fn parses_type_position_markers_on_fn_type_params() {
     let result = parse_ok_la(
-        "typus Handler = (de textus, varia numerus, own lista<numerus>, copy textus) → vacuum",
+        "typus Handler = (de textus, varia signatus, own lista<signatus>, copy textus) → vacuum",
     );
     let program = result.program.as_ref().expect("program");
     let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
@@ -206,7 +207,7 @@ fn parses_type_position_markers_on_fn_type_params() {
 
 #[test]
 fn parses_type_position_markers_on_closure_params() {
-    let result = parse_ok_la("sit _ f ← functio (de textus x, own lista<numerus> xs) ∴ xs");
+    let result = parse_ok_la("sit _ f ← functio (de textus x, own lista<signatus> xs) ∴ xs");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(binding) = &program.statements[0].kind else {
         panic!("expected fixum");
@@ -249,7 +250,7 @@ fn union_type_preserves_member_modes_when_flattening() {
 fn function_type_arrow_is_greedy_over_union_tail() {
     // The return type consumes `∪ nihil`, so the union sits inside the arrow
     // and the function type itself is not a union member.
-    let result = parse_ok_la("typus Probe = (numerus) → numerus ∪ nihil");
+    let result = parse_ok_la("typus Probe = (signatus) → signatus ∪ nihil");
     let program = result.program.as_ref().expect("program");
     let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
         panic!("expected type alias");
@@ -265,7 +266,7 @@ fn function_type_arrow_is_greedy_over_union_tail() {
     };
     assert_eq!(members.len(), 2);
     assert!(
-        matches!(&members[0].kind, TypeExprKind::Named(n, _) if result.interner.resolve(n.name) == "numerus")
+        matches!(&members[0].kind, TypeExprKind::Named(n, _) if result.interner.resolve(n.name) == "signatus")
     );
     assert!(
         matches!(&members[1].kind, TypeExprKind::Named(n, _) if result.interner.resolve(n.name) == "nihil")
@@ -393,8 +394,8 @@ fn parses_list_infer_element_hole() {
 #[test]
 fn types_test_parses_queue_and_stack_bounded_type_forms() {
     let cases: &[(&str, &str, &[&str])] = &[
-        ("typus X = queue<numerus>", "queue", &["numerus"]),
-        ("typus X = queue<numerus, 8>", "queue", &["numerus", "8"]),
+        ("typus X = queue<signatus>", "queue", &["signatus"]),
+        ("typus X = queue<signatus, 8>", "queue", &["signatus", "8"]),
         ("typus X = stack<textus>", "stack", &["textus"]),
         ("typus X = stack<textus, 8>", "stack", &["textus", "8"]),
     ];
@@ -434,7 +435,7 @@ fn types_test_parses_queue_and_stack_bounded_type_forms() {
 #[test]
 fn types_test_parses_proposed_bounded_type_forms() {
     let cases: &[(&str, &str, &[&str])] = &[
-        ("typus X = lista<numerus, 8>", "lista", &["numerus", "8"]),
+        ("typus X = lista<signatus, 8>", "lista", &["signatus", "8"]),
         ("typus X = textus<8>", "textus", &["8"]),
         ("typus X = ascii<8>", "ascii", &["8"]),
     ];
@@ -957,7 +958,7 @@ fn parses_sparsa_with_infer_shape_hole() {
 
 #[test]
 fn parses_tuple_type_with_two_elements() {
-    let result = parse_ok_la("functio f(iuncta<textus, numerus> pair) → vacuum {}");
+    let result = parse_ok_la("functio f(iuncta<textus, signatus> pair) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -974,13 +975,13 @@ fn parses_tuple_type_with_two_elements() {
     let TypeExprKind::Named(second, _) = &generic_arg_type(&params[1]).kind else {
         panic!("expected second element type");
     };
-    assert_eq!(result.interner.resolve(second.name), "numerus");
+    assert_eq!(result.interner.resolve(second.name), "signatus");
 }
 
 #[test]
 fn parses_labeled_and_unlabeled_tuple_type_arguments() {
     let result =
-        parse_ok_la("functio f(iuncta<gx: textus, numerus, fixum: fractus> pair) → vacuum {}");
+        parse_ok_la("functio f(iuncta<gx: textus, signatus, fixum: fractus> pair) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -1037,7 +1038,7 @@ fn parses_labeled_tuple_infer_argument() {
 
 #[test]
 fn rejects_duplicate_tuple_labels_at_the_duplicate_label() {
-    let source = "functio f(iuncta<gx: f32, gx: numerus> pair) → vacuum {}";
+    let source = "functio f(iuncta<gx: f32, gx: signatus> pair) → vacuum {}";
     let result = parse_program_la(source);
     let error = result
         .errors
@@ -1056,7 +1057,7 @@ fn rejects_duplicate_tuple_labels_at_the_duplicate_label() {
 
 #[test]
 fn rejects_tuple_label_spelling_on_call_site_type_arguments() {
-    let source = "incipit { sit _ x ← f<gx: numerus>(x) }";
+    let source = "incipit { sit _ x ← f<gx: signatus>(x) }";
     let result = parse_program_la(source);
     let colon = u32::try_from(source.find(':').expect("label colon")).expect("offset fits u32");
     // The failed type-argument attempt falls back to the (retired) ASCII
@@ -1110,7 +1111,7 @@ fn labeled_tuple_arity_cap_counts_labeled_elements() {
 
 #[test]
 fn parses_promissum_failable_type_with_exit_arrow_channel() {
-    let result = parse_ok_la("functio f(fiet<numerus ⇥ textus> future) → vacuum {}");
+    let result = parse_ok_la("functio f(fiet<signatus ⇥ textus> future) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -1121,7 +1122,7 @@ fn parses_promissum_failable_type_with_exit_arrow_channel() {
     let TypeExprKind::Named(success, _) = &success.kind else {
         panic!("expected success type");
     };
-    assert_eq!(result.interner.resolve(success.name), "numerus");
+    assert_eq!(result.interner.resolve(success.name), "signatus");
     let TypeExprKind::Named(alternate, _) = &alternate.kind else {
         panic!("expected alternate type");
     };
@@ -1131,7 +1132,7 @@ fn parses_promissum_failable_type_with_exit_arrow_channel() {
 #[test]
 fn rejects_promissum_comma_alternate_type() {
     parse_errors_include_issue(
-        "functio f(fiet<numerus, textus> future) → vacuum {}",
+        "functio f(fiet<signatus, textus> future) → vacuum {}",
         ParseErrorKind::TypeInvalid,
         radix_diagnostics::DiagnosticId::PromiseAlternateUsesExitArrow,
     );
@@ -1179,7 +1180,7 @@ fn parses_tuple_with_single_element() {
 #[test]
 fn parses_tuple_with_nested_types() {
     let result =
-        parse_ok_la("functio f(iuncta<lista<textus>, iuncta<numerus, f32>> nested) → vacuum {}");
+        parse_ok_la("functio f(iuncta<lista<textus>, iuncta<signatus, f32>> nested) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -1241,13 +1242,13 @@ fn parses_ratio_type_with_mandatory_labels_and_holes() {
 
 #[test]
 fn parses_ratio_as_an_ordinary_binding_name() {
-    let _ = parse_ok_la("sit numerus ratio ← 3\nfunctio f(f32 ratio) → vacuum {}");
+    let _ = parse_ok_la("sit signatus ratio ← 3\nfunctio f(f32 ratio) → vacuum {}");
 }
 
 #[test]
 fn rejects_unlabeled_ratio_type_argument_with_targeted_issue() {
     expect_expected_issue(
-        "functio f(ratio<f32, w: numerus> value) → vacuum {}",
+        "functio f(ratio<f32, w: signatus> value) → vacuum {}",
         radix_diagnostics::DiagnosticId::RatioTypeArgLabelRequired,
     );
 }
@@ -1287,7 +1288,7 @@ fn record_underscore_argument_still_requires_label() {
 
 #[test]
 fn rejects_duplicate_ratio_labels_at_the_duplicate_label() {
-    let source = "functio f(ratio<g: f32, g: numerus> value) → vacuum {}";
+    let source = "functio f(ratio<g: f32, g: signatus> value) → vacuum {}";
     let result = parse_program_la(source);
     let error = result
         .errors
@@ -1299,7 +1300,7 @@ fn rejects_duplicate_ratio_labels_at_the_duplicate_label() {
         })
         .expect("duplicate label diagnostic");
     let duplicate_label_start =
-        u32::try_from(source.rfind('g').expect("duplicate label")).expect("offset fits u32");
+        u32::try_from(source.rfind("g:").expect("duplicate label")).expect("offset fits u32");
     assert_eq!(error.span.start, duplicate_label_start);
     assert_eq!(error.span.end, duplicate_label_start + 1);
 }
@@ -1370,7 +1371,7 @@ fn parses_union_hole_return_type() {
 #[test]
 fn parses_union_hole_function_parameter_slot() {
     // `(∪)` as a parameter slot inside a function-type annotation.
-    let result = parse_ok_la("functio f((∪) → numerus cb) → vacuum {}");
+    let result = parse_ok_la("functio f((∪) → signatus cb) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -1475,7 +1476,7 @@ fn union_hole_keeps_infer_and_binary_union_unchanged() {
     );
 
     // `A ∪ B` explicit unions keep their meaning.
-    let result = parse_ok_la("functio f(numerus ∪ textus value) → vacuum {}");
+    let result = parse_ok_la("functio f(signatus ∪ textus value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -1485,7 +1486,7 @@ fn union_hole_keeps_infer_and_binary_union_unchanged() {
     };
     assert_eq!(members.len(), 2);
     assert!(
-        matches!(&members[0].kind, TypeExprKind::Named(n, _) if result.interner.resolve(n.name) == "numerus")
+        matches!(&members[0].kind, TypeExprKind::Named(n, _) if result.interner.resolve(n.name) == "signatus")
     );
     assert!(
         matches!(&members[1].kind, TypeExprKind::Named(n, _) if result.interner.resolve(n.name) == "textus")
@@ -1777,8 +1778,8 @@ fn param_int_wrong_arity_has_issue_and_count() {
 fn builtin_type_heads_cross_parser_wall_with_typed_identity() {
     use radix_syntax::SyntaxBuiltinTypeHead;
 
-    let int_ty = binding_annotation("sit numerus x ← 1");
-    assert_eq!(int_ty.builtin_head, Some(SyntaxBuiltinTypeHead::Integer));
+    let int_ty = binding_annotation("sit signatus x ← 1");
+    assert_eq!(int_ty.builtin_head, Some(SyntaxBuiltinTypeHead::Signed));
 
     let list_ty = binding_annotation("sit lista<textus> xs ← vacua");
     assert_eq!(list_ty.builtin_head, Some(SyntaxBuiltinTypeHead::List));
@@ -1853,7 +1854,7 @@ fn bounded_text_and_ascii_bracket_syntax_parses_in_en_and_la() {
             match (self.english, text) {
                 (true, "string") | (false, "textus") => Some("textus"),
                 (_, "ascii") => Some("ascii"),
-                (true, "int") | (false, "numerus") => Some("numerus"),
+                (true, "signed") | (false, "signatus") => Some("signatus"),
                 _ => None,
             }
         }
@@ -1861,7 +1862,7 @@ fn bounded_text_and_ascii_bracket_syntax_parses_in_en_and_la() {
             [
                 ("textus", if self.english { "string" } else { "textus" }),
                 ("ascii", "ascii"),
-                ("numerus", if self.english { "int" } else { "numerus" }),
+                ("signatus", if self.english { "signed" } else { "signatus" }),
             ]
             .into_iter()
             .map(|(a, b)| (a.into(), b.into()))
@@ -1954,18 +1955,18 @@ fn bounded_text_and_ascii_bracket_syntax_parses_in_en_and_la() {
 fn bracketed_container_capacities_and_list_ranges_parse() {
     let result = parse_ok_la(
         "functio f<magnitudo N>(\n\
-             lista<numerus, [8]> a,\n\
-             lista<numerus, [_]> b,\n\
-             lista<numerus, [N + 1]> c,\n\
-             lista<numerus, [1 … 8]> d,\n\
-             lista<numerus, [1 ‥ 8]> e,\n\
-             lista<numerus, [1 … ∞]> g,\n\
+             lista<signatus, [8]> a,\n\
+             lista<signatus, [_]> b,\n\
+             lista<signatus, [N + 1]> c,\n\
+             lista<signatus, [1 … 8]> d,\n\
+             lista<signatus, [1 ‥ 8]> e,\n\
+             lista<signatus, [1 … ∞]> g,\n\
              vector<f32, [4]> h,\n\
              vector<f32, [_]> i,\n\
-             queue<numerus, [8]> j,\n\
-             queue<numerus, [_]> k,\n\
-             stack<numerus, [8]> l,\n\
-             stack<numerus, [_]> m\n\
+             queue<signatus, [8]> j,\n\
+             queue<signatus, [_]> k,\n\
+             stack<signatus, [8]> l,\n\
+             stack<signatus, [_]> m\n\
          ) → vacuum {}",
     );
     let StmtKind::Func(f) = &result.program.as_ref().unwrap().statements[0].kind else {
@@ -2000,8 +2001,8 @@ fn bracketed_container_capacities_and_list_ranges_parse() {
         "functio f(textus[1 … 8] s) {}",
         "functio f(ascii[1 … 8] s) {}",
         "functio f(vector<f32, [1 … 4]> v) {}",
-        "functio f(queue<numerus, [1 … 8]> q) {}",
-        "functio f(stack<numerus, [1 … 8]> s) {}",
+        "functio f(queue<signatus, [1 … 8]> q) {}",
+        "functio f(stack<signatus, [1 … 8]> s) {}",
     ] {
         let parsed = parse_program_la(rejected);
         assert!(
@@ -2117,8 +2118,9 @@ fn parameterized_numeric_arity_reports_full_count() {
 
 #[test]
 fn parses_stream_carrier_with_optional_alternate() {
-    let parsed =
-        parse_ok_la("functio f(flumen<numerus> a, flumen<flumen<numerus> ⇥ textus> b) → vacuum {}");
+    let parsed = parse_ok_la(
+        "functio f(flumen<signatus> a, flumen<flumen<signatus> ⇥ textus> b) → vacuum {}",
+    );
     let StmtKind::Func(func) = &parsed.program.as_ref().expect("program").statements[0].kind else {
         panic!("expected function");
     };
@@ -2132,14 +2134,14 @@ fn parses_stream_carrier_with_optional_alternate() {
     assert!(matches!(&item.kind, TypeExprKind::AsyncCursor(_, None)));
     let missing_argument = parse_program_la("functio f(flumen x) → vacuum {}");
     assert!(!missing_argument.success());
-    let missing_close = parse_program_la("functio f(flumen<numerus x) → vacuum {}");
+    let missing_close = parse_program_la("functio f(flumen<signatus x) → vacuum {}");
     assert!(!missing_close.success());
 }
 
 #[test]
 fn parses_async_and_generator_carrier_keywords() {
     let parsed = parse_ok_la(
-        "functio f(fiet<fiunt<numerus>> a, fiunt<fiet<numerus>> b, fiet<numerus ⇥ textus> c) → vacuum {}",
+        "functio f(fiet<fiunt<signatus>> a, fiunt<fiet<signatus>> b, fiet<signatus ⇥ textus> c) → vacuum {}",
     );
     let StmtKind::Func(func) = &parsed.program.as_ref().expect("program").statements[0].kind else {
         panic!("expected function");
@@ -2150,10 +2152,10 @@ fn parses_async_and_generator_carrier_keywords() {
         func.params[2].ty.kind,
         TypeExprKind::PromiseFailable(_, _)
     ));
-    assert!(!parse_program_la("functio f(fiet<numerus ⇥> x) → vacuum {}").success());
+    assert!(!parse_program_la("functio f(fiet<signatus ⇥> x) → vacuum {}").success());
 
     let patterns = parse_ok_la(
-        "discerne x { casu fiet<numerus> ergo tacet casu fiunt<numerus> ergo tacet casu flumen<numerus> ergo tacet }",
+        "discerne x { casu fiet<signatus> ergo tacet casu fiunt<signatus> ergo tacet casu flumen<signatus> ergo tacet }",
     );
     let StmtKind::Match(stmt) = &patterns.program.as_ref().expect("program").statements[0].kind
     else {

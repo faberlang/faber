@@ -17,11 +17,11 @@ genus Fahrenheit {
 }
 
 genus Lectio {
-    varia numerus valor
+    varia signatus valor
 }
 
 genus Mensura {
-    varia numerus valor
+    varia signatus valor
 }
 
 @ conversio

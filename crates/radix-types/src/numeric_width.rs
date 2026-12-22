@@ -2185,11 +2185,11 @@ pub fn lower_ranged_word_with_sizes(
     }
     let width = if let Some(width) = int_width {
         width
-    } else if matches!(marker, "numerus" | "int")
-        || matches!(width_arg, GenericArgExpr::Type(ty) if ty.builtin_head == Some(radix_syntax::SyntaxBuiltinTypeHead::Integer))
+    } else if matches!(marker, "signatus" | "signed")
+        || matches!(width_arg, GenericArgExpr::Type(ty) if matches!(ty.builtin_head, Some(radix_syntax::SyntaxBuiltinTypeHead::Integer | radix_syntax::SyntaxBuiltinTypeHead::Signed)))
     {
-        // `int` / `numerus` is admitted as a range width for ranged policy types only
-        // (mapping to its `i64` carrier); bare `trapping<int>` and standalone sugar stay rejected.
+        // `signed` / `signatus` is admitted as a range width for ranged policy types only
+        // (mapping to its `i64` carrier); bare `trapping<signed>` and standalone sugar stay rejected.
         NumericWidth::I64
     } else {
         match NumericWidth::from_marker(marker, Primitive::Int) {
@@ -2857,7 +2857,7 @@ pub const TENSOR_INDEX_VECTOR_MSG: &str = "tensor index vector requires lista of
 
 /// Shared rejection text for decimal scalars used as positions.
 /// A scaled numeric value is not an integer storage index.
-pub const DECIMAL_INDEX_SCALAR_MSG: &str = "decimal-width numerus cannot index; decimal widths are scaled values, not positions — use an integer width such as i32";
+pub const DECIMAL_INDEX_SCALAR_MSG: &str = "decimal-width signatus cannot index; decimal widths are scaled values, not positions — use an integer width such as i32";
 
 /// Shared rejection text for decimal-element tensor means.
 /// No result carrier is selected for scaled decimal elements by `tensor_media_width`.

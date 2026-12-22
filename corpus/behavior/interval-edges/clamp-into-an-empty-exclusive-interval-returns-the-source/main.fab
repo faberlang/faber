@@ -10,12 +10,12 @@ import from "norma:console"
 
 # An exclusive interval whose bounds meet has no member; clamping into it
 # does not trap and hands the source value back.
-fn bounds() → range<int> {
+fn bounds() → range<signed> {
     return 5 ‥ 5
 }
 
 main {
-    let range<int> window ← bounds()
+    let range<signed> window ← bounds()
     console.out ⇇ "§\n"(window.clamp(3))
     console.out ⇇ "§\n"(window.clamp(8))
 }

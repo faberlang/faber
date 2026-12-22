@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio konst() → u8 ⇥ numerus {
+functio konst() → u8 ⇥ signatus {
     redde 200 ↦ u8
 }

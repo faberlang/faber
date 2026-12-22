@@ -309,7 +309,7 @@ fn adamw_1d_step(mut AdamW1D64 st, AdamWHypers hp) → void {
 }
 
 @ public
-fn outside(f64 got, f64 want, f64 atol, f64 rtol) → int {
+fn outside(f64 got, f64 want, f64 atol, f64 rtol) → signed {
     let _ got_bits ← (got ↦ b64) ↦ u64
     let _ got_exponent ← got_bits ⇒ 52 ∧ 2047 ∷ u64
     let _ want_bits ← (want ↦ b64) ↦ u64
@@ -322,7 +322,7 @@ fn outside(f64 got, f64 want, f64 atol, f64 rtol) → int {
     return 0
 }
 
-fn ortho_error(list<f64> x, int m, int n) → f64 {
+fn ortho_error(list<f64> x, signed m, signed n) → f64 {
     mut f64 err_sq ← 0.0
 
     for exclusive m let i {
@@ -344,7 +344,7 @@ fn ortho_error(list<f64> x, int m, int n) → f64 {
     return err_sq.sqrt()
 }
 
-fn gram_xxt_f64(list<f64> x, int m, int n) → list<f64> {
+fn gram_xxt_f64(list<f64> x, signed m, signed n) → list<f64> {
     mut list<f64> a ← []
 
     for exclusive m let i {
@@ -362,7 +362,7 @@ fn gram_xxt_f64(list<f64> x, int m, int n) → list<f64> {
     return a
 }
 
-fn poly_b_f64(list<f64> a, int m) → list<f64> {
+fn poly_b_f64(list<f64> a, signed m) → list<f64> {
     mut list<f64> bmat ← []
 
     for exclusive m let i {
@@ -380,7 +380,7 @@ fn poly_b_f64(list<f64> a, int m) → list<f64> {
     return bmat
 }
 
-fn ns_one_iter_f64(mut list<f64> x, int m, int n) → void {
+fn ns_one_iter_f64(mut list<f64> x, signed m, signed n) → void {
     let list<f64> a ← gram_xxt_f64(x, m, n)
     let list<f64> bmat ← poly_b_f64(a, m)
     mut list<f64> x_next ← []
@@ -402,10 +402,10 @@ fn ns_one_iter_f64(mut list<f64> x, int m, int n) → void {
     }
 }
 
-fn orient_norm_f64(list<f64> bn_ref, int rows, int cols, f64 inv_norm) → list<f64> {
+fn orient_norm_f64(list<f64> bn_ref, signed rows, signed cols, f64 inv_norm) → list<f64> {
     let bool tall ← rows ≻ cols
-    mut int m ← rows
-    mut int n ← cols
+    mut signed m ← rows
+    mut signed n ← cols
 
     if tall {
         m ← cols
@@ -428,7 +428,7 @@ fn orient_norm_f64(list<f64> bn_ref, int rows, int cols, f64 inv_norm) → list<
     return x
 }
 
-fn check_muon_2d<size R, size C>(tensor<f32, [R, C]> pn, tensor<f32, [R, C]> bn, int rows, int cols, int layer, f64 scale) → list<int> {
+fn check_muon_2d<size R, size C>(tensor<f32, [R, C]> pn, tensor<f32, [R, C]> bn, signed rows, signed cols, signed layer, f64 scale) → list<signed> {
     let list<f32> pn_flat ← pn.flatten()
     let list<f32> bn_flat ← bn.flatten()
     mut list<f64> p_ref ← []
@@ -455,8 +455,8 @@ fn check_muon_2d<size R, size C>(tensor<f32, [R, C]> pn, tensor<f32, [R, C]> bn,
 
     let f64 inv_norm ← 1.0 / (sumsq.sqrt() + 1.0e-7)
     let bool tall ← rows ≻ cols
-    mut int m ← rows
-    mut int n ← cols
+    mut signed m ← rows
+    mut signed n ← cols
 
     if tall {
         m ← cols
@@ -471,18 +471,18 @@ fn check_muon_2d<size R, size C>(tensor<f32, [R, C]> pn, tensor<f32, [R, C]> bn,
     }
 
     let f64 err5 ← ortho_error(x, m, n)
-    mut int improved ← 0
+    mut signed improved ← 0
 
     if err5 ≺ err0 {
         improved ← 1
     }
 
-    mut int bad_p ← 0
-    mut int bad_b ← 0
+    mut signed bad_p ← 0
+    mut signed bad_b ← 0
 
     for exclusive rows let r {
         for exclusive cols let c {
-            let int idx ← r * cols + c
+            let signed idx ← r * cols + c
             mut f64 orth ← x[r * cols + c]
 
             if tall {
@@ -498,13 +498,13 @@ fn check_muon_2d<size R, size C>(tensor<f32, [R, C]> pn, tensor<f32, [R, C]> bn,
     return [bad_p, bad_b, improved]
 }
 
-fn check_adamw_1d(tensor<f32, [64]> pn, tensor<f32, [64]> mn, tensor<f32, [64]> vn, int layer) → list<int> {
+fn check_adamw_1d(tensor<f32, [64]> pn, tensor<f32, [64]> mn, tensor<f32, [64]> vn, signed layer) → list<signed> {
     let list<f32> pn_flat ← pn.flatten()
     let list<f32> mn_flat ← mn.flatten()
     let list<f32> vn_flat ← vn.flatten()
-    mut int bad_p ← 0
-    mut int bad_m ← 0
-    mut int bad_v ← 0
+    mut signed bad_p ← 0
+    mut signed bad_m ← 0
+    mut signed bad_v ← 0
 
     for exclusive 64 let i {
         let f64 p ← 1.0 + (((i * 5 + layer * 3) % 7 - 3) ↦ f64) * 0.0625
@@ -522,7 +522,7 @@ fn check_adamw_1d(tensor<f32, [64]> pn, tensor<f32, [64]> mn, tensor<f32, [64]> 
     return [bad_p, bad_m, bad_v]
 }
 
-fn make_muon_param<size R, size C>(int layer) → MuonParam<size R, size C> {
+fn make_muon_param<size R, size C>(signed layer) → MuonParam<size R, size C> {
     mut tensor<f32, [R, C]> p ← tensor<f32, [R, C]> {}
     mut tensor<f32, [R, C]> g ← tensor<f32, [R, C]> {}
     mut tensor<f32, [R, C]> b ← tensor<f32, [R, C]> {}
@@ -545,7 +545,7 @@ fn make_muon_scratch<size M, size N>() → MuonScratch<size M, size N> {
     return MuonScratch<size M, size N> { x0 = x0, x1 = x1, a = a, a2 = a2, bmat = bmat, bx = bx, ss = ss }
 }
 
-fn make_adamw_1d(int layer) → AdamW1D64 {
+fn make_adamw_1d(signed layer) → AdamW1D64 {
     mut tensor<f32, [64]> p ← tf32[64] {}
     mut tensor<f32, [64]> g ← tf32[64] {}
     mut tensor<f32, [64]> m ← tf32[64] {}
@@ -558,9 +558,9 @@ fn make_adamw_1d(int layer) → AdamW1D64 {
 }
 
 @ cli { name = "muon-layer-expr" }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     let MuonHypers mhp ← MuonHypers { beta = 0.95, eps = 1.0e-7, lr = 0.02, decay = 0.9998, a_ns = 3.4445, b_ns = -4.775, c_ns = 2.0315 }
     let AdamWHypers ahp ← AdamWHypers { lr = 0.001, decay = 0.99999, b1 = 0.9, omb1 = 0.1, b2 = 0.999, omb2 = 0.001, eps = 1.0e-8, bc1 = 0.6513215599, bc2 = 0.00995511979025179 }
     let f64 tall_scale_f64 ← 2.0.sqrt()
@@ -598,15 +598,15 @@ main args args {
         adamw_1d_step(mut mlp_norm, ahp)
     }
 
-    let list<int> cq ← check_muon_2d(q.pn, q.bn, 64, 64, 0, 1.0)
-    let list<int> ck ← check_muon_2d(k.pn, k.bn, 32, 64, 1, 1.0)
-    let list<int> cv ← check_muon_2d(v.pn, v.bn, 32, 64, 2, 1.0)
-    let list<int> co ← check_muon_2d(o.pn, o.bn, 64, 64, 3, 1.0)
-    let list<int> cgate ← check_muon_2d(gate.pn, gate.bn, 128, 64, 4, tall_scale_f64)
-    let list<int> cup ← check_muon_2d(up.pn, up.bn, 128, 64, 5, tall_scale_f64)
-    let list<int> cdown ← check_muon_2d(down.pn, down.bn, 64, 128, 6, 1.0)
-    let list<int> can ← check_adamw_1d(attn_norm.pn, attn_norm.mn, attn_norm.vn, 0)
-    let list<int> cmn ← check_adamw_1d(mlp_norm.pn, mlp_norm.mn, mlp_norm.vn, 1)
+    let list<signed> cq ← check_muon_2d(q.pn, q.bn, 64, 64, 0, 1.0)
+    let list<signed> ck ← check_muon_2d(k.pn, k.bn, 32, 64, 1, 1.0)
+    let list<signed> cv ← check_muon_2d(v.pn, v.bn, 32, 64, 2, 1.0)
+    let list<signed> co ← check_muon_2d(o.pn, o.bn, 64, 64, 3, 1.0)
+    let list<signed> cgate ← check_muon_2d(gate.pn, gate.bn, 128, 64, 4, tall_scale_f64)
+    let list<signed> cup ← check_muon_2d(up.pn, up.bn, 128, 64, 5, tall_scale_f64)
+    let list<signed> cdown ← check_muon_2d(down.pn, down.bn, 64, 128, 6, 1.0)
+    let list<signed> can ← check_adamw_1d(attn_norm.pn, attn_norm.mn, attn_norm.vn, 0)
+    let list<signed> cmn ← check_adamw_1d(mlp_norm.pn, mlp_norm.mn, mlp_norm.vn, 1)
 
     print "unit muon-hybrid-layer"
     print "bytes_per_unit 740864"

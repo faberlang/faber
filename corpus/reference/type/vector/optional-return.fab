@@ -35,7 +35,7 @@ import from "norma:console"
 #   [0.0, 0.0, 0.0]
 #   none
 
-fn normal(int code) → vector<f32, [3]> ∪ none {
+fn normal(signed code) → vector<f32, [3]> ∪ none {
     if code ≡ 1 then return [-1.0, 0.0, 0.0] ↦ vector<f32, [3]>
 
     return null

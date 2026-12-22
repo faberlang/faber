@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio pick(numerus ∪ nihil value vel nulla) → numerus ∪ nihil {
+functio pick(signatus ∪ nihil value vel nulla) → signatus ∪ nihil {
     redde value
 }

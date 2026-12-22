@@ -134,8 +134,8 @@ fn diamond_body_helper(stem: &str, seed: usize, body_lines: usize) -> String {
         return String::new();
     }
     let mut lines = vec![
-        format!("\nfn {stem}_work(int x) → int {{"),
-        "    mut int acc ← x % 997".to_owned(),
+        format!("\nfn {stem}_work(signed x) → signed {{"),
+        "    mut signed acc ← x % 997".to_owned(),
     ];
     for step in 0..body_lines {
         let delta = ((seed + step) % 7) + 1;
@@ -168,7 +168,7 @@ fn build_diamond_fixture(root: &Path) -> (PathBuf, PathBuf) {
     );
     write_file(
         &extlib_dir.join("src/badge.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn tag() → int {\n    return 7001\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn tag() → signed {\n    return 7001\n}\n",
     );
 
     write_file(
@@ -181,34 +181,34 @@ fn build_diamond_fixture(root: &Path) -> (PathBuf, PathBuf) {
     write_file(
         &consumer_dir.join("src/core/leaf.fab"),
         &format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule leaf\n{leaf_extra}\n@ public\nfn leaf_base(int x) → int {{\n    return leaf_work(x) + 11\n}}\n\n@ public\nfn leaf_sel() → int {{\n    return 13\n}}\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule leaf\n{leaf_extra}\n@ public\nfn leaf_base(signed x) → signed {{\n    return leaf_work(x) + 11\n}}\n\n@ public\nfn leaf_sel() → signed {{\n    return 13\n}}\n"
         ),
     );
     let core_util_extra = diamond_body_helper("core_util", 2, body_lines);
     write_file(
         &consumer_dir.join("src/core/util.fab"),
         &format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"./leaf\" let core_leaf\nimport from \"extlib:badge\" let b\n{core_util_extra}\n@ public\nfn util_val(int x) → int {{\n    return core_util_work(0) + core_leaf.leaf_base(0) + b.tag() + x\n}}\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"./leaf\" let core_leaf\nimport from \"extlib:badge\" let b\n{core_util_extra}\n@ public\nfn util_val(signed x) → signed {{\n    return core_util_work(0) + core_leaf.leaf_base(0) + b.tag() + x\n}}\n"
         ),
     );
     let alt_util_extra = diamond_body_helper("alt_util", 3, body_lines);
     write_file(
         &consumer_dir.join("src/alt/util.fab"),
         &format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"§core/leaf\" let alt_leaf\n{alt_util_extra}\n@ public\nfn alt_val(int x) → int {{\n    return alt_util_work(0) + alt_leaf.leaf_base(1) + x\n}}\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"§core/leaf\" let alt_leaf\n{alt_util_extra}\n@ public\nfn alt_val(signed x) → signed {{\n    return alt_util_work(0) + alt_leaf.leaf_base(1) + x\n}}\n"
         ),
     );
     write_file(
         &consumer_dir.join("src/core/mid_a.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule mid_a\n\nimport from \"./util\" let u\nimport from \"./leaf\" let l\n\n@ public\nfn mid_a_val(int x) → int {\n    return u.util_val(x) + l.leaf_sel()\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule mid_a\n\nimport from \"./util\" let u\nimport from \"./leaf\" let l\n\n@ public\nfn mid_a_val(signed x) → signed {\n    return u.util_val(x) + l.leaf_sel()\n}\n",
     );
     write_file(
         &consumer_dir.join("src/alt/mid_b.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule mid_b\n\nimport from \"./util\" let au\nimport from \"§core/leaf\" let l\n\n@ public\nfn mid_b_val(int x) → int {\n    return au.alt_val(x) + l.leaf_base(2)\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule mid_b\n\nimport from \"./util\" let au\nimport from \"§core/leaf\" let l\n\n@ public\nfn mid_b_val(signed x) → signed {\n    return au.alt_val(x) + l.leaf_base(2)\n}\n",
     );
     write_file(
         &consumer_dir.join("src/main.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./core/mid_a\" let ma\nimport from \"./alt/mid_b\" let mb\n\n@ public\nfn total(int x) → int {\n    return ma.mid_a_val(x) + mb.mid_b_val(x)\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./core/mid_a\" let ma\nimport from \"./alt/mid_b\" let mb\n\n@ public\nfn total(signed x) → signed {\n    return ma.mid_a_val(x) + mb.mid_b_val(x)\n}\n",
     );
 
     (vendor_home, consumer_dir)
@@ -225,23 +225,23 @@ fn build_equal_basenames_fixture(root: &Path) -> (PathBuf, PathBuf) {
     );
     write_file(
         &consumer_dir.join("src/alpha/helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\n@ public\nfn val() → int {\n    return 101\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\n@ public\nfn val() → signed {\n    return 101\n}\n",
     );
     write_file(
         &consumer_dir.join("src/alpha/caller.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule caller\n\nimport from \"./helper\" let h\n\n@ public\nfn compute() → int {\n    return h.val() + 10\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule caller\n\nimport from \"./helper\" let h\n\n@ public\nfn compute() → signed {\n    return h.val() + 10\n}\n",
     );
     write_file(
         &consumer_dir.join("src/beta/helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\n@ public\nfn val() → int {\n    return 202\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\n@ public\nfn val() → signed {\n    return 202\n}\n",
     );
     write_file(
         &consumer_dir.join("src/beta/caller.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule caller\n\nimport from \"./helper\" let h\n\n@ public\nfn compute() → int {\n    return h.val() + 20\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule caller\n\nimport from \"./helper\" let h\n\n@ public\nfn compute() → signed {\n    return h.val() + 20\n}\n",
     );
     write_file(
         &consumer_dir.join("src/main.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./alpha/caller\" let alpha\nimport from \"./beta/caller\" let beta\n\n@ public\nfn combined() → int {\n    return alpha.compute() + beta.compute()\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./alpha/caller\" let alpha\nimport from \"./beta/caller\" let beta\n\n@ public\nfn combined() → signed {\n    return alpha.compute() + beta.compute()\n}\n",
     );
 
     (vendor_home, consumer_dir)
@@ -911,8 +911,8 @@ fn replay_a4_diamond_mutation_matrix_zero_false_positives() {
         (
             "public_signature_edit",
             "src/core/leaf.fab",
-            "fn leaf_sel() → int {\n    return 13\n}",
-            "fn leaf_sel() → int {\n    return 13\n}\n\n@ public\nfn leaf_extra(int z) → int {\n    return z\n}",
+            "fn leaf_sel() → signed {\n    return 13\n}",
+            "fn leaf_sel() → signed {\n    return 13\n}\n\n@ public\nfn leaf_extra(signed z) → signed {\n    return z\n}",
             false,
         ),
         (
@@ -925,15 +925,15 @@ fn replay_a4_diamond_mutation_matrix_zero_false_positives() {
         (
             "external_badge_signature_edit",
             "extlib/src/badge.fab",
-            "fn tag() → int {\n    return 7001\n}",
-            "fn tag() → int {\n    return 7001\n}\n\n@ public\nfn version() → int {\n    return 2\n}",
+            "fn tag() → signed {\n    return 7001\n}",
+            "fn tag() → signed {\n    return 7001\n}\n\n@ public\nfn version() → signed {\n    return 2\n}",
             true,
         ),
         (
             "declaration_reorder",
             "src/core/leaf.fab",
-            "@ public\nfn leaf_base(int x) → int {\n    return leaf_work(x) + 11\n}\n\n@ public\nfn leaf_sel() → int {\n    return 13\n}",
-            "@ public\nfn leaf_sel() → int {\n    return 13\n}\n\n@ public\nfn leaf_base(int x) → int {\n    return leaf_work(x) + 11\n}",
+            "@ public\nfn leaf_base(signed x) → signed {\n    return leaf_work(x) + 11\n}\n\n@ public\nfn leaf_sel() → signed {\n    return 13\n}",
+            "@ public\nfn leaf_sel() → signed {\n    return 13\n}\n\n@ public\nfn leaf_base(signed x) → signed {\n    return leaf_work(x) + 11\n}",
             false,
         ),
         (
@@ -946,8 +946,8 @@ fn replay_a4_diamond_mutation_matrix_zero_false_positives() {
         (
             "reexport_edit",
             "src/core/leaf.fab",
-            "@ public\nfn leaf_sel() → int {",
-            "@ public\nfn leaf_alias_helper() → int {\n    return 99\n}\n\n@ public\nfn leaf_sel() → int {",
+            "@ public\nfn leaf_sel() → signed {",
+            "@ public\nfn leaf_alias_helper() → signed {\n    return 99\n}\n\n@ public\nfn leaf_sel() → signed {",
             false,
         ),
         (
@@ -1195,11 +1195,11 @@ fn replay_a4_cycle_error_preserves_diagnostic_and_misses_conservatively() {
     );
     write_file(
         &pkg_dir.join("src/a.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./b\" let b\n\n@ public\nfn fa() → int {\n    return b.fb()\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./b\" let b\n\n@ public\nfn fa() → signed {\n    return b.fb()\n}\n",
     );
     write_file(
         &pkg_dir.join("src/b.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./a\" let a\n\n@ public\nfn fb() → int {\n    return a.fa()\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./a\" let a\n\n@ public\nfn fb() → signed {\n    return a.fa()\n}\n",
     );
 
     let seams = test_analysis_seams();
@@ -1327,14 +1327,14 @@ locale = "en"
     );
     write_file(
         &pkg_dir.join("src/a.fab"),
-        "@ public\nfn compute() → int { return 10 + 5 }\n",
+        "@ public\nfn compute() → signed { return 10 + 5 }\n",
     );
     write_file(
         &pkg_dir.join("src/main.fab"),
         r#"import from "./a" a
 
 @ public
-const int VAL = comptime {
+const signed VAL = comptime {
     return a.compute()
 }
 

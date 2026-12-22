@@ -7,39 +7,39 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Item { mut int value }
+class Item { mut signed value }
 class Box<T> { mut T value }
 class Nested {
     mut Item child
     mut list<Item> children
-    mut int value
+    mut signed value
 }
 
-fn change(mut Nested item) → int {
+fn change(mut Nested item) → signed {
     item.value ← 9
     item.child.value ← 8
     return 0
 }
 
-fn read_nested(copy Nested item, int ignored) → int {
+fn read_nested(copy Nested item, signed ignored) → signed {
     return item.value + item.child.value + item.children[0].value
 }
 
-fn replace(mut Box<Item> item) → int {
+fn replace(mut Box<Item> item) → signed {
     item.value ← Item { value = 20 }
     return 0
 }
 
-fn read_generic(copy Box<Item> item, int ignored) → int {
+fn read_generic(copy Box<Item> item, signed ignored) → signed {
     return item.value.value
 }
 
-fn bump(mut Box<int> item) → int {
+fn bump(mut Box<signed> item) → signed {
     item.value ← 9
     return 0
 }
 
-fn read_box(copy Box<int> item, int ignored) → int {
+fn read_box(copy Box<signed> item, signed ignored) → signed {
     return item.value
 }
 
@@ -51,7 +51,7 @@ fn make(bool fail) → Item ⇥ string {
     return Item { value = 7 }
 }
 
-fn read(copy Item item) → int {
+fn read(copy Item item) → signed {
     return item.value
 }
 
@@ -63,7 +63,7 @@ main {
     mut Box<Item> generic ← Box { value = child }
     console.out ⇇ "§\n"(read_generic(copy generic, replace(mut generic)))
     console.out ⇇ "§\n"(generic.value.value)
-    mut Box<int> original ← Box { value = 3 }
+    mut Box<signed> original ← Box { value = 3 }
     console.out ⇇ "§\n"(read_box(copy original, bump(mut original)))
     console.out ⇇ "§\n"(original.value)
 

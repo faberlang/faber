@@ -8,14 +8,14 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # Key membership on a tabula reached through a type alias.
-type Scores = map<string, int>
+type Scores = map<string, signed>
 
 fn has_alias(Scores m, string key) → bool {
     return m.has(key)
 }
 
 main {
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     m.put("a", 1)
     console.out ⇇ "§ §\n"(has_alias(m, "a"), has_alias(m, "z"))
 }

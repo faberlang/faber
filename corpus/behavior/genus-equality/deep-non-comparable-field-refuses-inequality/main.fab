@@ -3,7 +3,7 @@ locale = "en"
 diagnostics = ["E0873"]
 
 +++ faber
-type Level0 = set<int>
+type Level0 = set<signed>
 type Level1 = list<Level0>
 type Level2 = list<Level1>
 type Level3 = list<Level2>

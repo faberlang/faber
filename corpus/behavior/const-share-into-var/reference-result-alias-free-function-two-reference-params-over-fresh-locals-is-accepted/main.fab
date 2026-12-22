@@ -6,14 +6,14 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {
+functio pick(de lista<signatus> a, de lista<signatus> b) → de lista<signatus> {
     redde a
 }
 
-functio f() → numerus {
-    varia lista<numerus> a ← [1]
-    varia lista<numerus> b ← [2]
-    varia lista<numerus> y ← pick(a, b)
+functio f() → signatus {
+    varia lista<signatus> a ← [1]
+    varia lista<signatus> b ← [2]
+    varia lista<signatus> y ← pick(a, b)
     redde y.longitudo()
 }
 

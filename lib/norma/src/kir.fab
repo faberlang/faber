@@ -23,74 +23,74 @@ import from "norma:value"
 
 # Decode a schema-1 target descriptor into the typed `Target` struct.
 @ public
-fn decode_target(string text_wire, int max_bytes, int max_depth) → target.Target ⇥ target.TargetError {
+fn decode_target(string text_wire, signed max_bytes, signed max_depth) → target.Target ⇥ target.TargetError {
     return target.decode_target(text_wire, max_bytes, max_depth)
 }
 
 @ public
-fn scalar_size_bytes(types.ScalarType sc) → int {
+fn scalar_size_bytes(types.ScalarType sc) → signed {
     return types.scalar_size_bytes(sc)
 }
 
 @ public
-fn kir_type_size_bytes(types.KirType ty) → int {
+fn kir_type_size_bytes(types.KirType ty) → signed {
     return types.kir_type_size_bytes(ty)
 }
 
 @ public
-fn kir_type_align_bytes(types.KirType ty) → int {
+fn kir_type_align_bytes(types.KirType ty) → signed {
     return types.kir_type_align_bytes(ty)
 }
 
 @ public
-fn fault_code_name(int code) → string {
+fn fault_code_name(signed code) → string {
     return types.fault_code_name(code)
 }
 
 # Decode a body retained by the program reader.
 @ public
-fn decode_body(sexp.Tree tree, int id, body.Limits limits) → body.Body ⇥ target.TargetError {
+fn decode_body(sexp.Tree tree, signed id, body.Limits limits) → body.Body ⇥ target.TargetError {
     return body_decode.decode(tree, id, limits)
 }
 
 # Decode a launch or a child expression retained by the program reader.
 @ public
-fn decode_launch(sexp.Tree tree, int id) → program.Launch ⇥ target.TargetError {
+fn decode_launch(sexp.Tree tree, signed id) → program.Launch ⇥ target.TargetError {
     return program.decode_launch(tree, id)
 }
 
 @ public
-fn decode_size(sexp.Tree tree, int id) → program.SizeExpr ⇥ target.TargetError {
+fn decode_size(sexp.Tree tree, signed id) → program.SizeExpr ⇥ target.TargetError {
     return program.decode_size(tree, id)
 }
 
 @ public
-fn decode_extents(sexp.Tree tree, int id) → list<program.ExtentBinding> ⇥ target.TargetError {
+fn decode_extents(sexp.Tree tree, signed id) → list<program.ExtentBinding> ⇥ target.TargetError {
     return program.decode_extents(tree, id)
 }
 
 @ public
-fn decode_params(sexp.Tree tree, int id) → list<program.Param> ⇥ target.TargetError {
+fn decode_params(sexp.Tree tree, signed id) → list<program.Param> ⇥ target.TargetError {
     return program.decode_params(tree, id)
 }
 
 @ public
-fn decode_type(sexp.Tree tree, int id) → program.TypeInfo ⇥ target.TargetError {
+fn decode_type(sexp.Tree tree, signed id) → program.TypeInfo ⇥ target.TargetError {
     return program.decode_type(tree, id)
 }
 
 @ public
-fn decode_element(sexp.Tree tree, int id) → program.ElementType ⇥ target.TargetError {
+fn decode_element(sexp.Tree tree, signed id) → program.ElementType ⇥ target.TargetError {
     return program.decode_element(tree, id)
 }
 
 @ public
-fn decode_metadata_size(sexp.Tree tree, int id) → program.MetadataSize ⇥ target.TargetError {
+fn decode_metadata_size(sexp.Tree tree, signed id) → program.MetadataSize ⇥ target.TargetError {
     return program.decode_metadata_size(tree, id)
 }
 
 @ public
-fn decode_predicate(sexp.Tree tree, int id) → program.Predicate ⇥ target.TargetError {
+fn decode_predicate(sexp.Tree tree, signed id) → program.Predicate ⇥ target.TargetError {
     return program.decode_predicate(tree, id)
 }
 
@@ -107,15 +107,15 @@ fn encode_dispatch_record(program.Program prog, list<record.StageSpec> stages) �
 @ public
 class KirLimits {
     let sexp.Limits wire
-    let int sections
-    let int target_bytes
-    let int target_depth
+    let signed sections
+    let signed target_bytes
+    let signed target_depth
 }
 
 @ public
 class Envelope {
     let sexp.Tree tree
-    let int program
+    let signed program
     let json descriptor
 }
 
@@ -133,11 +133,11 @@ class CheckedProgram {
     let program.Program value
 }
 
-fn tagged_object(sexp.Tree tree, int id, int n, int max_atom) → void ⇥ wire.WireError {
+fn tagged_object(sexp.Tree tree, signed id, signed n, signed max_atom) → void ⇥ wire.WireError {
     mut map<string, bool> seen ← empty
 
     for range 1 ‥ n let i {
-        let int entry ← wire.child(tree, id, i)
+        let signed entry ← wire.child(tree, id, i)
         wire.expect_arity(tree, entry, 2)
         let string key ← wire.string_atom(tree, wire.child(tree, entry, 0))
         reject seen.has(key) throw variant Invalid { reason ← "duplicate object key", node ← entry }
@@ -146,7 +146,7 @@ fn tagged_object(sexp.Tree tree, int id, int n, int max_atom) → void ⇥ wire.
     }
 }
 
-fn tagged_number(sexp.Tree tree, int id, int max_atom) → void ⇥ wire.WireError {
+fn tagged_number(sexp.Tree tree, signed id, signed max_atom) → void ⇥ wire.WireError {
     wire.expect_arity(tree, id, 2)
     let string number ← wire.json_number(tree, wire.child(tree, id, 1), max_atom)
 
@@ -160,8 +160,8 @@ fn tagged_number(sexp.Tree tree, int id, int max_atom) → void ⇥ wire.WireErr
 
 # Validate the tagged wire tree without interpreting program or kernel fields.
 # The reader has already bounded the arena and nesting before this traversal.
-fn tagged(sexp.Tree tree, int id, int max_atom) → void ⇥ wire.WireError {
-    let int n ← wire.arity(tree, id)
+fn tagged(sexp.Tree tree, signed id, signed max_atom) → void ⇥ wire.WireError {
+    let signed n ← wire.arity(tree, id)
     let string tag ← wire.symbol(tree, wire.child(tree, id, 0))
 
     switch tag {
@@ -186,22 +186,22 @@ fn tagged(sexp.Tree tree, int id, int max_atom) → void ⇥ wire.WireError {
     }
 }
 
-fn envelope(sexp.Tree tree, int id, KirLimits limits) → Envelope ⇥ target.TargetError {
-    mut int program ← -1
+fn envelope(sexp.Tree tree, signed id, KirLimits limits) → Envelope ⇥ target.TargetError {
+    mut signed program ← -1
     mut string text ← ""
     mut string version ← ""
 
     do {
         wire.expect_arity(tree, id, 2)
         wire.expect_tag(tree, id, "kir")
-        let int obj ← wire.child(tree, id, 1)
+        let signed obj ← wire.child(tree, id, 1)
         wire.expect_tag(tree, obj, "object")
         require wire.arity(tree, obj) ≡ 4 throw variant Invalid { reason ← "wrong envelope fields", node ← obj }
-        let int schema ← wire.string_field(tree, obj, 1, "schema", 3)
+        let signed schema ← wire.string_field(tree, obj, 1, "schema", 3)
         program ← wire.string_field(tree, obj, 1, "program", 3)
         wire.expect_tag(tree, program, "object")
         tagged(tree, program, limits.wire.atom_bytes)
-        let int target_node ← wire.string_field(tree, obj, 1, "target", 3)
+        let signed target_node ← wire.string_field(tree, obj, 1, "target", 3)
         wire.expect_arity(tree, schema, 2)
         wire.expect_tag(tree, schema, "number")
         version ← wire.unsigned_bits(tree, wire.child(tree, schema, 1))
@@ -255,11 +255,11 @@ fn parse_kir_tree(list<b8> slice, sexp.Limits wire_limits) → sexp.Tree ⇥ tar
     }
 }
 
-fn decode_collection(sexp.Tree tree, int count, KirLimits limits) → list<Envelope> ⇥ target.TargetError {
+fn decode_collection(sexp.Tree tree, signed count, KirLimits limits) → list<Envelope> ⇥ target.TargetError {
     mut list<Envelope> result ← empty
 
     for range 1 ‥ count let i {
-        mut int child ← 0
+        mut signed child ← 0
 
         do {
             child ← wire.child(tree, tree.root, i)
@@ -284,7 +284,7 @@ fn decode(list<b8> bytes, KirLimits limits) → list<Envelope> ⇥ target.Target
     let document.Selection sel ← select_kir_slice(bytes, limits)
     let sexp.Tree tree ← parse_kir_tree(bytes[sel.start ‥ sel.end], limits.wire)
     mut string root_tag ← ""
-    mut int count ← 0
+    mut signed count ← 0
 
     do {
         count ← wire.arity(tree, tree.root)

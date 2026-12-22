@@ -16,7 +16,7 @@ fn mm<size M>(tensor<f32, [M, 3]> a, tensor<f32, [3, 4]> b, mut tensor<f32, [M, 
 }
 
 main {
-    let int rows ← 0
+    let signed rows ← 0
     let size M ← rows
     let tensor<f32, [size M, 3]> a ← tf32[size M, 3] {}
     let tensor<f32, [3, 4]> b ← tf32[3, 4] {}

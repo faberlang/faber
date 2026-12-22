@@ -392,7 +392,7 @@ fn la_proof_ascii_alnum_chars_continet() {
 /// `inversa` on either receiver.
 #[test]
 fn en_surface_invert_shared_across_list_and_matrix() {
-    let lista_source = "fn probe(list<int> xs) → list<int> {\n    return xs.invert()\n}\n";
+    let lista_source = "fn probe(list<signed> xs) → list<signed> {\n    return xs.invert()\n}\n";
     let matrix_source = "fn probe(matrix<f32, [2, 2]> m) → any {\n    return m.invert()\n}\n";
 
     let lista =
@@ -419,7 +419,7 @@ fn en_surface_invert_shared_across_list_and_matrix() {
 /// identity, so a member call still parses).
 #[test]
 fn en_surface_union_is_identity_row_on_range() {
-    let source = "fn probe(range<int> i, range<int> j) → any {\n    return i.union(j)\n}\n";
+    let source = "fn probe(range<signed> i, range<signed> j) → any {\n    return i.union(j)\n}\n";
     let unit =
         analyze(source, Some(en_pack())).expect("en `.union(j)` on an intervallum must typecheck with the en pack");
     assert_eq!(
@@ -435,8 +435,8 @@ fn en_surface_union_is_identity_row_on_range() {
 /// rewrites to its own canonical row (`ordina` / `ordinata`).
 #[test]
 fn en_surface_mutating_imperative_scheme_sort_sorted() {
-    let sort_source = "fn probe(mut list<int> xs) → void {\n    xs.sort()\n}\n";
-    let sorted_source = "fn probe(list<int> xs) → list<int> {\n    return xs.sorted()\n}\n";
+    let sort_source = "fn probe(mut list<signed> xs) → void {\n    xs.sort()\n}\n";
+    let sorted_source = "fn probe(list<signed> xs) → list<signed> {\n    return xs.sorted()\n}\n";
 
     let sort = analyze(sort_source, Some(en_pack())).expect("en `.sort()` on a list must typecheck with the en pack");
     assert_eq!(
@@ -467,15 +467,15 @@ fn en_surface_mutating_imperative_scheme_sort_sorted() {
 // ---------------------------------------------------------------------------
 
 /// Real `Lista` source calls under the en pack: `xs.all(...)` / `ys.any(...)`.
-const TWIN_EN_SOURCE: &str = "fn sonda() → bool {\n    let list<int> xs ← empty\n    return xs.all(fn (int d) ∴ d ≽ 0)\n}\n\nfn aliud() → bool {\n    let list<int> ys ← empty\n    return ys.any(fn (int d) ∴ d ≺ 0)\n}\n";
+const TWIN_EN_SOURCE: &str = "fn sonda() → bool {\n    let list<signed> xs ← empty\n    return xs.all(fn (signed d) ∴ d ≽ 0)\n}\n\nfn aliud() → bool {\n    let list<signed> ys ← empty\n    return ys.any(fn (signed d) ∴ d ≺ 0)\n}\n";
 
 /// The canonical Latin twin spelling under the en pack: not a declared en
 /// surface, so the pack-authoritative lookup must reject the call.
 const TWIN_EN_CANONICAL_MISS: &str =
-    "fn sonda() → bool {\n    let list<int> xs ← empty\n    return xs.omnia(fn (int d) ∴ d ≽ 0)\n}\n";
+    "fn sonda() → bool {\n    let list<signed> xs ← empty\n    return xs.omnia(fn (signed d) ∴ d ≽ 0)\n}\n";
 
 /// la source (canonical Latin keywords): the twins resolve registry-direct.
-const TWIN_LA_SOURCE: &str = "functio sonda() → bivalens {\n    sit lista<numerus> xs ← vacua\n    redde xs.omnia(functio (numerus d) ∴ d ≽ 0)\n}\n\nfunctio aliud() → bivalens {\n    sit lista<numerus> ys ← vacua\n    redde ys.quilibet(functio (numerus d) ∴ d ≺ 0)\n}\n";
+const TWIN_LA_SOURCE: &str = "functio sonda() → bivalens {\n    sit lista<signatus> xs ← vacua\n    redde xs.omnia(functio (signatus d) ∴ d ≽ 0)\n}\n\nfunctio aliud() → bivalens {\n    sit lista<signatus> ys ← vacua\n    redde ys.quilibet(functio (signatus d) ∴ d ≺ 0)\n}\n";
 
 /// (locale, real localized source) for the six translated packs. Each source
 /// is composed from that pack's own `[keywords]`/`[types]` rows; the twin
@@ -602,7 +602,7 @@ fn list_find_and_regex_find_share_a_surface_and_resolve_by_receiver_family() {
             "{locale}: `{find_surface}` must stay the regex find row"
         );
     }
-    let source = "fn probe(list<int> xs, regex r) → int ∪ none {\n    let _ m ← r.find(\"a\")\n    return xs.find(fn (int d) ∴ d ≻ 10)\n}\n";
+    let source = "fn probe(list<signed> xs, regex r) → signed ∪ none {\n    let _ m ← r.find(\"a\")\n    return xs.find(fn (signed d) ∴ d ≻ 10)\n}\n";
     let unit = analyze(source, Some(en_pack())).expect("en list `find` and regex `find` must typecheck together");
     assert_eq!(
         method_call_spellings(&unit.hir, &unit.interner),
@@ -636,7 +636,7 @@ fn list_join_surface_resolves_to_extend_in_every_pack() {
             "{locale}: `{append_surface}` must stay the one-element append row"
         );
     }
-    let source = "fn probe(mut list<int> xs, list<int> ys) → void {\n    xs.extend(ys)\n}\n";
+    let source = "fn probe(mut list<signed> xs, list<signed> ys) → void {\n    xs.extend(ys)\n}\n";
     let unit = analyze(source, Some(en_pack())).expect("en list `extend` must typecheck");
     assert_eq!(
         method_call_spellings(&unit.hir, &unit.interner),

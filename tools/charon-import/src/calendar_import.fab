@@ -40,10 +40,10 @@ import from "./reach"
 import from "./validate"
 
 @ public
-const int DEFAULT_MAX_BYTES = 67108864
+const signed DEFAULT_MAX_BYTES = 67108864
 
 @ public
-const int DEFAULT_MAX_DEPTH = 256
+const signed DEFAULT_MAX_DEPTH = 256
 
 @ public
 class CalendarImportOptions {
@@ -54,8 +54,8 @@ class CalendarImportOptions {
     let string ∪ none record
     let string ∪ none package_name
     let string ∪ none faber_bin
-    let int max_bytes
-    let int max_depth
+    let signed max_bytes
+    let signed max_depth
 }
 
 @ public
@@ -71,11 +71,11 @@ class CalendarImportResult {
     let admit.AdmissionReport ∪ none admission_report
     let reach.ReachGraph ∪ none reach_graph
     let list<diagnostic.Diagnostic> diagnostics
-    let int exit_code
+    let signed exit_code
 }
 
 class LocalState {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string role
     let lower_scalar.ScalarType ty
@@ -97,14 +97,14 @@ class OperandInfo {
 }
 
 class PlaceInfo {
-    let int ∪ none local_id
+    let signed ∪ none local_id
     let lower_scalar.ScalarType ∪ none ty
     let diagnostic.Diagnostic ∪ none error
 }
 
 class CalStmt {
     let string kind
-    let int ∪ none target_local_id
+    let signed ∪ none target_local_id
     let string ∪ none target_name
     let lower_scalar.ScalarType ∪ none target_ty
     let string ∪ none rhs_expr
@@ -125,7 +125,7 @@ class CalStmt {
 
 class CalCtx {
     let string typed_id
-    let int arg_count
+    let signed arg_count
     let lower_scalar.ScalarType return_ty
     let naming.BodyNameTable body_names
     let naming.ItemNameTable item_names
@@ -134,7 +134,7 @@ class CalCtx {
     let map<string, string> files
     let diagnostic.SourceLocation ∪ none fn_source
     mut map<string, LocalState> states
-    mut list<int> local_order
+    mut list<signed> local_order
     mut list<CalStmt> stmts
     mut bool returned
 }
@@ -157,8 +157,8 @@ class SwitchDecode {
 }
 
 class BoolArms {
-    let int then_idx
-    let int else_idx
+    let signed then_idx
+    let signed else_idx
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -169,7 +169,7 @@ class CalLowerOutcome {
 }
 
 class TopoState {
-    mut map<string, int> color
+    mut map<string, signed> color
     mut list<string> order
     mut diagnostic.Diagnostic ∪ none cycle_error
 }
@@ -198,7 +198,7 @@ fn cal_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ n
     return diagnostic.make_diagnostic(lower_scalar.STAGE_LOWER, reason, item, source, message)
 }
 
-fn fail_result(int exit_code, list<diagnostic.Diagnostic> diags, admit.AdmissionReport ∪ none admission_report, reach.ReachGraph ∪ none reach_graph) → CalendarImportResult {
+fn fail_result(signed exit_code, list<diagnostic.Diagnostic> diags, admit.AdmissionReport ∪ none admission_report, reach.ReachGraph ∪ none reach_graph) → CalendarImportResult {
     return CalendarImportResult { ok ← false, package_name ← "", dest ← "", report_path ← "", report_sha256 ← "", ordered_typed_ids ← [], exported_names ← [], generated_files ← [], admission_report ← admission_report, reach_graph ← reach_graph, diagnostics ← diags, exit_code ← exit_code }
 }
 
@@ -223,7 +223,7 @@ fn first_map_key(value node) → string ∪ none {
     return keys[0]
 }
 
-fn pad_sort_id(int n) → string {
+fn pad_sort_id(signed n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
     mut string zeros ← ""
 
@@ -273,7 +273,7 @@ fn build_file_name_map(value translated) → map<string, string> {
     if list_val ⊭ list<value> then return files
 
     let list<value> raw_files ↤ list_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from raw_files let entry {
         if entry ⊨ map<string, value> {
@@ -309,7 +309,7 @@ fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none 
         if ok_val ⊨ map<string, value> {
             let value did_val ← value.get(ok_val, "def_id")
 
-            if did_val ⊨ int and did_val ↦ int ⊥ -1 ≡ entry.id then return ok_val
+            if did_val ⊨ signed and did_val ↦ signed ⊥ -1 ≡ entry.id then return ok_val
         }
     }
 
@@ -476,11 +476,11 @@ fn decode_place(CalCtx ctx, value place_val, diagnostic.SourceLocation ∪ none 
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊭ int {
+    if local_val ⊭ signed {
         return PlaceInfo { local_id ← null, ty ← null, error ← cal_diag("unsupported_place", ctx.typed_id, source, "only direct Local places are supported") }
     }
 
-    let int lid ← local_val ↦ int ⊥ -1
+    let signed lid ← local_val ↦ signed ⊥ -1
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) {
@@ -707,8 +707,8 @@ fn resolve_callee_id(value call_obj, string owner_id, diagnostic.SourceLocation 
     let value reg_val ← value.get(func_val, "Regular")
     let value fun_val ← value.get(value.get(reg_val, "kind"), "Fun")
 
-    if fun_val ⊨ int {
-        return CalleeOutcome { typed_id ← "fun:§"(fun_val ↦ int ⊥ -1), error ← null }
+    if fun_val ⊨ signed {
+        return CalleeOutcome { typed_id ← "fun:§"(fun_val ↦ signed ⊥ -1), error ← null }
     }
 
     return CalleeOutcome { typed_id ← null, error ← cal_diag("unsupported_call", owner_id, source, "only direct monomorphic Regular Fun calls are supported") }
@@ -763,7 +763,7 @@ fn lower_call_stmt(mut CalCtx ctx, value call_wrap, diagnostic.SourceLocation �
 
     mut list<string> arg_exprs ← []
     mut list<lower_scalar.ScalarType> arg_tys ← []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from raw_args let raw_arg {
         let OperandInfo op ← decode_operand(mut ctx, raw_arg, source)
@@ -806,7 +806,7 @@ fn lower_call_stmt(mut CalCtx ctx, value call_wrap, diagnostic.SourceLocation �
     return null
 }
 
-fn check_bool_branch_indices(int matched_idx, int fb_idx, bool match_is_true, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolArms {
+fn check_bool_branch_indices(signed matched_idx, signed fb_idx, bool match_is_true, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolArms {
     if matched_idx ≺ 0 or matched_idx ≻ 1 or fb_idx ≺ 0 or fb_idx ≻ 1 or matched_idx ≡ fb_idx {
         return BoolArms { then_idx ← -1, else_idx ← -1, error ← cal_diag("unsupported_switch", typed_id, source, "invalid boolean Switch branch indices") }
     }
@@ -843,7 +843,7 @@ fn decode_bool_switch_parts(mut CalCtx ctx, value switch_val, diagnostic.SourceL
     let value db_val ← value.get(data_val, "branches")
     let value fb_val ← value.get(data_val, "fallback")
 
-    if db_val ⊭ list<value> or fb_val ⊭ int {
+    if db_val ⊭ list<value> or fb_val ⊭ signed {
         return SwitchDecode { cond_expr ← null, then_block ← null, else_block ← null, error ← cal_diag("unsupported_switch", ctx.typed_id, source, "malformed boolean Switch data") }
     }
 
@@ -855,7 +855,7 @@ fn decode_bool_switch_parts(mut CalCtx ctx, value switch_val, diagnostic.SourceL
 
     let list<value> arm ↤ db_entries[0] ⊥ []
 
-    if arm.length() ≢ 2 or arm[1] ⊭ int {
+    if arm.length() ≢ 2 or arm[1] ⊭ signed {
         return SwitchDecode { cond_expr ← null, then_block ← null, else_block ← null, error ← cal_diag("unsupported_switch", ctx.typed_id, source, "malformed boolean Switch arm") }
     }
 
@@ -865,7 +865,7 @@ fn decode_bool_switch_parts(mut CalCtx ctx, value switch_val, diagnostic.SourceL
         return SwitchDecode { cond_expr ← null, then_block ← null, else_block ← null, error ← cal_diag("unsupported_switch", ctx.typed_id, source, "Switch arm constant must be bool") }
     }
 
-    let BoolArms pair ← check_bool_branch_indices(arm[1] ↦ int ⊥ -1, fb_val ↦ int ⊥ -1, mconst.const_val.literal ≡ "true", ctx.typed_id, source)
+    let BoolArms pair ← check_bool_branch_indices(arm[1] ↦ signed ⊥ -1, fb_val ↦ signed ⊥ -1, mconst.const_val.literal ≡ "true", ctx.typed_id, source)
 
     if pair.error ≢ null {
         return SwitchDecode { cond_expr ← null, then_block ← null, else_block ← null, error ← pair.error }
@@ -881,7 +881,7 @@ fn lower_switch_branch(CalCtx parent, value block_val, diagnostic.SourceLocation
         return BranchOutcome { ctx ← null, error ← cal_diag("unsupported_switch", parent.typed_id, source, "Switch branch block missing `statements`") }
     }
 
-    let list<int> order_copy ← copy parent.local_order
+    let list<signed> order_copy ← copy parent.local_order
     mut CalCtx bctx ← CalCtx { typed_id ← parent.typed_id, arg_count ← parent.arg_count, return_ty ← parent.return_ty, body_names ← parent.body_names, item_names ← parent.item_names, decl_index ← parent.decl_index, sigs ← parent.sigs, files ← parent.files, fn_source ← parent.fn_source, states ← clone_states(parent.states), local_order ← order_copy, stmts ← [], returned ← false }
     let list<value> items ↤ stmts_val ⊥ []
 
@@ -933,11 +933,11 @@ fn lower_switch_stmt(mut CalCtx ctx, value switch_val, diagnostic.SourceLocation
 }
 
 fn lower_storage_marker(mut CalCtx ctx, value local_val, string life, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
-    if local_val ⊭ int {
+    if local_val ⊭ signed {
         return cal_diag("unsupported_statement", ctx.typed_id, source, "Storage marker local must be int")
     }
 
-    let string key ← "§"(local_val ↦ int ⊥ -1)
+    let string key ← "§"(local_val ↦ signed ⊥ -1)
 
     if ¬ ctx.states.has(key) {
         return cal_diag("bad_local_slot", ctx.typed_id, source, "Storage marker references unknown local `§`"(key))
@@ -1068,7 +1068,7 @@ fn init_cal_ctx(value ok_val, string typed_id, index.DeclIndex decl_index, namin
         return InitOutcome { ctx ← null, error ← cal_diag("missing_locals", typed_id, fn_source, "structured body or locals table is missing") }
     }
 
-    let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
+    let signed arg_count ← value.get(locals_val, "arg_count") ↦ signed ⊥ -1
 
     if arg_count ≢ sig.inputs.length() {
         return InitOutcome { ctx ← null, error ← cal_diag("bad_local_slot", typed_id, fn_source, "locals arg_count mismatch") }
@@ -1077,11 +1077,11 @@ fn init_cal_ctx(value ok_val, string typed_id, index.DeclIndex decl_index, namin
     let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, "en")
     let list<value> raw_locals ↤ list_val ⊥ []
     mut map<string, LocalState> states ← empty
-    mut list<int> raw_ids ← []
-    mut int pos ← 0
+    mut list<signed> raw_ids ← []
+    mut signed pos ← 0
 
     for from raw_locals let item {
-        let int lid ← when value.get(item, "index") ⊨ int then value.get(item, "index") ↦ int ⊥ pos else pos
+        let signed lid ← when value.get(item, "index") ⊨ signed then value.get(item, "index") ↦ signed ⊥ pos else pos
         let value ty_val ← value.get(item, "ty")
         let lower_scalar.ScalarTypeResult dec ← when lid ≡ 0 then lower_scalar.decode_return_type(ty_val, typed_id, fn_source) else lower_scalar.decode_scalar_type(ty_val, typed_id, fn_source)
 
@@ -1115,7 +1115,7 @@ fn init_cal_ctx(value ok_val, string typed_id, index.DeclIndex decl_index, namin
         pos ↑
     }
 
-    let list<int> sorted_ids ← sort via asc from raw_ids let id {
+    let list<signed> sorted_ids ← sort via asc from raw_ids let id {
         return pad_sort_id(id)
     }
     return InitOutcome { ctx ← CalCtx { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig.output, body_names ← body_names, item_names ← item_names, decl_index ← decl_index, sigs ← sigs, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
@@ -1131,7 +1131,7 @@ fn is_bare_uint_literal(string expr) → bool {
     return true
 }
 
-fn pick_temp_name(mut int counter, mut map<string, bool> used) → string {
+fn pick_temp_name(mut signed counter, mut map<string, bool> used) → string {
     mut string cand ← "cal_t§"(counter)
     counter ↑
 
@@ -1144,7 +1144,7 @@ fn pick_temp_name(mut int counter, mut map<string, bool> used) → string {
     return cand
 }
 
-fn materialize_operand(string expr, lower_scalar.ScalarType ty, string indent, mut int counter, mut map<string, bool> used, mut list<string> lines) → string {
+fn materialize_operand(string expr, lower_scalar.ScalarType ty, string indent, mut signed counter, mut map<string, bool> used, mut list<string> lines) → string {
     if is_bare_uint_literal(expr) {
         let string tmp ← pick_temp_name(mut counter, mut used)
         lines.append("§let § § ← §"(indent, ty.name, tmp, expr))
@@ -1154,7 +1154,7 @@ fn materialize_operand(string expr, lower_scalar.ScalarType ty, string indent, m
     return expr
 }
 
-fn render_cal_assign(CalStmt st, string indent, mut int counter, mut map<string, bool> used) → list<string> {
+fn render_cal_assign(CalStmt st, string indent, mut signed counter, mut map<string, bool> used) → list<string> {
     let string dst ← st.target_name ⁇ "ret_0"
     let lower_scalar.ScalarType ∪ none ty ← st.target_ty
 
@@ -1209,10 +1209,10 @@ fn render_cal_assign(CalStmt st, string indent, mut int counter, mut map<string,
     return ["§§ ← §"(indent, dst, st.rhs_expr ⁇ "0")]
 }
 
-fn render_cal_call(CalStmt st, string indent, mut int counter, mut map<string, bool> used) → list<string> {
+fn render_cal_call(CalStmt st, string indent, mut signed counter, mut map<string, bool> used) → list<string> {
     mut list<string> lines ← []
     mut list<string> arg_names ← []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from st.call_args let raw_arg {
         let lower_scalar.ScalarType aty ← st.call_arg_tys[idx]
@@ -1225,7 +1225,7 @@ fn render_cal_call(CalStmt st, string indent, mut int counter, mut map<string, b
     return lines
 }
 
-fn render_cal_stmts(list<CalStmt> stmts, string indent, mut int counter, mut map<string, bool> used) → list<string> {
+fn render_cal_stmts(list<CalStmt> stmts, string indent, mut signed counter, mut map<string, bool> used) → list<string> {
     mut list<string> out ← []
 
     for from stmts let st {
@@ -1302,7 +1302,7 @@ fn render_cal_fn(CalCtx ctx, string faber_name, bool is_public) → string {
         }
     }
 
-    mut int counter ← 1
+    mut signed counter ← 1
 
     for from render_cal_stmts(ctx.stmts, "    ", mut counter, mut used) let line {
         lines.append(line)
@@ -1384,7 +1384,7 @@ fn visit_topo(reach.ReachGraph graph, string typed_id, mut TopoState st) → voi
     if st.cycle_error ≢ null then return
 
     if st.color.has(typed_id) {
-        let int c ← st.color[typed_id]
+        let signed c ← st.color[typed_id]
 
         if c ≡ 2 then return
 
@@ -1428,7 +1428,7 @@ fn list_contains(list<string> items, string needle) → bool {
 
 fn build_root_selections(list<string> requested_roots, list<string> resolved_ids) → list<package_emit.RootSelection> {
     mut list<package_emit.RootSelection> out ← []
-    let int count ← requested_roots.length() ⊓ resolved_ids.length()
+    let signed count ← requested_roots.length() ⊓ resolved_ids.length()
 
     for exclusive count let i {
         out.append(package_emit.RootSelection { requested ← requested_roots[i], typed_id ← resolved_ids[i] })
@@ -1591,7 +1591,7 @@ fn parse_cli(list<string> args) → CliParseOutcome {
     mut string ∪ none record ← null
     mut string ∪ none package_name ← null
     mut string ∪ none faber_bin ← null
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]

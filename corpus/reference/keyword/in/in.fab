@@ -54,12 +54,12 @@ marker is spelled \texttt{mut} in English and \texttt{in} in Latin.
 +++ faber
 import from "norma:console"
 
-fn summa(mut list<int> values) → int {
+fn summa(mut list<signed> values) → signed {
     return values.sum()
 }
 
 main {
-    mut list<int> xs ← [1, 2, 3]
+    mut list<signed> xs ← [1, 2, 3]
     console.out ⇇ "§\n"(summa(mut xs))
 }
 

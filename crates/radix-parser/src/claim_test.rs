@@ -50,7 +50,7 @@ fn assert_invalid_comment_placement(result: &crate::ParseResult, comment_text: &
 fn continuation_comments_in_expression_owned_fac_closures_are_claimed() {
     use radix_syntax::{ClosureBody, ExprKind, StmtKind, Trivia};
 
-    let source = "sit _ f ← textus.mappata(functio (textus s) → numerus ⇥ ParseError { fac { redde 0 }\n# handler comment\ncape err { redde 0 } })";
+    let source = "sit _ f ← textus.mappata(functio (textus s) → signatus ⇥ ParseError { fac { redde 0 }\n# handler comment\ncape err { redde 0 } })";
     let result = parse_source(source);
     assert!(result.success(), "{:?}", result.errors);
     assert_eq!(invalid_placement_count(&result), 0);
@@ -127,7 +127,7 @@ fn comment_after_interface_size_before_close_is_invalid() {
 
 #[test]
 fn comment_inside_expression_is_invalid() {
-    let source = "sit numerus x ← 1 +\n# mid\n2\n";
+    let source = "sit signatus x ← 1 +\n# mid\n2\n";
     let result = parse_source(source);
     assert_invalid_comment_placement(&result, " mid");
 }
@@ -141,7 +141,7 @@ fn comment_between_condition_and_ergo_is_invalid() {
 
 #[test]
 fn comment_inside_check_ballot_conditional_is_invalid() {
-    let source = "sit numerus x ← verum ✓\n# mid\n1 ✗ 2\n";
+    let source = "sit signatus x ← verum ✓\n# mid\n1 ✗ 2\n";
     let result = parse_source(source);
     assert_invalid_comment_placement(&result, " mid");
 }
@@ -152,7 +152,7 @@ fn comment_inside_check_ballot_conditional_is_invalid() {
 fn comments_in_closure_comptime_and_trap_blocks_are_claimed() {
     for source in [
         "functio f() → vacuum { functio () → vacuum {\n# closure body\ntacet\n} }\n",
-        "fixum numerus x = praefixum {\n# comptime body\n1\n}\n",
+        "fixum signatus x = praefixum {\n# comptime body\n1\n}\n",
         "functio f() → vacuum { sit ∪ r ← capta {\n# trap body\n1\n} }\n",
     ] {
         let result = parse_source(source);
@@ -205,7 +205,7 @@ fn expression_block_comment_lambda_expression_statement() {
 #[test]
 fn expression_block_comment_comptime_initializer() {
     assert_expression_block_comment_claimed(
-        "functio f() → vacuum { sit numerus x ← praefixum {\n# comptime body\n1\n} }\n",
+        "functio f() → vacuum { sit signatus x ← praefixum {\n# comptime body\n1\n} }\n",
     );
 }
 

@@ -11,7 +11,7 @@ importa ex "norma:console"
 # `fractus ↦ numerus via trunc` is a non-fallible truncation toward zero:
 # 1.9 becomes 1, with no `⊥` arm and no rounding.
 incipit {
-    sit numerus v ← 1.9 ↦ numerus via trunc
+    sit signatus v ← 1.9 ↦ signatus via trunc
     console.out ⇇ "§\n"(v)
 }
 

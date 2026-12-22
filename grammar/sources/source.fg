@@ -913,7 +913,7 @@ tree_sitter_missing = []
 # | Iteration | `usque` | zero-start inclusive (en `inclusive`) |
 # | Params | `arena` | scoped child-arena function modifier (en `arena`); contextual in `func_modifier` only |
 # | Params | `argumenta` | CLI arguments modifier |
-# | Params | `axis` | axis marker word: a parameter declares it (`axis int a`), a call echoes it (`t.mean(axis 1)`); shared source spelling; contextual |
+# | Params | `axis` | axis marker word: a parameter declares it (`axis signed a`), a call echoes it (`t.mean(axis 1)`); shared source spelling; contextual |
 # | Params | `ceteri` | rest |
 # | Params | `errata` | error channel |
 # | Params | `exitus` | exit code |
@@ -1020,7 +1020,7 @@ REGEX_BODY ::=
 @status capture-pending
 NEWLINE ::=
 
-# parser type-position identifier i8/i16/i32/i64/i128/i256/i512 or u8/u16/u32/u64/u128/u256/u512 (other widths use signed[W] or unsigned[W]; non-native sub-64 widths are bit-packed in tensors and sit in the next native register as scalars; wide widths above 64 lower via native 128-bit registers or fixed-count [u64; ceil(W / 64)] limbs) and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width (modulus; no d64, no float); every integer width and float width f16..f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token
+# parser type-position identifier i8/i16/i32/i64/i128/i256/i512 or u8/u16/u32/u64/u128/u256/u512 (other widths use signed[W] or unsigned[W]; non-native sub-64 widths are bit-packed in tensors and sit in the next native register as scalars; wide widths above 64 lower via native 128-bit registers or fixed-count [u64; ceil(W / 64)] limbs) and decimal d64 (signatus and exactus), f16/bf16/f32/f64 (fractus only); every integer width (modulus; no d64, no float); every integer width and float width f16..f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (signatus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token
 @status capture-pending
 WIDTH_MARKER ::=
 
@@ -1383,7 +1383,7 @@ generic_type_default := '=' type_annotation
 generic_size_default := '=' NATURAL
 # A call-site list is unambiguously an argument list, so each member is a type,
 # a size, or a `via` policy. A size is written behind the `size` marker
-# (`take<size 2, size 2>(a)`, `construct<int, size [4]>(xs)`), a spelled lift.
+# (`take<size 2, size 2>(a)`, `construct<signed, size [4]>(xs)`), a spelled lift.
 # A policy is written behind `via` (`scatter<via sum>(...)`, `f<via V>(x)`),
 # or spelled as the inference hole `via _` (`f<via _>(x)`), solved from
 # context or refused; it never falls back to a policy default.
@@ -1641,9 +1641,9 @@ hole_type       := '_'
 # (operator ruling 2026-10-10).
 qualified_type  := type_head ('.' IDENTIFIER)*
 type_head       := IDENTIFIER | 'modulus' | 'fiet' | 'fiunt'
-# The bare numeric type words `numerus` and `fractus` (and their locale words)
-# take no type arguments: the wrapped spelling `numerus<W>` / `fractus<W>`,
-# including the holes `numerus<_>` / `fractus<_>`, is a parse error
+# The bare numeric type words `signatus` and `fractus` (and their locale words)
+# take no type arguments: the wrapped spelling `signatus<W>` / `fractus<W>`,
+# including the holes `signatus<_>` / `fractus<_>`, is a parse error
 # (`numeric_wrapper_retired`), not a production of this grammar. A width marker
 # is its own type (`width_type_sugar`); only the policy words `modulus`,
 # `saturatus` and `exactus` wrap a marker (`modulus<u32>`).
@@ -1664,9 +1664,9 @@ type_argument   := labeled_type_argument | policy_arg | range_argument | sized_r
 # remain accepted during migration and re-emit canonically as `[...]`.
 labeled_type_argument := IDENTIFIER ':' type_annotation
 # A range argument is the second argument of a store policy: the range refines
-# the explicit width (including `numerus`, en `int`, for ranged policy types
+# the explicit width (including `signatus`, en `signed`, for ranged policy types
 # only) inside which a store applies the policy
-# (`saturatus<u32, 0 ‥ 8>`, `exactus<i32, -2 ‥ 3>`, `exactus<numerus, 0 ‥ E>`,
+# (`saturatus<u32, 0 ‥ 8>`, `exactus<i32, -2 ‥ 3>`, `exactus<signatus, 0 ‥ E>`,
 # `modulus<u32, 0 ‥ 8>`). It is its
 # own slot, told apart from a type or a size by the range glyph after its first
 # bound. Both ends are always written: `0 …` alone is a parse error
@@ -1782,10 +1782,10 @@ pattern_atom  := '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_
 # a negated number. `-` before anything else is not pattern syntax. A NaN
 # literal (`NaN`) in a pattern slot is rejected: NaN never equals itself.
 negated_number := '-' NUMBER
-# Type arguments name a generic member type (`casu lista<numerus>`). `discerne`
+# Type arguments name a generic member type (`casu lista<signatus>`). `discerne`
 # matches a closed set only (a union's members, an enum's variants), so a type
 # pattern that is not a member of the scrutinee's closed set — a length-shaped
-# collection (`lista<T, [4]>`) or a numeric width (`u32` over `numerus`) — parses
+# collection (`lista<T, [4]>`) or a numeric width (`u32` over `signatus`) — parses
 # but is rejected (`E0870 MatchPatternNotInClosedSet`). The bare family atoms
 # are canonical `ratio` (English `record`) and `tensor`; these select exactly one
 # matching record/tensor member of the closed set, otherwise they diagnose no match or ambiguity.
@@ -1965,7 +1965,7 @@ argument_list  := (argument (',' argument)*)?
 # The optional call-site marker repeats the access marker its parameter declares
 # (see the prose rule "Call-site access markers"). `axis` is the one marker of
 # the second kind: it says what a number means, and a parameter declares it
-# before its type (`axis int a`) with the call echoing it (`t.mean(axis 1)`).
+# before its type (`axis signed a`) with the call echoing it (`t.mean(axis 1)`).
 argument      := template_argument | (call_marker | 'axis')? 'sparge'? expression
 call_marker   := 'de' | 'varia' | 'own' | 'copy'
 template_argument := 'sparge'? IDENTIFIER ':' expression
@@ -2048,7 +2048,7 @@ json_object := '{' (json_member (',' json_member)*)? '}'
 json_array  := '[' (json_value (',' json_value)*)? ']'
 json_string := STRING
 # Numerus when no decimal point or exponent is present; otherwise Fractus. A
-# numerus literal keeps the signed 64-bit wire range (`json_integer_overflow`).
+# signatus literal keeps the signed 64-bit wire range (`json_integer_overflow`).
 json_number := NUMBER
 
 finge_expr     := 'finge' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?

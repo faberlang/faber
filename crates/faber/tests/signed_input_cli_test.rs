@@ -58,7 +58,7 @@ fn write_signed_package(root: &Path) -> (String, String, String) {
     .unwrap();
 
     let helper_unsigned =
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → int { return 42 }\n";
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed { return 42 }\n";
     let helper_digest = handroll::sha256_hex(helper_unsigned.as_bytes());
     let helper_signed = format!(
         "{helper_unsigned}\n+++ signature ed25519 sha256:{helper_digest}\n{SAMPLE_SIG_PAYLOAD}"

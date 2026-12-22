@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1502"]
 
 +++ faber
-functio f(lista<numerus> xs, lista<numerus> ys) {
+functio f(lista<signatus> xs, lista<signatus> ys) {
     itera ex xs cum ys sit a cum b { a ← 1 }
 }

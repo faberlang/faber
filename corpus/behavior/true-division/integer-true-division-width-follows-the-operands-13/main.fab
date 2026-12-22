@@ -6,4 +6,4 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio p(numerus a, numerus b) → f32 { redde a ÷ b }
+functio p(signatus a, signatus b) → f32 { redde a ÷ b }

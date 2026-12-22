@@ -8,9 +8,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus dum ← 2
-    sit numerus while ← 3
-    varia numerus n ← 0
+    sit signatus dum ← 2
+    sit signatus while ← 3
+    varia signatus n ← 0
 
     itera ∞ dum n ≺ dum {
         n ← n + 1

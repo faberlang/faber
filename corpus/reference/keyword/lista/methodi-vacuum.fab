@@ -35,13 +35,13 @@ import from "norma:console"
 
 main {
     # Empty-list identities: queries and removals answer none; sum answers 0.
-    mut list<int> xs ← empty
-    let int ∪ none primus_remotus ← xs.remove_first()
-    let int ∪ none ultimus_remotus ← xs.remove_last()
-    let int ∪ none primus ← xs.first()
-    let int ∪ none ultimus ← xs.last()
-    let int ∪ none index_maximi ← xs.argmax()
-    let int summa_vacua ← xs.sum()
+    mut list<signed> xs ← empty
+    let signed ∪ none primus_remotus ← xs.remove_first()
+    let signed ∪ none ultimus_remotus ← xs.remove_last()
+    let signed ∪ none primus ← xs.first()
+    let signed ∪ none ultimus ← xs.last()
+    let signed ∪ none index_maximi ← xs.argmax()
+    let signed summa_vacua ← xs.sum()
     console.out ⇇ "§ § § § §\n"(primus_remotus, ultimus_remotus, primus, ultimus, index_maximi)
     console.out ⇇ "§\n"(summa_vacua)
 
@@ -51,18 +51,18 @@ main {
     xs.append(3)
     xs.reverse()
     console.out ⇇ "§\n"(xs)
-    let int ∪ none victus_primus ← xs.remove_first()
+    let signed ∪ none victus_primus ← xs.remove_first()
     console.out ⇇ "§\n"(victus_primus)
-    let int ∪ none victus_ultimus ← xs.remove_last()
+    let signed ∪ none victus_ultimus ← xs.remove_last()
     console.out ⇇ "§\n"(victus_ultimus)
     console.out ⇇ "§\n"(xs)
     xs.sort()
     console.out ⇇ "§\n"(xs)
 
     # Elementwise clamp: maximum(n) lifts low values, minimum(n) caps high ones.
-    let list<int> ys ← [5, 3, 9, 1]
-    let list<int> infimum_tectum ← ys.maximum(4)
-    let list<int> supremum_tectum ← ys.minimum(4)
+    let list<signed> ys ← [5, 3, 9, 1]
+    let list<signed> infimum_tectum ← ys.maximum(4)
+    let list<signed> supremum_tectum ← ys.minimum(4)
     console.out ⇇ "§\n"(infimum_tectum)
     console.out ⇇ "§\n"(supremum_tectum)
 }

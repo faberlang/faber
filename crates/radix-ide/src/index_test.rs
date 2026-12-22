@@ -12,11 +12,11 @@ locale = \"en\"
 
 # Two-dimensional point.
 class Point {
-    let int x
-    let int y
+    let signed x
+    let signed y
 
     # Sum both coordinates.
-    fn sum() → int {
+    fn sum() → signed {
         return self.x + self.y
     }
 }
@@ -29,7 +29,7 @@ enum Color {
 main {
     let _ p ← Point { x ← 1, y ← 2 }
     let Color c ← Color.Red
-    let int ? ← p.sum()
+    let signed ? ← p.sum()
     let Color ? ← c
 }
 ";
@@ -80,7 +80,7 @@ main {
         })
         .expect("roundtrip line col");
     let hover = index.hover_at_byte(roundtrip).expect("hover on p.sum");
-    assert!(hover.markdown.contains("fn sum() → int"));
+    assert!(hover.markdown.contains("fn sum() → signed"));
 }
 
 #[test]
@@ -92,7 +92,7 @@ locale = \"en\"
 
 # Double an integer.
 @ public
-fn twice(int x) → int {
+fn twice(signed x) → signed {
     return x * 2
 }
 
@@ -144,8 +144,8 @@ test \"twice doubles input\" {
         .hover_at_byte(result_byte)
         .expect("hover on test-local result");
     assert!(
-        local_hover.markdown.contains("let int result"),
-        "expected inferred int on test local, got:\n{}",
+        local_hover.markdown.contains("let signed result"),
+        "expected inferred signed on test local, got:\n{}",
         local_hover.markdown
     );
 
@@ -156,14 +156,14 @@ locale = \"en\"
 +++ faber
 
 @ public
-fn twice(int x) → int {
+fn twice(signed x) → signed {
     return x * 2
 }
 
 +++ faber test
 
 test \"bad arg type\" {
-    let int ? ← twice(\"nope\")
+    let signed ? ← twice(\"nope\")
 }
 ";
     let bad = inspect_document("math.fab", bad_test_source, &Config::default(), None);
@@ -227,14 +227,14 @@ locale = \"en\"
 +++ faber
 
 @ public
-fn twice(int x) → int {
+fn twice(signed x) → signed {
     return x * 2
 }
 
 +++ faber test
 
 test \"bad arg\" {
-    let int ? ← twice(\"nope\")
+    let signed ? ← twice(\"nope\")
 }
 ";
     let diags = check_document("math.fab", source, &Config::default(), None);
@@ -263,23 +263,23 @@ locale = \"en\"
 
 +++ faber
 
-fn secret(int x) → int {
+fn secret(signed x) → signed {
     return x + 1
 }
 
 @ public
-fn twice(int x) → int {
+fn twice(signed x) → signed {
     return secret(x) * 2
 }
 
 +++ faber test
 
-fn twice(int x) → int {
+fn twice(signed x) → signed {
     return x * 3
 }
 
 test \"local shadow wins\" {
-    let int ? ← twice(4)
+    let signed ? ← twice(4)
 }
 ";
     let shadowed = inspect_document("shadow.fab", shadow_source, &Config::default(), None);
@@ -296,19 +296,19 @@ locale = \"en\"
 
 +++ faber
 
-fn secret(int x) → int {
+fn secret(signed x) → signed {
     return x + 1
 }
 
 @ public
-fn twice(int x) → int {
+fn twice(signed x) → signed {
     return secret(x) * 2
 }
 
 +++ faber test
 
 test \"cannot call private\" {
-    let int ? ← secret(4)
+    let signed ? ← secret(4)
 }
 ";
     let refused = inspect_document("priv.fab", private_reach_source, &Config::default(), None);
@@ -330,7 +330,7 @@ locale = \"en\"
 +++ faber
 
 @ public
-fn bump(mut int x) → void {
+fn bump(mut signed x) → void {
     x ← x + 1
 }
 ";
@@ -343,8 +343,8 @@ fn bump(mut int x) → void {
         hits[0].hover_markdown
     );
     assert!(
-        hits[0].hover_markdown.contains("mut int x"),
-        "expected single `mut int x` in hover signature: {}",
+        hits[0].hover_markdown.contains("mut signed x"),
+        "expected single `mut signed x` in hover signature: {}",
         hits[0].hover_markdown
     );
 }
@@ -358,17 +358,17 @@ locale = \"en\"
 
 @ public
 class Point {
-    let int x
+    let signed x
     # Sum the coordinates.
-    fn sum() → int {
+    fn sum() → signed {
         return self.x
     }
 }
 
 @ public
 class Other {
-    let int x
-    fn sum() → int {
+    let signed x
+    fn sum() → signed {
         return self.x
     }
 }
@@ -378,10 +378,10 @@ class Other {
 test \"point\" {
     let _ p ← Point { x ← 1 }
     let _ other ← Other { x ← 2 }
-    let int ? ← p.sum()
-    let int ? ← p.x
-    let int ? ← other.sum()
-    let int ? ← other.x
+    let signed ? ← p.sum()
+    let signed ? ← p.x
+    let signed ? ← other.sum()
+    let signed ? ← other.x
 }
 ";
     let analysis = inspect_document("geometry.fab", source, &Config::default(), None);
@@ -392,7 +392,7 @@ test \"point\" {
     );
     for (decl, usage, doc) in [
         ("fn sum", "p.sum()", "Sum the coordinates."),
-        ("int x", "p.x\n", "int x"),
+        ("signed x", "p.x\n", "signed x"),
     ] {
         let decl_byte = source.find(decl).unwrap() + decl.find(' ').unwrap() + 1;
         let use_byte = source.find(usage).unwrap() + 2;

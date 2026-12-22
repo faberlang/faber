@@ -11,8 +11,8 @@ import from "norma:console"
 # A closure that assigns to a captured variable updates the caller's slot,
 # and later calls see the update.
 main {
-    mut int total ← 0
-    let _ bump ← fn (int x) capture ∴ total ← total + x
+    mut signed total ← 0
+    let _ bump ← fn (signed x) capture ∴ total ← total + x
     bump(5)
     bump(7)
     console.out ⇇ "§\n"(total)

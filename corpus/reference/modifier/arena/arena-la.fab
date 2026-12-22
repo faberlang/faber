@@ -17,8 +17,8 @@ genus Nota {
     sit textus titulus
 }
 
-functio computa(numerus semen) arena → Nota {
-    varia lista<numerus> tmp ← []
+functio computa(signatus semen) arena → Nota {
+    varia lista<signatus> tmp ← []
 
     itera ante 4 sit i {
         tmp.appende(semen + i)

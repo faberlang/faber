@@ -13,7 +13,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn add(u8 a) → int {
+fn add(u8 a) → signed {
     return a + 100
 }
 

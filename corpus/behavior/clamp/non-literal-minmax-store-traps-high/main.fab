@@ -13,9 +13,9 @@ import from "norma:console"
 
 # A non-literal `maximum` whose proven interval reaches `128` keeps its narrow
 # `i8` store check: the in-range boundary `127` prints and `128` traps.
-fn clamp_high(int x, int y) → i8 {
-    let int a ← x.maximum(-128).minimum(127)
-    let int b ← y.maximum(0).minimum(128)
+fn clamp_high(signed x, signed y) → i8 {
+    let signed a ← x.maximum(-128).minimum(127)
+    let signed b ← y.maximum(0).minimum(128)
     let i8 out ← a.maximum(b)
     return out
 }

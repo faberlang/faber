@@ -30,14 +30,14 @@ import from "norma:console"
 #   • Expecting a too-short list to be padded or a too-long one truncated.
 
 main {
-    let list<int> three ← [1, 2, 3]
-    let list<int, [2 ‥ 5]> fits ← three ↦ list<int, [2 … 4]> ⊥ [0, 0]
+    let list<signed> three ← [1, 2, 3]
+    let list<signed, [2 ‥ 5]> fits ← three ↦ list<signed, [2 … 4]> ⊥ [0, 0]
     console.out ⇇ "§\n"(fits)
-    let list<int, [5 … 9]> short ← three ↦ list<int, [5 … 9]> ⊥ [9, 9, 9, 9, 9]
+    let list<signed, [5 … 9]> short ← three ↦ list<signed, [5 … 9]> ⊥ [9, 9, 9, 9, 9]
     console.out ⇇ "§\n"(short)
-    let list<int, [1 … ∞]> never_empty ← three ↦ list<int, [1 … ∞]> ⊥ [0]
+    let list<signed, [1 … ∞]> never_empty ← three ↦ list<signed, [1 … ∞]> ⊥ [0]
     console.out ⇇ "§\n"(never_empty.first())
-    let list<int> back ← fits ↦ list<int>
+    let list<signed> back ← fits ↦ list<signed>
     console.out ⇇ "§\n"(back.length())
 }
 

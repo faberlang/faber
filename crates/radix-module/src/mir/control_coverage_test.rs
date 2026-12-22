@@ -78,13 +78,13 @@ fn kernel_call_default_snapshots_device_coordinates_once() {
     for source in [CALL_DEFAULT_KERNEL, CALL_DEFAULT_RANK2_KERNEL] {
         let dump = lower(source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
         assert_eq!(
-            dump.matches("const int 1").count(),
+            dump.matches("const signed 1").count(),
             1,
             "coordinate arithmetic must be evaluated once:\n{dump}"
         );
         let arithmetic = dump
             .lines()
-            .find(|line| line.contains("+ const int 1"))
+            .find(|line| line.contains("+ const signed 1"))
             .expect("coordinate");
         let computed = arithmetic.trim().split(" = ").next().unwrap();
         let snapshot_line = dump
@@ -93,10 +93,10 @@ fn kernel_call_default_snapshots_device_coordinates_once() {
             .expect("snapshot");
         let snapshot = snapshot_line.trim().split(" = ").next().unwrap();
         assert!(
-            dump.contains(&format!("{snapshot} >= const int 0")),
+            dump.contains(&format!("{snapshot} >= const signed 0")),
             "bounds must use snapshot:\n{dump}"
         );
-        let branch = dump.find(&format!("{snapshot} >= const int 0")).unwrap();
+        let branch = dump.find(&format!("{snapshot} >= const signed 0")).unwrap();
         let after_check = &dump[branch..];
         assert!(
             after_check.contains(&format!("[{snapshot}]")) || after_check.contains(&format!("+ {snapshot}:")),
@@ -109,8 +109,8 @@ fn kernel_call_default_snapshots_device_coordinates_once() {
 fn kernel_call_default_checks_negative_shift_before_device_read() {
     let source = CALL_DEFAULT_KERNEL.replace("i + 1", "i - 1");
     let dump = lower(&source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
-    assert_eq!(dump.matches("- const int 1").count(), 1, "{dump}");
-    assert!(dump.contains(">= const int 0"), "{dump}");
+    assert_eq!(dump.matches("- const signed 1").count(), 1, "{dump}");
+    assert!(dump.contains(">= const signed 0"), "{dump}");
     assert!(dump.contains("branch"), "{dump}");
 }
 
@@ -129,7 +129,7 @@ fn kernel_call_default_snapshots_mutable_coordinate() {
         let dump = lower(&source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
         let assignment = dump
             .lines()
-            .find(|line| line.contains("= const int 1:"))
+            .find(|line| line.contains("= const signed 1:"))
             .expect("mutation");
         let local = assignment.trim().split(" = ").next().unwrap();
         let snapshot_line = dump
@@ -138,7 +138,7 @@ fn kernel_call_default_snapshots_mutable_coordinate() {
             .expect("snapshot");
         let snapshot = snapshot_line.trim().split(" = ").next().unwrap();
         assert!(snapshot.starts_with('%'), "expected temporary snapshot:\n{dump}");
-        assert!(dump.contains(&format!("{snapshot} >= const int 0")), "{dump}");
+        assert!(dump.contains(&format!("{snapshot} >= const signed 0")), "{dump}");
         assert!(dump.contains(&format!("{snapshot} < %")), "{dump}");
         assert!(
             dump.contains(&format!("[{snapshot}]")) || dump.contains(&format!("+ {snapshot}:")),
@@ -151,9 +151,9 @@ fn kernel_call_default_snapshots_mutable_coordinate() {
 fn kernel_call_default_evaluates_rank_two_coordinates_in_order_once() {
     let source = CALL_DEFAULT_RANK2_KERNEL.replace("src.get([i, j + 1])", "src.get([i + 2, j + 1])");
     let dump = lower(&source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
-    assert_eq!(dump.matches("+ const int 2").count(), 1, "{dump}");
-    assert_eq!(dump.matches("+ const int 1").count(), 1, "{dump}");
-    assert!(dump.find("+ const int 2") < dump.find("+ const int 1"), "{dump}");
+    assert_eq!(dump.matches("+ const signed 2").count(), 1, "{dump}");
+    assert_eq!(dump.matches("+ const signed 1").count(), 1, "{dump}");
+    assert!(dump.find("+ const signed 2") < dump.find("+ const signed 1"), "{dump}");
 }
 
 #[test]
@@ -486,22 +486,22 @@ main {}
     );
     // Capture identifiers rather than pinning allocation or type-table numbering.
     // Repeated captures require the checked snapshots to feed the guarded read.
-    let pattern = r"    %?rem = _?lane % const int 3: ty#?lane_ty
-    %?div = _?lane / const int 3: ty#?lane_ty
+    let pattern = r"    %?rem = _?lane % const signed 3: ty#?lane_ty
+    %?div = _?lane / const signed 3: ty#?lane_ty
     _?i = %?div: ty#?local_ty
     _?j = %?rem: ty#?local_ty
     _?value = _?src[_?lane]: ty#?float_ty
-    %?out_mul = _?i * const int 3: ty#?index_ty
+    %?out_mul = _?i * const signed 3: ty#?index_ty
     %?out_index = %?out_mul + _?j: ty#?index_ty
-    %?i_plus = _?i + const int 1: ty#?index_ty
+    %?i_plus = _?i + const signed 1: ty#?index_ty
     %?i_snap = %?i_plus: ty#?index_ty
-    %?j_plus = _?j + const int 1: ty#?index_ty
+    %?j_plus = _?j + const signed 1: ty#?index_ty
     %?j_snap = %?j_plus: ty#?index_ty
-    %?i_nonneg = %?i_snap >= const int 0: ty#?bool_ty
-    %?i_upper = %?i_snap < const int 2: ty#?bool_ty
+    %?i_nonneg = %?i_snap >= const signed 0: ty#?bool_ty
+    %?i_upper = %?i_snap < const signed 2: ty#?bool_ty
     %?i_ok = %?i_nonneg and %?i_upper: ty#?bool_ty
-    %?j_nonneg = %?j_snap >= const int 0: ty#?bool_ty
-    %?j_upper = %?j_snap < const int 3: ty#?bool_ty
+    %?j_nonneg = %?j_snap >= const signed 0: ty#?bool_ty
+    %?j_upper = %?j_snap < const signed 3: ty#?bool_ty
     %?j_ok = %?j_nonneg and %?j_upper: ty#?bool_ty
     %?in_range = %?i_ok and %?j_ok: ty#?bool_ty
     branch %?in_range bb?read bb?default";
@@ -513,7 +513,7 @@ main {}
     assert!(match_mir_lines(&dump, params, &mut captures), "kernel parameters:\n{dump}");
     assert!(match_mir_lines(&dump, pattern, &mut captures), "shifted bounds:\n{dump}");
     let arms = r"  bb?read:
-    %?read_mul = %?i_snap * const int 3: ty#?index_ty
+    %?read_mul = %?i_snap * const signed 3: ty#?index_ty
     %?read_index = %?read_mul + %?j_snap: ty#?index_ty
     %?result = _?src[%?read_index]: ty#?float_ty
     goto bb?join

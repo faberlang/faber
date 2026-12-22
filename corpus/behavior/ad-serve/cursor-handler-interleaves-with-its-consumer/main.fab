@@ -14,7 +14,7 @@ importa ex "norma:console"
 # A cursor handler is a cooperative task resumed once per consumed frame, so
 # it interleaves with its consumer.
 @ ad 'numeri:omnes'
-functio omnes() fiunt → numerus {
+functio omnes() fiunt → signatus {
     itera ∞ sit i donec falsum {
         console.out ⇇ "§\n"("produce §"(i))
         cede i
@@ -24,7 +24,7 @@ functio omnes() fiunt → numerus {
 incipit {
     sit sermo s ← aperi 'numeri:omnes'
 
-    itera ex s.tuus<numerus>().cursor() sit item {
+    itera ex s.tuus<signatus>().cursor() sit item {
         console.out ⇇ "§\n"("consume §"(item.data))
 
         si item.data ≽ 1 {

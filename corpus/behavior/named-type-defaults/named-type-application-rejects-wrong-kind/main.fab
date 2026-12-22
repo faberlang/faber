@@ -8,6 +8,6 @@ genus Box<T = textus> {
     varia T value
 }
 
-functio use(Box<4> value) → numerus {
+functio use(Box<4> value) → signatus {
     redde 1
 }

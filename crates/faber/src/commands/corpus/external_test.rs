@@ -837,7 +837,7 @@ fn check_only_library_detour_handles_failures_and_target_scoped_passes() {
     ) -> (serde_json::Value, Vec<String>) {
         let dir = tempfile::tempdir().expect("temporary external target");
         let input = dir.path().join("input.fab");
-        std::fs::write(&input, "fn library() → int { return 1 }\n").expect("write input");
+        std::fs::write(&input, "fn library() → signed { return 1 }\n").expect("write input");
         let fake_faber = dir.path().join("fake-faber");
         let script = format!(
             r#"#!/bin/sh
@@ -977,13 +977,13 @@ fn c_check_only_library_cases_get_an_empty_corpus_entry() {
         stderr_contains: Vec::new(),
         check_only: true,
     });
-    let c = r#"int main(void) {
+    let c = r#"signed main(void) {
     faber_trap_class("no entry function in MIR program", 70);
 }
 "#;
     assert_eq!(
         super::c_check_only_library_entry(&test_case, &fake_faber, c, None),
-        "int main(void) {\n    return 0;\n}\n"
+        "signed main(void) {\n    return 0;\n}\n"
     );
 
     test_case.expect.as_mut().expect("expectation").check_only = false;
@@ -1968,12 +1968,12 @@ fn sibling_importing_c_corpus_case_routes_through_package_build() {
     let entry = dir.path().join("cross-module.fab");
     fs::write(
         &numeri,
-        "@ public\nconst int BASE = 5\n\n@ public\nfn septem() → int {\n    return 7\n}\n",
+        "@ public\nconst signed BASE = 5\n\n@ public\nfn septem() → signed {\n    return 7\n}\n",
     )
     .expect("write numeri.fab");
     fs::write(
         &entry,
-        "import from \"./numeri\"\n\nconst int A = comptime {\n    return numeri.BASE + 1\n}\n\nconst int B = comptime {\n    return numeri.septem()\n}\n\nmain {\n    print A\n    print B\n}\n",
+        "import from \"./numeri\"\n\nconst signed A = comptime {\n    return numeri.BASE + 1\n}\n\nconst signed B = comptime {\n    return numeri.septem()\n}\n\nmain {\n    print A\n    print B\n}\n",
     )
     .expect("write cross-module.fab");
 

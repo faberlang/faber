@@ -13,7 +13,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int n ← 1
+    mut signed n ← 1
     n ← n - 1
     let string s ← "abc"
     console.out ⇇ "§\n"(s[0 ‥ 3 step n])

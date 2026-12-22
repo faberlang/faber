@@ -11,9 +11,9 @@ import from "norma:console"
 # EVM fixture suites (sum_to_ten, arith_convert, and loop_continue) using the
 # modern `for ∞` / `for range` loop forms.
 
-fn sum_to(int n) → int {
-    mut int total ← 0
-    mut int i ← 1
+fn sum_to(signed n) → signed {
+    mut signed total ← 0
+    mut signed i ← 1
 
     for ∞ while i ≼ n {
         total ← total + i
@@ -23,13 +23,13 @@ fn sum_to(int n) → int {
     return total
 }
 
-fn half(int n) → f64 {
+fn half(signed n) → f64 {
     return n ÷ 2
 }
 
-fn odd_sum_up_to(int n) → int {
-    mut int i ← 0
-    mut int total ← 0
+fn odd_sum_up_to(signed n) → signed {
+    mut signed i ← 0
+    mut signed total ← 0
 
     for ∞ while i ≺ n {
         i ← i + 1
@@ -47,8 +47,8 @@ fn odd_sum_up_to(int n) → int {
 main {
     console.out ⇇ "§\n"(sum_to(10))
 
-    mut int i ← 0
-    mut int odds ← 0
+    mut signed i ← 0
+    mut signed odds ← 0
 
     for ∞ {
         i ↑
@@ -77,9 +77,9 @@ main {
     mut bool all_match ← true
 
     for range -2 … 40 let n {
-        let int clamped ← n ≺ 0 ✓ 0 ✗ n
-        let int k ← (clamped + 1) / 2
-        let int expected ← k * k
+        let signed clamped ← n ≺ 0 ✓ 0 ✗ n
+        let signed k ← (clamped + 1) / 2
+        let signed expected ← k * k
 
         if odd_sum_up_to(n) ≢ expected {
             all_match ← false

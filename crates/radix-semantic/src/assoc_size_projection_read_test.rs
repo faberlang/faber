@@ -23,15 +23,15 @@ fn assoc_size_projection_bare_reads_and_controls() {
     for (language, source) in [
         (
             "en",
-            "interface A { const size D }\nfn f<M implements A>() → int { return M.D }",
+            "interface A { const size D }\nfn f<M implements A>() → signed { return M.D }",
         ),
         (
             "en",
-            "interface A {} interface B { const size D }\nfn f<M implements A ∩ B>() → int { return M.D }",
+            "interface A {} interface B { const size D }\nfn f<M implements A ∩ B>() → signed { return M.D }",
         ),
         (
             "la",
-            "implendum A { fixum magnitudo D }\nfunctio f<M implet A>() → numerus { redde M.D }",
+            "implendum A { fixum magnitudo D }\nfunctio f<M implet A>() → signatus { redde M.D }",
         ),
     ] {
         let errors = resolve_source(source, language);
@@ -43,14 +43,14 @@ fn assoc_size_projection_bare_reads_and_controls() {
         );
     }
     for source in [
-        "class Box { const size N = 4 } fn f() → int { return Box.N }",
-        "class Box { let int D } fn f(Box M) → int { return M.D }",
+        "class Box { const size N = 4 } fn f() → signed { return Box.N }",
+        "class Box { let signed D } fn f(Box M) → signed { return M.D }",
         "fn f<signed M>(M x) → M { return M.MAX }",
-        "interface A { const size D } fn f<M implements A>() → int { return M.OTHER }",
+        "interface A { const size D } fn f<M implements A>() → signed { return M.OTHER }",
         "interface A { const size D } fn f<M implements A>() { M.D() }",
         "interface A { const size D } fn f<M implements A>(tensor<f32, [M.D]> x) {}",
         "interface A { const size D } fn consume<size N>() {} fn f<M implements A>() { consume<size M.D>() }",
-        "interface A { const size D } fn f<M implements A>() { let int M ← 1\n print M.D }",
+        "interface A { const size D } fn f<M implements A>() { let signed M ← 1\n print M.D }",
     ] {
         let errors = resolve_source(source, "en");
         assert!(errors.is_empty(), "{source}: {errors:?}");
@@ -90,7 +90,7 @@ fn assoc_size_projection_qualified_type_control() {
 fn assoc_size_projection_marked_reads() {
     use radix_hir::visit::{HirVisitor, walk_expr};
     use radix_hir::{HirExpression, HirExpressionKind};
-    let source = "implendum A { fixum magnitudo D } functio f<M implet A>() → numerus { redde magnitudo M.D + 1 }";
+    let source = "implendum A { fixum magnitudo D } functio f<M implet A>() → signatus { redde magnitudo M.D + 1 }";
     let fixture = crate::test_support::analyze_source_la(source);
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
     struct Paths {
@@ -203,11 +203,11 @@ fn assoc_size_projection_marked_reads() {
     assoc_size_projection_bare_reads_and_controls();
     for (source, diagnostic) in [
         (
-            "functio f<M>() → numerus { redde magnitudo M.D }",
+            "functio f<M>() → signatus { redde magnitudo M.D }",
             DiagnosticId::AssocSizeParamUnbounded,
         ),
         (
-            "implendum A {} functio f<M implet A>() → numerus { redde magnitudo M.D }",
+            "implendum A {} functio f<M implet A>() → signatus { redde magnitudo M.D }",
             DiagnosticId::AssocSizeMemberUnknown,
         ),
     ] {

@@ -12,7 +12,7 @@ main {
     console.out ⇇ "§\n"(reduce via sum reverse 0 … 4 let k if k ≺ 2 { return k })
     console.out ⇇ "§\n"(reduce via first inclusive 4 let k if k ≻ 1 { return k ≻ 2 })
     console.out ⇇ "§\n"(reduce via count inclusive 4 let k if k ≻ 1 { return k ≺ 4 })
-    let tensor<int, [4]> values ← [1, 2, 3, 4] ↦ tensor<int, [4]>
+    let tensor<signed, [4]> values ← [1, 2, 3, 4] ↦ tensor<signed, [4]>
     console.out ⇇ "§\n"(reduce via sum from values let x if x ≻ 2 { return x })
 }
 

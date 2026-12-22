@@ -21,7 +21,7 @@ struct Carrier {
 }
 
 const LIST: Carrier = Carrier {
-    ty: "list<int>",
+    ty: "list<signed>",
     decls: "",
     init: "[1, 2, 3]",
     fresh: "[4, 5]",
@@ -30,7 +30,7 @@ const LIST: Carrier = Carrier {
 };
 
 const MAP: Carrier = Carrier {
-    ty: "map<string, int>",
+    ty: "map<string, signed>",
     decls: "",
     init: r#"{ "alpha": 10 }"#,
     fresh: r#"{ "beta": 20 }"#,
@@ -40,7 +40,7 @@ const MAP: Carrier = Carrier {
 
 const GENUS: Carrier = Carrier {
     ty: "Box",
-    decls: "class Box {\n    mut int n\n}\n\n",
+    decls: "class Box {\n    mut signed n\n}\n\n",
     init: "Box { n = 1 }",
     fresh: "Box { n = 2 }",
     mut_body: "a.n ← b.n",
@@ -275,13 +275,13 @@ fn sequential_calls_release_call_scoped_borrows() {
 
 #[test]
 fn number_bind_is_a_copy_not_an_alias() {
-    let source = r"fn bump(mut int a, int b) → void {
+    let source = r"fn bump(mut signed a, signed b) → void {
     a ← a + b
 }
 
 main {
-    mut int g ← 1
-    mut int copy_of_g ← g
+    mut signed g ← 1
+    mut signed copy_of_g ← g
     bump(mut g, copy_of_g)
     bump(mut copy_of_g, g)
 }

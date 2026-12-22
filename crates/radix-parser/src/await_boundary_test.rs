@@ -37,13 +37,13 @@ impl KeywordPack for AwaitBoundaryEnPack {
             "yield" => Some("cede"),
             "if" => Some("si"),
             "note" => Some("nota"),
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             _ => None,
         }
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "int").then_some("numerus")
+        (text == "signed").then_some("signatus")
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -111,7 +111,7 @@ fn rejects_await_in_binary_operand() {
 fn rejects_statement_await_binary_result() {
     assert_refused_la("functio f() fiet → vacuum { exspecta fut() + 1 }");
     assert_refused_en("fn f() async { await fut() + 1 }");
-    assert_refused_la("functio f() fiet → numerus { redde exspecta fut() + 1 }");
+    assert_refused_la("functio f() fiet → signatus { redde exspecta fut() + 1 }");
     assert_refused_en("fn f() async { await fut() ✓ left() ✗ right() }");
 }
 
@@ -166,7 +166,7 @@ fn statement_boundary_await_forms_still_parse() {
         StmtKind::AwaitDiscard(_)
     ));
 
-    let result = parse_ok_la("functio f() fiet → numerus { redde exspecta fut() }");
+    let result = parse_ok_la("functio f() fiet → signatus { redde exspecta fut() }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function declaration");
@@ -354,9 +354,9 @@ fn yield_await_parses_as_statement_boundary_form() {
     // the keyword before expression parsing, so the promise stays flat and the
     // operand may be a compound expression without operators on the result.
     for source in [
-        "functio f() flumen → numerus { cede exspecta fut() }",
-        "functio f() flumen → numerus { cede exspecta (fut()) }",
-        "functio f() flumen → numerus { cede exspecta futures[i + 1].get() }",
+        "functio f() flumen → signatus { cede exspecta fut() }",
+        "functio f() flumen → signatus { cede exspecta (fut()) }",
+        "functio f() flumen → signatus { cede exspecta futures[i + 1].get() }",
     ] {
         let result = parse_ok_la(source);
         let StmtKind::Func(func) = &result.program.as_ref().expect("program").statements[0].kind
@@ -372,8 +372,8 @@ fn yield_await_parses_as_statement_boundary_form() {
         );
     }
     for source in [
-        "fn f() stream → int { yield await fut() }",
-        "fn f() stream → int { yield await (fut()) }",
+        "fn f() stream → signed { yield await fut() }",
+        "fn f() stream → signed { yield await (fut()) }",
     ] {
         let result = parse_en(source);
         assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
@@ -390,11 +390,11 @@ fn yield_await_parses_as_statement_boundary_form() {
         );
     }
     // An operator on the awaited result is a nested use, refused by name.
-    assert_refused_la("functio f() flumen → numerus { cede exspecta fut() + 1 }");
-    assert_refused_en("fn f() stream → int { yield await fut() + 1 }");
+    assert_refused_la("functio f() flumen → signatus { cede exspecta fut() + 1 }");
+    assert_refused_en("fn f() stream → signed { yield await fut() + 1 }");
     // `cede 1 + await fut()` reaches the refusal through the value expression.
-    assert_refused_la("functio f() flumen → numerus { cede 1 + exspecta fut() }");
-    assert_refused_en("fn f() stream → int { yield 1 + await fut() }");
+    assert_refused_la("functio f() flumen → signatus { cede 1 + exspecta fut() }");
+    assert_refused_en("fn f() stream → signed { yield 1 + await fut() }");
 }
 
 #[test]
@@ -409,15 +409,15 @@ fn rejects_nested_await_with_json_operand_without_claiming_a_block() {
 #[test]
 fn rejects_operators_applied_to_statement_await_result() {
     for source in [
-        "functio f() fiet { exspecta fut() ↦ numerus }",
-        "functio f() fiet { redde exspecta fut() ∷ numerus }",
-        "functio f() flumen → numerus { cede exspecta fut() ‥ 2 }",
+        "functio f() fiet { exspecta fut() ↦ signatus }",
+        "functio f() fiet { redde exspecta fut() ∷ signatus }",
+        "functio f() flumen → signatus { cede exspecta fut() ‥ 2 }",
     ] {
         assert_refused_la(source);
     }
     for source in [
-        "fn f() async { await fut() ↦ int }",
-        "fn f() async { return await fut() ∷ int }",
+        "fn f() async { await fut() ↦ signed }",
+        "fn f() async { return await fut() ∷ signed }",
     ] {
         assert_refused_en(source);
     }

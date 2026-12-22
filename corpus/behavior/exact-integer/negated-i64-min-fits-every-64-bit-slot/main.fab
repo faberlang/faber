@@ -11,7 +11,7 @@ probandum "-2^63 fits every 64-bit slot (lw2, rulings 12, 21)" {
         sit saturatus<i64> x ← -9223372036854775808
         varia saturatus<i64> y ← -9223372036854775808
         sit i64 z ← -9223372036854775808
-        sit numerus w ← -9223372036854775808
+        sit signatus w ← -9223372036854775808
         adfirma x ≡ -9223372036854775808
         adfirma y ≡ -9223372036854775808
         adfirma z ≡ -9223372036854775808

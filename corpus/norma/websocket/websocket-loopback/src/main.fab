@@ -21,7 +21,7 @@ import from "norma:websocket"
 
 main {
     let server.Listener listener ← server.bind(0)
-    let int port ← listener.port()
+    let signed port ← listener.port()
     assert port ≻ 0
 
     # Client half one: TCP connect plus the upgrade request, no read yet.

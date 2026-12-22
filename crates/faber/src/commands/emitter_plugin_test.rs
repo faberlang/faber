@@ -1651,7 +1651,7 @@ fn external_plugin_cache_stamps_imported_interface_digests_under_hir_fhir() {
     // can prove freshness.
     std::fs::write(
         dir.path().join("provider.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn answer() → int {\n    return 42\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn answer() → signed {\n    return 42\n}\n",
     )
     .unwrap();
     let source_path = dir.path().join("kernel.fab");

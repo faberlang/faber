@@ -9,7 +9,7 @@ target = "clif"
 check_only = true
 
 +++ faber
-fn fold(tensor<int, [4]> a) → int {
+fn fold(tensor<signed, [4]> a) → signed {
     return reduce via sum exclusive 3 with a let i with x { return i + x }
 }
 main { }

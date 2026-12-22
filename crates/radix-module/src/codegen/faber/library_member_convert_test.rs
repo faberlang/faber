@@ -140,7 +140,7 @@ fn convert_norma_text_en_la_de_roundtrip() {
     let dir = crate::test_support::test_temp_dir("lib-member-text");
     let en_source = r#"import from "norma:text"
 
-fn probe(string s, string needle) → int {
+fn probe(string s, string needle) → signed {
     let string rev ← text.reverse(s)
     let bool pal ← text.is_palindrome(rev)
     if pal {
@@ -209,7 +209,7 @@ fn probe(string p) → string ⇥ fault.IoFault {
 import from "norma:fault"
 
 fn probe(string p) → string ⇥ fault.IoFault {
-    let int dateiprüfsumme ← 1
+    let signed dateiprüfsumme ← 1
     if dateiprüfsumme ≻ 0 {
         return digest_file(p)
     }

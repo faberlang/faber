@@ -6,13 +6,13 @@ target = "clif"
 +++ faber
 import from "norma:console"
 
-fn replace(mut list<int> values) → int {
+fn replace(mut list<signed> values) → signed {
     values ← [9, 9]
     return 2
 }
 
 main {
-    mut list<int> values ← [1, 2]
+    mut list<signed> values ← [1, 2]
 
     for from values with exclusive replace(mut values) let x with i {
         console.out ⇇ "§ §\n"(x, i)

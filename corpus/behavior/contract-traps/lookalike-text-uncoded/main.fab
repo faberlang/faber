@@ -10,7 +10,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn risky(int n) → int ⇥ string {
+fn risky(signed n) → signed ⇥ string {
     if n ≺ 0 {
         throw "ERR033 integer overflow"
     }
@@ -19,7 +19,7 @@ fn risky(int n) → int ⇥ string {
 }
 
 main {
-    let int x ← risky(-1)
+    let signed x ← risky(-1)
     console.out ⇇ "§\n"(x)
 }
 

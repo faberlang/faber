@@ -7,9 +7,9 @@ check_only = true
 
 +++ faber test
 test "a never empty range reads first and last as the element" {
-    let list<int, [1 … ∞]> xs ← [4, 5, 6]
-    let int head ← xs.first()
-    let int tail ← xs.last()
+    let list<signed, [1 … ∞]> xs ← [4, 5, 6]
+    let signed head ← xs.first()
+    let signed tail ← xs.last()
     assert head + tail ≡ 10
     assert xs.length() ≡ 3
 }

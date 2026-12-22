@@ -350,7 +350,7 @@ main {
 fn a_run_time_bound_is_refused_by_name() {
     refused(
         r"
-fn bound(int n) → void {
+fn bound(signed n) → void {
     let saturating<u32, 0‥n> x ← 1
     print x
 }

@@ -15,8 +15,8 @@ importa ex "norma:console"
 # A lifted comparison pairs live lengths like the arithmetic forms: lists of
 # different lengths do not compare, and the program stops.
 incipit {
-    sit lista<numerus> xs ← [1, 2, 3]
-    sit lista<numerus> ys ← [1, 2]
+    sit lista<signatus> xs ← [1, 2, 3]
+    sit lista<signatus> ys ← [1, 2]
     console.out ⇇ "§\n"(xs ≺ ys)
 }
 

@@ -26,7 +26,7 @@ import from "norma:console"
 # =============================================================================
 # This exemplum intentionally fails to compile.
 
-fn f(list<int, _> xs) → int {
+fn f(list<signed, _> xs) → signed {
     return 0
 }
 

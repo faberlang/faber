@@ -6,7 +6,7 @@ import from "norma:console"
 
 class VolumeSpace {
     let string mount
-    let int available
+    let signed available
 }
 
 fn open(string label) → string {
@@ -44,7 +44,7 @@ answer '@demo/hud:show' (string msg) → void ⇥ string {
     console.out ⇇ "hud:§0\n"(msg)
 }
 
-answer '@demo/num:count_to' (int limit) generator → int {
+answer '@demo/num:count_to' (signed limit) generator → signed {
     for inclusive limit let i {
         yield i
     }
@@ -75,8 +75,8 @@ main {
     safe_hud("ok")
     safe_hud("fail")
 
-    let channel<int, int> stream ← open '@demo/num:count_to' (3)
-    let list<int> nums ← stream ↦ list<int>
+    let channel<signed, signed> stream ← open '@demo/num:count_to' (3)
+    let list<signed> nums ← stream ↦ list<signed>
     console.out ⇇ "stream=§0\n"(nums.length())
 }
 

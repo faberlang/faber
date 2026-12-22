@@ -29,7 +29,7 @@ fn promoted_equality_admits_cross_carrier_text_but_fuzzy_does_not() {
         radix_diagnostics::DiagnosticId::NumericValueEqualityOperandsRequired,
     );
     assert_rejects_with_id_la(
-        "functio eq(textus a, numerus b) → bivalens { redde a ≅ b }",
+        "functio eq(textus a, signatus b) → bivalens { redde a ≅ b }",
         radix_diagnostics::DiagnosticId::NumericValueEqualityOperandsRequired,
     );
 }
@@ -66,7 +66,7 @@ functio lesser(Gradus a, Gradus b) → bivalens {
 
 #[test]
 fn equality_comparability_rejects_named_fields_but_not_identity() {
-    let class = "genus Capsa { varia copia<numerus> res }\n";
+    let class = "genus Capsa { varia copia<signatus> res }\n";
     for op in ["≡", "≢"] {
         let source =
             format!("{class} functio eq(Capsa a, Capsa b) → bivalens {{ redde a {op} b }}");
@@ -94,39 +94,39 @@ fn equality_comparability_checks_specialized_generic_fields() {
     let declaration = "genus Capsa<T> { varia T res }\n";
     assert_rejects_with_id_la(
         &format!(
-            "{declaration} functio eq(Capsa<copia<numerus>> a, Capsa<copia<numerus>> b) → bivalens {{ redde a ≡ b }}"
+            "{declaration} functio eq(Capsa<copia<signatus>> a, Capsa<copia<signatus>> b) → bivalens {{ redde a ≡ b }}"
         ),
         radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
     );
     assert_accepts_la(&format!(
-        "{declaration} functio eq(Capsa<numerus> a, Capsa<numerus> b) → bivalens {{ redde a ≢ b }}"
+        "{declaration} functio eq(Capsa<signatus> a, Capsa<signatus> b) → bivalens {{ redde a ≢ b }}"
     ));
 }
 
 #[test]
 fn equality_comparability_screens_union_payload_and_nested_class() {
-    let source = "discretio Electio { Vacua, Plena { copia<numerus> res } }\n\
+    let source = "discretio Electio { Vacua, Plena { copia<signatus> res } }\n\
         genus Capsa { varia Electio value }\n\
         functio eq(Capsa a, Capsa b) → bivalens { redde a ≡ b }";
     assert_rejects_with_id_la(
         source,
         radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
     );
-    let union = "discretio Electio { Vacua, Plena { copia<numerus> res } }\n\
+    let union = "discretio Electio { Vacua, Plena { copia<signatus> res } }\n\
         functio eq(Electio a, Electio b) → bivalens { redde a ≢ b }";
     assert_rejects_with_id_la(
         union,
         radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
     );
     assert_accepts_la(
-        "discretio Electio { Vacua, Plena { numerus res } }\n\
+        "discretio Electio { Vacua, Plena { signatus res } }\n\
         functio eq(Electio a, Electio b) → bivalens { redde a ≡ b }",
     );
 }
 
 #[test]
 fn equality_comparability_checks_optional_records_and_preserves_nil_checks() {
-    let class = "genus Capsa { varia copia<numerus> res }\n";
+    let class = "genus Capsa { varia copia<signatus> res }\n";
     assert_rejects_with_id_la(
         &format!(
             "{class} functio eq(Capsa ∪ nihil a, Capsa ∪ nihil b) → bivalens {{ redde a ≡ b }}"
@@ -137,14 +137,14 @@ fn equality_comparability_checks_optional_records_and_preserves_nil_checks() {
         "{class} functio absent(Capsa ∪ nihil a) → bivalens {{ redde a ≡ nulla }}"
     ));
     assert_accepts_la(
-        "genus Capsa { varia numerus res }\n\
+        "genus Capsa { varia signatus res }\n\
         functio eq(Capsa ∪ nihil a, Capsa ∪ nihil b) → bivalens { redde a ≡ b }",
     );
 }
 
 #[test]
 fn equality_comparability_rejects_deep_aliased_field() {
-    let mut source = String::from("typus Level0 = copia<numerus>\n");
+    let mut source = String::from("typus Level0 = copia<signatus>\n");
     for i in 1..=130 {
         source.push_str(&format!("typus Level{i} = lista<Level{}>\n", i - 1));
     }
@@ -164,7 +164,7 @@ fn equality_comparability_refuses_exhausted_walk_before_a_named_field() {
     // name to report.
     let source = |levels: usize| {
         let mut source =
-            String::from("genus Capsa { varia numerus valor }\ntypus Level0 = Capsa\n");
+            String::from("genus Capsa { varia signatus valor }\ntypus Level0 = Capsa\n");
         for i in 1..=levels {
             source.push_str(&format!("typus Level{i} = Level{} ∪ nihil\n", i - 1));
         }
@@ -218,7 +218,7 @@ fn exact_integer_equality_accepts_policies_and_ranges_but_not_other_families() {
     }
     for (source, id) in [
         (
-            "functio eq(numerus a, d64 b) → bivalens { redde a ≡ b }",
+            "functio eq(signatus a, d64 b) → bivalens { redde a ≡ b }",
             radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
         ),
         (
@@ -226,7 +226,7 @@ fn exact_integer_equality_accepts_policies_and_ranges_but_not_other_families() {
             radix_diagnostics::DiagnosticId::BitsOperandMismatch,
         ),
         (
-            "functio eq(copy numerus a, numerus b) → bivalens { redde a ≡ b }",
+            "functio eq(copy signatus a, signatus b) → bivalens { redde a ≡ b }",
             radix_diagnostics::DiagnosticId::ScalarAccessMarker,
         ),
     ] {
@@ -261,7 +261,7 @@ fn equality_comparability_checks_anonymous_record_fields() {
         "{:?}",
         result.diagnostics
     );
-    let good = source.replace("set<int>", "int").replace('≡', "≢");
+    let good = source.replace("set<signed>", "signed").replace('≡', "≢");
     let result = crate::test_support::analyze_source_with_config(&good, config());
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }

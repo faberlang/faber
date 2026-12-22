@@ -35,7 +35,7 @@ import from "norma:console"
 # This exemplum intentionally fails to compile.
 
 main {
-    mut int x
+    mut signed x
 
     if true {
         x ← 1

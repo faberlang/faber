@@ -20,10 +20,10 @@ fn family_diagnostic(source: &str, expected: DiagnosticId) -> SemanticError {
 #[test]
 fn record_family_binds_the_single_matching_record_member() {
     let fixture = test_support::analyze_source_la(
-        r"functio probe(ratio<x: numerus> ∪ numerus input) → numerus {
+        r"functio probe(ratio<x: signatus> ∪ signatus input) → signatus {
     discerne input {
         casu ratio ut r { redde r.x }
-        casu numerus { redde input }
+        casu signatus { redde input }
     }
 }",
     );
@@ -33,10 +33,10 @@ fn record_family_binds_the_single_matching_record_member() {
 #[test]
 fn tensor_family_binds_the_single_matching_tensor_member() {
     let fixture = test_support::analyze_source_la(
-        r"functio probe(tensor<f32, [2]> ∪ numerus input) → numerus {
+        r"functio probe(tensor<f32, [2]> ∪ signatus input) → signatus {
     discerne input {
         casu tensor ut t { redde t.rank() }
-        casu numerus { redde input }
+        casu signatus { redde input }
     }
 }",
     );
@@ -46,7 +46,7 @@ fn tensor_family_binds_the_single_matching_tensor_member() {
 #[test]
 fn family_with_no_closed_set_member_reports_structured_closed_set_diagnostic() {
     let error = family_diagnostic(
-        r"functio probe(numerus ∪ tensor<f32, [2]> input) → vacuum {
+        r"functio probe(signatus ∪ tensor<f32, [2]> input) → vacuum {
     discerne input {
         casu ratio ut r { tacet }
         casu _ { tacet }
@@ -70,7 +70,7 @@ fn family_with_no_closed_set_member_reports_structured_closed_set_diagnostic() {
 #[test]
 fn family_with_several_closed_set_members_reports_ambiguity() {
     let error = family_diagnostic(
-        r"functio probe(ratio<x: numerus> ∪ ratio<y: numerus> input) → vacuum {
+        r"functio probe(ratio<x: signatus> ∪ ratio<y: signatus> input) → vacuum {
     discerne input {
         casu ratio ut r { tacet }
         casu _ { tacet }
@@ -94,7 +94,7 @@ fn family_with_several_closed_set_members_reports_ambiguity() {
 #[test]
 fn mutable_family_pattern_remains_refused() {
     let fixture = test_support::analyze_source_la(
-        r"functio probe(ratio<x: numerus> ∪ numerus input) → vacuum {
+        r"functio probe(ratio<x: signatus> ∪ signatus input) → vacuum {
     discerne input {
         casu ratio varia r { tacet }
         casu _ { tacet }

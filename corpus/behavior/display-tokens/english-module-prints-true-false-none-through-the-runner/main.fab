@@ -12,7 +12,7 @@ main {
     let bool yes ← true
     console.out ⇇ "§\n"(yes)
     console.out ⇇ "§\n"(¬ yes)
-    let int ∪ none absent ← null
+    let signed ∪ none absent ← null
     console.out ⇇ "§\n"(absent)
 }
 

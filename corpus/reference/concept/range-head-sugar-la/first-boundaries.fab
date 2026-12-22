@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus negativus ← -2
-    sit numerus zero ← 0
+    sit signatus negativus ← -2
+    sit signatus zero ← 0
     console.out ⇇ "§\n"(reducta via prima ante negativus sit k { redde verum })
     console.out ⇇ "§\n"(reducta via prima usque negativus sit k { redde verum })
     console.out ⇇ "§\n"(reducta via prima ante zero sit k { redde verum })

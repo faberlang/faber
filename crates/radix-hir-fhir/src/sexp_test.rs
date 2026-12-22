@@ -985,7 +985,7 @@ fn sexp_type_rejects_tampering() {
         "(bits (bits-width 0))",
         "(bits (signed-bits 4))",
         "(sized-numeric bogus i8)",
-        "(sized-numeric int bogus)",
+        "(sized-numeric signed bogus)",
         "(sized-numeric int (signed-bits 8))",
         "(sized-numeric int (signed-bits 0))",
         "(sized-numeric int (unsigned-bits 16))",
@@ -993,9 +993,9 @@ fn sexp_type_rejects_tampering() {
         "(sized-numeric int (float-bits #true 12 0))",
         "(sized-numeric int (decimal-bits 1 0))",
         "(sized-numeric int (decimal-bits 65 0))",
-        "(ranged-int trapping i8 +1)",
-        "(ranged-int bogus i8 +1 +2)",
-        "(ranged-int trapping i8 +1 word)",
+        "(ranged-signed trapping i8 +1)",
+        "(ranged-signed bogus i8 +1 +2)",
+        "(ranged-signed trapping i8 +1 word)",
         "(ranged-float saturating f64 (f64-bits 0) (f64-bits 0))",
         "(ranged-float bogus f64 (f64-bits 0) (f64-bits 0) #true)",
         "(ranged-float saturating f64 (f64-bits 0) (f64-bits +1) #true)",
@@ -1020,7 +1020,7 @@ fn sexp_type_rejects_tampering() {
         "(ranged-array 1 0 2 3)",
         "(bounded-array 1 2 3)",
         "(promise-failable 1)",
-        "(witness-ranged-int trapping i8 1 +2)",
+        "(witness-ranged-signed trapping i8 1 +2)",
         "(symbolic-decimal 1)",
         "(complex)",
         "(union 1 +2)",
@@ -1501,7 +1501,7 @@ fn sexp_hir_literals_and_spans() {
     }
     for text in [
         "(unknown)",
-        "(int)",
+        "(signed)",
         "(int +1)",
         "(nil 1)",
         "(regex \"x\" word)",
@@ -1589,7 +1589,7 @@ fn sexp_hir_patterns() {
         "(type-test 9999 #nil #nil)",
         "(family tensor #nil 9999)",
         "(family other #nil #nil)",
-        "(or (literal (int)))",
+        "(or (literal (signed)))",
         "(negated-literal)",
     ] {
         assert!(

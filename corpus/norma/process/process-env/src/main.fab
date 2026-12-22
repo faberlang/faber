@@ -12,7 +12,7 @@ import from "norma:console"
 # in the runtime leaf tests.
 
 main {
-    let int pid ← call 'processus:identitas' ↦ int
+    let signed pid ← call 'processus:identitas' ↦ signed
     let void ? ← call 'processus:argumenta' ↦ void
     let void ? ← call 'processus:lege' ("PATH") ↦ void
     let void ? ← call 'processus:sedes' ↦ void

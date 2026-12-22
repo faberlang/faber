@@ -6,9 +6,9 @@ diagnostics = ["E1772"]
 check_only = true
 
 +++ faber
-functio f() → numerus {
+functio f() → signatus {
     redde 1
 }
 incipit {
-    sit _ xs ← f() ∷ lista<numerus>
+    sit _ xs ← f() ∷ lista<signatus>
 }

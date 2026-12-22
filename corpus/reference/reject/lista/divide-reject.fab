@@ -27,7 +27,7 @@ import from "norma:console"
 # This is a semantic rejection, not a parser limitation.
 
 main {
-    let list<int> a ← [4, 6, 8]
-    let list<int> b ← [2, 3, 4]
+    let list<signed> a ← [4, 6, 8]
+    let list<signed> b ← [2, 3, 4]
     console.out ⇇ "§\n"(a / b)
 }

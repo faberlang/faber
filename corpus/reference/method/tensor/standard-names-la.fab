@@ -56,8 +56,8 @@ incipit {
     sit f64 y ← 2.7
     console.out ⇇ "§\n"(y.floor())
     console.out ⇇ "§\n"(3.power(2))
-    sit intervallum<numerus> wide ← 0‥10
-    sit intervallum<numerus> narrow ← wide.clamp(2…8)
+    sit intervallum<signatus> wide ← 0‥10
+    sit intervallum<signatus> narrow ← wide.clamp(2…8)
     console.out ⇇ "§\n"(narrow.longitudo())
 
     sit lista<f32> vals ← [-1.0, 2.0, 0.0, 3.0]

@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio width<magnitudo H, magnitudo W>(tensor<tf32, [H, W]> t) → numerus {
+functio width<magnitudo H, magnitudo W>(tensor<tf32, [H, W]> t) → signatus {
     redde W
 }

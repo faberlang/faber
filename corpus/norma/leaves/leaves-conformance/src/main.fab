@@ -11,16 +11,16 @@ import from "norma:console"
 
 main {
     let void ? ← call 'tempus:dormiet' (0) ↦ void
-    let int before ← call 'tempus:monotonicum' ↦ int
-    let int after ← call 'tempus:monotonicum' ↦ int
+    let signed before ← call 'tempus:monotonicum' ↦ signed
+    let signed after ← call 'tempus:monotonicum' ↦ signed
     assert after ≽ before
     let void ? ← call 'aleator:semina' (7) ↦ void
-    let int first ← call 'aleator:sortire' ([1, 9]) ↦ int
+    let signed first ← call 'aleator:sortire' ([1, 9]) ↦ signed
     let void ? ← call 'aleator:semina' (7) ↦ void
-    let int replay ← call 'aleator:sortire' ([1, 9]) ↦ int
+    let signed replay ← call 'aleator:sortire' ([1, 9]) ↦ signed
     assert replay ≡ first
     let void ? ← call 'aleator:octetos' (16) ↦ void
-    let int pid ← call 'processus:identitas' ↦ int
+    let signed pid ← call 'processus:identitas' ↦ signed
     assert pid ≻ 0
     let string output ← call 'processus:exsequi' ("printf proba-ok") ↦ string
     assert output ≡ "proba-ok"

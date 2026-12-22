@@ -22,7 +22,7 @@ import from "norma:console"
 # The binder points at the boxed list element rather than a shallow struct copy.
 
 class Cell {
-    mut int value
+    mut signed value
 }
 
 main {

@@ -10,7 +10,7 @@
 use crate::test_support::assert_rejects_with_id_la;
 
 fn conversion(target: &str) -> String {
-    format!("functio f(numerus n) → numerus {{\n    redde n ↦ {target} ⊥ 0\n}}\n")
+    format!("functio f(signatus n) → signatus {{\n    redde n ↦ {target} ⊥ 0\n}}\n")
 }
 
 fn declaration(target: &str) -> String {
@@ -20,11 +20,11 @@ fn declaration(target: &str) -> String {
 #[test]
 fn every_extra_argument_wrapper_is_the_retired_wrapper_in_both_positions() {
     for target in [
-        "numerus<u32, Foo>",
-        "numerus<u32, Foo, Bar>",
+        "signatus<u32, Foo>",
+        "signatus<u32, Foo, Bar>",
         "fractus<f32, Foo>",
-        "numerus<u32, u64>",
-        "numerus<u32, _>",
+        "signatus<u32, u64>",
+        "signatus<u32, _>",
         "fractus<f32, f64>",
     ] {
         assert_rejects_with_id_la(

@@ -12,8 +12,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int value ← 1
-    let int width ← 64
+    let signed value ← 1
+    let signed width ← 64
     console.out ⇇ "§\n"( value ⇐ width)
 }
 

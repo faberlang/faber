@@ -6,4 +6,4 @@ diagnostics = ["E0403"]
 +++ faber
 importa ex "norma:console"
 
-functio t(tabula<textus, numerus> m) { itera ex ordinata via ascendens de m sit k { console.out ⇇ "§\n"( k) } }
+functio t(tabula<textus, signatus> m) { itera ex ordinata via ascendens de m sit k { console.out ⇇ "§\n"( k) } }

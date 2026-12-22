@@ -18,8 +18,8 @@ functio computus_gyrum() → fractus {
     redde total
 }
 
-functio gradus_passus(numerus x) → numerus {
-    varia numerus total ← x
+functio gradus_passus(signatus x) → signatus {
+    varia signatus total ← x
     total ← total + 1
     redde total
 }
@@ -33,8 +33,8 @@ const ANNOTATED_IMPURE: &str = r#"+++
 locale = "la"
 +++
 @ radix lane "air"
-functio gradus_passus(numerus x) → numerus {
-    varia numerus total ← x
+functio gradus_passus(signatus x) → signatus {
+    varia signatus total ← x
     total ← total + 1
     redde total
 }
@@ -46,7 +46,7 @@ const ANNOTATED_PURE: &str = r#"+++
 locale = "la"
 +++
 @ radix lane "air"
-functio computus_purus(i32 x) → numerus {
+functio computus_purus(i32 x) → signatus {
     redde x + 1
 }
 "#;
@@ -54,12 +54,12 @@ functio computus_purus(i32 x) → numerus {
 const CALLEE_BLOCKED: &str = r#"+++
 locale = "la"
 +++
-functio impura(numerus x) → numerus {
-    varia numerus total ← x
+functio impura(signatus x) → signatus {
+    varia signatus total ← x
     redde total
 }
 
-functio caller(numerus x) → numerus {
+functio caller(signatus x) → signatus {
     redde impura(x)
 }
 "#;
@@ -67,12 +67,12 @@ functio caller(numerus x) → numerus {
 const OWN_AND_CALLEE_BLOCKED: &str = r#"+++
 locale = "la"
 +++
-functio impura(numerus x) → numerus {
-    varia numerus total ← x
+functio impura(signatus x) → signatus {
+    varia signatus total ← x
     redde total
 }
 
-functio caller(numerus x) → numerus {
+functio caller(signatus x) → signatus {
     adfirma x ≻ 0
     redde impura(x)
 }
@@ -388,7 +388,7 @@ locale = "la"
 +++
 importa ex "norma:text" retorta
 
-functio caller(numerus x) → numerus {
+functio caller(signatus x) → signatus {
     redde retorta(x)
 }
 "#;

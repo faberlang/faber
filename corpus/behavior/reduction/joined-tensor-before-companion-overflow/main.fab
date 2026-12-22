@@ -9,9 +9,9 @@ stderr_contains = "integer overflow"
 +++ faber
 import from "norma:console"
 
-fn values() → tensor<int, [1]> {
+fn values() → tensor<signed, [1]> {
     console.out ⇇ "§\n"( "tensor evaluated")
-    return [1] ↦ tensor<int, [1]>
+    return [1] ↦ tensor<signed, [1]>
 }
 
 main {

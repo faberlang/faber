@@ -8,25 +8,25 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn recover_left() → list<int, [2]> {
+fn recover_left() → list<signed, [2]> {
     console.out ⇇ "§\n"("left recovery")
     return [7, 8]
 }
 
-fn recover_right() → list<int, [2]> {
+fn recover_right() → list<signed, [2]> {
     console.out ⇇ "§\n"("right recovery")
     return [6, 5]
 }
 
-fn combine(list<int, [2]> left, list<int, [2]> right) → int {
+fn combine(list<signed, [2]> left, list<signed, [2]> right) → signed {
     return left[0] * 10 + right[0]
 }
 
 main {
-    let list<int> long ← [1, 2, 3]
-    let list<int> fits ← [3, 4]
-    console.out ⇇ "§\n"(combine(long ↦ list<int, [2]> ⊥ recover_left(), long ↦ list<int, [2]> ⊥ recover_right()))
-    console.out ⇇ "§\n"(combine(fits ↦ list<int, [2]> ⊥ recover_left(), long ↦ list<int, [2]> ⊥ recover_right()))
+    let list<signed> long ← [1, 2, 3]
+    let list<signed> fits ← [3, 4]
+    console.out ⇇ "§\n"(combine(long ↦ list<signed, [2]> ⊥ recover_left(), long ↦ list<signed, [2]> ⊥ recover_right()))
+    console.out ⇇ "§\n"(combine(fits ↦ list<signed, [2]> ⊥ recover_left(), long ↦ list<signed, [2]> ⊥ recover_right()))
 }
 
 +++ text stdout

@@ -124,11 +124,11 @@ fn referenced_root_file_is_not_reported_as_ignored() {
     let root = tempfile::tempdir().unwrap();
     assert!(faber(root.path(), &["init", "demo"]).status.success());
     let root_main = root.path().join("demo/main.fab");
-    std::fs::write(&root_main, "@ public\nfn value() → int { return 1 }\n").unwrap();
+    std::fs::write(&root_main, "@ public\nfn value() → signed { return 1 }\n").unwrap();
     std::os::unix::fs::symlink(&root_main, root.path().join("demo/src/helper.fab")).unwrap();
     std::fs::write(
         root.path().join("demo/src/main.fab"),
-        "import from \"./helper\" let helper\n\nmain {\n    let int n ← helper.value()\n    assert n ≡ 1\n}\n",
+        "import from \"./helper\" let helper\n\nmain {\n    let signed n ← helper.value()\n    assert n ≡ 1\n}\n",
     )
     .unwrap();
     for command in ["check", "run"] {

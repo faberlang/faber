@@ -6,7 +6,7 @@ diagnostics = ["E1333"]
 +++ faber
 importa ex "norma:console"
 
-functio win(tf32[4] t, numerus lo) → vacuum {
+functio win(tf32[4] t, signatus lo) → vacuum {
     sit tensor<f32, _> s ← t[lo ‥ 3]
     console.out ⇇ "§\n"(s.longitudo())
 }

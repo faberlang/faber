@@ -14,7 +14,7 @@ main {
     console.out ⇇ "§\n"(v ⊨ list<value>)
     let list<value> items ↤ v
     console.out ⇇ "§\n"(items.length())
-    console.out ⇇ "§\n"(items[0] ↦ int)
+    console.out ⇇ "§\n"(items[0] ↦ signed)
     console.out ⇇ "§\n"(items[1] ↦ string)
 }
 

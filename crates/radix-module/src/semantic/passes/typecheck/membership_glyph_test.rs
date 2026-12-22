@@ -52,32 +52,34 @@ fn rejects(source: &str, id: DiagnosticId) {
 
 #[test]
 fn range_right_operand_resolves_to_in_range() {
-    let ops = resolved_ops("incipit { sit numerus x ← 5\n sit bivalens r ← x ∈ 0‥10 }");
+    let ops = resolved_ops("incipit { sit signatus x ← 5\n sit bivalens r ← x ∈ 0‥10 }");
     assert_eq!(ops, [HirBinOp::InRange]);
 }
 
 #[test]
 fn range_right_operand_negated_resolves_to_not_in_range() {
-    let ops = resolved_ops("incipit { sit numerus x ← 5\n sit bivalens r ← x ∉ 0‥10 }");
+    let ops = resolved_ops("incipit { sit signatus x ← 5\n sit bivalens r ← x ∉ 0‥10 }");
     assert_eq!(ops, [HirBinOp::NotInRange]);
 }
 
 #[test]
 fn collection_right_operand_resolves_to_between() {
-    let ops = resolved_ops("incipit { sit numerus x ← 5\n sit lista<numerus> xs ← [1, 2]\n sit bivalens r ← x ∈ xs }");
+    let ops =
+        resolved_ops("incipit { sit signatus x ← 5\n sit lista<signatus> xs ← [1, 2]\n sit bivalens r ← x ∈ xs }");
     assert_eq!(ops, [HirBinOp::Between]);
 }
 
 #[test]
 fn collection_right_operand_negated_resolves_to_not_between() {
-    let ops = resolved_ops("incipit { sit numerus x ← 5\n sit lista<numerus> xs ← [1, 2]\n sit bivalens r ← x ∉ xs }");
+    let ops =
+        resolved_ops("incipit { sit signatus x ← 5\n sit lista<signatus> xs ← [1, 2]\n sit bivalens r ← x ∉ xs }");
     assert_eq!(ops, [HirBinOp::NotBetween]);
 }
 
 #[test]
 fn range_held_in_a_binding_resolves_by_its_type() {
     let ops = resolved_ops(
-        "incipit { sit numerus x ← 5\n sit intervallum<numerus> fines ← 0‥10\n sit bivalens r ← x ∈ fines\n sit bivalens s ← x ∉ fines }",
+        "incipit { sit signatus x ← 5\n sit intervallum<signatus> fines ← 0‥10\n sit bivalens r ← x ∈ fines\n sit bivalens s ← x ∉ fines }",
     );
     assert_eq!(ops, [HirBinOp::InRange, HirBinOp::NotInRange]);
 }
@@ -85,7 +87,7 @@ fn range_held_in_a_binding_resolves_by_its_type() {
 #[test]
 fn stepped_range_membership_keeps_both_polarities() {
     let ops = resolved_ops(
-        "incipit { sit numerus x ← 5\n sit intervallum<numerus, 2> fines ← 0‥10 per 2\n sit bivalens r ← x ∈ fines\n sit bivalens s ← x ∉ fines }",
+        "incipit { sit signatus x ← 5\n sit intervallum<signatus, 2> fines ← 0‥10 per 2\n sit bivalens r ← x ∈ fines\n sit bivalens s ← x ∉ fines }",
     );
     assert_eq!(ops, [HirBinOp::InRange, HirBinOp::NotInRange]);
 }
@@ -94,8 +96,8 @@ fn stepped_range_membership_keeps_both_polarities() {
 fn retired_keyword_spellings_fail_at_parse_with_the_migration_diagnostic() {
     // `intra` / `inter` are not operators any more; `∈` is the one spelling.
     for source in [
-        "incipit { sit numerus x ← 5\n sit lista<numerus> xs ← [1]\n nota x inter xs }",
-        "incipit { sit numerus x ← 5\n nota x intra 0‥10 }",
+        "incipit { sit signatus x ← 5\n sit lista<signatus> xs ← [1]\n nota x inter xs }",
+        "incipit { sit signatus x ← 5\n nota x intra 0‥10 }",
     ] {
         rejects(source, DiagnosticId::MembershipKeywordRetired);
     }
@@ -116,18 +118,18 @@ fn text_right_operand_is_rejected_in_both_polarities() {
 #[test]
 fn scalar_right_operand_is_rejected_with_its_type() {
     rejects(
-        "incipit { sit numerus x ← 5\n nota x ∈ 5 }",
+        "incipit { sit signatus x ← 5\n nota x ∈ 5 }",
         DiagnosticId::MembershipRequiresCollection,
     );
     rejects(
-        "incipit { sit numerus x ← 5\n nota x ∉ 5 }",
+        "incipit { sit signatus x ← 5\n nota x ∉ 5 }",
         DiagnosticId::MembershipRequiresCollection,
     );
 }
 
 #[test]
 fn range_accepts_numeric_left_and_rejects_text_left() {
-    assert_accepts("incipit { sit numerus n ← 5\n nota n ∈ 0‥10\n nota n ∉ 0‥10 }");
+    assert_accepts("incipit { sit signatus n ← 5\n nota n ∈ 0‥10\n nota n ∉ 0‥10 }");
     for glyph in ["∈", "∉"] {
         rejects(
             &format!("incipit {{ nota \"text\" {glyph} 0‥3 }}"),
@@ -213,7 +215,7 @@ fn generic_right_operand_is_rejected_by_the_collection_rule_not_this_one() {
 #[test]
 fn unresolved_left_operand_still_binds_the_bound_type() {
     for source in [
-        "incipit { sit lista<numerus> xs ← [1]\n varia _ y\n nota y ∈ xs }",
+        "incipit { sit lista<signatus> xs ← [1]\n varia _ y\n nota y ∈ xs }",
         "incipit { varia _ y\n nota y ∈ 0‥10 }",
     ] {
         assert_eq!(unresolved_found(source), None, "{source}");

@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 genus Punctum {
-    varia numerus x
-    varia numerus y
+    varia signatus x
+    varia signatus y
 }
 functio fac() fiet → Punctum {
     redde Punctum { x = 3, y = 4 }

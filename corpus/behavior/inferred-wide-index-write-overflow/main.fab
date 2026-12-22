@@ -10,12 +10,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn put_sample(mut list<int> values, int a, int b, int c) {
+fn put_sample(mut list<signed> values, signed a, signed b, signed c) {
     values[a * b * c] ← 42
 }
 
 main {
-    mut list<int> values ← [0]
+    mut list<signed> values ← [0]
     # The index is exactly 2^128. Neither a usize cast nor an i128 temporary suffices.
     put_sample(mut values, -9223372036854775808, -9223372036854775808, 4)
     console.out ⇇ "§\n"(values[0])

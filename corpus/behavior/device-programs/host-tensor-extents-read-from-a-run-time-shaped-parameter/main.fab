@@ -16,15 +16,15 @@ fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) �
     }
 }
 
-fn rows<size R, size C>(tensor<f32, [R, C]> grid) → int {
+fn rows<size R, size C>(tensor<f32, [R, C]> grid) → signed {
     return grid.shape()[0]
 }
 
-fn cells<size R, size C>(tensor<f32, [R, C]> grid) → int {
+fn cells<size R, size C>(tensor<f32, [R, C]> grid) → signed {
     return R * C
 }
 
-fn width<size R, size C>(tensor<f32, [R, C]> grid) → int {
+fn width<size R, size C>(tensor<f32, [R, C]> grid) → signed {
     return C
 }
 

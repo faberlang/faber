@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # An exact sum that leaves the range traps at the return store.
-fn add(int a, int b) → int {
+fn add(signed a, signed b) → signed {
     return a + b
 }
 

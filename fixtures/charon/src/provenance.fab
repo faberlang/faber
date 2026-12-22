@@ -32,7 +32,7 @@ class ExtractionRecordInput {
     let list<string> features
     let string profile
     let string target
-    let int pointer_width
+    let signed pointer_width
     let bool overflow_checks
     let bool runtime_overflow_checks
     let bool runtime_ub_checks
@@ -51,14 +51,14 @@ class ExtractionRecordInput {
     let string charon_release_url
     let string rustc_toolchain
     let string raw_llbc_sha256
-    let int raw_llbc_bytes
+    let signed raw_llbc_bytes
     let string replay_llbc_sha256
-    let int replay_llbc_bytes
+    let signed replay_llbc_bytes
     let string notice_origin
     let string notice_file
     let string notice_sha256
-    let int fun_decl_count
-    let int type_decl_count
+    let signed fun_decl_count
+    let signed type_decl_count
 }
 
 @ public
@@ -91,7 +91,7 @@ fn has_any_prefix(string value_str, list<string> prefixes) → bool {
 }
 
 @ public
-fn infer_pointer_width(string target) → int {
+fn infer_pointer_width(string target) → signed {
     let list<string> p64 ← ["aarch64", "x86_64", "riscv64", "powerpc64", "s390x", "mips64", "sparc64", "wasm64"]
     let list<string> p32 ← ["i686", "i586", "i386", "arm", "thumb", "wasm32", "riscv32", "powerpc", "mips"]
     let list<string> p16 ← ["msp430", "avr"]
@@ -249,8 +249,8 @@ fn build_record_json(ExtractionRecordInput inp) → string ⇥ string {
 +++ faber test
 describe "provenance record builder" {
     test "infers pointer width and changes record when target changes" {
-        let int w64 ← infer_pointer_width("aarch64-apple-darwin")
-        let int w32 ← infer_pointer_width("i686-unknown-linux-gnu")
+        let signed w64 ← infer_pointer_width("aarch64-apple-darwin")
+        let signed w32 ← infer_pointer_width("i686-unknown-linux-gnu")
         assert w64 ≡ 64
         assert w32 ≡ 32
 

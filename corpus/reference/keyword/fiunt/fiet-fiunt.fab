@@ -37,13 +37,13 @@ importa ex "norma:console"
 #   Rust uses the async-cursor carrier; Go lowers `flumen` as its existing
 #   lazy range-over-func iterator and emits awaits synchronously.
 
-functio responde() fiet → numerus {
+functio responde() fiet → signatus {
     console.out ⇇ "§\n"("await")
     redde 1
 }
 
-functio stream() flumen → numerus {
-    sit numerus first ↢ responde()
+functio stream() flumen → signatus {
+    sit signatus first ↢ responde()
     console.out ⇇ "§\n"("produce §"(first))
     cede first
     console.out ⇇ "§\n"("produce 2")

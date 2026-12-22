@@ -2,8 +2,8 @@
 locale = "en"
 
 +++ faber
-fn pack(int n, float x, string name, list<b8> buf) → string {
-    let int count ← n
+fn pack(signed n, float x, string name, list<b8> buf) → string {
+    let signed count ← n
     let float scale ← x
     let string label ← name
     let list<b8> payload ← buf

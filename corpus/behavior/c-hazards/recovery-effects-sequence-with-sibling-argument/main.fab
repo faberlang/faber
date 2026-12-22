@@ -8,23 +8,23 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn recover() → int {
+fn recover() → signed {
     console.out ⇇ "§\n"("recovery")
     return 7
 }
 
-fn sibling() → int {
+fn sibling() → signed {
     console.out ⇇ "§\n"("sibling")
     return 8
 }
 
-fn combine(int left, int right) → int {
+fn combine(signed left, signed right) → signed {
     return left * 10 + right
 }
 
 main {
-    console.out ⇇ "§\n"(combine("x" ↦ int ⊥ recover(), sibling()))
-    console.out ⇇ "§\n"(combine("4" ↦ int ⊥ recover(), sibling()))
+    console.out ⇇ "§\n"(combine("x" ↦ signed ⊥ recover(), sibling()))
+    console.out ⇇ "§\n"(combine("4" ↦ signed ⊥ recover(), sibling()))
 }
 
 +++ text stdout

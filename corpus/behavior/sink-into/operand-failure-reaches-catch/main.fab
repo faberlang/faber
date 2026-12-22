@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn item(bool ok) → int ⇥ string {
+fn item(bool ok) → signed ⇥ string {
     if ¬ ok {
         throw "operand failed"
     }
@@ -16,7 +16,7 @@ fn item(bool ok) → int ⇥ string {
 }
 
 main {
-    mut list<int, [1]> xs ← [1]
+    mut list<signed, [1]> xs ← [1]
 
     do {
         xs ⇇ item(false)

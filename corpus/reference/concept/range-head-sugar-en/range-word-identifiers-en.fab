@@ -15,19 +15,19 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn exclusive(list<int> xs) → int {
+fn exclusive(list<signed> xs) → signed {
     return xs[0]
 }
 
-fn subtract(int inclusive) → int {
+fn subtract(signed inclusive) → signed {
     return inclusive - 1
 }
 
 main {
-    let list<int> xs ← [7]
+    let list<signed> xs ← [7]
     console.out ⇇ "§\n"(exclusive(xs))
 
-    let list<int> inclusive ← [11]
+    let list<signed> inclusive ← [11]
     console.out ⇇ "§\n"(inclusive[0])
     console.out ⇇ "§\n"(subtract(4))
 }

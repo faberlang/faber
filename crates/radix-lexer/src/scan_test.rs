@@ -75,7 +75,7 @@ fn lexes_unicode_identifiers() {
 
 #[test]
 fn lexes_therefore_glyph_as_therefore_token() {
-    let result = lex("numerus x ∴ x");
+    let result = lex("signatus x ∴ x");
     assert!(result.errors.is_empty());
     assert!(
         result
@@ -83,14 +83,14 @@ fn lexes_therefore_glyph_as_therefore_token() {
             .iter()
             .any(|token| token.kind == TokenKind::Therefore)
     );
-    // 3.1c — span: `numerus` identifier at 0..7, ∴ glyph at 10..13
-    assert_eq!(result.tokens[0].span, crate::Span::new(0, 7));
+    // 3.1c — span: `signatus` identifier at 0..8, ∴ glyph at 11..14
+    assert_eq!(result.tokens[0].span, crate::Span::new(0, 8));
     let therefore = result
         .tokens
         .iter()
         .find(|t| t.kind == TokenKind::Therefore)
         .expect("∴ token must exist");
-    assert_eq!(therefore.span, crate::Span::new(10, 13));
+    assert_eq!(therefore.span, crate::Span::new(11, 14));
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn hash_after_terminated_c_block_comment_with_newline_is_line_comment() {
 
 #[test]
 fn division_slash_remains_valid_operator() {
-    let result = lex("sit numerus x ← 10 / 2");
+    let result = lex("sit signatus x ← 10 / 2");
     assert!(result.success(), "errors: {:?}", result.errors);
     assert!(
         result
@@ -347,7 +347,7 @@ fn division_slash_remains_valid_operator() {
             .iter()
             .any(|token| matches!(token.kind, TokenKind::Slash))
     );
-    // 3.1c — span: sit at 0..3, slash at 21..22
+    // 3.1c — span: sit at 0..3, slash at 22..23
     assert_eq!(result.tokens[0].span, crate::Span::new(0, 3));
     // `sit` is tokenless since Batch E; it lexes as an identifier.
     assert!(matches!(result.tokens[0].kind, TokenKind::Ident(_)));
@@ -356,7 +356,7 @@ fn division_slash_remains_valid_operator() {
         .iter()
         .find(|t| matches!(t.kind, TokenKind::Slash))
         .expect("slash token must exist");
-    assert_eq!(slash.span, crate::Span::new(21, 22));
+    assert_eq!(slash.span, crate::Span::new(22, 23));
 }
 
 #[test]
@@ -1272,7 +1272,7 @@ fn rejects_old_ascii_compound_operators() {
 
     // ASCII += and friends lex as separate tokens, never as postfix inc/dec glyphs.
     for op in ["+=", "-=", "*=", "/="] {
-        let result = lex(&format!("varia numerus x ← 0 x {op} 1"));
+        let result = lex(&format!("varia signatus x ← 0 x {op} 1"));
         assert!(
             !result
                 .tokens
@@ -1886,7 +1886,7 @@ fn lexes_unicode_range_operators() {
 
 #[test]
 fn lexes_conversion_glyph() {
-    let result = lex("x ↦ numerus");
+    let result = lex("x ↦ signatus");
     assert!(result.errors.is_empty());
     assert!(
         matches!(result.tokens[1].kind, TokenKind::Conversio),
@@ -2446,7 +2446,7 @@ mod line_start_comment {
 
     #[test]
     fn inline_hash_after_code_is_emitted_as_inline_trivia() {
-        let result = lex("sit numerus x ← 1  # inline\n");
+        let result = lex("sit signatus x ← 1  # inline\n");
         assert!(result.success(), "{:?}", result.errors);
         assert!(
             result

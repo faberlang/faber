@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio cell(matrix<f32, [2, 2]> m, numerus r, numerus c) → f32 {
+functio cell(matrix<f32, [2, 2]> m, signatus r, signatus c) → f32 {
     redde m[[r, c]]
 }

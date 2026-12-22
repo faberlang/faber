@@ -19,7 +19,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    let set<int> ints ← empty
+    let set<signed> ints ← empty
     let set<string> strs ← empty
     console.out ⇇ "§\n"(ints ⊂ strs)
 }

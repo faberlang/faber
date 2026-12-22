@@ -53,7 +53,7 @@ main {
         console.out ⇇ "§\n"("Caught error: §"(err.nuntius))
     }
 
-    mut int attempts ← 0
+    mut signed attempts ← 0
 
     do {
         attempts ← attempts + 1

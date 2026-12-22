@@ -30,11 +30,11 @@ kernel copy<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst
 }
 
 @ cli { name = "c4-lane-copy" }
-@ operand { type = int, binding = rows }
-@ operand { type = int, binding = cols }
+@ operand { type = signed, binding = rows }
+@ operand { type = signed, binding = cols }
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
+    let signed rows ← args.rows
+    let signed cols ← args.cols
     let size R ← rows
     let size C ← cols
 
@@ -51,7 +51,7 @@ main args args {
     copy(src, mut dst)
     let f32 zero ← 0.0
     mut f32 sum ← 0.0
-    mut int bad ← 0
+    mut signed bad ← 0
 
     for exclusive rows let i {
         for exclusive cols let j {
@@ -65,8 +65,8 @@ main args args {
         }
     }
 
-    let int last_row ← rows - 1
-    let int last_col ← cols - 1
+    let signed last_row ← rows - 1
+    let signed last_col ← cols - 1
     console.out ⇇ "§\n"( rows)
     console.out ⇇ "§\n"( cols)
     console.out ⇇ "§\n"( dst[[0, 0]])

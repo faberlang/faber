@@ -15,27 +15,27 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio fresh_return() → lista<numerus, [4]> {
+functio fresh_return() → lista<signatus, [4]> {
     redde [4]
 }
 
-functio local_return() → lista<numerus, [4]> {
-    sit lista<numerus, [4]> local ← [3]
+functio local_return() → lista<signatus, [4]> {
+    sit lista<signatus, [4]> local ← [3]
     redde local
 }
 
-functio copy_return(lista<numerus, [4]> source) → lista<numerus, [4]> {
-    sit lista<numerus, [4]> result ← exemplum source
+functio copy_return(lista<signatus, [4]> source) → lista<signatus, [4]> {
+    sit lista<signatus, [4]> result ← exemplum source
     redde result
 }
 
 incipit {
-    sit lista<numerus, [4]> a ← [1]
-    sit lista<numerus, [4]> b ← exemplum a
-    de lista<numerus, [4]> view ← a
+    sit lista<signatus, [4]> a ← [1]
+    sit lista<signatus, [4]> b ← exemplum a
+    de lista<signatus, [4]> view ← a
     console.out ⇇ "§\n"(view[0])
-    sit lista<numerus, [4]> c ← penes a
-    sit (lista<numerus, [4]>) → numerus read ← functio (lista<numerus, [4]> values) → numerus ∴ values[0]
+    sit lista<signatus, [4]> c ← penes a
+    sit (lista<signatus, [4]>) → signatus read ← functio (lista<signatus, [4]> values) → signatus ∴ values[0]
     console.out ⇇ "§\n"(b[0] + read(c))
     console.out ⇇ "§\n"(local_return()[0])
     console.out ⇇ "§\n"(copy_return(b)[0])

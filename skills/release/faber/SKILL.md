@@ -23,7 +23,7 @@ Faber has localized reader surfaces. Use one locale consistently per file:
 English is the default; a Latin file declares `locale = "la"` in frontmatter.
 Keywords, types and methods from different locales cannot be freely mixed.
 
-Declarations include a type slot: `let int n ← 1` or `let _ n ← 1` to infer
+Declarations include a type slot: `let signed n ← 1` or `let _ n ← 1` to infer
 the type. `mut` declares a mutable binding. `_` is a type hole, while `?`
 is a name hole that discards a value. Assignment uses `←`; `const` uses `=`.
 Ranges use `‥` for an exclusive end and `…` for an inclusive end, not ASCII
@@ -41,7 +41,7 @@ reference and guides are also available at https://faberlang.org/.
 
 ## Core syntax
 
-Functions are declared at top level as `fn double(int n) → int { return n * 2 }`;
+Functions are declared at top level as `fn double(signed n) → signed { return n * 2 }`;
 parameters have types and `return` carries the value. `let` is write-once,
 `mut` permits assignment with `←`, and `const` uses `=`. Comments use `#`
 (on their own line or after a complete statement or `{`); `//` is not a comment. Conditions use `if`, `elif`,
@@ -53,7 +53,7 @@ and a list, collecting and sorting formatted rows:
 import from "norma:console" let console
 
 main {
-    mut map<string, int> stock ← empty
+    mut map<string, signed> stock ← empty
     stock["pear"] ← 3
     stock["apple"] ← 5
     stock["fig"] ← 1

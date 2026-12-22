@@ -54,7 +54,7 @@ fn accipe() async → string {
     return "Livia"
 }
 
-fn paria(int finis) generator → int {
+fn paria(signed finis) generator → signed {
     for exclusive finis let i {
         if i % 2 ≡ 0 {
             yield i

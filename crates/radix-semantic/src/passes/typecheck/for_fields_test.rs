@@ -49,8 +49,8 @@ fn genus_walk_unrolls_in_source_order_skipping_static_fields() {
         r#"
 genus Persona {
     sit textus nomen
-    sit numerus aetas
-    fixum numerus SPECIES = 3
+    sit signatus aetas
+    fixum signatus SPECIES = 3
 }
 
 functio mostra(Persona p) → vacuum {
@@ -76,7 +76,7 @@ functio mostra(Persona p) → vacuum {
 fn record_walk_unrolls_sorted_by_spelling() {
     let result = test_support::analyze_source_la(
         r#"
-functio mostra(ratio<nomen: textus, aetas: numerus> r) → vacuum {
+functio mostra(ratio<nomen: textus, aetas: signatus> r) → vacuum {
     itera ex r apud [clavis] sit valor {
         nota clavis, valor
     }
@@ -99,7 +99,7 @@ functio mostra(ratio<nomen: textus, aetas: numerus> r) → vacuum {
 fn varia_field_walk_binder_is_refused_by_name() {
     let result = test_support::analyze_source_la(
         r#"
-functio mostra(ratio<aetas: numerus> r) → vacuum {
+functio mostra(ratio<aetas: signatus> r) → vacuum {
     itera ex r apud [clavis] varia valor {
         tacet
     }
@@ -117,7 +117,7 @@ functio mostra(ratio<aetas: numerus> r) → vacuum {
 fn two_apud_names_over_a_record_are_refused_by_name() {
     let result = test_support::analyze_source_la(
         r#"
-functio mostra(ratio<aetas: numerus> r) → vacuum {
+functio mostra(ratio<aetas: signatus> r) → vacuum {
     itera ex r apud [primus, secundus] sit valor {
         tacet
     }
@@ -180,13 +180,13 @@ fn heterogeneous_genus_fields_keep_their_types_with_user_chosen_binders() {
         r#"
 genus Mixtura {
     sit textus nomen
-    sit numerus quantitas
+    sit signatus quantitas
     sit bivalens activum
 }
 
 functio mostra(Mixtura p) → vacuum {
     itera ex p apud [k] sit v {
-        sit numerus w ← 1
+        sit signatus w ← 1
         nota k, v, w
     }
 }
@@ -231,7 +231,7 @@ functio mostra(Mixtura p) → vacuum {
     ));
     assert!(matches!(
         result.result.types.get(field_types[1]),
-        radix_types::Type::Primitive(radix_types::Primitive::Int)
+        radix_types::Type::Primitive(radix_types::Primitive::Signed)
     ));
     assert!(matches!(
         result.result.types.get(field_types[2]),
@@ -247,13 +247,13 @@ fn nested_explicit_field_walk_unrolls_each_inner_walk() {
     let result = test_support::analyze_source_la(
         r#"
 genus A {
-    sit numerus first
-    sit numerus second
+    sit signatus first
+    sit signatus second
 }
 genus B {
-    sit numerus one
-    sit numerus two
-    sit numerus three
+    sit signatus one
+    sit signatus two
+    sit signatus three
 }
 functio f(A a, B b) → vacuum {
     itera ex a apud [k] sit v {
@@ -286,7 +286,7 @@ functio f(A a, B b) → vacuum {
 fn lockstep_field_walk_is_refused_by_name() {
     let result = test_support::analyze_source_la(
         r#"
-functio f(ratio<left: numerus> a, ratio<right: numerus> b) → vacuum {
+functio f(ratio<left: signatus> a, ratio<right: signatus> b) → vacuum {
     itera ex a cum b sit x cum y {
         tacet
     }
@@ -304,7 +304,7 @@ functio f(ratio<left: numerus> a, ratio<right: numerus> b) → vacuum {
 fn non_indexed_non_record_field_walk_falls_back_to_indexed_refusal() {
     let result = test_support::analyze_source_la(
         r#"
-functio f(copia<numerus> s) → vacuum {
+functio f(copia<signatus> s) → vacuum {
     itera ex s apud [k] sit x {
         tacet
     }
@@ -419,8 +419,8 @@ functio mostra(arcae.Arca a) → vacuum {
         r#"
 genus Arca {
     @ privata
-    sit numerus secretum
-    sit numerus apertum
+    sit signatus secretum
+    sit signatus apertum
 
     functio mostra() → vacuum {
         itera ex ego apud [clavis] sit valor {
@@ -449,7 +449,7 @@ fn unmatched_field_in_field_walk_match_emits_structured_diagnostic() {
         r#"
 genus Mixtura {
     sit textus nomen
-    sit numerus quantitas
+    sit signatus quantitas
 }
 
 functio mostra(Mixtura m) → vacuum {
@@ -486,8 +486,8 @@ functio mostra(Mixtura m) → vacuum {
     assert!(
         err.args
             .iter()
-            .any(|arg| arg.name == "type" && arg.value == "numerus"),
-        "expected type=numerus arg, got: {:?}",
+            .any(|arg| arg.name == "type" && arg.value == "signatus"),
+        "expected type=signatus arg, got: {:?}",
         err.args
     );
     assert!(
@@ -505,7 +505,7 @@ fn remaining_arms_after_field_walk_pruning_run_sem040_exhaustiveness() {
     let result = test_support::analyze_source_la(
         r#"
 genus Mixtura {
-    sit textus ∪ numerus val
+    sit textus ∪ signatus val
 }
 
 functio mostra(Mixtura m) → vacuum {
@@ -543,7 +543,7 @@ functio mostra(Mixtura m) → vacuum {
 fn impossible_arm_outside_field_walk_still_reports_closed_set_error() {
     let result = test_support::analyze_source_la(
         r#"
-functio mostra(numerus n) → vacuum {
+functio mostra(signatus n) → vacuum {
     discerne n {
         casu textus { tacet }
         casu _ { tacet }
@@ -566,7 +566,7 @@ discretio Color { Ruber, Caeruleus }
 
 genus Mixtura {
     sit textus nomen
-    sit numerus quantitas
+    sit signatus quantitas
     sit Color color
 }
 
@@ -574,7 +574,7 @@ functio mostra(Mixtura m) → vacuum {
     itera ex m apud [k] sit v {
         discerne v {
             casu textus ut s { nota k, s }
-            casu numerus ut n { nota k, n + 1 }
+            casu signatus ut n { nota k, n + 1 }
             casu Ruber { nota k, "ruber" }
             casu Caeruleus { nota k, "caeruleus" }
         }
@@ -594,7 +594,7 @@ fn family_pattern_on_non_union_record_and_tensor_fields_succeeds() {
     let result = test_support::analyze_source_la(
         r#"
 genus Mixtura {
-    sit ratio<x: numerus> r
+    sit ratio<x: signatus> r
     sit tensor<f32, [2]> t
 }
 
@@ -620,14 +620,14 @@ fn non_matching_family_arm_is_pruned_in_field_walk() {
     let result = test_support::analyze_source_la(
         r#"
 genus ScalarOnly {
-    sit numerus n
+    sit signatus n
 }
 
 functio mostra(ScalarOnly s) → vacuum {
     itera ex s apud [k] sit v {
         discerne v {
             casu ratio ut rec { nota k, rec.x }
-            casu numerus ut x { nota k, x }
+            casu signatus ut x { nota k, x }
         }
     }
 }
@@ -651,7 +651,7 @@ genus Mixtura {
 functio mostra(Mixtura m) → vacuum {
     itera ex m apud [k] sit v {
         discerne v {
-            casu textus aut numerus { nota k }
+            casu textus aut signatus { nota k }
         }
     }
 }
@@ -668,11 +668,11 @@ functio mostra(Mixtura m) → vacuum {
 fn generic_field_walk_template_flagged_and_instantiated_for_two_record_shapes() {
     let result = test_support::analyze_source_la(
         r#"
-functio summa<T>(T res) → numerus {
-    varia numerus total ← 0
+functio summa<T>(T res) → signatus {
+    varia signatus total ← 0
     itera ex res apud [k] sit v {
         discerne v {
-            casu numerus ut n { total ← total + n }
+            casu signatus ut n { total ← total + n }
             casu textus ut s { total ← total + 1 }
             ceterum {}
         }
@@ -681,9 +681,9 @@ functio summa<T>(T res) → numerus {
 }
 
 incipit {
-    sit ratio<a: numerus, b: textus> r1 ← ratio<a: numerus, b: textus> { a = 10, b = "x" }
-    sit ratio<x: numerus, y: numerus, z: bivalens> r2 ← ratio<x: numerus, y: numerus, z: bivalens> { x = 3, y = 4, z = verum }
-    sit ratio<a: numerus, b: textus> r3 ← ratio<a: numerus, b: textus> { a = 20, b = "y" }
+    sit ratio<a: signatus, b: textus> r1 ← ratio<a: signatus, b: textus> { a = 10, b = "x" }
+    sit ratio<x: signatus, y: signatus, z: bivalens> r2 ← ratio<x: signatus, y: signatus, z: bivalens> { x = 3, y = 4, z = verum }
+    sit ratio<a: signatus, b: textus> r3 ← ratio<a: signatus, b: textus> { a = 20, b = "y" }
     nota summa(r1)
     nota summa(r2)
     nota summa(r3)
@@ -777,12 +777,12 @@ incipit {
 fn generic_field_walk_via_local_declared_as_type_param() {
     let result = test_support::analyze_source_la(
         r#"
-functio summa<T>(T res) → numerus {
+functio summa<T>(T res) → signatus {
     sit T localis ← res
-    varia numerus total ← 0
+    varia signatus total ← 0
     itera ex localis apud [k] sit v {
         discerne v {
-            casu numerus ut n { total ← total + n }
+            casu signatus ut n { total ← total + n }
             ceterum {}
         }
     }
@@ -790,7 +790,7 @@ functio summa<T>(T res) → numerus {
 }
 
 incipit {
-    sit ratio<a: numerus> r1 ← ratio<a: numerus> { a = 7 }
+    sit ratio<a: signatus> r1 ← ratio<a: signatus> { a = 7 }
     nota summa(r1)
 }
 "#,
@@ -806,22 +806,22 @@ incipit {
 fn generic_field_walk_nested_template_calls_worklist() {
     let result = test_support::analyze_source_la(
         r#"
-functio inner<U>(U u) → numerus {
-    varia numerus n ← 0
+functio inner<U>(U u) → signatus {
+    varia signatus n ← 0
     itera ex u apud [k] sit v {
         discerne v {
-            casu numerus ut x { n ← n + x }
+            casu signatus ut x { n ← n + x }
             ceterum {}
         }
     }
     redde n
 }
 
-functio outer<T>(T res) → numerus {
-    varia numerus total ← 0
+functio outer<T>(T res) → signatus {
+    varia signatus total ← 0
     itera ex res apud [k] sit v {
         discerne v {
-            casu numerus ut x { total ← total + x }
+            casu signatus ut x { total ← total + x }
             ceterum {}
         }
     }
@@ -829,7 +829,7 @@ functio outer<T>(T res) → numerus {
 }
 
 incipit {
-    sit ratio<a: numerus, b: numerus> r ← ratio<a: numerus, b: numerus> { a = 2, b = 3 }
+    sit ratio<a: signatus, b: signatus> r ← ratio<a: signatus, b: signatus> { a = 2, b = 3 }
     nota outer(r)
 }
 "#,
@@ -926,8 +926,8 @@ fn cross_package_template_call_instantiates_for_two_record_shapes() {
 
     let provider = test_support::analyze_source_la(
         r#"
-functio count_fields<T>(T res) → numerus {
-    varia numerus n ← 0
+functio count_fields<T>(T res) → signatus {
+    varia signatus n ← 0
     itera ex res apud [k] sit v {
         n ← n + 1
     }
@@ -1016,10 +1016,10 @@ functio count_fields<T>(T res) → numerus {
 importa ex "./pkg" pkg
 
 incipit {
-    sit ratio<a: numerus> r1 ← ratio<a: numerus> { a = 1 }
+    sit ratio<a: signatus> r1 ← ratio<a: signatus> { a = 1 }
     sit ratio<x: textus, y: bivalens> r2 ← ratio<x: textus, y: bivalens> { x = "hi", y = verum }
-    sit numerus n1 ← pkg.count_fields(r1)
-    sit numerus n2 ← pkg.count_fields(r2)
+    sit signatus n1 ← pkg.count_fields(r1)
+    sit signatus n2 ← pkg.count_fields(r2)
     nota n1, n2
 }
 "#,
@@ -1055,7 +1055,7 @@ incipit {
         r#"
 importa ex "./pkg" pkg
 
-functio caller<U>(U u) → numerus {
+functio caller<U>(U u) → signatus {
     redde pkg.count_fields(u)
 }
 "#,
@@ -1133,7 +1133,7 @@ fn cross_package_template_call_without_body_reports_template_call_unresolved() {
 importa ex "./pkg" pkg
 
 incipit {
-    sit ratio<a: numerus> r ← ratio<a: numerus> { a = 1 }
+    sit ratio<a: signatus> r ← ratio<a: signatus> { a = 1 }
     pkg.walk(r)
 }
 "#,

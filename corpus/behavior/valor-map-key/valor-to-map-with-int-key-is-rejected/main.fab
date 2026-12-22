@@ -6,5 +6,5 @@ diagnostics = ["E1358"]
 +++ faber
 incipit {
   sit valor v ← { "a": 1 } ↦ valor
-  sit tabula<numerus, textus> m ← v ↦ tabula<numerus, textus>
+  sit tabula<signatus, textus> m ← v ↦ tabula<signatus, textus>
 }

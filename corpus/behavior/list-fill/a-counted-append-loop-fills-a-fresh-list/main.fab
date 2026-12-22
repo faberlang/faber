@@ -12,7 +12,7 @@ import from "norma:console"
 # fill: the emitter sizes the list once and fills it, so the program still holds
 # exactly `limit` members, and a negative implied bound holds none.
 main {
-    let int limit ← 4
+    let signed limit ← 4
     mut list<bool> composite ← []
 
     for exclusive limit {
@@ -22,8 +22,8 @@ main {
     console.out ⇇ "§\n"(composite.length())
     console.out ⇇ "§\n"(composite[3])
 
-    let int empty_limit ← 0 - 3
-    mut list<int> zeros ← []
+    let signed empty_limit ← 0 - 3
+    mut list<signed> zeros ← []
 
     for exclusive empty_limit {
         zeros.append(0)

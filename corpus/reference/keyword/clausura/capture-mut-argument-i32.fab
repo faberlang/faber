@@ -47,7 +47,7 @@ fn add_one(mut i32 n) → void {
     n ← n + 1
 }
 
-fn note_length(mut list<int> xs) → void {
+fn note_length(mut list<signed> xs) → void {
     xs.append(xs.length())
 }
 
@@ -55,7 +55,7 @@ main {
     let i32 zero ← 0
     mut Counter c ← Counter { n = zero }
     mut i32 total ← 10
-    mut list<int> seen ← []
+    mut list<signed> seen ← []
     let () capture → i32 step ← fn () capture → i32 {
         bump(mut c)
         add_one(mut total)
@@ -63,14 +63,14 @@ main {
         return total
     }
     let i32 first_small ← step()
-    let int first ← first_small
+    let signed first ← first_small
     console.out ⇇ "§\n"(first)
     let i32 second_small ← step()
-    let int second ← second_small
+    let signed second ← second_small
     console.out ⇇ "§\n"(second)
-    let int count ← c.n
+    let signed count ← c.n
     console.out ⇇ "§\n"(count)
-    let int result ← total
+    let signed result ← total
     console.out ⇇ "§\n"(result)
     console.out ⇇ "§\n"(seen)
 }

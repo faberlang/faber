@@ -25,7 +25,7 @@ import from "norma:console"
 # subsequent expressions in the block do not run. The statement after a catch
 # does run; there is no `finally` block.
 
-fn risky(int n) → int ⇥ string {
+fn risky(signed n) → signed ⇥ string {
     console.out ⇇ "§\n"("call §"(n))
 
     if n ≻ 5 {
@@ -36,7 +36,7 @@ fn risky(int n) → int ⇥ string {
 }
 
 class Holder {
-    mut int value
+    mut signed value
 }
 
 main {
@@ -62,7 +62,7 @@ main {
     }
 
     # 3. A failed loop condition exits the loop and reaches its handler.
-    mut int i ← 0
+    mut signed i ← 0
 
     do {
         for ∞ while risky(i) ≺ 100 {

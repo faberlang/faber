@@ -8,7 +8,7 @@ import from "norma:console"
 # Boolean print shows the code locale's display word (`true` / `false` in en).
 # BASIC has no ELSE, so the word is cut from "falsetrue" by the value (-1 / 0).
 
-fn is_even(int n) → bool {
+fn is_even(signed n) → bool {
     return n % 2 ≡ 0
 }
 

@@ -3,11 +3,11 @@ locale = "en"
 
 +++ faber
 class Counter {
-    mut int hits
+    mut signed hits
     mut string name
 }
 
-fn total(copy Counter c) → int {
+fn total(copy Counter c) → signed {
     return c.hits + 1
 }
 
@@ -15,7 +15,7 @@ fn renamed(copy Counter c) → Counter {
     return c
 }
 
-fn twice(copy Counter c) → int {
+fn twice(copy Counter c) → signed {
     mut Counter d ← copy c
     d.hits ← d.hits * 2
     return d.hits + c.hits

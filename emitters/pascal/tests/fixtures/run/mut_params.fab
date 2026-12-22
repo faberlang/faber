@@ -2,11 +2,11 @@
 locale = "en"
 
 +++ faber
-fn double_it(mut int value) → void {
+fn double_it(mut signed value) → void {
     value ← value * 2
 }
 
-fn add_into(mut int total, int amount) → void {
+fn add_into(mut signed total, signed amount) → void {
     total ← total + amount
 }
 
@@ -18,16 +18,16 @@ fn grow(mut float x, float by) → void {
     x ← x + by
 }
 
-fn bump_twice(mut int value) → void {
+fn bump_twice(mut signed value) → void {
     double_it(mut value)
     double_it(mut value)
 }
 
 main {
-    mut int n ← 3
+    mut signed n ← 3
     double_it(mut n)
     print n
-    mut int sum ← 0
+    mut signed sum ← 0
 
     for range 1 … 4 let k {
         add_into(mut sum, k)

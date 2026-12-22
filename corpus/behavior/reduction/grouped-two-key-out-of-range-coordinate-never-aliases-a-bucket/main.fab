@@ -14,7 +14,7 @@ importa ex "norma:console"
 
 # Column 3 of row 0 would be flat bucket 3 (row 1, column 0) under a bare
 # flat-index compare; each key is checked against its own coordinate.
-functio buckets(tensor<f64, [2]> xs, tensor<numerus, [2]> rows, tensor<numerus, [2]> cols) → tensor<f64, [2, 3]> {
+functio buckets(tensor<f64, [2]> xs, tensor<signatus, [2]> rows, tensor<signatus, [2]> cols) → tensor<f64, [2, 3]> {
     redde reducta via summa ex xs apud [i] pro [rows[i], cols[i]] sit v {
         redde v
     }
@@ -23,9 +23,9 @@ functio buckets(tensor<f64, [2]> xs, tensor<numerus, [2]> rows, tensor<numerus, 
 incipit {
     sit lista<f64> xs_data ← [1.0, 2.0]
     sit tensor<f64, [2]> xs ← xs_data ↦ tensor<f64, [2]>
-    sit lista<numerus> rows_data ← [0, 1]
-    sit tensor<numerus, [2]> rows ← rows_data ↦ tensor<numerus, [2]>
-    sit lista<numerus> cols_data ← [3, 0]
-    sit tensor<numerus, [2]> cols ← cols_data ↦ tensor<numerus, [2]>
+    sit lista<signatus> rows_data ← [0, 1]
+    sit tensor<signatus, [2]> rows ← rows_data ↦ tensor<signatus, [2]>
+    sit lista<signatus> cols_data ← [3, 0]
+    sit tensor<signatus, [2]> cols ← cols_data ↦ tensor<signatus, [2]>
     console.out ⇇ "§\n"(buckets(xs, rows, cols))
 }

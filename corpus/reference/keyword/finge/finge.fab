@@ -62,8 +62,8 @@ union Condicio {
 
 union Nuntius {
     Pulsus {
-        int x
-        int y
+        signed x
+        signed y
     },
     Clavis {
         string clavis

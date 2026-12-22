@@ -5,7 +5,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    mut set<int> a ← empty
+    mut set<signed> a ← empty
     a.add(1)
     a.add(2)
     a.add(3)
@@ -14,44 +14,44 @@ main {
     console.out ⇇ "init len=§ has2=§ has9=§\n"(a.length(), a.has(2), a.has(9))
     console.out ⇇ "del4=§ del9=§ len=§\n"(a.delete(4), a.delete(9), a.length())
 
-    mut set<int> b ← empty
+    mut set<signed> b ← empty
     b.add(2)
     b.add(4)
     b.add(6)
 
-    let set<int> u ← a.union(b)
-    let set<int> inter ← a.intersection(b)
-    let set<int> diff_ab ← a.difference(b)
-    let set<int> diff_ba ← b.difference(a)
-    let set<int> sym ← a.difference_symmetric(b)
+    let set<signed> u ← a.union(b)
+    let set<signed> inter ← a.intersection(b)
+    let set<signed> diff_ab ← a.difference(b)
+    let set<signed> diff_ba ← b.difference(a)
+    let set<signed> sym ← a.difference_symmetric(b)
     console.out ⇇ "orig=§,§ u=§ i=§ dab=§ dba=§ sym=§\n"(a.length(), b.length(), u.length(), inter.length(), diff_ab.length(), diff_ba.length(), sym.length())
 
-    mut list<int> u_list ← u ↦ list<int>
+    mut list<signed> u_list ← u ↦ list<signed>
     u_list.sort()
-    mut list<int> sym_list ← sym ↦ list<int>
+    mut list<signed> sym_list ← sym ↦ list<signed>
     sym_list.sort()
     console.out ⇇ "u_first=§ u_last=§ sym_len=§\n"(u_list[0], u_list[4], sym_list.length())
 
     # Empty results from intersection / difference / symmetric difference
-    let set<int> empty_int ← empty
-    let set<int> empty_inter ← diff_ab.intersection(diff_ba)
-    let set<int> empty_diff ← a.difference(a)
-    let set<int> empty_sym ← a.difference_symmetric(a)
-    let set<int> u_empty ← a.union(empty_int)
+    let set<signed> empty_int ← empty
+    let set<signed> empty_inter ← diff_ab.intersection(diff_ba)
+    let set<signed> empty_diff ← a.difference(a)
+    let set<signed> empty_sym ← a.difference_symmetric(a)
+    let set<signed> u_empty ← a.union(empty_int)
     console.out ⇇ "empties=§ § § §\n"(empty_inter.is_empty(), empty_diff.is_empty(), empty_sym.is_empty(), u_empty.length())
 
     # Strict vs non-strict inclusion (methods and glyphs)
-    mut set<int> small ← empty
+    mut set<signed> small ← empty
     small.add(1)
     small.add(2)
-    mut set<int> big ← empty
+    mut set<signed> big ← empty
     big.add(1)
     big.add(2)
     big.add(3)
-    mut set<int> same ← empty
+    mut set<signed> same ← empty
     same.add(2)
     same.add(1)
-    mut set<int> other ← empty
+    mut set<signed> other ← empty
     other.add(2)
     other.add(4)
 
@@ -88,7 +88,7 @@ main {
     console.out ⇇ "flags=§ del=§ has=§\n"(flags.length(), flags.delete(true), flags.has(true))
 
     # for-from iteration over sets (int, string, bool, empty, algebra result)
-    mut int sum ← 0
+    mut signed sum ← 0
 
     for from a let x {
         sum ← sum + x
@@ -101,7 +101,7 @@ main {
         console.out ⇇ "sw=§\n"(w)
     }
 
-    mut int empty_count ← 0
+    mut signed empty_count ← 0
 
     for from empty_int let z {
         empty_count ← empty_count + z
@@ -113,7 +113,7 @@ main {
         console.out ⇇ "fl=§\n"(fl)
     }
 
-    mut int stopped ← 0
+    mut signed stopped ← 0
 
     for from u let x {
         if x ≡ 2 then continue

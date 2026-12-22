@@ -18,12 +18,12 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn impure(int x) → int {
+fn impure(signed x) → signed {
     console.out ⇇ "§\n"(x)
     return x
 }
 
-fn caller(int x) pure → int {
+fn caller(signed x) pure → signed {
     return impure(x)
 }
 

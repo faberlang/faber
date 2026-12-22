@@ -13,7 +13,7 @@ import from "norma:console"
 
 # A dynamic lockstep endpoint past the `int` carrier takes the checked
 # narrowing store and traps instead of truncating.
-fn walk(int limit) → int {
+fn walk(signed limit) → signed {
     for exclusive limit + 1 with inclusive limit + 1 let i with j {
         console.out ⇇ "§\n"("unreachable")
     }

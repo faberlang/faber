@@ -9,8 +9,8 @@ importa ex "norma:console"
 
 genus Persona {
     varia textus nomen
-    varia numerus aetas
-    varia numerus gradus
+    varia signatus aetas
+    varia signatus gradus
 }
 
 functio nomina(lista<Persona> ps) → lista<textus> {

@@ -394,7 +394,8 @@ impl TypeChecker<'_> {
         matches!(
             (self.types.get(from), self.types.get(to)),
             (
-                Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _),
+                Type::Primitive(Primitive::Int | Primitive::Signed)
+                    | Type::SizedNumeric(Primitive::Int, _),
                 Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
             )
         ) && !matches!(self.types.get(from), Type::SizedNumeric(_, w) if w.is_decimal())
@@ -582,10 +583,14 @@ impl TypeChecker<'_> {
         }
 
         match (left_ty, right_ty) {
-            (Type::Primitive(Primitive::Int), Type::Primitive(Primitive::Float))
-            | (Type::Primitive(Primitive::Float), Type::Primitive(Primitive::Int))
-                if matches!(policy, UnifyPolicy::Join) =>
-            {
+            (
+                Type::Primitive(Primitive::Int | Primitive::Signed),
+                Type::Primitive(Primitive::Float),
+            )
+            | (
+                Type::Primitive(Primitive::Float),
+                Type::Primitive(Primitive::Int | Primitive::Signed),
+            ) if matches!(policy, UnifyPolicy::Join) => {
                 return self.float_type();
             }
             (Type::Primitive(a), Type::Primitive(b)) if a == b => return left,

@@ -12,8 +12,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let tensor<int, [3]> input ← [2, 4, 6] ↦ tensor<int, [3]>
-    mut list<int> output ← [0, 0, 0]
+    let tensor<signed, [3]> input ← [2, 4, 6] ↦ tensor<signed, [3]>
+    mut list<signed> output ← [0, 0, 0]
 
     for from input[0 ‥ 3] at [i] thread lane let value {
         output[i] ← value

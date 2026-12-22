@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus exponentia ← 130
+    sit signatus exponentia ← 130
 
     si exponentia ≡ 0 {
         console.out ⇇ "§\n"(exponentia)

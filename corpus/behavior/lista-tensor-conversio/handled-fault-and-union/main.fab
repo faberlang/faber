@@ -7,17 +7,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fail() → int ⇥ string {
+fn fail() → signed ⇥ string {
     throw "call failed"
 }
 
-fn report(list<int> values, bool should_call) → int {
+fn report(list<signed> values, bool should_call) → signed {
     do {
         if should_call {
             fail()
         }
 
-        let tensor<int, [4]> result ← values ↦ tensor<int, [4]>
+        let tensor<signed, [4]> result ← values ↦ tensor<signed, [4]>
         return result.sum()
     } catch err {
         match err {
@@ -27,9 +27,9 @@ fn report(list<int> values, bool should_call) → int {
     }
 }
 
-fn captured(list<int> values) → int {
+fn captured(list<signed> values) → signed {
     let _ result ← trap {
-        values ↦ tensor<int, [4]>
+        values ↦ tensor<signed, [4]>
     }
 
     match result {

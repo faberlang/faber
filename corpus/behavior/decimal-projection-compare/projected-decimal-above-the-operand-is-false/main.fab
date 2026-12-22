@@ -15,7 +15,7 @@ genus Pt {
 incipit {
     varia lista<d64> xs ← [1.5]
     varia fractus f ← 1.0
-    varia numerus i ← 1
+    varia signatus i ← 1
     console.out ⇇ "§\n"(xs[0] ≺ f)
     console.out ⇇ "§\n"(xs[0] ≺ i)
     console.out ⇇ "§\n"(xs[0] ≻ f)

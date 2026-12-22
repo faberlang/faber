@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn pack(int n) → ascii[2] {
+fn pack(signed n) → ascii[2] {
     return n ↦ ascii[2] via hex
 }
 

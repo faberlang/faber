@@ -18,19 +18,19 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Point {
-    mut int x
+    mut signed x
 }
 
-fn read_member(record<y: int> ∪ Point ∪ int value) → int {
+fn read_member(record<y: signed> ∪ Point ∪ signed value) → signed {
     match value {
         case record as r { return r.y }
         case Point let p { return p.x }
-        case int { return value }
+        case signed { return value }
     }
 }
 
 main {
-    let record<y: int> anon ← record<y: int> { y = 7 }
+    let record<y: signed> anon ← record<y: signed> { y = 7 }
     let Point point ← Point { x = 3 }
     console.out ⇇ "§\n"(read_member(anon))
     console.out ⇇ "§\n"(read_member(point))

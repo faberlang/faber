@@ -15,6 +15,6 @@ diagnostics = ["E1968"]
 check_only = true
 
 +++ faber
-type Callback = (int) arena → int
+type Callback = (signed) arena → signed
 
 main {}

@@ -8,7 +8,7 @@ fn wide_from_when(bool take_wide) → i128 {
     return when take_wide then 2026 - 1 else 2026
 }
 
-fn wide_from_int(int n) → i128 {
+fn wide_from_int(signed n) → i128 {
     return n
 }
 

@@ -120,7 +120,7 @@ fn negated_minimum_constant_is_judged_by_its_exact_value() {
             DiagnosticId::StoreConstantOutOfRange,
         );
     }
-    analysis_accepts("incipit {\n    sit numerus low ← -9223372036854775808\n    nota low\n}\n");
+    analysis_accepts("incipit {\n    sit signatus low ← -9223372036854775808\n    nota low\n}\n");
 }
 
 #[test]
@@ -169,10 +169,10 @@ functio keep(u8 x) → saturatus<u8> {
 fn saturating_word_converts_to_and_from_integers_with_conversion() {
     analysis_accepts(
         r"
-functio round(numerus x) → numerus {
+functio round(signatus x) → signatus {
     sit saturatus<u8> level ← x ↦ saturatus<u8>
     sit saturatus<i16> wide ← level ↦ saturatus<i16>
-    redde wide ↦ numerus
+    redde wide ↦ signatus
 }
 ",
     );
@@ -199,7 +199,7 @@ incipit {
     // the destination store applies its policy.
     analysis_accepts(
         r"
-functio bits(saturatus<u8> x, numerus n) → numerus {
+functio bits(saturatus<u8> x, signatus n) → signatus {
     redde x ∧ n
 }
 ",
@@ -237,7 +237,7 @@ fn saturating_word_expression_is_exact_and_an_inferred_slot_keeps_the_word() {
         r"
 incipit {
     sit saturatus<u8> s ← 250
-    sit numerus wide ← s + 10
+    sit signatus wide ← s + 10
     sit _ inferred ← s + 10
     sit saturatus<u8> same ← inferred
     nota wide

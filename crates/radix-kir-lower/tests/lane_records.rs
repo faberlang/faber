@@ -690,7 +690,7 @@ fn all_scalar_field_kinds_decode_exact_little_endian_values() {
 
     let read_int = |buf: &str, idx: i128| match memory.buffers[buf].read(idx).expect("read") {
         Value::Int(v) => v,
-        other => panic!("expected int in {buf}[{idx}], got {other:?}"),
+        other => panic!("expected signed in {buf}[{idx}], got {other:?}"),
     };
     let read_f32 = |buf: &str, idx: i128| match memory.buffers[buf].read(idx).expect("read") {
         Value::F32(v) => v,

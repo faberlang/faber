@@ -3,6 +3,6 @@ locale = "la"
 diagnostics = ["E0836"]
 
 +++ faber
-functio par() fiet → lista<numerus> ⇥ textus { iace "bad" }
+functio par() fiet → lista<signatus> ⇥ textus { iace "bad" }
 functio caller() fiet → vacuum { sit [?, ?] ← exspecta par() }
 incipit fiet {}

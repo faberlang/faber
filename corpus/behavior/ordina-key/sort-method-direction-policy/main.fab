@@ -9,7 +9,7 @@ import from "norma:console"
 
 class Item {
     mut string name
-    mut int key
+    mut signed key
 }
 
 class Sample {
@@ -27,7 +27,7 @@ fn sample_names(list<Sample> samples) → list<string> {
 
 main {
     # Keyless in-place sort: default, explicit asc, explicit desc.
-    mut list<int> nums ← [3, 1, 4, 1, 2]
+    mut list<signed> nums ← [3, 1, 4, 1, 2]
     nums.sort<via desc>()
     console.out ⇇ "§\n"(nums)
     nums.sort<via asc>()
@@ -36,10 +36,10 @@ main {
     console.out ⇇ "§\n"(nums)
 
     # Keyless copy sort: source untouched, chained directions agree.
-    let list<int> source ← [3, 1, 2]
-    let list<int> copy_desc ← source.sorted<via desc>()
-    let list<int> copy_asc ← source.sorted<via asc>()
-    let list<int> copy_chained ← source.sorted<via asc>().sorted<via desc>()
+    let list<signed> source ← [3, 1, 2]
+    let list<signed> copy_desc ← source.sorted<via desc>()
+    let list<signed> copy_asc ← source.sorted<via asc>()
+    let list<signed> copy_chained ← source.sorted<via asc>().sorted<via desc>()
     console.out ⇇ "§\n"(copy_desc)
     console.out ⇇ "§\n"(copy_asc)
     console.out ⇇ "§\n"(copy_chained)
@@ -56,7 +56,7 @@ main {
     console.out ⇇ "§\n"(words)
 
     # Empty list stays empty in both directions.
-    mut list<int> empty ← []
+    mut list<signed> empty ← []
     empty.sort<via desc>()
     console.out ⇇ "§\n"(empty)
     console.out ⇇ "§\n"(empty.sorted<via desc>())

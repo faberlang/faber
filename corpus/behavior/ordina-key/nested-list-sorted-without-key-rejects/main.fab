@@ -9,7 +9,7 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    sit lista<lista<numerus>> xss ← [[2, 1], [1]]
-    sit lista<lista<numerus>> o ← xss.ordinata()
+    sit lista<lista<signatus>> xss ← [[2, 1], [1]]
+    sit lista<lista<signatus>> o ← xss.ordinata()
     console.out ⇇ "§\n"( o.longitudo())
 }

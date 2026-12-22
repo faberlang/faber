@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int end ← 4
+    let signed end ← 4
     mut tensor<i32, [4, 4]> grid ← ti32[4, 4] {}
 
     for range 1 ‥ end - 1, range 1 ‥ end - 1 let r, c {

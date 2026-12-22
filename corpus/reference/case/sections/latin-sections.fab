@@ -14,7 +14,7 @@ stderr_contains = ["E1765", "import (library modules)"]
 +++ faber
 importa ex "norma:console"
 
-functio par(numerus n) → bivalens {
+functio par(signatus n) → bivalens {
     redde n % 2 ≡ 0
 }
 

@@ -92,7 +92,7 @@ main {
     let saturating<u32, 4 ‥ ∞> floor ← 1
     console.out ⇇ "§\n"(ceiling)
     console.out ⇇ "§\n"(floor)
-    let int n ← 100
+    let signed n ← 100
     let saturating<u32, 0 ‥ 8> fromInt ← n ↦ saturating<u32, 0 ‥ 8>
     console.out ⇇ "§\n"(fromInt)
     let saturating<u32, 0 ‥ 20> wide ← 15

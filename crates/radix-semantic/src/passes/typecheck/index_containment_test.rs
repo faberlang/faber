@@ -190,7 +190,7 @@ fn a_window_beyond_the_extent_is_still_reported_with_its_arguments() {
 
 #[test]
 fn mixed_literal_and_ranged_cell_index_reports_literal_oob() {
-    let source = "functio lege(tensor<f32, [8, 8]> tabula, exactus<numerus, 0 ‥ 8> ordo) → fractus {\n    redde tabula[[ordo, 9]]\n}\n";
+    let source = "functio lege(tensor<f32, [8, 8]> tabula, exactus<signatus, 0 ‥ 8> ordo) → fractus {\n    redde tabula[[ordo, 9]]\n}\n";
     test_support::assert_rejects_with_id_and_args_la(
         source,
         radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
@@ -333,7 +333,7 @@ functio k(tensor<f32, [8]> src, exactus<i32, -1 ‥ 8> idx) → vacuum {
 
 #[test]
 fn witness_cell_on_its_own_axis_proves_host_index_infallibly() {
-    let source = "functio lege<magnitudo A>(tensor<f32, [A, 16]> tabula, exactus<numerus, 0 ‥ A> ordo) → fractus {\n    redde tabula[[ordo, 0]]\n}\n";
+    let source = "functio lege<magnitudo A>(tensor<f32, [A, 16]> tabula, exactus<signatus, 0 ‥ A> ordo) → fractus {\n    redde tabula[[ordo, 0]]\n}\n";
     let _ = test_support::analyze_ok_la(source);
 }
 

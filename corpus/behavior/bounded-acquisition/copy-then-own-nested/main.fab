@@ -10,9 +10,9 @@ import from "norma:console"
 # Moving the original after a deep copy must not reconnect either level of
 # the copied buffer to the moved value.
 main {
-    mut list<list<int, [2]>, [2]> source ← [[1, 2], [3, 4]]
-    mut list<list<int, [2]>, [2]> copied ← copy source
-    mut list<list<int, [2]>, [2]> moved ← own source
+    mut list<list<signed, [2]>, [2]> source ← [[1, 2], [3, 4]]
+    mut list<list<signed, [2]>, [2]> copied ← copy source
+    mut list<list<signed, [2]>, [2]> moved ← own source
     moved[0][0] ← 9
     copied[1][1] ← 8
     console.out ⇇ "§\n"(moved[0][0])

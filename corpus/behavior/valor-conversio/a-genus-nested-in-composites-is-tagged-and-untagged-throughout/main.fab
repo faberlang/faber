@@ -16,8 +16,8 @@ class Inner {
 }
 
 class Outer {
-    mut int id
-    mut list<int> counts
+    mut signed id
+    mut list<signed> counts
     mut Inner inner
     mut list<Inner> parts
     mut string note optional
@@ -39,7 +39,7 @@ main {
     console.out ⇇ "§\n"(iv)
     let list<Inner> ib ← iv ↦ list<Inner>
     console.out ⇇ "§\n"(ib)
-    console.out ⇇ "§\n"(iv ⊨ list<int>)
+    console.out ⇇ "§\n"(iv ⊨ list<signed>)
 }
 
 +++ text stdout

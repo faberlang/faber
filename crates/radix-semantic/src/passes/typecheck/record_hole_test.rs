@@ -8,7 +8,7 @@ fn anonymous_record_element_hole_solves_from_constructor_witness() {
     let result = test_support::analyze_source_la(
         r"
 incipit {
-    sit ratio<g: _, w: numerus> r ← ratio<g: f32, w: numerus> { g = 1.0, w = 2 }
+    sit ratio<g: _, w: signatus> r ← ratio<g: f32, w: signatus> { g = 1.0, w = 2 }
     nota r.g + 0.0
 }
 ",
@@ -31,12 +31,12 @@ incipit {
     for field_ty in fields.values() {
         match result.types.get(*field_ty) {
             Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => saw_f32 = true,
-            Type::Primitive(Primitive::Int) => saw_number = true,
+            Type::Primitive(Primitive::Signed) => saw_number = true,
             other => panic!("unexpected field type {other:?}"),
         }
     }
     assert!(saw_f32, "hole should solve to f32: {fields:?}");
-    assert!(saw_number, "w should remain numerus: {fields:?}");
+    assert!(saw_number, "w should remain signatus: {fields:?}");
 }
 
 #[test]

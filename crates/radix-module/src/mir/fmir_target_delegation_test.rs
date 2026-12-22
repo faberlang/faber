@@ -29,7 +29,7 @@ fn neighboring_package_artifact_targets_refuse_single_file_codegen() {
     ] {
         let result = compile_cli_source_with_locale_pack(
             "smoke.fab",
-            "functio septem() → numerus { redde 7 }",
+            "functio septem() → signatus { redde 7 }",
             target,
             Some(&crate::locale::latin_locale_pack()),
             OutputMode::Application,

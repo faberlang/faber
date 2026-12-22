@@ -93,9 +93,9 @@ fn clif_list_recycle_multi_class_growth_and_alias_coherence() {
 locale = "en"
 
 +++ faber
-fn build_and_check(int seed, int count) → int {
-    mut list<int> xs ← []
-    mut list<int> alias ← xs
+fn build_and_check(signed seed, signed count) → signed {
+    mut list<signed> xs ← []
+    mut list<signed> alias ← xs
     for exclusive count let j {
         xs.append(seed + j * 3)
         if j ≡ 12 {
@@ -114,8 +114,8 @@ fn build_and_check(int seed, int count) → int {
     return xs[0] + xs[5] + alias[count - 1]
 }
 
-fn probe() → int {
-    mut int total ← 0
+fn probe() → signed {
+    mut signed total ← 0
     for exclusive 8 let round {
         total ← total + build_and_check(round * 10, 2048)
     }
@@ -156,8 +156,8 @@ fn clif_list_recycle_self_append_and_self_extend() {
 locale = "en"
 
 +++ faber
-fn probe() → int {
-    mut list<int> xs ← []
+fn probe() → signed {
+    mut list<signed> xs ← []
     for exclusive 5 let i {
         xs.append(i + 1)
     }
@@ -168,7 +168,7 @@ fn probe() → int {
     if xs.length() ≢ 48 {
         return -1
     }
-    mut int sum ← 0
+    mut signed sum ← 0
     for exclusive 48 let i {
         sum ← sum + xs[i]
     }
@@ -195,7 +195,7 @@ fn clif_list_recycle_excludes_float_byte_borrowed_and_wide_lists() {
 locale = "en"
 
 +++ faber
-fn probe() → int {
+fn probe() → signed {
     mut list<f64> xs ← []
     for exclusive 64 let i {
         xs.append((i ↦ f64) * 1.0)
@@ -211,7 +211,7 @@ fn probe() → int {
 locale = "en"
 
 +++ faber
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> bs ← []
     for exclusive 64 let i {
         let u8 u ← (i % 256) ↦ u8
@@ -230,7 +230,7 @@ fn probe() → int {
 locale = "en"
 
 +++ faber
-fn probe() → int {
+fn probe() → signed {
     mut list<i128> ws ← []
     for exclusive 32 let i {
         ws.append(i ↦ i128)
@@ -277,8 +277,8 @@ fn clif_list_recycle_preserves_bounds_failure_trap() {
 locale = "en"
 
 +++ faber
-fn probe() → int {
-    mut list<int> xs ← []
+fn probe() → signed {
+    mut list<signed> xs ← []
     for exclusive 20 let i {
         xs.append(i)
     }

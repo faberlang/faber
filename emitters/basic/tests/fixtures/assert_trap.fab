@@ -9,7 +9,7 @@ import from "norma:console"
 # stderr); BASIC V2 has no stderr, so the listing stops with a division by
 # zero after the same stdout. The passing asserts must not stop it.
 
-fn check(int n) → int {
+fn check(signed n) → signed {
     assert n ≻ 0 panic "n must be positive"
     return n
 }

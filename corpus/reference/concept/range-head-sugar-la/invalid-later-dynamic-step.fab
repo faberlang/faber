@@ -20,12 +20,12 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio finis(numerus n) → numerus {
+functio finis(signatus n) → signatus {
     console.out ⇇ "§ §\n"("bound", n)
     redde n
 }
 
-functio gradus(numerus n) → numerus {
+functio gradus(signatus n) → signatus {
     console.out ⇇ "§ §\n"("step", n)
     redde n
 }

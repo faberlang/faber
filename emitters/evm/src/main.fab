@@ -106,21 +106,21 @@ main {
         process.exit_process(65)
     }
 
-    let list<int> hroot_kids ← sexp.kids_of(htree, htree.root)
+    let list<signed> hroot_kids ← sexp.kids_of(htree, htree.root)
 
     if hroot_kids.length() ≡ 0 or mir.head_sym(htree, htree.root) ≢ "artifact" {
         protocol.write_refusal("refusal", "schema", "evm_schema_error", "hir", "expected top-level (artifact ...) form")
         process.exit_process(65)
     }
 
-    let int hir_schema ← mir.hir_schema_version(htree, htree.root)
+    let signed hir_schema ← mir.hir_schema_version(htree, htree.root)
 
     if hir_schema ≢ mir.HIR_SCHEMA_VERSION {
         protocol.write_refusal("refusal", "schema", "evm_hir_schema_unsupported", "hir", "expected HIR schema §, got §"(mir.HIR_SCHEMA_VERSION, hir_schema))
         process.exit_process(65)
     }
 
-    let list<int> type_nodes ← mir.extract_type_nodes(htree, htree.root)
+    let list<signed> type_nodes ← mir.extract_type_nodes(htree, htree.root)
     let list<string> interner ← mir.extract_interner(htree, htree.root)
 
     mut sexp.Tree mtree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
@@ -138,23 +138,23 @@ main {
         process.exit_process(65)
     }
 
-    let int prog_wrap ← mir.find_child_by_tag(mtree, mtree.root, "program")
+    let signed prog_wrap ← mir.find_child_by_tag(mtree, mtree.root, "program")
 
     if prog_wrap ≺ 0 {
         protocol.write_refusal("refusal", "schema", "evm_schema_error", "mir", "missing (program ...) section in MIR document")
         process.exit_process(65)
     }
 
-    let list<int> prog_kids ← sexp.kids_of(mtree, prog_wrap)
+    let list<signed> prog_kids ← sexp.kids_of(mtree, prog_wrap)
 
     if prog_kids.length() ≺ 2 {
         protocol.write_refusal("refusal", "schema", "evm_schema_error", "mir", "malformed (program ...) section in MIR document")
         process.exit_process(65)
     }
 
-    let int program_node ← prog_kids[1]
+    let signed program_node ← prog_kids[1]
     let evm_emitter.EvmEmitter emitter_inst ← evm_emitter.new_emitter(htree, type_nodes, interner, mtree)
-    let list<int> init_bytes ← emitter_inst.emit_program(htree.root, program_node)
+    let list<signed> init_bytes ← emitter_inst.emit_program(htree.root, program_node)
 
     if emitter_inst.has_err() {
         let string cat ← when emitter_inst.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"

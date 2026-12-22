@@ -23,25 +23,25 @@ import from "norma:process"
 
 import from "norma:value"
 
-const int MAX_TRACKED_BYTES = 262144
+const signed MAX_TRACKED_BYTES = 262144
 
 const string PINNED_CHARON_VERSION = "0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)"
 
 const string PINNED_RUSTC_TOOLCHAIN = "nightly-2026-11-25"
 
 class OkErrCounts {
-    let int ok_count
-    let int err_count
+    let signed ok_count
+    let signed err_count
 }
 
 class ScanState {
-    mut int bodies = 0
-    mut int opaques = 0
-    mut int intrinsics = 0
-    mut list<int> f0_calls = []
-    mut list<int> f0_asserts = []
-    mut list<int> f2_calls = []
-    mut list<int> f2_asserts = []
+    mut signed bodies = 0
+    mut signed opaques = 0
+    mut signed intrinsics = 0
+    mut list<signed> f0_calls = []
+    mut list<signed> f0_asserts = []
+    mut list<signed> f2_calls = []
+    mut list<signed> f2_asserts = []
 }
 
 fn fail(string msg) → never {
@@ -93,8 +93,8 @@ fn find_str(value doc, string path) → string {
     return value.find(doc, path) ↦ string ⊥ ""
 }
 
-fn find_int(value doc, string path) → int {
-    return value.find(doc, path) ↦ int ⊥ -1
+fn find_int(value doc, string path) → signed {
+    return value.find(doc, path) ↦ signed ⊥ -1
 }
 
 fn find_bool(value doc, string path) → bool {
@@ -105,8 +105,8 @@ fn get_str(value doc, string key) → string {
     return value.get(doc, key) ↦ string ⊥ ""
 }
 
-fn get_int(value doc, string key) → int {
-    return value.get(doc, key) ↦ int ⊥ -1
+fn get_int(value doc, string key) → signed {
+    return value.get(doc, key) ↦ signed ⊥ -1
 }
 
 fn get_bool(value doc, string key) → bool {
@@ -129,7 +129,7 @@ fn str_list_contains(value list_val, string needle) → bool {
     return false
 }
 
-fn list_len(value v) → int {
+fn list_len(value v) → signed {
     if v ⊭ list<value> then return 0
 
     let list<value> items ↤ v ⊥ []
@@ -140,8 +140,8 @@ fn has_non_empty_list(value v, string key) → bool {
     return list_len(value.get(v, key)) ≻ 0
 }
 
-fn int_list_count(list<int> xs, int target) → int {
-    mut int n ← 0
+fn int_list_count(list<signed> xs, signed target) → signed {
+    mut signed n ← 0
 
     for from xs let x {
         if x ≡ target then n ↑
@@ -202,8 +202,8 @@ fn count_ok_err(value decls) → OkErrCounts {
     if decls ⊭ list<value> then return OkErrCounts { ok_count ← 0, err_count ← 0 }
 
     let list<value> items ↤ decls ⊥ []
-    mut int ok_count ← 0
-    mut int err_count ← 0
+    mut signed ok_count ← 0
+    mut signed err_count ← 0
 
     for from items let entry {
         if entry ⊨ map<string, value> {
@@ -217,24 +217,24 @@ fn count_ok_err(value decls) → OkErrCounts {
     return OkErrCounts { ok_count ← ok_count, err_count ← err_count }
 }
 
-fn record_stmt_kind(value kind, mut list<int> call_targets, mut list<int> assert_targets) → void {
+fn record_stmt_kind(value kind, mut list<signed> call_targets, mut list<signed> assert_targets) → void {
     if kind ⊭ map<string, value> then return
 
     let map<string, value> km ↤ kind ⊥ empty
 
     if km.has("Call") {
-        let int fid ← find_int(km["Call"], "call.func.Regular.kind.Fun")
+        let signed fid ← find_int(km["Call"], "call.func.Regular.kind.Fun")
 
         if fid ≽ 0 then call_targets.append(fid)
     }
     elif km.has("Assert") {
-        let int fid ← find_int(km["Assert"], "assert.call.func.Regular.kind.Fun")
+        let signed fid ← find_int(km["Assert"], "assert.call.func.Regular.kind.Fun")
 
         if fid ≽ 0 then assert_targets.append(fid)
     }
 }
 
-fn scan_stmt_refs(value node, mut list<int> call_targets, mut list<int> assert_targets) → void {
+fn scan_stmt_refs(value node, mut list<signed> call_targets, mut list<signed> assert_targets) → void {
     if node ⊨ list<value> {
         let list<value> items ↤ node ⊥ []
 
@@ -279,7 +279,7 @@ fn inspect_fun_decl(value fd, mut ScanState st) → void {
     check(ok ⊭ none, "unexpected Err in specialized fun_decls")
     check(value.get(value.get(ok, "item_meta"), "source_text") ⊨ none, "item_meta.source_text must be null")
 
-    let int fid ← get_int(ok, "def_id")
+    let signed fid ← get_int(ok, "def_id")
     let value gens ← value.get(ok, "generics")
     check(¬ has_non_empty_list(gens, "types"), "specialized fun F[§] has unresolved type generics"(fid))
     check(¬ has_non_empty_list(gens, "const_generics"), "specialized fun F[§] has unresolved const generics"(fid))
@@ -353,7 +353,7 @@ fn verify_specialized_types(value type_decls) → void {
 
         if ok ⊨ none then continue
 
-        let int tid ← get_int(ok, "def_id")
+        let signed tid ← get_int(ok, "def_id")
         let value gens ← value.get(ok, "generics")
         check(¬ has_non_empty_list(gens, "types"), "specialized type T[§] has unresolved type generics"(tid))
         check(¬ has_non_empty_list(gens, "const_generics"), "specialized type T[§] has unresolved const generics"(tid))
@@ -440,7 +440,7 @@ fn verify_unspec_generic_hamming(value unspec_inv) → void {
 
     check(saw_generic, "unspec inventory missing strsim::generic_hamming")
 
-    mut int trait_calls ← 0
+    mut signed trait_calls ← 0
     let value gh_calls ← value.find(unspec_inv, "call_graph.strsim::generic_hamming")
 
     if gh_calls ⊨ list<value> {

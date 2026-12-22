@@ -2111,7 +2111,7 @@ fn check_plain_scalar_extremum_join(
         || args.len() != 1
         || !matches!(
             checker.types.get(payload_ty),
-            Type::Primitive(Primitive::Int | Primitive::Float)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
                 | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         )
     {
@@ -2963,7 +2963,7 @@ fn matrix_numeric_element_allowed(
 fn is_ldexp_integer_scalar(types: &crate::TypeTable, ty: TypeId) -> bool {
     let (_, peeled) = types.peel_access_marker(ty);
     match types.get(peeled) {
-        Type::Primitive(Primitive::Int) => true,
+        Type::Primitive(Primitive::Int | Primitive::Signed) => true,
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width)
@@ -3390,7 +3390,7 @@ fn resolve_rounding_return_type(
     if matches!(
         checker.types.get(exp),
         Type::Infer(_)
-            | Type::Primitive(Primitive::Int)
+            | Type::Primitive(Primitive::Int | Primitive::Signed)
             | Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
     ) {
         checker.number_type()

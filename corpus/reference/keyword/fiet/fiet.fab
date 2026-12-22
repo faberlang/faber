@@ -55,7 +55,7 @@ await.
 +++ faber
 import from "norma:console"
 
-fn answer() async → int {
+fn answer() async → signed {
     return 42
 }
 

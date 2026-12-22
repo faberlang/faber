@@ -51,7 +51,7 @@ fn optional_left_operand_still_coalesces() {
 
 #[test]
 fn refined_optional_coalesce_checks_fallback_and_plain_values() {
-    let source = "fn pick(int ∪ none x) → int {
+    let source = "fn pick(signed ∪ none x) → signed {
     if x ≡ null { return 0 }
     return x coalesce 3
 }
@@ -59,7 +59,7 @@ fn refined_optional_coalesce_checks_fallback_and_plain_values() {
     assert!(error_ids(source).is_empty());
     let bad = source.replace("coalesce 3", "coalesce \"bad\"");
     assert!(!error_ids(&bad).is_empty());
-    let plain = "fn pick(int x) → int { return x coalesce 3 }";
+    let plain = "fn pick(signed x) → signed { return x coalesce 3 }";
     assert_eq!(
         error_ids(plain),
         [Some(DiagnosticId::ExpressionTypeMismatch)]
@@ -69,13 +69,13 @@ fn refined_optional_coalesce_checks_fallback_and_plain_values() {
 #[test]
 fn bare_optional_parameter_is_nullable_but_defaulted_parameter_is_plain() {
     let source = r#"
-fn choose(int ∪ none n coalesce null) → int {
+fn choose(signed ∪ none n coalesce null) → signed {
     return n coalesce 10
 }
-fn already_optional(int ∪ none n coalesce null) → int {
+fn already_optional(signed ∪ none n coalesce null) → signed {
     return n coalesce 11
 }
-fn defaulted(int n coalesce 12) → int {
+fn defaulted(signed n coalesce 12) → signed {
     return n + 1
 }
 main {
@@ -87,22 +87,22 @@ main {
 "#;
     assert_eq!(error_ids(source), []);
     assert_eq!(
-        error_ids("fn f(int n coalesce 1) → int { return n coalesce 2 }"),
+        error_ids("fn f(signed n coalesce 1) → signed { return n coalesce 2 }"),
         [Some(DiagnosticId::ExpressionTypeMismatch)],
     );
     assert_eq!(
-        error_ids("fn f(int ∪ none n coalesce null) → int { return n }"),
+        error_ids("fn f(signed ∪ none n coalesce null) → signed { return n }"),
         [Some(DiagnosticId::OptionalIntoPlainCell)],
     );
 }
 
 #[test]
 fn tensor_extremum_methods_follow_static_nonempty_proof() {
-    let good = "fn peak<size N>(tensor<int, [N]> xs) → int ∪ none { return xs.max() }\nfn empty(tensor<f32, [0]> xs) → f32 ∪ none { return xs.min() }\nfn full(tensor<int, [2, 3]> xs) → int { return xs.min() }";
+    let good = "fn peak<size N>(tensor<signed, [N]> xs) → signed ∪ none { return xs.max() }\nfn empty(tensor<f32, [0]> xs) → f32 ∪ none { return xs.min() }\nfn full(tensor<signed, [2, 3]> xs) → signed { return xs.min() }";
     assert_eq!(error_ids(good), []);
-    let bad = "fn peak<size N>(tensor<int, [N]> xs) → int { return xs.max() }";
+    let bad = "fn peak<size N>(tensor<signed, [N]> xs) → signed { return xs.max() }";
     assert!(!error_ids(bad).is_empty());
-    let plain = "fn peak(tensor<int, [2]> xs) → int { return xs.max() coalesce 0 }";
+    let plain = "fn peak(tensor<signed, [2]> xs) → signed { return xs.max() coalesce 0 }";
     assert_eq!(
         error_ids(plain),
         [Some(DiagnosticId::ExpressionTypeMismatch)]
@@ -111,14 +111,14 @@ fn tensor_extremum_methods_follow_static_nonempty_proof() {
 
 #[test]
 fn bracket_index_coalesce_points_to_optional_get() {
-    let map_src =
-        "main {\n    mut map<string, int> m ← empty\n    let int n ← m[\"a\"] coalesce 0\n}\n";
+    let map_src = "main {\n    mut map<string, signed> m ← empty\n    let signed n ← m[\"a\"] coalesce 0\n}\n";
     assert_eq!(
         error_ids(map_src),
         [Some(DiagnosticId::CoalesceOnBracketIndex)]
     );
 
-    let list_src = "main {\n    let list<int> xs ← [1, 2]\n    let int n ← xs[0] coalesce 0\n}\n";
+    let list_src =
+        "main {\n    let list<signed> xs ← [1, 2]\n    let signed n ← xs[0] coalesce 0\n}\n";
     assert_eq!(
         error_ids(list_src),
         [Some(DiagnosticId::CoalesceOnBracketIndex)]
@@ -133,8 +133,7 @@ fn bracket_index_coalesce_points_to_optional_get() {
 
 #[test]
 fn map_get_error_default_reports_infallible_call_default() {
-    let source =
-        "main {\n    mut map<string, int> m ← empty\n    let int ∪ none n ← m.get(\"a\") ⊥ 0\n}\n";
+    let source = "main {\n    mut map<string, signed> m ← empty\n    let signed ∪ none n ← m.get(\"a\") ⊥ 0\n}\n";
     assert_eq!(
         error_ids(source),
         [Some(DiagnosticId::CallDefaultOnInfallibleCall)]

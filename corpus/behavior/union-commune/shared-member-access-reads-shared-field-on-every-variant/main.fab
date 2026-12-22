@@ -14,8 +14,8 @@ discretio ShapeError {
 
     Incompatible,
     ElementMismatch {
-        numerus expected
-        numerus actual
+        signatus expected
+        signatus actual
     }
 }
 

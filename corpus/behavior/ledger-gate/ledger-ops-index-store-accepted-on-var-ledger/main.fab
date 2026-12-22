@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 functio f() → vacuum {
-    varia tabulae<textus, numerus> x ← {}
+    varia tabulae<textus, signatus> x ← {}
     x["a"] ← 3
 }

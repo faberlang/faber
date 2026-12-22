@@ -53,7 +53,7 @@ import from "norma:console"
 # See also: numerus, %, *, floor-division-proven-carrier
 # =============================================================================
 
-fn cells(int i) → void {
+fn cells(signed i) → void {
     let i64 small ← (i * 7) % 41 - 20
     console.out ⇇ "§\n"(small)
     let i64 big ← (i * i) % 4611686018427387904

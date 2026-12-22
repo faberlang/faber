@@ -34,13 +34,13 @@ fn wide_horner(mut radix_kir_math_types.Builder b, radix_kir_math_types.V x, lis
     t19 ← coeffs.length() ↦ wrapping<u64>
     t21 ← t19 - 1
     t18 ← t21
-    mut int __it_idx_1 ← 0
-    mut int __it_rev_2 ← (coeffs.take(t18 ↦ int ⊥ 0) ⊥ []).length()
+    mut signed __it_idx_1 ← 0
+    mut signed __it_rev_2 ← (coeffs.take(t18 ↦ signed ⊥ 0) ⊥ []).length()
 
     for ∞ {
         if __it_rev_2 ≻ 0 {
             __it_rev_2 ↓
-            t23 ← (coeffs.take(t18 ↦ int ⊥ 0) ⊥ [])[__it_rev_2]
+            t23 ← (coeffs.take(t18 ↦ signed ⊥ 0) ⊥ [])[__it_rev_2]
         }
         else {
             t23 ← null

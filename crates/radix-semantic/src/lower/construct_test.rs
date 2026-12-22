@@ -58,7 +58,7 @@ fn construct_named_form_checks_and_synthesizes_create() {
 #[test]
 fn construct_inline_spelled_lift_checks() {
     let result = analyze_source_with_config(
-        "fn main() {\n    mut int n ← 3\n    let tf32[_, _] b ← tf32[2, size n] {}\n}\n",
+        "fn main() {\n    mut signed n ← 3\n    let tf32[_, _] b ← tf32[2, size n] {}\n}\n",
         config(),
     );
     assert!(
@@ -92,7 +92,7 @@ fn construct_negative_spelled_lift_rejects() {
 
 #[test]
 fn lockstep_reduction_lowers_extra_binder_for_its_body() {
-    let source = "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x * y } }";
+    let source = "functio t(tensor<signatus, [4]> a, tensor<signatus, [4]> b) → signatus { redde reducta via summa ex a cum b sit x cum y { redde x * y } }";
     let pack = crate::locale::latin_locale_pack();
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
@@ -172,7 +172,7 @@ fn construct_non_extent_type_is_refused_by_name() {
     // The parser claim never fires for scalar type keywords (no `[`), so
     // `int x ← int` keeps its existing named refusal (`NameNotValue`); a
     // bare width marker without a shape is not a constructor.
-    let found = diagnostic_ids("fn main() {\n    let int x ← int\n}\n");
+    let found = diagnostic_ids("fn main() {\n    let signed x ← signed\n}\n");
     assert!(
         found.contains(&DiagnosticId::NameNotValue),
         "expected NameNotValue for scalar type in value position, got: {found:?}"
@@ -182,7 +182,7 @@ fn construct_non_extent_type_is_refused_by_name() {
 #[test]
 fn lockstep_reduction_sources_resolve_before_shadowing_binders() {
     let source =
-        "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → tensor<numerus, [4]> {
+        "functio t(tensor<signatus, [4]> a, tensor<signatus, [4]> b) → tensor<signatus, [4]> {
     sit _ v ← reducta via summa ex a cum b sit a cum b { redde a * b }
     redde a
 }";

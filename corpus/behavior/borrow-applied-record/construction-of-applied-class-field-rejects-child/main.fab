@@ -7,11 +7,11 @@ diagnostics = ["E1534"]
 import from "norma:console"
 
 class Box<T> { mut T value }
-class Store { mut Box<int> item }
-fn apply(mut Store s, Box<int> other) → void {
+class Store { mut Box<signed> item }
+fn apply(mut Store s, Box<signed> other) → void {
     s.item.value ← other.value
 }
-fn resolve(Box<int> child) → Store {
+fn resolve(Box<signed> child) → Store {
     mut Store s ← Store { item = child }
     apply(mut s, child)
     return s

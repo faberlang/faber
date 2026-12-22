@@ -165,7 +165,7 @@ class Doc implements _ {
 #[test]
 fn r2_primitive_intersection_is_rejected_in_alias() {
     assert_en_rejects_with_id(
-        "type Bad = int ∩ float",
+        "type Bad = signed ∩ float",
         DiagnosticId::IntersectionPrimitiveOperand,
     );
 }
@@ -173,7 +173,7 @@ fn r2_primitive_intersection_is_rejected_in_alias() {
 #[test]
 fn r2_primitive_intersection_is_rejected_in_annotation() {
     assert_en_rejects_with_id(
-        "fn probe(int ∩ float both) → int {
+        "fn probe(signed ∩ float both) → signed {
     return 0
 }
 ",
@@ -213,7 +213,7 @@ fn g_binding_holes_stay_legal() {
 ",
     );
     analyze_en(
-        "fn pair() → int ∪ string {
+        "fn pair() → signed ∪ string {
     return 5
 }
 main {
@@ -227,7 +227,7 @@ main {
 #[test]
 fn channel_union_stays_green() {
     analyze_en(
-        "fn load(string path) → string ⇥ int ∪ string {
+        "fn load(string path) → string ⇥ signed ∪ string {
     return \"data\"
 }
 ",
@@ -351,7 +351,7 @@ fn qualified_bare_generic_in_parameter_position_is_an_arity_mismatch() {
     let unit = analyze_lib_consumer(
         r#"importa ex "./lib" lib
 
-functio probe(lib.Res r) → numerus {
+functio probe(lib.Res r) → signatus {
     redde 1
 }"#,
     );
@@ -367,7 +367,7 @@ fn qualified_applied_generic_in_parameter_position_is_accepted() {
     let unit = analyze_lib_consumer(
         r#"importa ex "./lib" lib
 
-functio probe(lib.Res<numerus> r) → numerus {
+functio probe(lib.Res<signatus> r) → signatus {
     redde 1
 }"#,
     );
@@ -385,7 +385,7 @@ fn qualified_bare_generic_ascription_in_construction_is_admitted() {
     let unit = analyze_lib_consumer(
         r#"importa ex "./lib" lib
 
-functio probe() → numerus {
+functio probe() → signatus {
     sit _ x ← finge lib.Res.Plena { res = 3 } ∷ lib.Res
     redde 1
 }"#,
@@ -419,11 +419,11 @@ fn union_policy_conflicts_and_distinct_widths() {
 fn union_absorbs_never_without_losing_none_or_policy_diagnostics() {
     let unit = analyze_en(
         "type Bottom = never\n\
-fn plain(int x) → void { print x }\n\
-fn unioned(int ∪ never x) → void { print x }\n\
-fn aliased(Bottom ∪ int x) → void { print x }\n\
-fn optional(int ∪ none x) → void { print x }\n\
-fn optional_bottom(never ∪ none ∪ int x) → void { print x }\n\
+fn plain(signed x) → void { print x }\n\
+fn unioned(signed ∪ never x) → void { print x }\n\
+fn aliased(Bottom ∪ signed x) → void { print x }\n\
+fn optional(signed ∪ none x) → void { print x }\n\
+fn optional_bottom(never ∪ none ∪ signed x) → void { print x }\n\
 fn only_none(none x) → void { print x }\n\
 fn none_bottom(none ∪ never x) → void { print x }\n",
     );
@@ -456,7 +456,7 @@ fn none_bottom(none ∪ never x) → void { print x }\n",
 #[test]
 fn generic_alias_union_absorbs_bottom() {
     let unit = analyze_en(
-        "type Choice<T> = T ∪ int\ntype Maybe<T> = T ∪ none\nfn plain(int x) → void {}\nfn chosen(Choice<never> x) → void {}\nfn empty(Maybe<never> x) → void {}\nfn only_none(none x) → void {}\n",
+        "type Choice<T> = T ∪ signed\ntype Maybe<T> = T ∪ none\nfn plain(signed x) → void {}\nfn chosen(Choice<never> x) → void {}\nfn empty(Maybe<never> x) → void {}\nfn only_none(none x) → void {}\n",
     );
     let hir = unit.hir.as_ref().expect("hir");
     let param = |name: &str| {

@@ -47,15 +47,15 @@ import from "norma:console"
 # whitelist: tabula/methodi-accessus.fab).
 
 main {
-    mut map<string, int> puncta ← empty
+    mut map<string, signed> puncta ← empty
     puncta.put("aelia", 95)
     puncta.put("balbus", 87)
-    let int ∪ none aelia ← puncta.get("aelia")
-    let int ∪ none absens ← puncta.get("carus")
-    let int carus ← puncta.get("carus") coalesce 0
+    let signed ∪ none aelia ← puncta.get("aelia")
+    let signed ∪ none absens ← puncta.get("carus")
+    let signed carus ← puncta.get("carus") coalesce 0
     let bool habetbalbum ← puncta.has("balbus")
     let bool remotus ← puncta.delete("balbus")
-    let int longitudo ← puncta.length()
+    let signed longitudo ← puncta.length()
     let bool vacuaest ← puncta.is_empty()
     console.out ⇇ "§ § § § § § §\n"(aelia, absens, carus, habetbalbum, remotus, longitudo, vacuaest)
 }

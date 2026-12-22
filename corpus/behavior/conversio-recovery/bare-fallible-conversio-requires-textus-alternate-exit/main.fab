@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1956"]
 
 +++ faber
-functio parse(valor v) → instans ⇥ numerus {
+functio parse(valor v) → instans ⇥ signatus {
     redde v ↦ instans
 }

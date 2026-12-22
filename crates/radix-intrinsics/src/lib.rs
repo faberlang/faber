@@ -260,7 +260,7 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         Type::Queue(_) | Type::BoundedQueue { .. } => &[IntrinsicReceiver::Queue],
         Type::Stack(_) | Type::BoundedStack { .. } => &[IntrinsicReceiver::Stack],
         Type::Heap { .. } => &[IntrinsicReceiver::Heap],
-        Type::Map(_, _) => &[IntrinsicReceiver::Map],
+        Type::Map(_, _) | Type::Ledger(_, _) => &[IntrinsicReceiver::Map],
         Type::Set(_) => &[IntrinsicReceiver::Set],
         Type::Primitive(Primitive::String) | Type::BoundedString { .. } => {
             &[IntrinsicReceiver::String]
@@ -286,7 +286,7 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
             &[IntrinsicReceiver::WordBits, IntrinsicReceiver::Numeric]
         }
         Type::Bits(width) if (1..=64).contains(&width.bits()) => &[IntrinsicReceiver::WordBits],
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Int | Primitive::Signed)
         | Type::SizedNumeric(Primitive::Int, _)
         | Type::ModularWord(_)
         | Type::SaturatingWord(_) => &[IntrinsicReceiver::Numeric],

@@ -20,6 +20,6 @@ functio mk<T>(T x) → Box<T> {
 }
 
 incipit {
-    sit Box<numerus> b ← mk(1) ∷ Box<numerus>
+    sit Box<signatus> b ← mk(1) ∷ Box<signatus>
     console.out ⇇ "§\n"(b)
 }

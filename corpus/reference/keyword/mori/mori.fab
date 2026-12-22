@@ -49,7 +49,7 @@ case the program is not written to survive.
 +++ faber
 import from "norma:console"
 
-fn divide(int a, int b) → float {
+fn divide(signed a, signed b) → float {
     if b ≡ 0 {
         panic "divisio per nihilum"
     }
@@ -57,7 +57,7 @@ fn divide(int a, int b) → float {
     return (a ↦ float) / (b ↦ float)
 }
 
-fn accipe(list<int> numeri, int index) → int {
+fn accipe(list<signed> numeri, signed index) → signed {
     if index ≺ 0 or index ≽ numeri.length() {
         panic "index extra fines"
     }
@@ -69,8 +69,8 @@ main {
     let float value ← divide(10, 2)
     console.out ⇇ "§\n"("valor: §"(value))
 
-    let list<int> nums ← [1, 2, 3]
-    let int lectum ← accipe(nums, 1)
+    let list<signed> nums ← [1, 2, 3]
+    let signed lectum ← accipe(nums, 1)
     console.out ⇇ "§\n"("valor: §"(lectum))
 }
 

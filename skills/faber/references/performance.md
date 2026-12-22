@@ -146,7 +146,7 @@ plain-slice lowering; they are retained as the original pair receipts.
 | Pair and engine | Input/work | Form A: 3 runs; median | Form B: 3 runs; median |
 |---|---|---|---|
 | Computed index vs direct binder — Rust release executable | 200,000 nodes × 3 components (600,000 list elements), 50 sum sweeps (30,000,000 element visits), checksum `8999985000000` | `values[3 * node + component]`: 0.024665 s, 0.024695 s, 0.024424 s; **median 0.024665 s** | `for from values let value`: 0.025701 s, 0.025668 s, 0.025036 s; **median 0.025668 s** |
-| Dynamic append vs sized-list append — Rust release executable | 200,000 integers (`0 ‥ 199999`) appended and summed 50 times, checksum `999995000000` | unbounded `list<int>`: 0.022833 s, 0.023296 s, 0.023249 s; **median 0.023249 s** | `list<int, [200000]>`: 0.015161 s, 0.014722 s, 0.014899 s; **median 0.014899 s** |
+| Dynamic append vs sized-list append — Rust release executable | 200,000 integers (`0 ‥ 199999`) appended and summed 50 times, checksum `999995000000` | unbounded `list<signed>`: 0.022833 s, 0.023296 s, 0.023249 s; **median 0.023249 s** | `list<signed, [200000]>`: 0.015161 s, 0.014722 s, 0.014899 s; **median 0.014899 s** |
 
 These results are specific to those workloads and that machine. The direct
 binder avoids the host element-index check, but its median was about 4% slower
@@ -218,7 +218,7 @@ floor. Strides are literal-step ranges: `for range p ‥ 960 step 32 let k` —
 3.8 us in that measurement; a run-time positive step is
 admitted and traps on a non-positive step before any iteration. Indexes the
 checker cannot prove stay checked — `W0053`, one
-compare per lane per access; bounding the index with a ranged type (such as `saturating<int, 0 ‥ N>`) or
+compare per lane per access; bounding the index with a ranged type (such as `saturating<signed, 0 ‥ N>`) or
 a bounded search removes the compare where it matters.
 
 ### Device-resident state: `do device`
@@ -454,8 +454,8 @@ instruction family; where neither applies the compiler fails closed rather
 than guessing.
 
 - Kernel coordinates, lane binders, size reads, reduction coordinates and
-  scans are `i32`; unsized `int` in a kernel is `E0680`.
-  Host `at [...]` coordinate binders are `trapping<int, 0 ‥ E>`.
+  scans are `i32`; unsized `signed` in a kernel is `E0680`.
+  Host `at [...]` coordinate binders are `trapping<signed, 0 ‥ E>`.
 - Kernel legality admits unranged `trapping<f16|bf16|f32|f64>` cells, subject
   to target support; stores check finiteness. KIR can omit extremum NaN checks
   when both operands are proven finite, including trapping-cell reads and

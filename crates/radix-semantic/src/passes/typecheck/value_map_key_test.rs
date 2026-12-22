@@ -10,7 +10,7 @@ use crate::test_support;
 #[test]
 fn valor_to_map_with_int_key_is_rejected() {
     test_support::assert_rejects_with_id_la(
-        "incipit {\n  sit valor v ← { \"a\": 1 } ↦ valor\n  sit tabula<numerus, textus> m ← v ↦ tabula<numerus, textus>\n}\n",
+        "incipit {\n  sit valor v ← { \"a\": 1 } ↦ valor\n  sit tabula<signatus, textus> m ← v ↦ tabula<signatus, textus>\n}\n",
         radix_diagnostics::DiagnosticId::ConversionMapKeyNotString,
     );
 }
@@ -18,7 +18,7 @@ fn valor_to_map_with_int_key_is_rejected() {
 #[test]
 fn map_with_int_key_to_value_is_rejected() {
     test_support::assert_rejects_with_id_la(
-        "incipit {\n  sit tabula<numerus, textus> m ← vacua\n  sit valor v ← m ↦ valor\n}\n",
+        "incipit {\n  sit tabula<signatus, textus> m ← vacua\n  sit valor v ← m ↦ valor\n}\n",
         radix_diagnostics::DiagnosticId::ConversionMapKeyNotString,
     );
 }
@@ -26,7 +26,7 @@ fn map_with_int_key_to_value_is_rejected() {
 #[test]
 fn valor_to_nested_map_with_int_key_is_rejected() {
     test_support::assert_rejects_with_id_la(
-        "incipit {\n    sit valor v ← { \"a\": 1 } ↦ valor\n    sit lista<tabula<numerus, textus>> m ← v ↦ lista<tabula<numerus, textus>>\n}\n",
+        "incipit {\n    sit valor v ← { \"a\": 1 } ↦ valor\n    sit lista<tabula<signatus, textus>> m ← v ↦ lista<tabula<signatus, textus>>\n}\n",
         radix_diagnostics::DiagnosticId::ConversionMapKeyNotString,
     );
 }
@@ -34,6 +34,6 @@ fn valor_to_nested_map_with_int_key_is_rejected() {
 #[test]
 fn valor_to_map_with_text_key_checks() {
     test_support::assert_accepts_la(
-        "incipit {\n    sit valor v ← { \"a\": 1 } ↦ valor\n    sit tabula<textus, numerus> m ← v ↦ tabula<textus, numerus>\n}\n",
+        "incipit {\n    sit valor v ← { \"a\": 1 } ↦ valor\n    sit tabula<textus, signatus> m ← v ↦ tabula<textus, signatus>\n}\n",
     );
 }

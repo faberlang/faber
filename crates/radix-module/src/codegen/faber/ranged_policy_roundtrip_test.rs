@@ -38,7 +38,7 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const BODY: &str = "fn f(int p) → int {\n    let saturating<u32, 0‥8> a ← 20\n    let trapping<i32, -2‥3> b ← 2\n    let wrapping<u8, 3‥9> c ← 12\n    let saturating<i32, -∞‥8> d ← 99\n    let saturating<u8, 0…255> e ← 7\n    let wrapping<i32, -∞…∞> f ← 0\n    print a\n    print b\n    print c\n    print d\n    print e\n    print f\n    return p\n}\n\nmain {\n    print f(1)\n}\n";
+const BODY: &str = "fn f(signed p) → signed {\n    let saturating<u32, 0‥8> a ← 20\n    let trapping<i32, -2‥3> b ← 2\n    let wrapping<u8, 3‥9> c ← 12\n    let saturating<i32, -∞‥8> d ← 99\n    let saturating<u8, 0…255> e ← 7\n    let wrapping<i32, -∞…∞> f ← 0\n    print a\n    print b\n    print c\n    print d\n    print e\n    print f\n    return p\n}\n\nmain {\n    print f(1)\n}\n";
 
 fn en_source() -> String {
     format!("+++\nlocale = \"en\"\n+++\n{BODY}")

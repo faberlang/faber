@@ -19,6 +19,6 @@ importa ex "norma:console"
 
 # This exemplum intentionally fails to compile: `de` is admitted on a map only.
 incipit {
-    sit lista<numerus> xs ← [3, 1, 2]
+    sit lista<signatus> xs ← [3, 1, 2]
     console.out ⇇ "§\n"(ordinata via ascendens de xs)
 }

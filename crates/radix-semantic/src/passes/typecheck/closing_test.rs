@@ -58,7 +58,7 @@ fn stream_satisfies_the_closing_contract() {
 fn record_without_implements_does_not_satisfy_closing() {
     test_support::assert_rejects_with_id_la(
         &with_closable(
-            "genus Lapis {\n    varia numerus massa\n}\n\
+            "genus Lapis {\n    varia signatus massa\n}\n\
              incipit {\n\
              nota claude(Lapis { massa = 1 }) ⊥ falsum\n\
              }\n",

@@ -10,8 +10,8 @@ import from "norma:console"
 
 # A dynamic lockstep head computes its endpoints, so `limit - 1` is exact
 # `signed[128]` arithmetic narrowed into each walk's `int` counter carrier.
-fn walk(int limit) → int {
-    mut int out ← 0
+fn walk(signed limit) → signed {
+    mut signed out ← 0
 
     for range limit - 1 ‥ limit + 1 with exclusive 2 let i with j {
         out ← out + i + j

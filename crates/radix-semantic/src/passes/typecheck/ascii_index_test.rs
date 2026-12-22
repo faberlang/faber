@@ -214,8 +214,8 @@ incipit {
 fn bare_ascii_exposes_full_text_method_surface() {
     accepts(
         r#"
-functio check_ascii(ascii a, numerus i) → vacuum {
-    sit numerus n ← a.longitudo()
+functio check_ascii(ascii a, signatus i) → vacuum {
+    sit signatus n ← a.longitudo()
     sit bivalens vac ← a.vacua()
     sit textus t ← a.recide()
     sit textus u ← a.maiuscula()
@@ -249,7 +249,7 @@ functio read_all(
     textus<magnitudo 8> bt,
     ascii a,
     ascii<magnitudo 8> ba,
-    numerus i
+    signatus i
 ) → vacuum {
     sit textus[1] c0 ← t[0]
     sit textus[1] c1 ← bt[0]
@@ -284,11 +284,11 @@ functio read_all(
 "#,
     );
     rejects_with_id(
-        "functio f(ascii a, numerus i) → ascii[1] { redde a.apud(i) }",
+        "functio f(ascii a, signatus i) → ascii[1] { redde a.apud(i) }",
         DiagnosticId::FailableCallRequiresHandler,
     );
     rejects_with_id(
-        "functio f(textus<magnitudo 8> s, numerus i) → textus[1] { redde s.apud(i) }",
+        "functio f(textus<magnitudo 8> s, signatus i) → textus[1] { redde s.apud(i) }",
         DiagnosticId::FailableCallRequiresHandler,
     );
 }
@@ -304,8 +304,8 @@ functio slice_all(
     textus<magnitudo 8> bt,
     ascii a,
     ascii<magnitudo 8> ba,
-    numerus lo,
-    numerus hi
+    signatus lo,
+    signatus hi
 ) → vacuum {
     sit textus w0 ← t[lo ‥ hi]
     sit textus w1 ← bt[lo ‥ hi]
@@ -336,19 +336,19 @@ functio slice_all(
 "#,
     );
     rejects_with_id(
-        "functio f(textus s, numerus a, numerus b) → textus { redde s.sectio(a, b) }",
+        "functio f(textus s, signatus a, signatus b) → textus { redde s.sectio(a, b) }",
         DiagnosticId::FailableCallRequiresHandler,
     );
     rejects_with_id(
-        "functio f(ascii s, numerus a, numerus b) → textus { redde s.sectio(a, b) }",
+        "functio f(ascii s, signatus a, signatus b) → textus { redde s.sectio(a, b) }",
         DiagnosticId::FailableCallRequiresHandler,
     );
     rejects_with_id(
-        "functio f(textus<magnitudo 8> s, numerus a, numerus b) → textus { redde s.sectio(a, b) }",
+        "functio f(textus<magnitudo 8> s, signatus a, signatus b) → textus { redde s.sectio(a, b) }",
         DiagnosticId::FailableCallRequiresHandler,
     );
     rejects_with_id(
-        "functio f(ascii<magnitudo 8> s, numerus a, numerus b) → textus { redde s.sectio(a, b) }",
+        "functio f(ascii<magnitudo 8> s, signatus a, signatus b) → textus { redde s.sectio(a, b) }",
         DiagnosticId::FailableCallRequiresHandler,
     );
 }
@@ -368,7 +368,7 @@ incipit {
     sit ascii[6] a_reb ← a6
     sit ascii[1] c1 ← 'z'
     sit ascii[1] c2 ← c1
-    sit () captura → numerus cap ← functio () captura → numerus ∴ s_reb.longitudo() + a_reb.longitudo()
+    sit () captura → signatus cap ← functio () captura → signatus ∴ s_reb.longitudo() + a_reb.longitudo()
     sit textus dyn ← "abcdefgh"
     sit textus[6] f6 ← dyn.sectio(0, 6) ⊥ "------"
     sit textus fw ← dyn.sectio(0, 6) ⊥ ""
@@ -411,7 +411,7 @@ incipit {
 fn phase4a_single_scalar_literals_and_mutable_inference() {
     accepts(
         r#"
-functio f(textus s, numerus i) → vacuum {
+functio f(textus s, signatus i) → vacuum {
     sit bivalens d ← "7".digit()
     sit u32 cp ← "A" ↦ u32 via code
     sit bivalens eq ← (s.apud(i) ⊥ ":") ≡ ":"

@@ -81,7 +81,7 @@ functio same(instans<ns> fine, instans<ms> coarse) → bivalens {
             source: r#"
 incipit {
     sit u8 narrow ← 1 ∷ u8
-    sit numerus wide ← 1
+    sit signatus wide ← 1
     si narrow ≡ wide { nota "bad" }
 }
 "#,
@@ -168,7 +168,7 @@ incipit {
             name: "est_value_rhs_rejects",
             // `est` tests a type (design note); a value right-hand side is rejected
             // by name rather than compared.
-            source: "incipit {\n    sit numerus unus ← 1\n    si unus ⊨ unus { nota \"bad\" }\n}",
+            source: "incipit {\n    sit signatus unus ← 1\n    si unus ⊨ unus { nota \"bad\" }\n}",
             expect: EqualityExpect::RejectsIdKind(
                 SemanticErrorKind::OperandTypesInvalid,
                 DiagnosticId::IsValueRhs,
@@ -313,27 +313,27 @@ fn value_marker_bindings_keep_exact_equality_accepting() {
     let cases: [(&str, &str); 6] = [
         (
             "copy_eq",
-            "genus Point { varia numerus x }\nfunctio f(Point a) → bivalens { varia Point d ← copy a\nredde a ≡ d }",
+            "genus Point { varia signatus x }\nfunctio f(Point a) → bivalens { varia Point d ← copy a\nredde a ≡ d }",
         ),
         (
             "copy_neq_reversed",
-            "genus Point { varia numerus x }\nfunctio f(Point a) → bivalens { varia Point d ← copy a\nredde d ≢ a }",
+            "genus Point { varia signatus x }\nfunctio f(Point a) → bivalens { varia Point d ← copy a\nredde d ≢ a }",
         ),
         (
             "own_eq",
-            "genus Point { varia numerus x }\nfunctio f(Point a, Point b) → bivalens { varia Point d ← own b\nredde a ≡ d }",
+            "genus Point { varia signatus x }\nfunctio f(Point a, Point b) → bivalens { varia Point d ← own b\nredde a ≡ d }",
         ),
         (
             "own_neq_reversed",
-            "genus Point { varia numerus x }\nfunctio f(Point a, Point b) → bivalens { varia Point d ← own b\nredde d ≢ a }",
+            "genus Point { varia signatus x }\nfunctio f(Point a, Point b) → bivalens { varia Point d ← own b\nredde d ≢ a }",
         ),
         (
             "copy_both_sides",
-            "genus Point { varia numerus x }\nfunctio f(Point a) → bivalens { varia Point d ← copy a\nvaria Point e ← copy a\nredde d ≡ e }",
+            "genus Point { varia signatus x }\nfunctio f(Point a) → bivalens { varia Point d ← copy a\nvaria Point e ← copy a\nredde d ≡ e }",
         ),
         (
             "optional_copy_binding",
-            "genus Point { varia numerus x }\nfunctio f(Point ∪ nihil a) → bivalens { varia Point ∪ nihil d ← copy a\nredde a ≡ d }",
+            "genus Point { varia signatus x }\nfunctio f(Point ∪ nihil a) → bivalens { varia Point ∪ nihil d ← copy a\nredde a ≡ d }",
         ),
     ];
     for (name, source) in cases {
@@ -349,7 +349,7 @@ fn value_marker_bindings_keep_exact_equality_accepting() {
 #[test]
 fn value_marker_binding_keeps_distinct_type_rejection() {
     let result = compile(
-        "genus Point { varia numerus x }\ngenus Rect { varia numerus w }\nfunctio f(Point a, Rect r) → bivalens { varia Point d ← copy a\nredde d ≡ r }",
+        "genus Point { varia signatus x }\ngenus Rect { varia signatus w }\nfunctio f(Point a, Rect r) → bivalens { varia Point d ← copy a\nredde d ≡ r }",
     );
     assert!(
         result.diagnostics.iter().any(|diag| {

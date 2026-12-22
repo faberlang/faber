@@ -10,7 +10,7 @@ import from "norma:console"
 # An optional chain through a class-typed field continues into that member's
 # own fields, and an absent link makes the whole chain none.
 class Leaf {
-    let int value
+    let signed value
 }
 
 class Branch {

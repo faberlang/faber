@@ -25,7 +25,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let int n ← 5
+    let signed n ← 5
 
     if n ≺ 0 { console.out ⇇ "§\n"( "a") } else if n ≺ 10 { console.out ⇇ "§\n"( "b") } else { console.out ⇇ "§\n"( "c") }
 }

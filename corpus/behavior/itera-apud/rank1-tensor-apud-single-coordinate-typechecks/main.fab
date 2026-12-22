@@ -14,7 +14,7 @@ importa ex "norma:console"
 functio line(tensor<f32, [8]> t) → vacuum {
     itera ex t apud [i] sit cell {
         sit f32 x ← cell
-        sit numerus a ← i
+        sit signatus a ← i
         console.out ⇇ "§ §\n"("§"(x), "§"(a))
     }
 }

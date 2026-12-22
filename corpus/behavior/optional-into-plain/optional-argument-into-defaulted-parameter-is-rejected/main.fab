@@ -6,10 +6,10 @@ diagnostics = ["E0974"]
 +++ faber
 importa ex "norma:console"
 
-functio take(numerus n vel 3) {
+functio take(signatus n vel 3) {
     console.out ⇇ "§\n"(n)
 }
 
-functio f(numerus ∪ nihil x) {
+functio f(signatus ∪ nihil x) {
     take(x)
 }

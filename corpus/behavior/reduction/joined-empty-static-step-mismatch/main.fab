@@ -8,5 +8,5 @@ check_only = true
 
 +++ faber
 main {
-    let int result ← reduce via sum exclusive 0 step 1 with inclusive 0 let i with j { return i + j }
+    let signed result ← reduce via sum exclusive 0 step 1 with inclusive 0 let i with j { return i + j }
 }

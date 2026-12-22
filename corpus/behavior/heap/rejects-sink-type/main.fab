@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 main {
-    mut heap<int> h ← empty
+    mut heap<signed> h ← empty
     h ⇇ "bad"
 }

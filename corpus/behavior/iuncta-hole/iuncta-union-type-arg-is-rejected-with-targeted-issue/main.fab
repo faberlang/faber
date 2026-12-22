@@ -5,5 +5,5 @@ diagnostics = ["E0651"]
 
 +++ faber
 incipit {
-    sit iuncta<f32, ∪> pair ← iuncta<f32, numerus> [1.0, 2]
+    sit iuncta<f32, ∪> pair ← iuncta<f32, signatus> [1.0, 2]
 }

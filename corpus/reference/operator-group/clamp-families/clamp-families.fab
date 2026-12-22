@@ -62,7 +62,7 @@ class Span {
     }
 }
 
-fn clamp_num(int x, int low, int high) → int {
+fn clamp_num(signed x, signed low, signed high) → signed {
     return x.maximum(low).minimum(high)
 }
 

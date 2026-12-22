@@ -3,4 +3,4 @@ locale = "la"
 diagnostics = ["E1955"]
 
 +++ faber
-functio take(iterator<numerus> value) { }
+functio take(iterator<signatus> value) { }

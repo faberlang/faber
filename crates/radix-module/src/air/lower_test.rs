@@ -47,7 +47,7 @@ fn air_lower_reports_or_pattern_rejection() {
     let errors = lower_result(
         r#"
 @ radix lane "air"
-functio classify(bivalens value) → numerus {
+functio classify(bivalens value) → signatus {
     discerne value {
         casu verum aut falsum { redde 7 }
         casu _ { redde 0 }
@@ -73,7 +73,7 @@ fn air_lower_negates_an_authored_negated_binary_pattern_spelling() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio classify(i32 value) → numerus {
+functio classify(i32 value) → signatus {
     elige value {
         casu -0b1 { redde 2 }
         ceterum { redde 0 }
@@ -107,7 +107,7 @@ fn air_lower_lowers_pure_scalar_air_function() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio loss(i32 x, i32 y) → numerus {
+functio loss(i32 x, i32 y) → signatus {
     redde x + y
 }
 "#,
@@ -129,7 +129,7 @@ fn air_lower_preserves_parameter_modes() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio modes(de lista<numerus> shared, varia numerus mutable, numerus owned) → numerus {
+functio modes(de lista<signatus> shared, varia signatus mutable, signatus owned) → signatus {
     redde mutable
 }
 "#,
@@ -158,12 +158,12 @@ fn air_lower_lowers_call_to_air_lane_function() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio square(i32 x) → numerus {
+functio square(i32 x) → signatus {
     redde x * x
 }
 
 @ radix lane "air"
-functio loss(i32 x) → numerus {
+functio loss(i32 x) → signatus {
     redde square(x)
 }
 "#,
@@ -737,7 +737,7 @@ fn air_lower_layernorm_rejects_non_literal_axis_fail_closed() {
     let errors = lower_result(
         r#"
 @ radix lane "air"
-functio norm(tf32[2, 3] x, numerus axis) → tf32[2, 3] {
+functio norm(tf32[2, 3] x, signatus axis) → tf32[2, 3] {
     redde x.layer_norm(axis axis, 1e-5)
 }
 "#,
@@ -1005,7 +1005,7 @@ fn air_lower_per_arm_if_catch_lowers_recovery_to_if_arm() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio pick(bivalens bad) → numerus {
+functio pick(bivalens bad) → signatus {
     si bad { iace "x" } cape err { redde 0 } secus { redde 2 }
 }
 "#,
@@ -1043,7 +1043,7 @@ fn air_lower_do_catch_floats_guarded_throw_into_if() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio guarded(bivalens bad) → numerus {
+functio guarded(bivalens bad) → signatus {
     fac {
         si bad { iace "x" }
         redde 1
@@ -1084,7 +1084,7 @@ fn air_lower_switch_catch_lowers_throwing_arm_to_recovery_arm() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio choose(bivalens bad) → numerus {
+functio choose(bivalens bad) → signatus {
     elige bad {
         casu verum { iace "x" }
         ceterum { redde 2 }
@@ -1119,7 +1119,7 @@ fn air_lower_catch_binding_resolves_to_thrown_payload() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio named(bivalens bad) → numerus {
+functio named(bivalens bad) → signatus {
     si bad { iace "x" } cape err {
         si err ≡ "x" { redde 0 } secus { redde 3 }
     } secus { redde 2 }
@@ -1184,7 +1184,7 @@ fn air_lower_throw_free_handler_elides_dead_catch() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio dead(bivalens bad) → numerus {
+functio dead(bivalens bad) → signatus {
     fac {
         redde 1
     } cape err { redde 0 }
@@ -1329,7 +1329,7 @@ fn air_lower_refuses_grouped_arg_extremum_fail_closed() {
     let errors = lower_result(
         r#"
 @ radix lane "air"
-functio pick_group(tensor<numerus, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [2]> {
+functio pick_group(tensor<signatus, [3]> values, tensor<signatus, [3]> keys) → tensor<signatus ∪ nihil, [2]> {
     redde reducta via argmaxima ex values apud [i] pro [keys[i]]
 }
 "#,
@@ -1350,8 +1350,8 @@ fn air_lower_inline_recovery_conversion_lowers_to_union_fork() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio parse_or_zero(textus s) → numerus {
-    sit numerus v ← s ↦ numerus ⊥ 0
+functio parse_or_zero(textus s) → signatus {
+    sit signatus v ← s ↦ signatus ⊥ 0
     redde v
 }
 "#,
@@ -1393,8 +1393,8 @@ fn air_lower_bare_conversion_declines_inside_and_outside_handler_regions() {
     let outside = lower_result(
         r#"
 @ radix lane "air"
-functio bare(textus s) → numerus ⇥ textus {
-    sit numerus v ← s ↦ numerus
+functio bare(textus s) → signatus ⇥ textus {
+    sit signatus v ← s ↦ signatus
     redde v
 }
 "#,
@@ -1410,10 +1410,10 @@ functio bare(textus s) → numerus ⇥ textus {
     let inside = lower_result(
         r#"
 @ radix lane "air"
-functio in_region(textus s, bivalens bad) → numerus {
+functio in_region(textus s, bivalens bad) → signatus {
     fac {
         si bad { iace "x" }
-        sit numerus v ← s ↦ numerus
+        sit signatus v ← s ↦ signatus
         redde v
     } cape err { redde 1 }
 }
@@ -1508,10 +1508,10 @@ fn air_lower_uncovered_lane_filter_keeps_only_concrete_air_functions() {
 functio template<T>(T value) → T { redde value }
 
 @ radix lane "mir"
-functio host(numerus value) → numerus { redde value }
+functio host(signatus value) → signatus { redde value }
 
 @ radix lane "air"
-functio concrete(numerus value) → numerus { redde value }
+functio concrete(signatus value) → signatus { redde value }
 "#;
     let la_pack = crate::locale::latin_locale_pack();
     let lex = crate::lexer::lex_with_locale_pack(source, &la_pack);
@@ -1537,13 +1537,13 @@ functio concrete(numerus value) → numerus { redde value }
 fn air_lower_uncovered_composites_preserve_array_and_field_values() {
     let air = lower(
         r#"
-genus Point { numerus x }
+genus Point { signatus x }
 
 @ radix lane "air"
-functio read(Point point) → numerus { redde point.x }
+functio read(Point point) → signatus { redde point.x }
 
 @ radix lane "air"
-functio values() → lista<numerus> { redde [1, 2] }
+functio values() → lista<signatus> { redde [1, 2] }
 "#,
     );
 
@@ -1558,10 +1558,10 @@ functio values() → lista<numerus> { redde [1, 2] }
 fn air_lower_uncovered_class_literal_lowers_to_a_struct() {
     let air = lower(
         r#"
-genus Point { numerus x }
+genus Point { signatus x }
 
 @ radix lane "air"
-functio make(numerus x) → Point { redde Point { x = x } }
+functio make(signatus x) → Point { redde Point { x = x } }
 "#,
     );
 
@@ -1582,10 +1582,10 @@ fn air_lower_uncovered_rejects_call_to_non_air_lane() {
     let errors = lower_result(
         r#"
 @ radix lane "mir"
-functio host(numerus value) → numerus { redde value }
+functio host(signatus value) → signatus { redde value }
 
 @ radix lane "air"
-functio caller(numerus value) → numerus { redde host(value) }
+functio caller(signatus value) → signatus { redde host(value) }
 "#,
     )
     .expect_err("an AIR function must not call a MIR-lane function");
@@ -1724,10 +1724,10 @@ fn air_lower_uncovered_rejects_a_spread_call_argument() {
     let errors = lower_result(
         r#"
 @ radix lane "air"
-functio identity(numerus value) → numerus { redde value }
+functio identity(signatus value) → signatus { redde value }
 
 @ radix lane "air"
-functio caller(numerus value) → numerus { redde identity(sparge value) }
+functio caller(signatus value) → signatus { redde identity(sparge value) }
 "#,
     )
     .expect_err("AIR positional calls do not admit spread arguments");
@@ -1745,7 +1745,7 @@ fn air_lower_uncovered_rejects_non_value_statement() {
     let errors = lower_result(
         r#"
 @ radix lane "air"
-functio log_value(numerus value) → vacuum { tacet }
+functio log_value(signatus value) → vacuum { tacet }
 "#,
     )
     .expect_err("effect-only statements are outside the AIR function subset");
@@ -1799,7 +1799,7 @@ fn air_lower_refuses_carried_reduce_by_name() {
     let errors = lower_result(
         r#"
 @ radix lane "air"
-functio summa(lista<numerus> xs) → numerus ∪ nihil {
+functio summa(lista<signatus> xs) → signatus ∪ nihil {
     redde reducta ex xs fer 0 ut acc sit x {
         redde acc + x
     }
@@ -1820,11 +1820,11 @@ functio summa(lista<numerus> xs) → numerus ∪ nihil {
 fn air_lower_indexed_methods_reject_nonliteral_axes() {
     for source in [
         r#"@ radix lane "air"
-functio select(tf32[4, 3] table, tensor<u32, [4]> ids, numerus k) → tf32[4, 3] {
+functio select(tf32[4, 3] table, tensor<u32, [4]> ids, signatus k) → tf32[4, 3] {
     redde table.gather(axis k, ids)
 }"#,
         r#"@ radix lane "air"
-functio update(tf32[4, 3] table, tensor<u32, [4]> ids, tf32[4, 3] values, numerus k) → tf32[4, 3] {
+functio update(tf32[4, 3] table, tensor<u32, [4]> ids, tf32[4, 3] values, signatus k) → tf32[4, 3] {
     redde table.scatter(axis k, ids, values)
 }"#,
     ] {
@@ -2229,7 +2229,7 @@ fn air_lower_preserves_direct_binding_as_primal_origin() {
     let air = lower(
         r#"
 @ radix lane "air"
-functio loss(i32 x, i32 y) → numerus {
+functio loss(i32 x, i32 y) → signatus {
     redde x + y
 }
 "#,

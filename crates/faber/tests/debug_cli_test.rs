@@ -283,7 +283,7 @@ fn debug_parse_full_resolves_nested_symbols_and_keeps_summary_default() {
 locale = "en"
 
 +++ faber
-fn twice(int n) → int {
+fn twice(signed n) → signed {
     return n * 2
 }
 fn label() → string {

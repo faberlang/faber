@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E0180"]
 
 +++ faber
-functio bad(lista<numerus> ys) → vacuum {
+functio bad(lista<signatus> ys) → vacuum {
     itera de ys varia y {
         y ← y + 5
     }

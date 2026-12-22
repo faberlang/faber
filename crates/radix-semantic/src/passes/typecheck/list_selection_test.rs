@@ -24,8 +24,8 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
 fn argsort_returns_a_numeric_index_list_and_defaults_to_ascending() {
     let unit = analyze_en(
         r"main {
-    let list<int> xs ← [3, 1, 2]
-    let list<int> order ← xs.argsort()
+    let list<signed> xs ← [3, 1, 2]
+    let list<signed> order ← xs.argsort()
     print order
 }",
     );
@@ -39,7 +39,7 @@ fn argsort_returns_a_numeric_index_list_and_defaults_to_ascending() {
     };
     assert!(matches!(
         unit.types.get(*element),
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Signed)
     ));
 }
 
@@ -47,8 +47,8 @@ fn argsort_returns_a_numeric_index_list_and_defaults_to_ascending() {
 fn topk_returns_values_and_indices_and_defaults_to_descending() {
     let unit = analyze_en(
         r"main {
-    let list<int> xs ← [3, 1, 2]
-    let tuple<list<int>, list<int>> pair ← xs.topk(2)
+    let list<signed> xs ← [3, 1, 2]
+    let tuple<list<signed>, list<signed>> pair ← xs.topk(2)
     print pair
 }",
     );

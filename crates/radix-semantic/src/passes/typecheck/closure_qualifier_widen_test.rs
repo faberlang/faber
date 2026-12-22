@@ -21,13 +21,13 @@ impl HirVisitor for Closures {
 fn clausura_qualifier_widen_preserves_authored_signature() {
     let fixture = analyze_source_la(
         r#"
-typus Captura = (numerus) captura → numerus
-typus Purus = (numerus) purus → numerus
-typus Nudus = (numerus) → numerus
+typus Captura = (signatus) captura → signatus
+typus Purus = (signatus) purus → signatus
+typus Nudus = (signatus) → signatus
 incipit {
-    sit Captura ∪ nihil a ← functio (numerus x) captura → numerus ∴ x + 1
-    sit Purus ∪ textus b ← functio (numerus x) purus → numerus ∴ x + 2
-    sit Nudus ∪ nihil c ← functio (numerus x) → numerus ∴ x + 3
+    sit Captura ∪ nihil a ← functio (signatus x) captura → signatus ∴ x + 1
+    sit Purus ∪ textus b ← functio (signatus x) purus → signatus ∴ x + 2
+    sit Nudus ∪ nihil c ← functio (signatus x) → signatus ∴ x + 3
 }
 "#,
     );
@@ -57,11 +57,11 @@ incipit {
 fn clausura_qualifier_widen_preserves_authored_readonly_signature() {
     let fixture = analyze_source_la(
         r#"
-typus Immutata = (numerus) immutata → numerus
-typus Nudus = (numerus) → numerus
+typus Immutata = (signatus) immutata → signatus
+typus Nudus = (signatus) → signatus
 incipit {
-    sit Immutata ∪ nihil a ← functio (numerus x) immutata → numerus ∴ x + 1
-    sit Nudus ∪ nihil c ← functio (numerus x) → numerus ∴ x + 3
+    sit Immutata ∪ nihil a ← functio (signatus x) immutata → signatus ∴ x + 1
+    sit Nudus ∪ nihil c ← functio (signatus x) → signatus ∴ x + 3
 }
 "#,
     );
@@ -93,19 +93,19 @@ fn readonly_closure_assigns_to_mutable_capable_target_but_not_reverse() {
     // readonly binding.
     let ok = analyze_source_la(
         r#"
-typus Immutata = (numerus) immutata → numerus
-typus Nudus = (numerus) → numerus
+typus Immutata = (signatus) immutata → signatus
+typus Nudus = (signatus) → signatus
 incipit {
-    sit Nudus ∪ nihil a ← functio (numerus x) immutata → numerus ∴ x + 1
+    sit Nudus ∪ nihil a ← functio (signatus x) immutata → signatus ∴ x + 1
 }
 "#,
     );
     assert!(ok.is_ok(), "{:?}", ok.diagnostics);
     let refused = analyze_source_la(
         r#"
-typus Immutata = (numerus) immutata → numerus
+typus Immutata = (signatus) immutata → signatus
 incipit {
-    sit Immutata ∪ nihil a ← functio (numerus x) → numerus ∴ x + 1
+    sit Immutata ∪ nihil a ← functio (signatus x) → signatus ∴ x + 1
 }
 "#,
     );
@@ -120,11 +120,11 @@ incipit {
 fn clausura_qualifier_widen_preserves_authored_static_signature() {
     let fixture = analyze_source_la(
         r#"
-typus Statica = (numerus) generis → numerus
-typus Nudus = (numerus) → numerus
+typus Statica = (signatus) generis → signatus
+typus Nudus = (signatus) → signatus
 incipit {
-    sit Statica ∪ nihil a ← functio (numerus x) generis → numerus ∴ x + 1
-    sit Nudus ∪ nihil b ← functio (numerus x) generis → numerus ∴ x + 2
+    sit Statica ∪ nihil a ← functio (signatus x) generis → signatus ∴ x + 1
+    sit Nudus ∪ nihil b ← functio (signatus x) generis → signatus ∴ x + 2
 }
 "#,
     );
@@ -144,9 +144,9 @@ incipit {
     // checked by callable-discipline inference.
     let inferred = analyze_source_la(
         r#"
-typus Statica = (numerus) generis → numerus
+typus Statica = (signatus) generis → signatus
 incipit {
-    sit Statica ∪ nihil a ← functio (numerus x) → numerus ∴ x + 1
+    sit Statica ∪ nihil a ← functio (signatus x) → signatus ∴ x + 1
 }
 "#,
     );

@@ -50,11 +50,11 @@ import from "norma:console"
 # (whitelist: lista/methodi-functionales.fab).
 
 main {
-    let list<int> res ← [1, 2, 3, 4, 5] ∷ list<int>
-    let list<int> pares ← res.filter(fn (int x) ∴ x % 2 ≡ 0)
-    let list<int> duplicata ← res.map(fn (int x) ∴ x * 2)
-    let int summa ← res.reduce(fn (int collectus, int x) ∴ collectus + x, 0)
-    let list<int> cumulata ← res.cumulate(fn (int collectus, int x) ∴ collectus + x, 0)
+    let list<signed> res ← [1, 2, 3, 4, 5] ∷ list<signed>
+    let list<signed> pares ← res.filter(fn (signed x) ∴ x % 2 ≡ 0)
+    let list<signed> duplicata ← res.map(fn (signed x) ∴ x * 2)
+    let signed summa ← res.reduce(fn (signed collectus, signed x) ∴ collectus + x, 0)
+    let list<signed> cumulata ← res.cumulate(fn (signed collectus, signed x) ∴ collectus + x, 0)
     console.out ⇇ "§\n"(pares)
     console.out ⇇ "§\n"(duplicata)
     console.out ⇇ "§\n"(summa)

@@ -17,27 +17,27 @@ class RedactionRule {
 @ public
 class NormalizeResult {
     let string replay_json
-    let int stripped_contents
-    let int stripped_source_texts
-    let int stripped_comments
-    let int stripped_doc_attrs
-    let int redacted_strings
+    let signed stripped_contents
+    let signed stripped_source_texts
+    let signed stripped_comments
+    let signed stripped_doc_attrs
+    let signed redacted_strings
     let bool runtime_overflow_checks
     let bool runtime_ub_checks
     let bool runtime_contract_checks
     let string detected_target
-    let int detected_pointer_width
+    let signed detected_pointer_width
     let string crate_name
-    let int fun_decl_count
-    let int type_decl_count
+    let signed fun_decl_count
+    let signed type_decl_count
 }
 
 class Counters {
-    mut int stripped_contents = 0
-    mut int stripped_source_texts = 0
-    mut int stripped_comments = 0
-    mut int stripped_doc_attrs = 0
-    mut int redacted_strings = 0
+    mut signed stripped_contents = 0
+    mut signed stripped_source_texts = 0
+    mut signed stripped_comments = 0
+    mut signed stripped_doc_attrs = 0
+    mut signed redacted_strings = 0
 }
 
 fn trim_trailing_slash(string path) → string {
@@ -183,15 +183,15 @@ fn read_string_field(value obj, string key, string fallback) → string {
     return fallback
 }
 
-fn read_int_field(value obj, string key, int fallback) → int {
+fn read_int_field(value obj, string key, signed fallback) → signed {
     let value v ← value.get(obj, key)
 
-    if v ⊨ int then return v ↦ int ⊥ fallback
+    if v ⊨ signed then return v ↦ signed ⊥ fallback
 
     return fallback
 }
 
-fn list_length(value obj, string key) → int {
+fn list_length(value obj, string key) → signed {
     let value v ← value.get(obj, key)
 
     if v ⊨ list<value> {
@@ -233,8 +233,8 @@ fn normalize_llbc(string raw_json, list<RedactionRule> rules) → NormalizeResul
     if translated ⊭ map<string, value> then throw "LLBC missing translated object"
 
     let string crate_name ← read_string_field(translated, "crate_name", "")
-    let int fun_count ← list_length(translated, "fun_decls")
-    let int type_count ← list_length(translated, "type_decls")
+    let signed fun_count ← list_length(translated, "fun_decls")
+    let signed type_count ← list_length(translated, "type_decls")
 
     if fun_count ≡ 0 then throw "LLBC contains no fun_decls; refusing empty replay artifact"
 
@@ -244,14 +244,14 @@ fn normalize_llbc(string raw_json, list<RedactionRule> rules) → NormalizeResul
     let bool contract_checks ← read_bool_field(rc, "contract_checks", false)
 
     mut string detected_target ← ""
-    mut int detected_pointer_width ← 0
+    mut signed detected_pointer_width ← 0
     let value target_info ← value.get(translated, "target_information")
 
     if target_info ⊨ list<value> {
         let value first ← value.get_index(target_info, 0)
         detected_target ← read_string_field(first, "key", "")
         let value tval ← value.get(first, "value")
-        let int ptr_bytes ← read_int_field(tval, "target_pointer_size", 0)
+        let signed ptr_bytes ← read_int_field(tval, "target_pointer_size", 0)
 
         if ptr_bytes ≻ 0 then detected_pointer_width ← ptr_bytes * 8
     }

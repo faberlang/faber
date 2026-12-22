@@ -38,7 +38,7 @@ fn arg<'a>(
 
 #[test]
 fn statement_head_si_collision_reports_e1921() {
-    let result = convert_en_to_la("fn si() → int {\n return 1\n}\nfn g() → int {\n si()\n return 2\n}\n");
+    let result = convert_en_to_la("fn si() → signed {\n return 1\n}\nfn g() → signed {\n si()\n return 2\n}\n");
     assert!(
         !result.success(),
         "si collision must fail conversion: {:?} out={:?}",
@@ -59,18 +59,18 @@ fn statement_head_si_collision_reports_e1921() {
 fn harmless_keyword_named_identifier_converts() {
     // `ratio` is a target (la) keyword spelling but a harmless contextual
     // identifier here: conversion succeeds and no E1921 is emitted.
-    let result = convert_en_to_la("fn f() → int {\n let int ratio ← 1\n return ratio + 1\n}\n");
+    let result = convert_en_to_la("fn f() → signed {\n let signed ratio ← 1\n return ratio + 1\n}\n");
     assert!(result.success(), "harmless ratio must convert: {:?}", result.diagnostics);
     assert!(arg(&result, DiagnosticId::ConvertTargetLocaleKeywordCollision, "identifier").is_none());
 }
 
 #[test]
 fn mixed_harmless_and_colliding_reports_colliding_only() {
-    let src = "fn si() → int {
+    let src = "fn si() → signed {
  return 1
 }
-fn g() → int {
- let int ratio ← 1
+fn g() → signed {
+ let signed ratio ← 1
  si()
  return ratio + 2
 }
@@ -115,12 +115,12 @@ fn assert_si_collision_e1921_without_e0049(result: &crate::driver::faber_format:
 #[test]
 fn occupied_default_probe_name_still_reports_e1921() {
     let src = "\
-fn si() → int { return 1 }
-fn g() → int {
+fn si() → signed { return 1 }
+fn g() → signed {
     si()
     return 2
 }
-fn faberCollisionProbe0() → int { return 3 }
+fn faberCollisionProbe0() → signed { return 3 }
 ";
     let result = convert_en_to_la(src);
     assert_si_collision_e1921_without_e0049(&result);
@@ -129,14 +129,14 @@ fn faberCollisionProbe0() → int { return 3 }
 #[test]
 fn multiple_occupied_probe_suffixes_still_reports_e1921() {
     let src = "\
-fn si() → int { return 1 }
-fn g() → int {
-    let int ratio ← 1
+fn si() → signed { return 1 }
+fn g() → signed {
+    let signed ratio ← 1
     si()
     return ratio + 2
 }
-fn faberCollisionProbe0() → int { return 3 }
-fn faberCollisionProbe1() → int { return 4 }
+fn faberCollisionProbe0() → signed { return 3 }
+fn faberCollisionProbe1() → signed { return 4 }
 ";
     let result = convert_en_to_la(src);
     assert_si_collision_e1921_without_e0049(&result);
@@ -151,14 +151,14 @@ fn renamed_source_allocates_distinct_consistent_probes_skipping_occupied_names()
 +++
 locale = \"en\"
 +++
-fn si() → int { return 1 }
-fn g() → int {
-    let int ratio ← 1
+fn si() → signed { return 1 }
+fn g() → signed {
+    let signed ratio ← 1
     si()
     return ratio + si()
 }
-fn faberCollisionProbe0() → int { return 3 }
-fn faberCollisionProbe1() → int { return 4 }
+fn faberCollisionProbe0() → signed { return 3 }
+fn faberCollisionProbe1() → signed { return 4 }
 ";
     let renamed = crate::driver::faber_format::collision::renamed_source(
         &session,
@@ -207,7 +207,7 @@ fn causal_attribute_rejects_unrelated_failure() {
     // failure, so no offender is attributed.
     let session = Session::new(Config::default().with_target(Target::HirFaber));
     let emit = load_pack("la");
-    let source = "+++\nlocale = \"en\"\n+++\nfn f() → int { let int ratio ← 1; return ratio }\n";
+    let source = "+++\nlocale = \"en\"\n+++\nfn f() → signed { let signed ratio ← 1; return ratio }\n";
     let got = crate::driver::faber_format::collision::attribute(
         &session,
         "x.fab",

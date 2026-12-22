@@ -27,7 +27,7 @@ main {
     let bool err_second ← console.stderr_is_tty()
     assert err_first ≡ err_second
     assert err_first ≡ false
-    let list<int> size ← console.tty_size()
+    let list<signed> size ← console.tty_size()
     assert size[0] ≡ 0
     assert size[1] ≡ 0
     let string ∪ none key ← console.tty_key()

@@ -14,8 +14,8 @@ import from "norma:console"
 import from "./lib"
 
 main {
-    let int k ← 5
-    console.out ⇇ "§\n"(lib.apply(fn (int x) capture → int ∴ x + k, 37))
+    let signed k ← 5
+    console.out ⇇ "§\n"(lib.apply(fn (signed x) capture → signed ∴ x + k, 37))
 }
 
 +++ text stdout

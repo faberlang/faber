@@ -41,7 +41,7 @@ import from "norma:console"
 
 main exit 3 {
     console.out ⇇ "§\n"("start")
-    mut int n ← 1
+    mut signed n ← 1
     n ← n + 1
     console.out ⇇ "§\n"(n)
     console.out ⇇ "§\n"("done")

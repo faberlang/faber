@@ -48,7 +48,7 @@ import from "norma:console"
 #   Rust application lane emits `?`; MIR/script lowers the call through
 #   try_call with a function-level return_error edge.
 
-fn divide(int a, int b) → int ⇥ string {
+fn divide(signed a, signed b) → signed ⇥ string {
     if b ≡ 0 {
         throw "division by zero"
     }
@@ -58,14 +58,14 @@ fn divide(int a, int b) → int ⇥ string {
 
 # Propagating caller: divide's ⇥ error re-throws through this function's ⇥ exit
 # with no fac/cape ceremony. Equivalent to `redde divide(a, b)?` in Rust.
-fn propagans(int a, int b) → int ⇥ string {
-    let int q ← divide(a, b)
+fn propagans(signed a, signed b) → signed ⇥ string {
+    let signed q ← divide(a, b)
     return q * 2
 }
 
 # Recovery boundary: the only place a fac/cape is needed is where the ⇥ chain
 # terminates and the error is actually handled.
-fn tractatus(int a, int b) → int {
+fn tractatus(signed a, signed b) → signed {
     do {
         return propagans(a, b)
     }

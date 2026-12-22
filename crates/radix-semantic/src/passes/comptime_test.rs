@@ -61,8 +61,8 @@ fn transitive_ad_names_the_call_chain() {
 #[test]
 fn async_callee_is_forbidden() {
     let err = rejection(
-        "functio lente() fiet → numerus {\n    redde 1\n}\n\
-         fixum numerus N = praefixum {\n    sit _ f ← lente()\n    redde 1\n}\n",
+        "functio lente() fiet → signatus {\n    redde 1\n}\n\
+         fixum signatus N = praefixum {\n    sit _ f ← lente()\n    redde 1\n}\n",
         DiagnosticId::ComptimeForbidden,
     );
     assert_eq!(arg(&err, "effect"), Some("async"));
@@ -71,7 +71,7 @@ fn async_callee_is_forbidden() {
 #[test]
 fn output_is_forbidden() {
     let err = rejection(
-        "fixum numerus N = praefixum {\n    nota \"x\"\n    redde 1\n}\n",
+        "fixum signatus N = praefixum {\n    nota \"x\"\n    redde 1\n}\n",
         DiagnosticId::ComptimeForbidden,
     );
     assert_eq!(arg(&err, "effect"), Some("scribe"));
@@ -81,9 +81,9 @@ fn output_is_forbidden() {
 #[test]
 fn evaluation_order_follows_static_reads() {
     let fixture = analyze_source_la(
-        "fixum numerus B = praefixum {\n    redde A * 2\n}\n\
-         fixum numerus C = A + 1\n\
-         fixum numerus A = praefixum {\n    redde 3\n}\n",
+        "fixum signatus B = praefixum {\n    redde A * 2\n}\n\
+         fixum signatus C = A + 1\n\
+         fixum signatus A = praefixum {\n    redde 3\n}\n",
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
     let hir = fixture.result.hir.as_ref().expect("hir");
@@ -188,7 +188,7 @@ mod imported {
     #[test]
     fn namespace_call_is_one_call_reference() {
         let fixture = analyze(&format!(
-            "{IMPORT}fixum numerus A = praefixum {{\n    redde ns.f()\n}}\n"
+            "{IMPORT}fixum signatus A = praefixum {{\n    redde ns.f()\n}}\n"
         ));
         let found = references(&fixture, "A");
         assert_eq!(found.len(), 1, "references: {found:?}");
@@ -199,7 +199,7 @@ mod imported {
     #[test]
     fn namespace_value_is_one_value_reference() {
         let fixture = analyze(&format!(
-            "{IMPORT}fixum numerus A = praefixum {{\n    redde ns.K\n}}\n"
+            "{IMPORT}fixum signatus A = praefixum {{\n    redde ns.K\n}}\n"
         ));
         let found = references(&fixture, "A");
         assert_eq!(found.len(), 1, "references: {found:?}");
@@ -210,8 +210,8 @@ mod imported {
     #[test]
     fn reference_through_a_local_helper_is_reported() {
         let fixture = analyze(&format!(
-            "{IMPORT}functio helper() → numerus {{\n    redde ns.f()\n}}\n\
-             fixum numerus A = praefixum {{\n    redde helper()\n}}\n"
+            "{IMPORT}functio helper() → signatus {{\n    redde ns.f()\n}}\n\
+             fixum signatus A = praefixum {{\n    redde helper()\n}}\n"
         ));
         let found = references(&fixture, "A");
         assert_eq!(found.len(), 1, "references: {found:?}");
@@ -221,8 +221,8 @@ mod imported {
     #[test]
     fn body_without_import_references_reports_none() {
         let fixture = analyze(&format!(
-            "{IMPORT}functio helper() → numerus {{\n    redde ns.f()\n}}\n\
-             fixum numerus A = praefixum {{\n    redde 1 + 2\n}}\n"
+            "{IMPORT}functio helper() → signatus {{\n    redde ns.f()\n}}\n\
+             fixum signatus A = praefixum {{\n    redde 1 + 2\n}}\n"
         ));
         assert_eq!(
             references(&fixture, "A"),
@@ -233,9 +233,9 @@ mod imported {
     #[test]
     fn local_method_call_is_not_an_import_reference() {
         let fixture = analyze(&format!(
-            "{IMPORT}genus Cista {{\n    varia numerus n\n    functio ter() → numerus {{\n        \
+            "{IMPORT}genus Cista {{\n    varia signatus n\n    functio ter() → signatus {{\n        \
              redde 3\n    }}\n}}\n\
-             functio sume(Cista c) → numerus {{\n    redde c.ter()\n}}\n"
+             functio sume(Cista c) → signatus {{\n    redde c.ter()\n}}\n"
         ));
         assert_eq!(
             references(&fixture, "sume"),
@@ -262,7 +262,7 @@ mod imported {
     #[test]
     fn function_effect_spells_an_imported_hop() {
         let fixture = analyze(&format!(
-            "{IMPORT}functio f() → numerus {{\n    redde ns.g()\n}}\n"
+            "{IMPORT}functio f() → signatus {{\n    redde ns.g()\n}}\n"
         ));
         let hir = fixture.result.hir.as_ref().expect("hir");
         let root = def_named(&fixture, hir, "f");
@@ -285,8 +285,8 @@ mod imported {
     #[test]
     fn function_effect_keeps_local_hops_before_the_import() {
         let fixture = analyze(&format!(
-            "{IMPORT}functio inner() → numerus {{\n    redde ns.g()\n}}\n\
-             functio f() → numerus {{\n    redde inner()\n}}\n"
+            "{IMPORT}functio inner() → signatus {{\n    redde ns.g()\n}}\n\
+             functio f() → signatus {{\n    redde inner()\n}}\n"
         ));
         let hir = fixture.result.hir.as_ref().expect("hir");
         let root = def_named(&fixture, hir, "f");
@@ -315,7 +315,7 @@ mod imported {
             }
         }
         let fixture = analyze(&format!(
-            "{IMPORT}functio f() → numerus {{\n    redde ns.f()\n}}\n"
+            "{IMPORT}functio f() → signatus {{\n    redde ns.f()\n}}\n"
         ));
         let hir = fixture.result.hir.as_ref().expect("hir");
         let root = def_named(&fixture, hir, "f");

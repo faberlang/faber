@@ -51,9 +51,9 @@ fn assert_silent(source: &str) {
 #[test]
 fn unit_step_counter_walks_suggest_bounded_ranges() {
     let source = r"
-fn keep(int i, int end) → int {
-    mut int total ← 0
-    mut int j ← i
+fn keep(signed i, signed end) → signed {
+    mut signed total ← 0
+    mut signed j ← i
     for ∞ while j ≺ end {
         total ← total + j
         j ↑
@@ -61,9 +61,9 @@ fn keep(int i, int end) → int {
     return total
 }
 
-fn upto(int n) → int {
-    mut int total ← 0
-    mut int k ← 1
+fn upto(signed n) → signed {
+    mut signed total ← 0
+    mut signed k ← 1
     for ∞ while k ≼ n {
         total ← total + k
         k ← k + 1
@@ -71,9 +71,9 @@ fn upto(int n) → int {
     return total
 }
 
-fn from_zero(int n) → int {
-    mut int total ← 0
-    mut int m ← 0
+fn from_zero(signed n) → signed {
+    mut signed total ← 0
+    mut signed m ← 0
     for ∞ while m ≺ n {
         total ← total + m
         m ↑
@@ -81,9 +81,9 @@ fn from_zero(int n) → int {
     return total
 }
 
-fn from_zero_inclusive(int n) → int {
-    mut int total ← 0
-    mut int p ← 0
+fn from_zero_inclusive(signed n) → signed {
+    mut signed total ← 0
+    mut signed p ← 0
     for ∞ until p ≻ n {
         total ← total + p
         p ↑
@@ -91,9 +91,9 @@ fn from_zero_inclusive(int n) → int {
     return total
 }
 
-fn mirrored(int lo, int n) → int {
-    mut int total ← 0
-    mut int q ← lo + 1
+fn mirrored(signed lo, signed n) → signed {
+    mut signed total ← 0
+    mut signed q ← lo + 1
     for ∞ while n - 1 ≻ q {
         total ← total + q
         q ↑
@@ -116,9 +116,9 @@ fn mirrored(int lo, int n) → int {
 #[test]
 fn latin_reader_gets_latin_loop_head() {
     let source = r"
-functio summa(numerus n) → numerus {
-    varia numerus totum ← 0
-    varia numerus i ← 2
+functio summa(signatus n) → signatus {
+    varia signatus totum ← 0
+    varia signatus i ← 2
     itera ∞ dum i ≺ n {
         totum ← totum + i
         i ↑
@@ -136,11 +136,11 @@ functio summa(numerus n) → numerus {
 fn variable_stride_walk_is_silent() {
     assert_silent(
         r"
-fn widths(int n) → int {
-    mut int i ← 0
-    mut int count ← 0
+fn widths(signed n) → signed {
+    mut signed i ← 0
+    mut signed count ← 0
     for ∞ while i ≺ n {
-        let int step ← 1 + i % 3
+        let signed step ← 1 + i % 3
         count ↑
         i ← i + step
     }
@@ -154,9 +154,9 @@ fn widths(int n) → int {
 fn counter_written_elsewhere_in_body_is_silent() {
     assert_silent(
         r"
-fn skip(int n) → int {
-    mut int i ← 0
-    mut int count ← 0
+fn skip(signed n) → signed {
+    mut signed i ← 0
+    mut signed count ← 0
     for ∞ while i ≺ n {
         if i ≡ 3 {
             i ← i + 2
@@ -174,9 +174,9 @@ fn skip(int n) → int {
 fn continue_that_skips_the_step_is_silent() {
     assert_silent(
         r"
-fn odd(int n) → int {
-    mut int i ← 0
-    mut int count ← 0
+fn odd(signed n) → signed {
+    mut signed i ← 0
+    mut signed count ← 0
     for ∞ while i ≺ n {
         if i ≡ 3 {
             continue
@@ -194,9 +194,9 @@ fn odd(int n) → int {
 fn end_written_in_body_is_silent() {
     assert_silent(
         r"
-fn shrink(int n) → int {
-    mut int end ← n
-    mut int i ← 0
+fn shrink(signed n) → signed {
+    mut signed end ← n
+    mut signed i ← 0
     for ∞ while i ≺ end {
         end ← end - 1
         i ↑
@@ -211,9 +211,9 @@ fn shrink(int n) → int {
 fn non_unit_and_decrement_steps_are_silent() {
     assert_silent(
         r"
-fn evens(int n) → int {
-    mut int i ← 0
-    mut int count ← 0
+fn evens(signed n) → signed {
+    mut signed i ← 0
+    mut signed count ← 0
     for ∞ while i ≺ n {
         count ↑
         i ← i + 2
@@ -221,9 +221,9 @@ fn evens(int n) → int {
     return count
 }
 
-fn down(int n) → int {
-    mut int i ← n
-    mut int count ← 0
+fn down(signed n) → signed {
+    mut signed i ← n
+    mut signed count ← 0
     for ∞ while i ≻ 0 {
         count ↑
         i ↓
@@ -238,17 +238,17 @@ fn down(int n) → int {
 fn compound_guard_and_unknown_start_are_silent() {
     assert_silent(
         r"
-fn first_zero(list<int> xs) → int {
-    mut int i ← 0
+fn first_zero(list<signed> xs) → signed {
+    mut signed i ← 0
     for ∞ while i ≺ 10 and xs[i] ≢ 0 {
         i ↑
     }
     return i
 }
 
-fn from_len(list<int> xs, int n) → int {
-    mut int total ← 0
-    mut int i ← xs.length()
+fn from_len(list<signed> xs, signed n) → signed {
+    mut signed total ← 0
+    mut signed i ← xs.length()
     for ∞ while i ≺ n {
         total ← total + i
         i ↑
@@ -263,11 +263,11 @@ fn from_len(list<int> xs, int n) → int {
 fn start_name_rewritten_before_loop_is_silent() {
     assert_silent(
         r"
-fn shifted(int n) → int {
-    mut int lo ← 1
-    mut int i ← lo
+fn shifted(signed n) → signed {
+    mut signed lo ← 1
+    mut signed i ← lo
     lo ← 5
-    mut int total ← lo
+    mut signed total ← lo
     for ∞ while i ≺ n {
         total ← total + i
         i ↑
@@ -282,9 +282,9 @@ fn shifted(int n) → int {
 fn counter_from_outer_scope_or_float_counter_is_silent() {
     assert_silent(
         r"
-fn outer(int n) → int {
-    mut int i ← 0
-    mut int total ← 0
+fn outer(signed n) → signed {
+    mut signed i ← 0
+    mut signed total ← 0
     if n ≻ 0 {
         for ∞ while i ≺ n {
             total ← total + i
@@ -310,9 +310,9 @@ fn floats(f64 n) → f64 {
 #[test]
 fn unbounded_loop_with_coordinates_is_silent() {
     let source = r"
-fn with_coord(int n) → int {
-    mut int total ← 0
-    mut int j ← 0
+fn with_coord(signed n) → signed {
+    mut signed total ← 0
+    mut signed j ← 0
     for ∞ while j ≺ n {
         total ← total + j
         j ↑
@@ -363,9 +363,9 @@ fn with_coord(int n) → int {
 #[test]
 fn narrow_and_ranged_integer_counters_are_silent() {
     let source = r"
-fn narrow_u8() → int {
+fn narrow_u8() → signed {
     mut u8 j ← 0
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ while j ≼ 255 {
         total ← total + j
         j ↑
@@ -373,9 +373,9 @@ fn narrow_u8() → int {
     return total
 }
 
-fn narrow_i32(i32 n) → int {
+fn narrow_i32(i32 n) → signed {
     mut i32 j ← 0
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ while j ≺ n {
         total ← total + j
         j ↑
@@ -383,9 +383,9 @@ fn narrow_i32(i32 n) → int {
     return total
 }
 
-fn narrow_i8(i8 n) → int {
+fn narrow_i8(i8 n) → signed {
     mut i8 j ← 0
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ while j ≺ n {
         total ← total + j
         j ↑
@@ -393,9 +393,9 @@ fn narrow_i8(i8 n) → int {
     return total
 }
 
-fn narrow_u16(u16 n) → int {
+fn narrow_u16(u16 n) → signed {
     mut u16 j ← 0
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ while j ≺ n {
         total ← total + j
         j ↑
@@ -403,9 +403,9 @@ fn narrow_u16(u16 n) → int {
     return total
 }
 
-fn ranged_counter() → int {
+fn ranged_counter() → signed {
     mut trapping<i64, 0 … 10> j ← 0
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ while j ≺ 10 {
         total ← total + j
         j ↑
@@ -421,11 +421,11 @@ fn ranged_counter() → int {
 #[test]
 fn plain_int_i64_and_alias_counters_still_warn() {
     let source = r"
-type Count = int
+type Count = signed
 
-fn sized_i64(int n) → int {
+fn sized_i64(signed n) → signed {
     mut i64 j ← 0
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ while j ≺ n {
         total ← total + j
         j ↑
@@ -433,9 +433,9 @@ fn sized_i64(int n) → int {
     return total
 }
 
-fn aliased(int n) → int {
+fn aliased(signed n) → signed {
     mut Count k ← 0
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ while k ≺ n {
         total ← total + k
         k ↑
@@ -458,21 +458,21 @@ fn aliased(int n) → int {
 fn unannotated_mut_method_args_are_silent_and_readonly_method_warns() {
     let source = r"
 class Bumper {
-    fn bump(mut int x) → void {
+    fn bump(mut signed x) → void {
         x ↑
     }
 
-    fn read(int x) → int {
+    fn read(signed x) → signed {
         return x
     }
 }
 
 interface IBumper {
-    fn bump(mut int x) → void
+    fn bump(mut signed x) → void
 }
 
-fn method_writes_counter(Bumper b, int n) → int {
-    mut int j ← 0
+fn method_writes_counter(Bumper b, signed n) → signed {
+    mut signed j ← 0
     for ∞ while j ≺ n {
         b.bump(j)
         j ↑
@@ -480,9 +480,9 @@ fn method_writes_counter(Bumper b, int n) → int {
     return j
 }
 
-fn method_writes_end(Bumper b, int n) → int {
-    mut int end ← n
-    mut int j ← 0
+fn method_writes_end(Bumper b, signed n) → signed {
+    mut signed end ← n
+    mut signed j ← 0
     for ∞ while j ≺ end {
         b.bump(end)
         j ↑
@@ -490,8 +490,8 @@ fn method_writes_end(Bumper b, int n) → int {
     return j
 }
 
-fn interface_writes_counter(IBumper b, int n) → int {
-    mut int j ← 0
+fn interface_writes_counter(IBumper b, signed n) → signed {
+    mut signed j ← 0
     for ∞ while j ≺ n {
         b.bump(j)
         j ↑
@@ -499,8 +499,8 @@ fn interface_writes_counter(IBumper b, int n) → int {
     return j
 }
 
-fn generic_bound_method_is_conservative<T implements IBumper>(T b, int n) → int {
-    mut int j ← 0
+fn generic_bound_method_is_conservative<T implements IBumper>(T b, signed n) → signed {
+    mut signed j ← 0
     for ∞ while j ≺ n {
         b.bump(j)
         j ↑
@@ -508,9 +508,9 @@ fn generic_bound_method_is_conservative<T implements IBumper>(T b, int n) → in
     return j
 }
 
-fn readonly_method_still_warns(Bumper b, int n) → int {
-    mut int total ← 0
-    mut int m ← 0
+fn readonly_method_still_warns(Bumper b, signed n) → signed {
+    mut signed total ← 0
+    mut signed m ← 0
     for ∞ while m ≺ n {
         total ← total + b.read(m)
         m ↑
@@ -533,9 +533,9 @@ fn readonly_method_still_warns(Bumper b, int n) → int {
 #[test]
 fn intrinsic_method_in_loop_body_still_warns() {
     let source = r"
-fn collect(int n) → int {
-    mut list<int> xs ← []
-    mut int j ← 0
+fn collect(signed n) → signed {
+    mut list<signed> xs ← []
+    mut signed j ← 0
     for ∞ while j ≺ n {
         xs.append(j)
         j ↑

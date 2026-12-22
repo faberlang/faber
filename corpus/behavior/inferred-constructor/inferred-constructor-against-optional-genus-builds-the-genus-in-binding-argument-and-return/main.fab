@@ -12,14 +12,14 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 genus P {
-    varia numerus x = 0
+    varia signatus x = 0
 }
 
 functio f() → P ∪ nihil {
     redde _ { x = 1 }
 }
 
-functio g(P ∪ nihil p) → numerus {
+functio g(P ∪ nihil p) → signatus {
     redde 0
 }
 

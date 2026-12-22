@@ -124,8 +124,9 @@ fn radical_fourth_lowers_to_nested_sqrt() {
 
 #[test]
 fn radical_int_operand_inherits_sqrt_error() {
-    let glyph = first_diagnostic_id("functio radix_int(numerus x) → f64 {\n    redde √ x\n}");
-    let method = first_diagnostic_id("functio radix_int(numerus x) → f64 {\n    redde x.sqrt()\n}");
+    let glyph = first_diagnostic_id("functio radix_int(signatus x) → f64 {\n    redde √ x\n}");
+    let method =
+        first_diagnostic_id("functio radix_int(signatus x) → f64 {\n    redde x.sqrt()\n}");
     assert_eq!(
         glyph, method,
         "the glyph inherits the authored method's receiver error"
@@ -179,8 +180,8 @@ fn absolute_word_on_an_integer_keeps_the_integer_method() {
 
 #[test]
 fn math_word_int_operand_inherits_the_method_error() {
-    let word = first_diagnostic_id("functio f(numerus x) → f64 {\n    redde sin x\n}");
-    let method = first_diagnostic_id("functio f(numerus x) → f64 {\n    redde x.sin()\n}");
+    let word = first_diagnostic_id("functio f(signatus x) → f64 {\n    redde sin x\n}");
+    let method = first_diagnostic_id("functio f(signatus x) → f64 {\n    redde x.sin()\n}");
     assert_eq!(
         word, method,
         "the word inherits the authored method's receiver error"

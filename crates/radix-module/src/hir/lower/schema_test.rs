@@ -51,7 +51,7 @@ fn lower_schema_source(source: &str) -> (crate::hir::LoweredProgram, crate::lexe
 /// The canonical fixture pair: a required+nullable column set covering the
 /// identity mapping and the alias rows (fixture-contract §7).
 const PERSONA_BREVIS: &str = r"schema PersonaBrevis {
-    columna numerus id
+    columna signatus id
     columna textus ∪ nihil nomen : plenum
     columna textus activa : statim
 }";
@@ -164,7 +164,7 @@ fn canonical_reemits_schema_decl() {
     assert!(result.success(), "canonical emit failed: {:?}", result.diagnostics);
     let code = result.output.expect("canonical output").code;
     assert!(code.contains("schema PersonaBrevis"));
-    assert!(code.contains("columna numerus id"));
+    assert!(code.contains("columna signatus id"));
     assert!(code.contains("nomen : plenum"));
     assert!(code.contains("activa : statim"));
 }

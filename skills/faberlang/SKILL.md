@@ -381,14 +381,14 @@ silence.
     self-checking case prints its verdict), never byte-compared against a
     host-semantics value. Byte-exact expected output is for host semantics or
     for `--deterministic` kernels on one target.
-- The `size` type is the exact naturals, including zero. Runtime `int` to
+- The `size` type is the exact naturals, including zero. Runtime `signed` to
   `size` conversion is always an explicit lift at its checked store
   (`let size N ← n`, or `size n` in a tensor extent); a negative value is a
   recoverable error, and a bare identifier is never an implicit lift. An
   initialized `let size` is a write-once size witness, while `const size N = 64`
-  is the compile-time form. An `int`
+  is the compile-time form. An `signed`
   parameter does not become a size by inference: the explicit marker belongs
-  where the run-time value is supplied. Reading a size value as read-only `int`
+  where the run-time value is supplied. Reading a size value as read-only `signed`
   is safe widening. Keep the lift and force distinct in compiler changes;
   `corpus/reference/concept/size-law/size-law.fab` is the behavioral exemplar and
   `grammar/sources/source.fg` is the surface reference.

@@ -11,13 +11,13 @@ importa ex "norma:console"
 # The infix clamp operators ⊔ / ⊓ run on a scalar, a list and a tensor
 # with the same values the method twins produce.
 incipit {
-    sit numerus input ← 2
-    sit numerus scalar ← input ⊔ 5
+    sit signatus input ← 2
+    sit signatus scalar ← input ⊔ 5
     console.out ⇇ "§\n"(scalar)
     console.out ⇇ "§\n"(input.maximus(5))
 
-    sit lista<numerus> values ← [1, 5, 9]
-    sit lista<numerus> clamped ← values ⊔ 4 ⊓ 8
+    sit lista<signatus> values ← [1, 5, 9]
+    sit lista<signatus> clamped ← values ⊔ 4 ⊓ 8
     console.out ⇇ "§\n"(clamped.summa())
     console.out ⇇ "§\n"(values.maximus(4).minimus(8).summa())
 

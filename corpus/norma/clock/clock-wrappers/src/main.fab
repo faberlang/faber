@@ -22,15 +22,15 @@ main {
     time.sleep(2)
     let instant<ns> after ← time.now()
     assert after ≽ before
-    let int cpu ← time.active()
+    let signed cpu ← time.active()
     assert cpu ≽ 0
-    let int mark ← time.monotonic()
+    let signed mark ← time.monotonic()
     let time.Ticker ticker ← time.interval(1)
     let instant<ns> tick ← ticker.next()
     assert tick ≽ before
     assert time.monotonic() ≽ mark
     let time.Ticker slow_ticker ← time.interval(5)
-    let int start ← time.monotonic()
+    let signed start ← time.monotonic()
     let instant<ns> slow_tick ← slow_ticker.next()
     assert time.monotonic() - start ≽ 4000000
     console.out ⇇ "§\n"( "clock-wrappers-ok")

@@ -22,12 +22,12 @@ import from "norma:console"
 # =============================================================================
 # This exemplum intentionally fails to compile.
 
-fn eat(own list<int> xs) → void {
+fn eat(own list<signed> xs) → void {
     console.out ⇇ "§\n"(xs.length())
 }
 
 main {
-    let list<list<int>> rows ← [[1], [2]]
+    let list<list<signed>> rows ← [[1], [2]]
 
     for from rows let row {
         eat(own row)

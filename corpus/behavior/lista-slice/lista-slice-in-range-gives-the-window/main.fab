@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [10, 20, 30, 40, 50]
+    let list<signed> xs ← [10, 20, 30, 40, 50]
     console.out ⇇ "§\n"(xs.slice(1, 4) ⊥ [0])
 }
 

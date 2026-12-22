@@ -46,7 +46,7 @@ import from "norma:console"
 # EXPECTED stdout: see reads-map.expected
 
 main {
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     m.put("b", 2)
     m.put("a", 1)
     m["c"] ← 3

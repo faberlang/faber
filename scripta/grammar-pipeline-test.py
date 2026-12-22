@@ -1645,12 +1645,12 @@ class GrammarPipelineLocaleSubstitutionTest(unittest.TestCase):
         source = default_source_fg(pipeline)
         identity, _ = pipeline.generated_artifacts(source, source.with_name("sidecar.en.toml"))
         keys = pipeline.keyword_spine(source.read_text(encoding="utf-8"), source)
-        self.assertIn("`schema S { columna numerus id }`", identity)
-        self.assertIn("`fixum numerus LIMES = 4096`", identity)
+        self.assertIn("`schema S { columna signatus id }`", identity)
+        self.assertIn("`fixum signatus LIMES = 4096`", identity)
         en_glossary = pipeline.load_glossary(source.with_name("glossary.en.toml"), spine=keys)
         for locale, schema, constant in (
-            ("en", "schema S { column int id }", "const int LIMES = 4096"),
-            ("he", "סכמה S { עמודה שלם id }", "קבוע שלם LIMES = 4096"),
+            ("en", "schema S { column signed id }", "const signed LIMES = 4096"),
+            ("he", "סכמה S { עמודה עם_סימן id }", "קבוע עם_סימן LIMES = 4096"),
         ):
             with self.subTest(locale=locale):
                 fallback = None if locale in pipeline.CORE_EBNF_LOCALES else en_glossary
@@ -1660,15 +1660,15 @@ class GrammarPipelineLocaleSubstitutionTest(unittest.TestCase):
                 rendered = pipeline.render_with_glossary(identity, glossary, keys, locale=locale)
                 self.assertIn(f"`{schema}`", rendered)
                 self.assertIn(f"`{constant}`", rendered)
-        fixture = "`columna numerus id` `columna T numerus` la `columna numerus id`\n```fab\ncolumna numerus id\n```\n"
+        fixture = "`columna signatus id` `columna T signatus` la `columna signatus id`\n```fab\ncolumna signatus id\n```\n"
         glossary = pipeline.load_glossary(source.with_name("glossary.en.toml"), spine=keys)
         rendered = pipeline.render_with_glossary(fixture, glossary, keys, locale=None)
-        self.assertIn("`column numerus id`", rendered)
-        marked = pipeline.mark_template(fixture, keys, frozenset({"numerus"}))
-        self.assertIn("`§{columna} §{numerus} id`", marked)
-        self.assertIn("`§{columna} T numerus`", marked)
-        self.assertIn("la `columna numerus id`", marked)
-        self.assertIn("```fab\ncolumna numerus id\n```", marked)
+        self.assertIn("`column signed id`", rendered)
+        marked = pipeline.mark_template(fixture, keys, frozenset({"signatus"}))
+        self.assertIn("`§{columna} §{signatus} id`", marked)
+        self.assertIn("`§{columna} T §{signatus}`", marked)
+        self.assertIn("la `columna signatus id`", marked)
+        self.assertIn("```fab\ncolumna signatus id\n```", marked)
 
     def test_en_locale_renders_english_keyword_terminals(self) -> None:
         pipeline = self.pipeline

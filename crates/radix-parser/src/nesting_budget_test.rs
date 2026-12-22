@@ -62,7 +62,7 @@ fn nested_types(depth: usize) -> String {
     format!(
         "typus Nested = {}{}{}",
         "lista<".repeat(depth),
-        "numerus",
+        "signatus",
         " >".repeat(depth)
     )
 }

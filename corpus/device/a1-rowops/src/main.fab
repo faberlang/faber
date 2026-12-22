@@ -194,13 +194,13 @@ kernel rope_half<size H, size DH>(tensor<f32, [H, DH]> rhx, mut tensor<f32, [H, 
 }
 
 # Deterministic fill value in [-1.5, 1.5).
-fn outside(f64 got, f64 want) → int {
+fn outside(f64 got, f64 want) → signed {
     if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
 
     return 0
 }
 
-fn pat(int a, int b, int m) → f32 {
+fn pat(signed a, signed b, signed m) → f32 {
     return ((a * 7 + b * 3) % m ↦ f32) * (3.0 / (m ↦ f32)) - 1.5
 }
 
@@ -210,21 +210,21 @@ fn pat(int a, int b, int m) → f32 {
 # small and real shape): a generic kernel instantiated at two different
 # static shapes in one package is not admitted (duplicate Metal entry names),
 # so one process runs one shape. Prints are sampled with `step`.
-fn pick(int mode, int small, int real) → int {
+fn pick(signed mode, signed small, signed real) → signed {
     if mode ≡ 0 then return small
 
     return real
 }
 
-fn pick32(int mode, i32 small, i32 real) → i32 {
+fn pick32(signed mode, i32 small, i32 real) → i32 {
     if mode ≡ 0 then return small
 
     return real
 }
 
-fn run_rms(int mode, int chk) → void {
-    let int t ← pick(mode, 3, 1)
-    let int d ← pick(mode, 8, 960)
+fn run_rms(signed mode, signed chk) → void {
+    let signed t ← pick(mode, 3, 1)
+    let signed d ← pick(mode, 8, 960)
     let size T ← t
     let size D ← d
     mut tensor<f32, [size T]> dom ← tf32[size T] {}
@@ -247,8 +247,8 @@ fn run_rms(int mode, int chk) → void {
     rms_apply(x, st, w, mut o)
 
     if chk ≡ 1 {
-        mut int bad_stats ← 0
-        mut int bad_apply ← 0
+        mut signed bad_stats ← 0
+        mut signed bad_apply ← 0
 
         for exclusive t let i {
             mut f64 ss ← 0.0
@@ -272,7 +272,7 @@ fn run_rms(int mode, int chk) → void {
             console.out ⇇ "§\n"( st[[i]])
         }
 
-        let int step ← pick(mode, 1, 60)
+        let signed step ← pick(mode, 1, 60)
 
         for exclusive d let j {
             if j % step ≡ 7 % step {
@@ -284,9 +284,9 @@ fn run_rms(int mode, int chk) → void {
 
 # `fused` 1 builds the softmax from the one-launch two-output stats kernel plus
 # the apply; 0 from the separate max and sum launches.
-fn run_softmax(int mode, int fused, int chk) → void {
-    let int r ← pick(mode, 3, 15)
-    let int c ← pick(mode, 8, 128)
+fn run_softmax(signed mode, signed fused, signed chk) → void {
+    let signed r ← pick(mode, 3, 15)
+    let signed c ← pick(mode, 8, 128)
     let size R ← r
     let size C ← c
     mut tensor<f32, [size R]> dom ← tf32[size R] {}
@@ -313,9 +313,9 @@ fn run_softmax(int mode, int fused, int chk) → void {
     softmax_apply(s, mx, sm, mut p)
 
     if chk ≡ 1 {
-        mut int bad_max ← 0
-        mut int bad_sum ← 0
-        mut int bad_apply ← 0
+        mut signed bad_max ← 0
+        mut signed bad_sum ← 0
+        mut signed bad_apply ← 0
 
         for exclusive r let i {
             mut f64 top ← s[[i, 0]] ↦ f64
@@ -347,7 +347,7 @@ fn run_softmax(int mode, int fused, int chk) → void {
     else {
         console.out ⇇ "§\n"( mx[[r - 1]])
         console.out ⇇ "§\n"( sm[[r - 1]])
-        let int step ← pick(mode, 1, 17)
+        let signed step ← pick(mode, 1, 17)
 
         for exclusive c let j {
             if j % step ≡ 3 % step {
@@ -357,10 +357,10 @@ fn run_softmax(int mode, int fused, int chk) → void {
     }
 }
 
-fn run_kv(int mode, int chk) → void {
-    let int c ← pick(mode, 6, 16)
-    let int k ← pick(mode, 4, 320)
-    let int pos ← pick(mode, 2, 9)
+fn run_kv(signed mode, signed chk) → void {
+    let signed c ← pick(mode, 6, 16)
+    let signed k ← pick(mode, 4, 320)
+    let signed pos ← pick(mode, 2, 9)
     let size C ← c
     let size K ← k
     mut tensor<f32, [size C, size K]> cache ← tf32[size C, size K] {}
@@ -380,7 +380,7 @@ fn run_kv(int mode, int chk) → void {
     kv_write(cache, row, mut out, pick32(mode, 2, 9))
 
     if chk ≡ 1 {
-        mut int bad_write ← 0
+        mut signed bad_write ← 0
 
         for exclusive c let i {
             for exclusive k let j {
@@ -412,10 +412,10 @@ fn run_kv(int mode, int chk) → void {
     }
 }
 
-fn run_rope(int mode, int chk) → void {
-    let int h ← pick(mode, 2, 15)
-    let int dh ← pick(mode, 8, 64)
-    let int pos ← pick(mode, 5, 17)
+fn run_rope(signed mode, signed chk) → void {
+    let signed h ← pick(mode, 2, 15)
+    let signed dh ← pick(mode, 8, 64)
+    let signed pos ← pick(mode, 5, 17)
     let size H ← h
     let size DH ← dh
     mut tensor<f32, [size H, size DH]> x ← tf32[size H, size DH] {}
@@ -430,12 +430,12 @@ fn run_rope(int mode, int chk) → void {
     rope_half(x, mut o, pick32(mode, 5, 17), pick32(mode, 4, 32))
 
     if chk ≡ 1 {
-        mut int bad_rope ← 0
-        let int half ← pick(mode, 4, 32)
+        mut signed bad_rope ← 0
+        let signed half ← pick(mode, 4, 32)
 
         for exclusive h let i {
             for exclusive dh let j {
-                let int p ← j % half
+                let signed p ← j % half
                 let f64 freq ← (0.0 - (p ↦ f64) / (half ↦ f64) * 11.512925).exp()
                 let f64 ang ← (pos ↦ f64) * freq
                 let f64 c ← ang.cos()
@@ -461,14 +461,14 @@ fn run_rope(int mode, int chk) → void {
     }
 }
 
-fn run_attn(int mode, int chk) → void {
-    let int h ← pick(mode, 4, 15)
-    let int kvh ← pick(mode, 2, 5)
-    let int dh ← pick(mode, 8, 64)
-    let int c ← pick(mode, 7, 128)
-    let int pos ← pick(mode, 3, 76)
-    let int group ← h / kvh
-    let int kvd ← kvh * dh
+fn run_attn(signed mode, signed chk) → void {
+    let signed h ← pick(mode, 4, 15)
+    let signed kvh ← pick(mode, 2, 5)
+    let signed dh ← pick(mode, 8, 64)
+    let signed c ← pick(mode, 7, 128)
+    let signed pos ← pick(mode, 3, 76)
+    let signed group ← h / kvh
+    let signed kvd ← kvh * dh
     let size H ← h
     let size DH ← dh
     let size C ← c
@@ -509,12 +509,12 @@ fn run_attn(int mode, int chk) → void {
     if chk ≡ 1 {
         mut tensor<f64, [size H, size C]> want_sc ← tf64[size H, size C] {}
         mut tensor<f64, [size H, size C]> want_p ← tf64[size H, size C] {}
-        mut int bad_scores ← 0
-        mut int bad_probs ← 0
-        mut int bad_ctx ← 0
+        mut signed bad_scores ← 0
+        mut signed bad_probs ← 0
+        mut signed bad_ctx ← 0
 
         for exclusive h let i {
-            let int base ← i / group * dh
+            let signed base ← i / group * dh
             mut f64 top ← -1.0e30
 
             for exclusive c let j {
@@ -564,7 +564,7 @@ fn run_attn(int mode, int chk) → void {
         console.out ⇇ "§\n"( "attn_context_outside_tolerance §"(bad_ctx))
     }
     else {
-        let int cstep ← pick(mode, 1, 9)
+        let signed cstep ← pick(mode, 1, 9)
 
         for exclusive c let j {
             if j % cstep ≡ 4 % cstep {
@@ -572,7 +572,7 @@ fn run_attn(int mode, int chk) → void {
             }
         }
 
-        let int dstep ← pick(mode, 1, 5)
+        let signed dstep ← pick(mode, 1, 5)
 
         for exclusive dh let j {
             if j % dstep ≡ 2 % dstep {
@@ -583,9 +583,9 @@ fn run_attn(int mode, int chk) → void {
     }
 }
 
-fn run_lm_head(int mode, int chk) → void {
-    let int v ← pick(mode, 16, 49152)
-    let int d ← pick(mode, 8, 960)
+fn run_lm_head(signed mode, signed chk) → void {
+    let signed v ← pick(mode, 16, 49152)
+    let signed d ← pick(mode, 8, 960)
     let size V ← v
     let size D ← d
     mut tensor<f32, [size V, size D]> w ← tf32[size V, size D] {}
@@ -611,7 +611,7 @@ fn run_lm_head(int mode, int chk) → void {
     lm_head_lane(dom, w, x, mut o, pick32(mode, 8, 960))
 
     if chk ≡ 1 {
-        mut int bad_logits ← 0
+        mut signed bad_logits ← 0
 
         for exclusive v let i {
             mut f64 dot ← 0.0
@@ -662,9 +662,9 @@ fn run_lm_head_gemv() → void {
 }
 
 @ cli { name = "a1-rowops" }
-@ operand { type = int, binding = mode }
+@ operand { type = signed, binding = mode }
 main args args {
-    let int mode ← args.mode
+    let signed mode ← args.mode
 
     if mode ≺ 2 {
         run_rms(mode, 0)

@@ -160,7 +160,7 @@ fn unsupported_collection_operation_declines_with_named_slug() {
         cli_help: None,
         device: None,
     };
-    let error = lower_program(&input).expect_err("uppercase on int must decline");
+    let error = lower_program(&input).expect_err("uppercase on signed must decline");
     assert_eq!(error.slug, Some("clif_collection_operation_on_not_yet"));
 }
 

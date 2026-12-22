@@ -45,7 +45,7 @@ import from "norma:console"
 # BACKEND:
 #   Rust/Go lowering does not emit failable ⇥ syntax yet — compile-only smoke.
 
-fn divide(int a, int b) → int ⇥ string {
+fn divide(signed a, signed b) → signed ⇥ string {
     if b ≡ 0 {
         throw "division by zero"
     }
@@ -54,7 +54,7 @@ fn divide(int a, int b) → int ⇥ string {
 }
 
 # Non-failable wrapper: cape intercepts ⇥ textus from divide
-fn tutum(int a, int b) → int {
+fn tutum(signed a, signed b) → signed {
     do {
         return divide(a, b)
     }

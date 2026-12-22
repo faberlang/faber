@@ -29,20 +29,20 @@ fn emit(source: &str) -> String {
 fn itera_conversion_heads_reemit_and_reparse() {
     for (source, head) in [
         (
-            "incipit { itera ante 2 sit j ↦ numerus ⊥ (1 + 2) { } }",
-            "sit j ↦ numerus ⊥ (1 + 2)",
+            "incipit { itera ante 2 sit j ↦ signatus ⊥ (1 + 2) { } }",
+            "sit j ↦ signatus ⊥ (1 + 2)",
         ),
         (
             "incipit { itera ab 0‥2 sit j ↦ fractus { nota j } }",
             "sit j ↦ fractus",
         ),
         (
-            "incipit { itera ab 0‥2 varia j ↦ numerus ⊥ 3 { nota j } }",
-            "varia j ↦ numerus ⊥ 3",
+            "incipit { itera ab 0‥2 varia j ↦ signatus ⊥ 3 { nota j } }",
+            "varia j ↦ signatus ⊥ 3",
         ),
         (
-            "incipit { itera ab 0‥2, ab 1‥3 sit i ↦ fractus, j ↦ numerus ⊥ 3 { nota i, j } }",
-            "sit j ↦ numerus ⊥ 3",
+            "incipit { itera ab 0‥2, ab 1‥3 sit i ↦ fractus, j ↦ signatus ⊥ 3 { nota i, j } }",
+            "sit j ↦ signatus ⊥ 3",
         ),
         (
             "incipit { itera ante 2 sit j ↦ fractus { nota j } }",
@@ -57,8 +57,8 @@ fn itera_conversion_heads_reemit_and_reparse() {
             "varia j ↦ ascii[1] via code ⊥ '?'",
         ),
         (
-            "incipit { itera ex [1, 2] cum [3, 4] sit a ↦ numerus cum b ↦ numerus ⊥ a { nota a, b } }",
-            "sit a ↦ numerus cum b ↦ numerus ⊥ a",
+            "incipit { itera ex [1, 2] cum [3, 4] sit a ↦ signatus cum b ↦ signatus ⊥ a { nota a, b } }",
+            "sit a ↦ signatus cum b ↦ signatus ⊥ a",
         ),
         (
             "incipit { itera ex [1, 2] cum [3, 4] sit a cum b ↦ fractus { nota a, b } }",
@@ -91,9 +91,9 @@ fn itera_conversion_heads_reemit_and_reparse() {
 #[test]
 fn nested_range_conversions_emit_each_binder_once() {
     let emitted =
-        emit("incipit { itera ab 0‥2, ab 1‥3 sit i ↦ fractus, j ↦ numerus ⊥ 3 { nota i, j } }");
+        emit("incipit { itera ab 0‥2, ab 1‥3 sit i ↦ fractus, j ↦ signatus ⊥ 3 { nota i, j } }");
     assert_eq!(emitted.matches("i ↦ fractus").count(), 1, "{emitted}");
-    assert_eq!(emitted.matches("j ↦ numerus ⊥ 3").count(), 1, "{emitted}");
+    assert_eq!(emitted.matches("j ↦ signatus ⊥ 3").count(), 1, "{emitted}");
     assert!(!emitted.contains("__itera_element_"), "{emitted}");
 }
 
@@ -130,7 +130,7 @@ fn range_product_partial_hir_conversion_heads() {
     // typechecking rejects them. Successful range-mode heads are covered by
     // nested_range_conversions_emit_each_binder_once (ordinary For nodes).
     let mut parsed = parse(lex(
-        "incipit { itera ab 0‥2 varia a ↦ numerus ⊥ 3 cum b ↦ fractus { nota a, b } }",
+        "incipit { itera ab 0‥2 varia a ↦ signatus ⊥ 3 cum b ↦ fractus { nota a, b } }",
     ));
     let program = parsed.program.take().unwrap();
     let mut interner = parsed.interner;
@@ -148,7 +148,7 @@ fn range_product_partial_hir_conversion_heads() {
         .unwrap()
         .code;
     assert!(
-        emitted.contains("varia a ↦ numerus ⊥ 3 cum b ↦ fractus"),
+        emitted.contains("varia a ↦ signatus ⊥ 3 cum b ↦ fractus"),
         "{emitted}"
     );
     assert!(!emitted.contains("__itera_element_"), "{emitted}");

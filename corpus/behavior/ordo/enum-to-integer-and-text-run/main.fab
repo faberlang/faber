@@ -22,9 +22,9 @@ ordo Status {
 }
 
 incipit {
-    console.out ⇇ "§\n"(Color.viridis ↦ numerus)
-    console.out ⇇ "§\n"(Status.actum ↦ numerus)
-    console.out ⇇ "§\n"(Status.deletum ↦ numerus)
+    console.out ⇇ "§\n"(Color.viridis ↦ signatus)
+    console.out ⇇ "§\n"(Status.actum ↦ signatus)
+    console.out ⇇ "§\n"(Status.deletum ↦ signatus)
     console.out ⇇ "§\n"(Color.caeruleum ↦ textus)
 }
 

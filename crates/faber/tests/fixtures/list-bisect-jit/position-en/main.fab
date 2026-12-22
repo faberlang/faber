@@ -8,17 +8,17 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [10, 20, 20, 30]
+    let list<signed> xs ← [10, 20, 20, 30]
     console.out ⇇ "§\n"(xs.bisect(20))
     console.out ⇇ "§\n"(xs.bisect<via upper>(20))
     console.out ⇇ "§\n"(xs.bisect<via upper>(5))
     console.out ⇇ "§\n"(xs.bisect<via upper>(35))
     console.out ⇇ "§\n"(xs.bisect(5))
     console.out ⇇ "§\n"(xs.bisect(35))
-    console.out ⇇ "§\n"(xs.position(fn (int v) ∴ v ≻ 10))
-    console.out ⇇ "§\n"(xs.position(fn (int v) ∴ v ≻ 99))
-    console.out ⇇ "§\n"(xs.position(fn (int v) ∴ v ≡ 20))
-    let list<int> empty ← []
+    console.out ⇇ "§\n"(xs.position(fn (signed v) ∴ v ≻ 10))
+    console.out ⇇ "§\n"(xs.position(fn (signed v) ∴ v ≻ 99))
+    console.out ⇇ "§\n"(xs.position(fn (signed v) ∴ v ≡ 20))
+    let list<signed> empty ← []
     console.out ⇇ "§\n"(empty.bisect(20))
     console.out ⇇ "§\n"(empty.bisect<via upper>(20))
 }

@@ -15,11 +15,11 @@ check_only = true
 import from "norma:console"
 
 main {
-    let list<int, [4]> a ← [1]
-    ref list<int, [4]> view ← a
+    let list<signed, [4]> a ← [1]
+    ref list<signed, [4]> view ← a
 
     if a[0] ≺ 2 {
-        let list<int, [4]> inner ← [2]
+        let list<signed, [4]> inner ← [2]
         view ← inner
     }
 

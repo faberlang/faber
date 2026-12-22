@@ -16,10 +16,10 @@ check_only = true
 
 +++ faber
 class Counter {
-    mut int n
+    mut signed n
 
     fn via_tuple() arena → void {
-        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        let tuple<Counter, signed> pair ← tuple<Counter, signed> [self, 0]
         pair[0].n ← 1
     }
 }

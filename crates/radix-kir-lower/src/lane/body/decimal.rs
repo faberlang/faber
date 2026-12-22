@@ -271,7 +271,7 @@ impl Body<'_> {
             .types()
             .get(resolve(self.types(), conversion.target_ty))
         {
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
             | Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::I32) => {
                 ScalarType::I64
             }

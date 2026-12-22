@@ -138,7 +138,7 @@ discretio TensorError {
     Invalidum { textus nuntius }
 }
 
-functio _numel_shape(lista<numerus> shape) → numerus ⇥ TensorError {
+functio _numel_shape(lista<signatus> shape) → signatus ⇥ TensorError {
     fac {
         redde shape.numel(shape)
     }
@@ -147,7 +147,7 @@ functio _numel_shape(lista<numerus> shape) → numerus ⇥ TensorError {
     }
 }
 
-functio _numel_forma(lista<numerus> forma) → numerus ⇥ TensorError {
+functio _numel_forma(lista<signatus> forma) → signatus ⇥ TensorError {
     fac {
         redde shape.numel(forma)
     }
@@ -240,7 +240,7 @@ fn shadowed_namespace_name_without_surface_types_as_local_value() {
     let unit = crate::test_support::analyze_source_with_import_contract_la(
         r#"importa ex "./cura" cura
 
-functio _probe(lista<numerus> cura) → numerus {
+functio _probe(lista<signatus> cura) → signatus {
     redde cura.longitudo()
 }"#,
         BTreeMap::new(),
@@ -263,9 +263,9 @@ fn shadowed_binding_with_genuine_method_keeps_the_member_call() {
         r#"importa ex "./shape" shape
 
 genus Holder {
-    varia numerus n
+    varia signatus n
 
-    functio numel(numerus x) → textus {
+    functio numel(signatus x) → textus {
         redde "ok"
     }
 }

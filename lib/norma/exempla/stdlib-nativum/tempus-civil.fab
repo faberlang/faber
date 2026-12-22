@@ -28,7 +28,7 @@ fn epochZero() → instant {
     }
 }
 
-fn build(int y, int m, int d) → instant {
+fn build(signed y, signed m, signed d) → instant {
     do {
         return tempus.construct(y, m, d)
     }
@@ -37,7 +37,7 @@ fn build(int y, int m, int d) → instant {
     }
 }
 
-fn buildMoment(int y, int m, int d, int h, int min, int s) → instant {
+fn buildMoment(signed y, signed m, signed d, signed h, signed min, signed s) → instant {
     do {
         return tempus.construct_moment(y, m, d, h, min, s)
     }

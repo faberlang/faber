@@ -926,7 +926,7 @@ fn union_probe_error_ids(source: &str) -> Vec<radix_diagnostics::DiagnosticId> {
 }
 
 const EVENTUM_SCRUTINY: &str = r"discretio Eventum {
-    Ictus { numerus vis },
+    Ictus { signatus vis },
     Sonitus
 }";
 
@@ -1165,7 +1165,7 @@ fn assert_duplicate_literal_value(source: &str, expected: &str) {
 fn repeated_switch_case_value_is_a_check_error_naming_the_value() {
     assert_duplicate_literal_value(
         r"
-functio pick(numerus x) → numerus {
+functio pick(signatus x) → signatus {
     elige x {
         casu 1 { redde 10 }
         casu 1 { redde 11 }
@@ -1181,7 +1181,7 @@ functio pick(numerus x) → numerus {
 #[test]
 fn elige_comma_duplicate_literal_is_diagnosed() {
     assert_duplicate_literal_value(
-        "functio pick(numerus x) → numerus { elige x { casu 1, 1 { redde 10 } ceterum { redde 0 } } }",
+        "functio pick(signatus x) → signatus { elige x { casu 1, 1 { redde 10 } ceterum { redde 0 } } }",
         "1",
     );
 }
@@ -1189,7 +1189,7 @@ fn elige_comma_duplicate_literal_is_diagnosed() {
 #[test]
 fn elige_comma_duplicate_literal_across_arms_is_diagnosed() {
     assert_duplicate_literal_value(
-        "functio pick(numerus x) → numerus { elige x { casu 1, 2 { redde 10 } casu 3, 2 { redde 20 } ceterum { redde 0 } } }",
+        "functio pick(signatus x) → signatus { elige x { casu 1, 2 { redde 10 } casu 3, 2 { redde 20 } ceterum { redde 0 } } }",
         "2",
     );
 }
@@ -1197,7 +1197,7 @@ fn elige_comma_duplicate_literal_across_arms_is_diagnosed() {
 #[test]
 fn elige_parenthesized_comma_duplicate_literal_is_diagnosed() {
     assert_duplicate_literal_value(
-        "functio pick(numerus x) → numerus { elige x { casu (1), ((1)) { redde 10 } ceterum { redde 0 } } }",
+        "functio pick(signatus x) → signatus { elige x { casu (1), ((1)) { redde 10 } ceterum { redde 0 } } }",
         "1",
     );
 }
@@ -1206,7 +1206,7 @@ fn elige_parenthesized_comma_duplicate_literal_is_diagnosed() {
 fn repeated_negated_switch_case_value_names_the_sign() {
     assert_duplicate_literal_value(
         r"
-functio pick(numerus x) → numerus {
+functio pick(signatus x) → signatus {
     elige x {
         casu -2 { redde 20 }
         casu -2 { redde 21 }
@@ -1223,7 +1223,7 @@ fn switch_case_values_differing_only_by_sign_are_distinct() {
     assert!(
         duplicate_literal_errors(
             r"
-functio pick(numerus x) → numerus {
+functio pick(signatus x) → signatus {
     elige x {
         casu 2 { redde 10 }
         casu -2 { redde 20 }

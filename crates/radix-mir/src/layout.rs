@@ -1774,7 +1774,7 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
         }
         (prim, width) => {
             let family = match prim {
-                Primitive::Int => "numerus",
+                Primitive::Int => "signatus",
                 Primitive::Float => "fractus",
                 _ => "sized-numeric",
             };

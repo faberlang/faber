@@ -46,8 +46,8 @@ import from "norma:console"
 
 main {
     let b8 a ← 243
-    let int n ← 8
-    let int m ← 9
+    let signed n ← 8
+    let signed m ← 9
     console.out ⇇ "§\n"(a ⇐ n)
     console.out ⇇ "§\n"(a ⇒ m)
     console.out ⇇ "§\n"(a ⇐ 0)

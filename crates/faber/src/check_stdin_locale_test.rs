@@ -21,7 +21,7 @@ fn stdin_explicit_locale_accepts_latin_and_diagnoses_a_type_error() {
         ok.diagnostics
     );
 
-    let bad = check_latin("incipit {\n    sit numerus x ← \"a\"\n}\n");
+    let bad = check_latin("incipit {\n    sit signatus x ← \"a\"\n}\n");
     assert!(
         bad.diagnostics.iter().any(|diag| diag.is_error()),
         "a latin type error must be a diagnostic, not a rejected --locale: {:?}",

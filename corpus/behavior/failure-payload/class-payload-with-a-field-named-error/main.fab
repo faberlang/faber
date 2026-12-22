@@ -11,10 +11,10 @@ import from "norma:console"
 # helper: the field stays an ordinary field across throw and catch.
 class Record {
     let string Error
-    let int code
+    let signed code
 }
 
-fn load(int code) → int ⇥ Record {
+fn load(signed code) → signed ⇥ Record {
     if code ≺ 0 {
         throw Record { Error = "negative", code = code }
     }

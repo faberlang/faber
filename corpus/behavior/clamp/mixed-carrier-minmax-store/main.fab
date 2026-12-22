@@ -7,9 +7,9 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn bounded(int x, int y) → i8 {
-    let int a ← x.maximum(-128).minimum(127)
-    let int b ← y.maximum(-128).minimum(127)
+fn bounded(signed x, signed y) → i8 {
+    let signed a ← x.maximum(-128).minimum(127)
+    let signed b ← y.maximum(-128).minimum(127)
     let i8 result ← a.minimum(b)
     return result
 }

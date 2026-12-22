@@ -41,7 +41,7 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const LA_BODY: &str = "# Nota, non doctrina.\n\n# Geometria plana.\n# Puncta et lineae.\nregio geometria\n\n@ publica\nfunctio unum() → numerus {\n    redde 1\n}\n";
+const LA_BODY: &str = "# Nota, non doctrina.\n\n# Geometria plana.\n# Puncta et lineae.\nregio geometria\n\n@ publica\nfunctio unum() → signatus {\n    redde 1\n}\n";
 
 fn with_locale(locale: &str, body: &str) -> String {
     format!("+++\nlocale = \"{locale}\"\n+++\n{body}")
@@ -106,7 +106,7 @@ fn comment_block_separated_by_blank_line_is_not_module_doc() {
 
 #[test]
 fn file_without_module_has_no_module_doc_anchor() {
-    let source = "+++\nlocale = \"la\"\n+++\n# Geometria plana.\nfunctio unum() → numerus {\n    redde 1\n}\n";
+    let source = "+++\nlocale = \"la\"\n+++\n# Geometria plana.\nfunctio unum() → signatus {\n    redde 1\n}\n";
     let analysis = analyze_source(
         &session(),
         "test.fab",

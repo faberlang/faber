@@ -21,18 +21,18 @@ fn scan_fixture(fixture: &AnalyzedFixture) -> FxHashMap<CallableKey, CallableFac
 fn local_edges_follow_calls_but_not_uninvoked_closure_bodies() {
     let fixture = analyze_source_la(
         r#"
-functio leaf() → numerus { redde 1 }
-functio hidden() → numerus { redde 2 }
-functio middle() → numerus { redde leaf() }
-functio top() → numerus {
-    sit () → numerus f ← functio () → numerus ∴ hidden()
+functio leaf() → signatus { redde 1 }
+functio hidden() → signatus { redde 2 }
+functio middle() → signatus { redde leaf() }
+functio top() → signatus {
+    sit () → signatus f ← functio () → signatus ∴ hidden()
     redde middle() + middle()
 }
-implendum Opus { functio leaf() → numerus }
-functio dispatch(Opus o) → numerus { redde o.leaf() }
+implendum Opus { functio leaf() → signatus }
+functio dispatch(Opus o) → signatus { redde o.leaf() }
 genus Maker {
-    functio leaf() → numerus { redde 3 }
-    functio middle(Maker other) → numerus { redde other.leaf() }
+    functio leaf() → signatus { redde 3 }
+    functio middle(Maker other) → signatus { redde other.leaf() }
 }
 "#,
     );
@@ -74,17 +74,17 @@ genus Maker {
 fn allocation_sites_exclude_nested_closure_bodies() {
     let fixture = analyze_source_la(
         r#"
-functio allocating(numerus n) → textus { redde "hello=§"(n) }
+functio allocating(signatus n) → textus { redde "hello=§"(n) }
 functio literal_text() → textus { redde "hello" }
-functio clean() → numerus { redde 1 }
-functio asynchronous() fiet → numerus { redde 1 }
+functio clean() → signatus { redde 1 }
+functio asynchronous() fiet → signatus { redde 1 }
 genus Example {
-    functio allocating(numerus n) → textus { redde "hello=§"(n) }
+    functio allocating(signatus n) → textus { redde "hello=§"(n) }
     functio literal_text() → textus { redde "hello" }
-    functio clean() → numerus { redde 1 }
+    functio clean() → signatus { redde 1 }
 }
-functio outer() → numerus {
-    sit (numerus) → textus f ← functio (numerus n) → textus ∴ "hello=§"(n)
+functio outer() → signatus {
+    sit (signatus) → textus f ← functio (signatus n) → textus ∴ "hello=§"(n)
     redde 1
 }
 "#,
@@ -132,12 +132,12 @@ functio outer() → numerus {
 fn allocation_sites_include_copy_arguments_and_receiver_growth() {
     let fixture = analyze_source_la(
         r"
-functio dup(copy lista<numerus> xs) → vacuum { nota xs.longitudo() }
-functio copied(lista<numerus> xs) → vacuum { dup(copy xs) }
-functio grow(varia lista<numerus> xs) → vacuum { xs.appende(1) }
-functio read(lista<numerus> xs) → vacuum { nota xs.longitudo() }
-functio capture(numerus x) → vacuum {
-    sit () captura → numerus f ← functio () captura → numerus ∴ x
+functio dup(copy lista<signatus> xs) → vacuum { nota xs.longitudo() }
+functio copied(lista<signatus> xs) → vacuum { dup(copy xs) }
+functio grow(varia lista<signatus> xs) → vacuum { xs.appende(1) }
+functio read(lista<signatus> xs) → vacuum { nota xs.longitudo() }
+functio capture(signatus x) → vacuum {
+    sit () captura → signatus f ← functio () captura → signatus ∴ x
 }
 functio nested() → vacuum {
     sit () → vacuum f ← functio () → vacuum ∴ dup(copy [1])
@@ -165,10 +165,10 @@ functio nested() → vacuum {
 fn allocation_sites_include_interface_boxing_but_not_passthrough() {
     let fixture = analyze_source_la(
         r"
-implendum Lectum { functio lege() → numerus }
+implendum Lectum { functio lege() → signatus }
 genus Liber implet Lectum {
-    sit numerus paginae
-    functio lege() → numerus { redde ego.paginae }
+    sit signatus paginae
+    functio lege() → signatus { redde ego.paginae }
 }
 functio boxed_local(Liber l) → vacuum { sit Lectum p ← l }
 functio boxed_return(Liber l) → Lectum { redde l }
@@ -202,28 +202,28 @@ functio nested(Liber l) → vacuum {
 fn call_argument_boxing_and_indirect_contracts_falsify_intrinsic_static() {
     let fixture = analyze_source_la(
         r"
-implendum Lectum { functio lege() generis → numerus }
+implendum Lectum { functio lege() generis → signatus }
 genus Liber implet Lectum {
-    sit numerus paginae
-    functio lege() generis → numerus { redde ego.paginae }
+    sit signatus paginae
+    functio lege() generis → signatus { redde ego.paginae }
 }
 genus Capsa {
-    functio accipit(Lectum x) → numerus { redde x.lege() }
+    functio accipit(Lectum x) → signatus { redde x.lege() }
 }
 implendum Portus {
-    functio accipit_static(Lectum x) generis → numerus
-    functio accipit_plain(Lectum x) → numerus
+    functio accipit_static(Lectum x) generis → signatus
+    functio accipit_plain(Lectum x) → signatus
 }
-functio sink(Lectum x) → numerus { redde x.lege() }
-functio boxed_fn_arg(Liber l) → numerus { redde sink(l) }
-functio boxed_method_arg(Capsa c, Liber l) → numerus { redde c.accipit(l) }
-functio boxed_iface_arg(Portus p, Liber l) → numerus { redde p.accipit_static(l) }
-functio passthrough_fn_arg(Lectum x) → numerus { redde sink(x) }
-functio passthrough_method_arg(Capsa c, Lectum x) → numerus { redde c.accipit(x) }
-functio passthrough_iface_static(Portus p, Lectum x) → numerus { redde p.accipit_static(x) }
-functio passthrough_iface_plain(Portus p, Lectum x) → numerus { redde p.accipit_plain(x) }
-functio indirect_static((numerus) generis → numerus f, numerus x) → numerus { redde f(x) }
-functio indirect_plain((numerus) → numerus f, numerus x) → numerus { redde f(x) }
+functio sink(Lectum x) → signatus { redde x.lege() }
+functio boxed_fn_arg(Liber l) → signatus { redde sink(l) }
+functio boxed_method_arg(Capsa c, Liber l) → signatus { redde c.accipit(l) }
+functio boxed_iface_arg(Portus p, Liber l) → signatus { redde p.accipit_static(l) }
+functio passthrough_fn_arg(Lectum x) → signatus { redde sink(x) }
+functio passthrough_method_arg(Capsa c, Lectum x) → signatus { redde c.accipit(x) }
+functio passthrough_iface_static(Portus p, Lectum x) → signatus { redde p.accipit_static(x) }
+functio passthrough_iface_plain(Portus p, Lectum x) → signatus { redde p.accipit_plain(x) }
+functio indirect_static((signatus) generis → signatus f, signatus x) → signatus { redde f(x) }
+functio indirect_plain((signatus) → signatus f, signatus x) → signatus { redde f(x) }
 ",
     );
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
@@ -255,9 +255,9 @@ functio indirect_plain((numerus) → numerus f, numerus x) → numerus { redde f
 fn purity_facts_record_local_effects_and_skip_uninvoked_closures() {
     let fixture = analyze_source_la(
         r#"
-functio clean() → numerus { redde 1 }
+functio clean() → signatus { redde 1 }
 functio effect() → vacuum { scribe 1 }
-functio asynchronous() fiet → numerus { redde 1 }
+functio asynchronous() fiet → signatus { redde 1 }
 functio nested() → vacuum {
     sit () → vacuum f ← functio () → vacuum { scribe 1 }
 }
@@ -281,8 +281,8 @@ functio nested() → vacuum {
 fn a_range_index_allocates_so_its_function_is_not_static() {
     let fixture = analyze_source_la(
         r"
-functio sub(lista<numerus> xs) → lista<numerus> { redde xs[0 ‥ 2] }
-functio first(lista<numerus> xs) → numerus { redde xs[0] }
+functio sub(lista<signatus> xs) → lista<signatus> { redde xs[0 ‥ 2] }
+functio first(lista<signatus> xs) → signatus { redde xs[0] }
 ",
     );
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
@@ -307,8 +307,8 @@ fn an_allocating_typed_single_element_index_read_is_still_a_read() {
     let fixture = analyze_source_la(
         r"
 functio nomen(lista<textus> xs) purus generis → textus { redde xs[0] }
-functio primam(lista<lista<numerus>> xss) purus generis → lista<numerus> { redde xss[0] }
-functio fenestra(lista<numerus> xs) → lista<numerus> { redde xs[0 ‥ 2] }
+functio primam(lista<lista<signatus>> xss) purus generis → lista<signatus> { redde xss[0] }
+functio fenestra(lista<signatus> xs) → lista<signatus> { redde xs[0 ‥ 2] }
 ",
     );
     assert!(fixture.success(), "{:?}", fixture.diagnostics);

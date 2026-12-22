@@ -19,7 +19,7 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    sit lista<lista<numerus, [4]>> xs ← [[1]]
+    sit lista<lista<signatus, [4]>> xs ← [[1]]
     sit _ exitus ← [sparge xs]
     console.out ⇇ "§\n"(exitus[0][0])
 }

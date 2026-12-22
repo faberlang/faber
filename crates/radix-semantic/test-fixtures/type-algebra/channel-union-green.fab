@@ -2,6 +2,6 @@
 locale = "en"
 
 +++ faber
-fn load(string path) → string ⇥ string ∪ int {
+fn load(string path) → string ⇥ string ∪ signed {
     return "data"
 }

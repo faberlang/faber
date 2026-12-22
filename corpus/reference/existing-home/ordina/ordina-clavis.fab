@@ -36,7 +36,7 @@ import from "norma:console"
 
 class Persona {
     mut string nomen
-    mut int aetas
+    mut signed aetas
 }
 
 fn append_name(string out, Persona p) → string {
@@ -74,7 +74,7 @@ main {
     console.out ⇇ "§\n"(nomina(per_aetatem))
 
     # Without a body, the elements sort by their natural order.
-    let list<int> numeri ← [3, 1, 2]
+    let list<signed> numeri ← [3, 1, 2]
     console.out ⇇ "§\n"(sort via asc from numeri)
 }
 

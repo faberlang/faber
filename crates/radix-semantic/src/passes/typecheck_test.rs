@@ -49,8 +49,8 @@ fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
 #[test]
 fn awaited_name_hole_lowers_to_one_awaited_discard_and_keeps_arrow_form() {
     let result = analyze(
-        "functio fetch() fiet → numerus { redde 7 }\n\
-         functio caller() fiet → vacuum { sit numerus ? ↢ fetch() }",
+        "functio fetch() fiet → signatus { redde 7 }\n\
+         functio caller() fiet → vacuum { sit signatus ? ↢ fetch() }",
     );
     assert!(
         result.success(),
@@ -89,13 +89,13 @@ fn awaited_name_hole_lowers_to_one_awaited_discard_and_keeps_arrow_form() {
 #[test]
 fn failable_awaited_name_hole_lowers_to_await_expr_for_both_spellings() {
     let result = analyze(
-        "functio load(numerus x) fiet → numerus ⇥ textus {\n\
+        "functio load(signatus x) fiet → signatus ⇥ textus {\n\
              si x ≺ 0 { iace \"neg\" }\n\
              redde x\n\
          }\n\
          functio caller() fiet → vacuum ⇥ textus {\n\
-             sit numerus ? ↢ load(-2)\n\
-             sit numerus ? ← exspecta load(-3)\n\
+             sit signatus ? ↢ load(-2)\n\
+             sit signatus ? ← exspecta load(-3)\n\
          }",
     );
     assert!(
@@ -146,18 +146,18 @@ fn failable_awaited_name_hole_lowers_to_await_expr_for_both_spellings() {
 fn wrapped_discard_binding_keeps_expr_id_and_authored_type_site_aligned() {
     let source = "\
 incipit {
-    sit numerus foo ← 7
+    sit signatus foo ← 7
     sit u8 b ← 1
     sit d64 da ← 1.5
     sit d64 db ← 2.5
     sit f64 frac ← 3.2
-    sit numerus ? ← foo + 1
+    sit signatus ? ← foo + 1
     sit u8 ? ← b + 1
     sit d64 ? ← da + db
     sit _ ? ← da + db
     sit inf ? ← foo + 1
-    sit inf ? ← foo ∷ numerus
-    sit numerus ? ← ⌊frac⌋
+    sit inf ? ← foo ∷ signatus
+    sit signatus ? ← ⌊frac⌋
 }
 ";
     let result = analyze(source);
@@ -206,7 +206,7 @@ incipit {
     // the inner authored ascription keeps its own `AscriptionTarget` site.
     let widened_ascription = discard_exprs[5];
     let radix_hir::HirExpressionKind::Widen { operand, .. } = &widened_ascription.kind else {
-        panic!("expected Widen wrapper around `foo ∷ numerus`");
+        panic!("expected Widen wrapper around `foo ∷ signatus`");
     };
     assert_ne!(widened_ascription.id, operand.id);
     assert!(result.presentation.authored_types.iter().any(|authored| {
@@ -254,7 +254,7 @@ fn main_exit_expression_must_be_integer_and_posix_range() {
         "incipit exitus 0 { }",
         "incipit exitus 3 { }",
         "incipit exitus 255 { }",
-        "functio status() → numerus { redde 256 }\nincipit exitus status() { }",
+        "functio status() → signatus { redde 256 }\nincipit exitus status() { }",
     ] {
         test_support::assert_accepts_la(source);
     }
@@ -448,11 +448,11 @@ fn use_call() → Headers {
 #[test]
 fn yield_await_lowers_to_hidden_await_local_then_yield() {
     let unit = analyze(
-        r#"functio fetch() fiet → numerus {
+        r#"functio fetch() fiet → signatus {
   redde 7
 }
 
-functio stream() flumen → numerus {
+functio stream() flumen → signatus {
   cede exspecta fetch()
 }"#,
     );
@@ -492,8 +492,8 @@ fn yield_await_synthetic_name_avoids_authored_identifiers() {
         .collect::<Vec<_>>()
         .join(", ");
     let source = format!(
-        "functio fetch() fiet → numerus {{ redde 7 }}\n\
-         functio stream() flumen → numerus {{\n\
+        "functio fetch() fiet → signatus {{ redde 7 }}\n\
+         functio stream() flumen → signatus {{\n\
          cede exspecta fetch()\n\
          sit _ ? ← [{names}]\n\
          }}"
@@ -515,8 +515,8 @@ fn cede_exspecta_is_refused_outside_async_and_outside_generators() {
     // A synchronous generator cannot await: the hidden await binding keeps
     // the async-context refusal (E0833, `await_bind_requires_async_context`).
     let unit = analyze(
-        "functio stream() fiunt → numerus { cede exspecta unum() }
-functio unum() → numerus { redde 1 }",
+        "functio stream() fiunt → signatus { cede exspecta unum() }
+functio unum() → signatus { redde 1 }",
     );
     assert!(unit.is_err());
     assert!(unit.err().unwrap().iter().any(|error| error.diagnostic_id
@@ -525,7 +525,7 @@ functio unum() → numerus { redde 1 }",
     // A plain async function can await but cannot yield: the yield keeps the
     // generator refusal (E0850, `yield_requires_generator`).
     let unit = analyze(
-        "functio fetch() fiet → numerus { redde 1 }
+        "functio fetch() fiet → signatus { redde 1 }
 functio caller() fiet → vacuum { cede exspecta fetch() }",
     );
     assert!(unit.is_err());
@@ -540,15 +540,15 @@ functio caller() fiet → vacuum { cede exspecta fetch() }",
         == Some(radix_diagnostics::DiagnosticId::AwaitBindRequiresAsyncContext)));
 
     // A non-promise operand keeps the await promise-type refusal.
-    let unit = analyze("functio stream() flumen → numerus { cede exspecta 1 }");
+    let unit = analyze("functio stream() flumen → signatus { cede exspecta 1 }");
     assert!(unit.is_err());
     assert!(unit.err().unwrap().iter().any(|error| error.diagnostic_id
         == Some(radix_diagnostics::DiagnosticId::AwaitBindRequiresPromise)));
 
     // A failable promise with no alternate exit keeps the failable refusal.
     let unit = analyze(
-        "functio pete() fiet → numerus ⇥ textus { iace \"malum\" }
-functio flumen() flumen → numerus { cede exspecta pete() }",
+        "functio pete() fiet → signatus ⇥ textus { iace \"malum\" }
+functio flumen() flumen → signatus { cede exspecta pete() }",
     );
     assert!(unit.is_err());
     assert!(unit.err().unwrap().iter().any(|error| error.diagnostic_id
@@ -606,7 +606,7 @@ functio stream() flumen → textus {
 #[test]
 fn future_call_has_async_cursor_type_boundary() {
     let unit = crate::test_support::analyze_source_la(
-        r"functio stream() flumen → numerus ⇥ textus {
+        r"functio stream() flumen → signatus ⇥ textus {
   cede 1
 }
 
@@ -791,9 +791,9 @@ fn item_expected_type_mismatches_use_structured_issue_args() {
     // Top-level constant mismatch, param default mismatch, field default mismatch.
     // Use ← for top-level fixum; vel for function param defaults; = for struct field defaults.
     let diags = compile_and_diagnostics(
-        "sit numerus C ← \"bad\"\n\
-         functio f(numerus p vel \"bad\") → textus { redde \"ok\" }\n\
-         genus S { varia numerus f = \"bad\" }",
+        "sit signatus C ← \"bad\"\n\
+         functio f(signatus p vel \"bad\") → textus { redde \"ok\" }\n\
+         genus S { varia signatus f = \"bad\" }",
     );
     for id in [
         radix_diagnostics::DiagnosticId::ConstantAnnotationMismatch,
@@ -1303,7 +1303,7 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
 #[test]
 fn structured_catch_consumes_local_raise_without_function_alternate_exit() {
     let result = crate::test_support::analyze_source_la(
-        r#"functio handled() → numerus { fac { iace "bad" } cape err { redde 0 } redde 1 }"#,
+        r#"functio handled() → signatus { fac { iace "bad" } cape err { redde 0 } redde 1 }"#,
     );
 
     if result.is_err() {
@@ -1359,8 +1359,8 @@ functio helper() → u32 {
 fn structured_catch_consumes_failable_direct_call() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
-functio handled() → numerus { fac { redde fail() } cape err { redde 0 } }
+functio fail() → signatus ⇥ textus { iace "bad" }
+functio handled() → signatus { fac { redde fail() } cape err { redde 0 } }
 "#,
     );
 
@@ -1377,9 +1377,9 @@ fn structured_catch_accumulates_mixed_handler_error_types() {
     // is reported for the second producer.
     let result = crate::test_support::analyze_source_la(
         r#"
-functio fail_text() → numerus ⇥ textus { iace "bad" }
-functio fail_num() → numerus ⇥ numerus { iace 1 }
-functio handled() → numerus {
+functio fail_text() → signatus ⇥ textus { iace "bad" }
+functio fail_num() → signatus ⇥ signatus { iace 1 }
+functio handled() → signatus {
     fac {
         fail_text()
         fail_num()
@@ -1412,7 +1412,7 @@ functio handled() → numerus {
             }
             _ => false,
         }),
-        "the catch binds textus ∪ numerus: {members:?}"
+        "the catch binds textus ∪ signatus: {members:?}"
     );
 }
 
@@ -1436,15 +1436,15 @@ fn failable_call_rejects_enclosing_error_type_mismatch() {
     // arm and carries the error-type pair it could not convert.
     crate::test_support::assert_rejects_with_id_and_args_la(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
-functio caller() → numerus ⇥ numerus {
+functio fail() → signatus ⇥ textus { iace "bad" }
+functio caller() → signatus ⇥ signatus {
     redde fail()
 }
 "#,
         radix_diagnostics::DiagnosticId::FailableCallConversionAbsent,
         &[
             radix_diagnostics::DiagnosticArg::new("source", "textus"),
-            radix_diagnostics::DiagnosticArg::new("destination", "numerus"),
+            radix_diagnostics::DiagnosticArg::new("destination", "signatus"),
         ],
     );
 }
@@ -1497,8 +1497,8 @@ functio choose(u32 id) → u32 {
 fn failable_call_propagates_via_return_in_failable_function() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
-functio caller() → numerus ⇥ textus { redde fail() }
+functio fail() → signatus ⇥ textus { iace "bad" }
+functio caller() → signatus ⇥ textus { redde fail() }
 "#,
     );
 
@@ -1512,9 +1512,9 @@ functio caller() → numerus ⇥ textus { redde fail() }
 fn failable_call_propagates_when_binding_in_failable_function() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
-functio caller() → numerus ⇥ textus {
-    sit numerus x ← fail()
+functio fail() → signatus ⇥ textus { iace "bad" }
+functio caller() → signatus ⇥ textus {
+    sit signatus x ← fail()
     redde x
 }
 "#,
@@ -1530,8 +1530,8 @@ functio caller() → numerus ⇥ textus {
 fn failable_call_propagates_as_operand_in_failable_function() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
-functio caller() → numerus ⇥ textus { redde fail() + 1 }
+functio fail() → signatus ⇥ textus { iace "bad" }
+functio caller() → signatus ⇥ textus { redde fail() + 1 }
 "#,
     );
 
@@ -1562,9 +1562,9 @@ functio caller() → vacuum ⇥ textus {
 fn failable_call_still_rejected_in_closure_without_alternate_exit() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
-functio caller() → numerus ⇥ textus {
-    sit _ thunk ← functio () → numerus ∴ fail()
+functio fail() → signatus ⇥ textus { iace "bad" }
+functio caller() → signatus ⇥ textus {
+    sit _ thunk ← functio () → signatus ∴ fail()
     redde thunk()
 }
 "#,
@@ -1608,7 +1608,7 @@ fn tuple_explicit_type_args_accepted_with_unknown_return() {
     // Explicit type args match element types — should typecheck cleanly.
     let source = r"
 functio make() → ignotum {
-    redde iuncta<numerus, numerus> [1, 2]
+    redde iuncta<signatus, signatus> [1, 2]
 }
 ";
     let _result = analyze(source);
@@ -1966,7 +1966,7 @@ fn imported_omittable_param_interface(sponte: bool) -> crate::file_interface::Fi
 fn analyze_optional_argument_into_imported_param(sponte: bool) -> test_support::AnalyzedFixture {
     test_support::analyze_source_with_import_contract_la(
         r#"importa ex "norma:consolum" fixum prende
-functio g(numerus ∪ nihil x) { prende(x) }
+functio g(signatus ∪ nihil x) { prende(x) }
 incipit { tacet }"#,
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::from([(
@@ -2189,9 +2189,9 @@ fn unused_failable_promise_is_error_without_lint() {
 #[test]
 fn returned_failable_promise_is_not_an_unused_binding() {
     let source = r#"
-functio fetch() fiet → numerus ⇥ textus { iace "bad" }
-functio store() → fiet<numerus ⇥ textus> {
-    sit fiet<numerus ⇥ textus> pending ← fetch()
+functio fetch() fiet → signatus ⇥ textus { iace "bad" }
+functio store() → fiet<signatus ⇥ textus> {
+    sit fiet<signatus ⇥ textus> pending ← fetch()
     redde pending
 }
 "#;
@@ -2208,7 +2208,7 @@ functio store() → fiet<numerus ⇥ textus> {
 #[test]
 fn unused_inferred_failable_promise_is_error_without_lint() {
     let source = r#"
-functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio fetch() fiet → signatus ⇥ textus { iace "bad" }
 functio discard() { sit _ pending ← fetch() }
 "#;
     let mut config = crate::PassConfig::for_target(Target::HirRust);
@@ -2262,7 +2262,7 @@ fn hole_failable_promise_parameter_is_error_without_lint() {
 
 #[test]
 fn borrowed_failable_promise_parameter_is_not_dropped() {
-    let source = "functio inspect(de fiet<numerus ⇥ textus> pending) {}";
+    let source = "functio inspect(de fiet<signatus ⇥ textus> pending) {}";
     for lint in [false, true] {
         let mut config = crate::PassConfig::for_target(Target::HirRust);
         config.lint = lint;
@@ -2278,7 +2278,7 @@ fn borrowed_failable_promise_parameter_is_not_dropped() {
 #[test]
 fn returned_failable_promise_parameter_is_not_dropped() {
     let source = r#"
-functio forward(fiet<numerus ⇥ textus> pending) → fiet<numerus ⇥ textus> {
+functio forward(fiet<signatus ⇥ textus> pending) → fiet<signatus ⇥ textus> {
     redde pending
 }
 "#;
@@ -2318,9 +2318,9 @@ fn deferred_failable_promise_assignment_requires_use() {
 #[test]
 fn uninitialized_failable_promise_is_not_dropped() {
     let source = r#"
-functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio fetch() fiet → signatus ⇥ textus { iace "bad" }
 functio store() {
-    varia fiet<numerus ⇥ textus> pending
+    varia fiet<signatus ⇥ textus> pending
 }
 "#;
     for lint in [false, true] {
@@ -2357,9 +2357,9 @@ fn conditionally_consumed_failable_promise_is_error_without_lint() {
 #[test]
 fn failable_promise_consumed_in_both_branches_is_not_dropped() {
     let source = r#"
-functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio fetch() fiet → signatus ⇥ textus { iace "bad" }
 functio consume(bivalens flag) fiet → vacuum ⇥ textus {
-    sit fiet<numerus ⇥ textus> pending ← fetch()
+    sit fiet<signatus ⇥ textus> pending ← fetch()
     si flag { sit _ a ↢ pending } secus { sit _ b ↢ pending }
 }
 "#;
@@ -2375,11 +2375,11 @@ functio consume(bivalens flag) fiet → vacuum ⇥ textus {
 
 #[test]
 fn yield_await_checks_failable_alternate_exit() {
-    let source = "functio pete() fiet → numerus ⇥ textus { redde 1 }\nfunctio flumen() flumen → numerus ⇥ textus { cede exspecta pete() }";
+    let source = "functio pete() fiet → signatus ⇥ textus { redde 1 }\nfunctio flumen() flumen → signatus ⇥ textus { cede exspecta pete() }";
     let unit = analyze(source);
     assert!(unit.success(), "{:?}", unit.diagnostics);
     let mismatch = analyze(
-        "functio pete() fiet → numerus ⇥ textus { redde 1 }\nfunctio flumen() flumen → numerus ⇥ numerus { cede exspecta pete() }",
+        "functio pete() fiet → signatus ⇥ textus { redde 1 }\nfunctio flumen() flumen → signatus ⇥ signatus { cede exspecta pete() }",
     );
     assert!(mismatch.is_err());
     assert!(
@@ -2450,10 +2450,10 @@ incipit { tacet }"#,
 #[test]
 fn keyword_carrier_annotations_follow_the_real_type_pipeline() {
     let unit = analyze(
-        "functio a(fiet<fiunt<numerus>> x) → fiet<fiunt<numerus>> { redde x }\n\
-         functio b(fiunt<fiet<numerus>> x) → fiunt<fiet<numerus>> { redde x }\n\
-         functio c(flumen<numerus> x) → flumen<numerus> { redde x }\n\
-         functio d(fiet<numerus ⇥ textus> x) → fiet<numerus ⇥ textus> { redde x }",
+        "functio a(fiet<fiunt<signatus>> x) → fiet<fiunt<signatus>> { redde x }\n\
+         functio b(fiunt<fiet<signatus>> x) → fiunt<fiet<signatus>> { redde x }\n\
+         functio c(flumen<signatus> x) → flumen<signatus> { redde x }\n\
+         functio d(fiet<signatus ⇥ textus> x) → fiet<signatus ⇥ textus> { redde x }",
     );
     assert!(unit.success(), "diagnostics: {:?}", unit.diagnostics);
 }

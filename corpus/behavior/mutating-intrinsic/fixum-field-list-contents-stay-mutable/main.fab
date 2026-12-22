@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 genus Punctum {
-    sit lista<numerus> xs
+    sit lista<signatus> xs
 }
 
 incipit {

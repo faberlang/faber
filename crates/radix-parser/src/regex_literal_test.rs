@@ -60,7 +60,7 @@ fn inferred_regex_literal_parses() {
 
 #[test]
 fn bare_slash_stays_division() {
-    let result = parse_ok_la(r"incipit { sit numerus q ← 6 / 2 }");
+    let result = parse_ok_la(r"incipit { sit signatus q ← 6 / 2 }");
     let init = entry_initializer(&result);
     let ExprKind::Binary(binary) = &init.kind else {
         panic!("expected binary expression, got {:?}", init.kind);

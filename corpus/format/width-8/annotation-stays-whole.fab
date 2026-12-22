@@ -6,13 +6,13 @@ m = "@demo/m"
 
 +++ faber
 @ answer 'm:fail_with_long_name'
-fn fail(int n) → int ⇥ string {
+fn fail(signed n) → signed ⇥ string {
     throw "bad §"(n)
 }
 
 main {
     do {
-        let int b ← call 'm:fail_with_long_name' (4) ↦ int
+        let signed b ← call 'm:fail_with_long_name' (4) ↦ signed
         print b
     }
     catch e {

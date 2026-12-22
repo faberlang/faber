@@ -33,22 +33,22 @@ fn write_diamond_package(root: &Path) {
     .unwrap();
     std::fs::write(
         src.join("shared.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → int { return 2 }\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → signed { return 2 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("left.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\n@ public\nfn left_val() → int { return shared.base() + 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\n@ public\nfn left_val() → signed { return shared.base() + 1 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("right.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\n@ public\nfn right_val() → int { return shared.base() + 3 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\n@ public\nfn right_val() → signed { return shared.base() + 3 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" left\nimport from \"./right\" right\nmain { let int total ← left.left_val() + right.right_val() }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" left\nimport from \"./right\" right\nmain { let signed total ← left.left_val() + right.right_val() }\n",
     )
     .unwrap();
 }
@@ -63,7 +63,7 @@ fn write_invalid_package(root: &Path) {
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nmain { let int x ← \"not an int\" }\n",
+        "+++\nlocale = \"en\"\n+++\n\nmain { let signed x ← \"not an int\" }\n",
     )
     .unwrap();
 }
@@ -319,12 +319,12 @@ fn omitted_local_module_with_rational_is_rejected_before_plugin_launch() {
     .unwrap();
     std::fs::write(
         src.join("shared.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nfn private_tenth() → rational { return 0.1 }\n@ public\nfn value() → int { return 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nfn private_tenth() → rational { return 0.1 }\n@ public\nfn value() → signed { return 1 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\nmain { let int x ← 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\nmain { let signed x ← 1 }\n",
     )
     .unwrap();
     let sentinel = dir.path().join("plugin-ran");
@@ -465,7 +465,7 @@ fn manifest_budget_warning_is_emitted_once_when_reusing_preflight() {
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nfn first_branchy(int x) → int {\n  if x ≻ 0 {\n    return 1\n  }\n  return 0\n}\nfn second_branchy(int x) → int {\n  if x ≺ 0 {\n    return -1\n  }\n  return 1\n}\nmain { let int y ← first_branchy(1) + second_branchy(-1) }\n",
+        "+++\nlocale = \"en\"\n+++\n\nfn first_branchy(signed x) → signed {\n  if x ≻ 0 {\n    return 1\n  }\n  return 0\n}\nfn second_branchy(signed x) → signed {\n  if x ≺ 0 {\n    return -1\n  }\n  return 1\n}\nmain { let signed y ← first_branchy(1) + second_branchy(-1) }\n",
     )
     .unwrap();
     write_plugin(dir.path(), "warnpkg", "", None);
@@ -526,12 +526,12 @@ fn package_build_collision_with_non_entry_module_refuses_before_plugin_launch() 
     .unwrap();
     std::fs::write(
         src.join("pkg.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → int { return 7 }\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → signed { return 7 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./pkg\" p\nmain { let int x ← p.value() }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./pkg\" p\nmain { let signed x ← p.value() }\n",
     )
     .unwrap();
     let sentinel = dir.path().join("plugin-ran");

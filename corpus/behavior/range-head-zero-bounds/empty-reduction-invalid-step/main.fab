@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int stride ← 1
+    mut signed stride ← 1
     stride ← stride - 1
-    let int bound ← -3
+    let signed bound ← -3
 
     console.out ⇇ "§\n"(reduce via sum inclusive bound step stride)
 }

@@ -25,7 +25,7 @@ const MAIN_FAB: &str = r#"+++
 locale = "en"
 +++
 
-fn fiver(int seed) → int {
+fn fiver(signed seed) → signed {
     mut _ n ← 0
     if seed ≡ 1 { n ← 1 }
     if seed ≡ 2 { n ← 2 }
@@ -35,7 +35,7 @@ fn fiver(int seed) → int {
     return n
 }
 
-fn steady(int seed) → int {
+fn steady(signed seed) → signed {
     mut _ n ← 0
     if seed ≡ 1 { n ← 1 }
     if seed ≡ 2 { n ← 2 }
@@ -52,7 +52,7 @@ fn steady(int seed) → int {
     return n
 }
 
-fn branchy(int seed) → int {
+fn branchy(signed seed) → signed {
     mut _ n ← 0
     if seed ≡ 1 { n ← 1 }
     if seed ≡ 2 { n ← 2 }
@@ -395,7 +395,7 @@ fn header_comment_policy_and_test_section_exclusion() {
     fs::write(
         &colocated,
         format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn ok() → int {{ return 1 }}\n\n+++ faber test\n# SPDX-License-Identifier: MIT\n{long_header}\ntest \"ok\" {{ assert ok() ≡ 1 }}\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn ok() → signed {{ return 1 }}\n\n+++ faber test\n# SPDX-License-Identifier: MIT\n{long_header}\ntest \"ok\" {{ assert ok() ≡ 1 }}\n"
         ),
     )
     .expect("write colocated.fab");

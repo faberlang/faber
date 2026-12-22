@@ -469,27 +469,27 @@ fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
     for (latin, source) in [
         (
             true,
-            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ante 4 cum a sit x cum y { redde x + y } } incipit { }",
+            "functio t(tensor<signatus, [4]> a) → signatus { redde reducta via summa ante 4 cum a sit x cum y { redde x + y } } incipit { }",
         ),
         (
             true,
-            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ex a cum ante 4 sit x cum y { redde x + y } } incipit { }",
+            "functio t(tensor<signatus, [4]> a) → signatus { redde reducta via summa ex a cum ante 4 sit x cum y { redde x + y } } incipit { }",
         ),
         (
             false,
-            "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 4 with a let x with y { return x + y } } main { }",
+            "fn t(tensor<signed, [4]> a) → signed { return reduce via sum exclusive 4 with a let x with y { return x + y } } main { }",
         ),
         (
             false,
-            "fn t(tensor<int, [4]> a) → int { return reduce via sum from a with exclusive 4 let x with y { return x + y } } main { }",
+            "fn t(tensor<signed, [4]> a) → signed { return reduce via sum from a with exclusive 4 let x with y { return x + y } } main { }",
         ),
         (
             false,
-            "fn t(tensor<int, [4]> a, int n) → int { return reduce via sum exclusive n with a let x with y { return x + y } } main { }",
+            "fn t(tensor<signed, [4]> a, signed n) → signed { return reduce via sum exclusive n with a let x with y { return x + y } } main { }",
         ),
         (
             false,
-            "fn t(tensor<int, [4]> a, int n) → int { return reduce via sum from a with exclusive n let x with y { return x + y } } main { }",
+            "fn t(tensor<signed, [4]> a, signed n) → signed { return reduce via sum from a with exclusive n let x with y { return x + y } } main { }",
         ),
     ] {
         for target in COMPILING_TARGETS {
@@ -555,11 +555,11 @@ fn clif_range_lockstep_length_checks_precede_target_refusal() {
             DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
         (
-            "fn t(int n) → int { return reduce via sum exclusive n with exclusive 3 let x with y { return x + y } } main { }",
+            "fn t(signed n) → signed { return reduce via sum exclusive n with exclusive 3 let x with y { return x + y } } main { }",
             DiagnosticId::ForLoopLockstepLengthUnproven,
         ),
         (
-            "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 3 with a let x with y { return x + y } } main { }",
+            "fn t(tensor<signed, [4]> a) → signed { return reduce via sum exclusive 3 with a let x with y { return x + y } } main { }",
             DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
     ] {
@@ -712,13 +712,13 @@ fn authored_range_lockstep_length_diagnostics() {
         ),
         (
             false,
-            "fn t(int n) → int { return reduce via sum exclusive n with inclusive -1 let x with y { return x + y } } main { }",
+            "fn t(signed n) → signed { return reduce via sum exclusive n with inclusive -1 let x with y { return x + y } } main { }",
             DiagnosticId::ForLoopLockstepLengthUnproven,
             None,
         ),
         (
             true,
-            "functio t(numerus n) → numerus { redde reducta via summa usque -1 cum ante n sit x cum y { redde x + y } } incipit { }",
+            "functio t(signatus n) → signatus { redde reducta via summa usque -1 cum ante n sit x cum y { redde x + y } } incipit { }",
             DiagnosticId::ForLoopLockstepLengthUnproven,
             None,
         ),
@@ -913,15 +913,15 @@ fn clif_qualify_lockstep_tensor_first_behavior_case() {
         .with_dev_locale_root()
         .with_target(Target::MirClif);
     let source = r#"
-fn sums(tensor<int, [3]> a) → int { return reduce via sum from a with exclusive 3 let x with i { return x + i } }
-fn reversed(tensor<int, [3]> a) → int { return reduce via sum exclusive 3 with a let i with x { return x + i } }
-fn converted(tensor<int, [3]> a) → f32 { return reduce via sum from a with exclusive 3 let x ↦ f32 with i { return x + (i ↦ f32) } }
-fn converted_extra(tensor<int, [3]> a) → f32 { return reduce via sum from a with exclusive 3 let x with i ↦ f32 { return (x ↦ f32) + i } }
-fn multiple(tensor<int, [3]> a, tensor<int, [3]> b) → int { return reduce via sum from a with b with exclusive 3 let x with y with i { return x + y + i } }
-fn first(tensor<int, [3]> a) → int ∪ none { return reduce via first from a with exclusive 3 let x with i { return i ≡ 1 } }
-fn positional(tensor<int, [3]> a) → int { return reduce via argmax from a with exclusive 3 let x with i { return x + i } }
-fn empty(tensor<int, [0]> a) → int ∪ none { return reduce via argmin from a with exclusive 0 let x with i { return x + i } }
-fn fallback(tensor<int, [0]> a) → int { return reduce via argmax from a with exclusive 0 let x with i { return x + i } coalesce 7 }
+fn sums(tensor<signed, [3]> a) → signed { return reduce via sum from a with exclusive 3 let x with i { return x + i } }
+fn reversed(tensor<signed, [3]> a) → signed { return reduce via sum exclusive 3 with a let i with x { return x + i } }
+fn converted(tensor<signed, [3]> a) → f32 { return reduce via sum from a with exclusive 3 let x ↦ f32 with i { return x + (i ↦ f32) } }
+fn converted_extra(tensor<signed, [3]> a) → f32 { return reduce via sum from a with exclusive 3 let x with i ↦ f32 { return (x ↦ f32) + i } }
+fn multiple(tensor<signed, [3]> a, tensor<signed, [3]> b) → signed { return reduce via sum from a with b with exclusive 3 let x with y with i { return x + y + i } }
+fn first(tensor<signed, [3]> a) → signed ∪ none { return reduce via first from a with exclusive 3 let x with i { return i ≡ 1 } }
+fn positional(tensor<signed, [3]> a) → signed { return reduce via argmax from a with exclusive 3 let x with i { return x + i } }
+fn empty(tensor<signed, [0]> a) → signed ∪ none { return reduce via argmin from a with exclusive 0 let x with i { return x + i } }
+fn fallback(tensor<signed, [0]> a) → signed { return reduce via argmax from a with exclusive 0 let x with i { return x + i } coalesce 7 }
 main { }
 "#;
     let mut unit = analyze_source(
@@ -962,7 +962,7 @@ main { }
             .any(|error| error.diagnostic_id == Some(DiagnosticId::ReductionLockstepUnsupported)),
         "{errors:?}"
     );
-    let optional = "fn fold(tensor<int ∪ none, [2]> a) → int { return reduce via sum from a with exclusive 2 let x with i { return i + (x coalesce 0) } } main { }";
+    let optional = "fn fold(tensor<signed ∪ none, [2]> a) → signed { return reduce via sum from a with exclusive 2 let x with i { return i + (x coalesce 0) } } main { }";
     let mut unit = analyze_source(
         &Session::new(cfg.clone().with_target(Target::HirFaber)),
         "optional.fab",

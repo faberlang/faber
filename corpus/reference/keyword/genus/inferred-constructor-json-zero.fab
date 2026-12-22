@@ -32,7 +32,7 @@ fn doc() → json {
     return _ { "x": 7 }
 }
 
-fn cells(tensor<f32, [2, 2]> t) → int {
+fn cells(tensor<f32, [2, 2]> t) → signed {
     return t.shape()[0]
 }
 

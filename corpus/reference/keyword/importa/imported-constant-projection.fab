@@ -43,7 +43,7 @@ import from "norma:console"
 import from "./matrix"
 
 main {
-    let list<list<int>> grid ← matrix.GRID
+    let list<list<signed>> grid ← matrix.GRID
     console.out ⇇ "§\n"(grid[1][0])
 }
 

@@ -28,7 +28,7 @@ fn saturated_loss(f64 a, f64 b) → f64 {
     return -(b - total.ln())
 }
 
-fn outside(f32 got, f64 want) → int {
+fn outside(f32 got, f64 want) → signed {
     let _ bits ← (got ↦ b32) ↦ u32
     let _ exponent ← bits ⇒ 23 ∧ 255 ∷ u32
 
@@ -45,7 +45,7 @@ main {
     let _ grads ← entropy_one_backward(logits, targets, null, 2.5)
     let tensor<f32, [2]> dx ← grads[0]
     let f64 p ← row_prob(0.5, -0.75)
-    mut int bad ← outside(dx[[0]], 2.5 * (p - 2.0)) + outside(dx[[1]], 2.5 * (0.5 - p))
+    mut signed bad ← outside(dx[[0]], 2.5 * (p - 2.0)) + outside(dx[[1]], 2.5 * (0.5 - p))
 
     # The rare class probability is tiny, so the log-softmax reference and the
     # ruled gradient stay finite and agree with finite differences.

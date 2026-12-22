@@ -57,7 +57,7 @@ struct Kind {
 const KINDS: [Kind; 7] = [
     Kind {
         label: "bounded list",
-        ty: "list<int, size 4>",
+        ty: "list<signed, size 4>",
         init: "[1, 2]",
         read_b: "print b[0]",
         write_a: "a[0] ← 9",
@@ -84,7 +84,7 @@ const KINDS: [Kind; 7] = [
     },
     Kind {
         label: "bounded queue",
-        ty: "queue<int, size 2>",
+        ty: "queue<signed, size 2>",
         init: "empty",
         read_b: "print b.length()",
         write_a: "a.append(1)",
@@ -93,7 +93,7 @@ const KINDS: [Kind; 7] = [
     },
     Kind {
         label: "ranged list",
-        ty: "list<int, size 0 ‥ 4>",
+        ty: "list<signed, size 0 ‥ 4>",
         init: "[1, 2]",
         read_b: "print b.length()",
         write_a: "a[0] ← 9",
@@ -102,7 +102,7 @@ const KINDS: [Kind; 7] = [
     },
     Kind {
         label: "bounded stack",
-        ty: "stack<int, size 2>",
+        ty: "stack<signed, size 2>",
         init: "empty",
         read_b: "print b.length()",
         write_a: "a.append(1)",
@@ -384,7 +384,7 @@ fn an_own_argument_after_the_view_last_use_is_accepted() {
 
 #[test]
 fn ref_over_a_scalar_vector_or_matrix_is_still_refused() {
-    let scalar = "main {\n    let int a ← 1\n    ref int b ← a\n    print b\n}\n";
+    let scalar = "main {\n    let signed a ← 1\n    ref signed b ← a\n    print b\n}\n";
     assert_eq!(
         error_diagnostics(scalar),
         [("SEM008", Some(DiagnosticId::ScalarAccessMarker))]
@@ -567,8 +567,8 @@ fn inferred_bounded_view_retains_ref_type_in_hir() {
     let result = crate::test_support::analyze_source_la(
         r"
 incipit {
-    varia lista<numerus, magnitudo 4> a ← [1, 2]
-    de lista<numerus, magnitudo 4> b ← a
+    varia lista<signatus, magnitudo 4> a ← [1, 2]
+    de lista<signatus, magnitudo 4> b ← a
     sit _ c ← b
     nota c[0]
 }
@@ -585,8 +585,8 @@ incipit {
 #[test]
 fn inferred_unbounded_and_class_ref_bindings_remain_accepted() {
     for source in [
-        "fn inspect(ref list<int> b) → void {\n let _ c ← b\n print c.length()\n}\nmain {}",
-        "class Cell { mut int value }\nfn inspect(ref Cell b) → void {\n let _ c ← b\n print c.value\n}\nmain {}",
+        "fn inspect(ref list<signed> b) → void {\n let _ c ← b\n print c.length()\n}\nmain {}",
+        "class Cell { mut signed value }\nfn inspect(ref Cell b) → void {\n let _ c ← b\n print c.value\n}\nmain {}",
     ] {
         let found = error_diagnostics(source);
         assert!(found.is_empty(), "{source}: {found:?}");
@@ -672,10 +672,10 @@ fn bounded_ref_view_closure_capture_reports_name() {
 #[test]
 fn nested_bounded_view_capture_is_refused_but_closure_local_is_not() {
     let nested = "main {
-    mut list<int, size 4> a ← [1]
-    ref list<int, size 4> b ← a
+    mut list<signed, size 4> a ← [1]
+    ref list<signed, size 4> b ← a
     let () → void outer ← fn () → void {
-        let () → int inner ← fn () → int ∴ b[0]
+        let () → signed inner ← fn () → signed ∴ b[0]
         print inner()
     }
     outer()
@@ -691,9 +691,9 @@ fn nested_bounded_view_capture_is_refused_but_closure_local_is_not() {
         "{found:?}"
     );
     let local = "main {
-    let () → int read ← fn () → int {
-        mut list<int, size 4> a ← [1]
-        ref list<int, size 4> b ← a
+    let () → signed read ← fn () → signed {
+        mut list<signed, size 4> a ← [1]
+        ref list<signed, size 4> b ← a
         return b[0]
     }
     print read()
@@ -736,7 +736,7 @@ fn bounded_ref_parameter_closure_capture_reports_name() {
             result.diagnostics
         );
     }
-    let source = "fn inspect(ref list<int> b) → void {\n    let () capture → void read ← fn () capture → void { print b.length() }\n    read()\n}\nmain {}\n";
+    let source = "fn inspect(ref list<signed> b) → void {\n    let () capture → void read ← fn () capture → void { print b.length() }\n    read()\n}\nmain {}\n";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
@@ -775,10 +775,11 @@ fn nested_closure_captures_bounded_ref_closure_parameter() {
             result.diagnostics
         );
     }
-    let unbounded = "main {\n    let _ outer ← fn (ref list<int> b) → void {\n        let () capture → void inner ← fn () capture → void { print b.length() }\n        inner()\n    }\n}\n";
+    let unbounded = "main {\n    let _ outer ← fn (ref list<signed> b) → void {\n        let () capture → void inner ← fn () capture → void { print b.length() }\n        inner()\n    }\n}\n";
     let unbounded_found = error_diagnostics(unbounded);
     assert!(unbounded_found.is_empty(), "{unbounded_found:?}");
-    let direct = "main {\n    let _ read ← fn (ref list<int, size 4> b) → void { print b[0] }\n}\n";
+    let direct =
+        "main {\n    let _ read ← fn (ref list<signed, size 4> b) → void { print b[0] }\n}\n";
     let direct_found = error_diagnostics(direct);
     assert!(direct_found.is_empty(), "{direct_found:?}");
 }
@@ -862,9 +863,9 @@ fn pages_runtime_corpus_case_analyzes_cleanly() {
 
 #[test]
 fn bounded_view_return_reports_name_and_closure_uses_own_return_context() {
-    let source = "fn make() → ref list<int, size 4> {
-    let list<int, size 4> a ← [1]
-    ref list<int, size 4> b ← a
+    let source = "fn make() → ref list<signed, size 4> {
+    let list<signed, size 4> a ← [1]
+    ref list<signed, size 4> b ← a
     return b
 }
 main {}";
@@ -887,7 +888,7 @@ main {}";
     );
 
     let closure = "main {
-    let _ id ← fn (ref list<int, size 4> a) → ref list<int, size 4> ∴ a
+    let _ id ← fn (ref list<signed, size 4> a) → ref list<signed, size 4> ∴ a
 }";
     let closure_found = error_diagnostics(closure);
     assert!(closure_found.is_empty(), "{closure_found:?}");
@@ -968,9 +969,9 @@ fn repointing_bounded_ref_view_freezes_new_source_until_last_use() {
 
     // Bounded stack uses mutating method `append` like bounded queue.
     let stack_live = "main {
-    mut stack<int, size 2> a ← empty
-    mut stack<int, size 2> other ← empty
-    ref stack<int, size 2> cur ← a
+    mut stack<signed, size 2> a ← empty
+    mut stack<signed, size 2> other ← empty
+    ref stack<signed, size 2> cur ← a
     cur ← other
     other.append(1)
     print cur.length()
@@ -981,9 +982,9 @@ fn repointing_bounded_ref_view_freezes_new_source_until_last_use() {
         [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
     );
     let stack_dead = "main {
-    mut stack<int, size 2> a ← empty
-    mut stack<int, size 2> other ← empty
-    ref stack<int, size 2> cur ← a
+    mut stack<signed, size 2> a ← empty
+    mut stack<signed, size 2> other ← empty
+    ref stack<signed, size 2> cur ← a
     cur ← other
     print cur.length()
     other.append(1)
@@ -1043,9 +1044,9 @@ fn repointing_bounded_ref_view_through_chain_freezes_inherited_root() {
 #[test]
 fn repointing_bounded_ref_view_releases_prior_source_and_tracks_repoint_back() {
     let write_old_after_repoint = "main {
-    mut list<int, size 4> a ← [1, 2]
-    mut list<int, size 4> b ← [3, 4]
-    ref list<int, size 4> cur ← a
+    mut list<signed, size 4> a ← [1, 2]
+    mut list<signed, size 4> b ← [3, 4]
+    ref list<signed, size 4> cur ← a
     print cur[0]
     cur ← b
     a[0] ← 9
@@ -1056,9 +1057,9 @@ fn repointing_bounded_ref_view_releases_prior_source_and_tracks_repoint_back() {
     assert!(write_old_found.is_empty(), "{write_old_found:?}");
 
     let repoint_back_while_live = "main {
-    mut list<int, size 4> a ← [1, 2]
-    mut list<int, size 4> b ← [3, 4]
-    ref list<int, size 4> cur ← a
+    mut list<signed, size 4> a ← [1, 2]
+    mut list<signed, size 4> b ← [3, 4]
+    ref list<signed, size 4> cur ← a
     print cur[0]
     cur ← b
     print cur[0]
@@ -1073,9 +1074,9 @@ fn repointing_bounded_ref_view_releases_prior_source_and_tracks_repoint_back() {
     );
 
     let repoint_back_after_last_use = "main {
-    mut list<int, size 4> a ← [1, 2]
-    mut list<int, size 4> b ← [3, 4]
-    ref list<int, size 4> cur ← a
+    mut list<signed, size 4> a ← [1, 2]
+    mut list<signed, size 4> b ← [3, 4]
+    ref list<signed, size 4> cur ← a
     print cur[0]
     cur ← b
     print cur[0]
@@ -1091,9 +1092,9 @@ fn repointing_bounded_ref_view_releases_prior_source_and_tracks_repoint_back() {
 #[test]
 fn repointing_bounded_ref_view_in_branch_keeps_both_sources_borrowed_until_last_use() {
     let write_new_after_branch = "main {
-    mut list<int, size 4> a ← [1, 2]
-    mut list<int, size 4> b ← [3, 4]
-    ref list<int, size 4> cur ← a
+    mut list<signed, size 4> a ← [1, 2]
+    mut list<signed, size 4> b ← [3, 4]
+    ref list<signed, size 4> cur ← a
     if true {
         cur ← b
     }
@@ -1107,9 +1108,9 @@ fn repointing_bounded_ref_view_in_branch_keeps_both_sources_borrowed_until_last_
     );
 
     let write_old_after_branch = "main {
-    mut list<int, size 4> a ← [1, 2]
-    mut list<int, size 4> b ← [3, 4]
-    ref list<int, size 4> cur ← a
+    mut list<signed, size 4> a ← [1, 2]
+    mut list<signed, size 4> b ← [3, 4]
+    ref list<signed, size 4> cur ← a
     if true {
         cur ← b
     }
@@ -1123,9 +1124,9 @@ fn repointing_bounded_ref_view_in_branch_keeps_both_sources_borrowed_until_last_
     );
 
     let write_both_after_last_use = "main {
-    mut list<int, size 4> a ← [1, 2]
-    mut list<int, size 4> b ← [3, 4]
-    ref list<int, size 4> cur ← a
+    mut list<signed, size 4> a ← [1, 2]
+    mut list<signed, size 4> b ← [3, 4]
+    ref list<signed, size 4> cur ← a
     if true {
         cur ← b
     }
@@ -1202,7 +1203,7 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
                 bind_other.clone(),
                 bind_cur.clone(),
                 bind_v.clone(),
-                "mut int i ← 0".to_owned(),
+                "mut signed i ← 0".to_owned(),
                 "for ∞ while i ≺ 2 {".to_owned(),
                 "    v ← cur".to_owned(),
                 "    cur ← other".to_owned(),
@@ -1225,7 +1226,7 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
                 bind_other.clone(),
                 bind_cur.clone(),
                 bind_v.clone(),
-                "mut int i ← 0".to_owned(),
+                "mut signed i ← 0".to_owned(),
                 "for ∞ while i ≺ 2 {".to_owned(),
                 "    v ← cur".to_owned(),
                 "    cur ← other".to_owned(),
@@ -1248,7 +1249,7 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
                 bind_other,
                 bind_cur,
                 bind_v,
-                "mut int i ← 0".to_owned(),
+                "mut signed i ← 0".to_owned(),
                 "for ∞ while i ≺ 2 {".to_owned(),
                 "    v ← cur".to_owned(),
                 "    cur ← other".to_owned(),
@@ -1279,11 +1280,11 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
 
     // Multi-hop loop-carried propagation (`w ← v; v ← cur; cur ← other`).
     let multi_hop = "main {
-    mut list<int, size 4> a ← [1, 2]
-    mut list<int, size 4> other ← [3, 4]
-    ref list<int, size 4> cur ← a
-    ref list<int, size 4> v ← a
-    ref list<int, size 4> w ← a
+    mut list<signed, size 4> a ← [1, 2]
+    mut list<signed, size 4> other ← [3, 4]
+    ref list<signed, size 4> cur ← a
+    ref list<signed, size 4> v ← a
+    ref list<signed, size 4> w ← a
     for exclusive 3 {
         w ← v
         v ← cur
@@ -1300,9 +1301,9 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
 
     // Loop back-edge write before lexically-later re-point (`other[0] ← 9; print cur[0]; cur ← other`).
     let back_edge_write = "main {
-    mut list<int, size 4> a ← [1, 2]
-    mut list<int, size 4> other ← [3, 4]
-    ref list<int, size 4> cur ← a
+    mut list<signed, size 4> a ← [1, 2]
+    mut list<signed, size 4> other ← [3, 4]
+    ref list<signed, size 4> cur ← a
     for exclusive 2 {
         other[0] ← 9
         print cur[0]
@@ -1319,9 +1320,9 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
 #[test]
 fn unbounded_and_class_ref_captures_are_not_bounded_view_escapes() {
     let sources = [
-        "fn inspect(ref list<int, [1 … ∞]> b) → void {\n    let () capture → void read ← fn () capture → void { print b.length() }\n    read()\n}\nmain {}\n",
-        "fn inspect(ref list<int> b) → void {\n    let () capture → void read ← fn () capture → void { print b.length() }\n    read()\n}\nmain {}\n",
-        "class Cell {\n    mut int value\n}\nfn inspect(ref Cell b) → void {\n    let () capture → void read ← fn () capture → void { print b.value }\n    read()\n}\nmain {}\n",
+        "fn inspect(ref list<signed, [1 … ∞]> b) → void {\n    let () capture → void read ← fn () capture → void { print b.length() }\n    read()\n}\nmain {}\n",
+        "fn inspect(ref list<signed> b) → void {\n    let () capture → void read ← fn () capture → void { print b.length() }\n    read()\n}\nmain {}\n",
+        "class Cell {\n    mut signed value\n}\nfn inspect(ref Cell b) → void {\n    let () capture → void read ← fn () capture → void { print b.value }\n    read()\n}\nmain {}\n",
     ];
     for source in sources {
         let found = error_diagnostics(source);
@@ -1370,8 +1371,8 @@ fn bounded_view_store_assignment_is_refused_but_repoint_is_allowed() {
 #[test]
 fn bounded_view_store_field_and_parameter_use_escape_diagnostic() {
     let sources = [
-        "class Holder { mut list<int, size 4> values }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut Holder h ← Holder { values = [2] }\n    h.values ← b\n}",
-        "fn use_view(ref list<int, size 4> b) → void {\n    mut list<int, size 4> dst ← [2]\n    dst ← b\n}\nmain {}",
+        "class Holder { mut list<signed, size 4> values }\nmain {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut Holder h ← Holder { values = [2] }\n    h.values ← b\n}",
+        "fn use_view(ref list<signed, size 4> b) → void {\n    mut list<signed, size 4> dst ← [2]\n    dst ← b\n}\nmain {}",
     ];
     for source in sources {
         let found = error_diagnostics(source);
@@ -1386,7 +1387,7 @@ fn bounded_view_store_field_and_parameter_use_escape_diagnostic() {
             "{found:?}"
         );
     }
-    let ordinary = "main {\n    let list<int, size 4> a ← [1]\n    mut list<int, size 4> dst ← [2]\n    dst ← a\n}";
+    let ordinary = "main {\n    let list<signed, size 4> a ← [1]\n    mut list<signed, size 4> dst ← [2]\n    dst ← a\n}";
     let found = error_diagnostics(ordinary);
     assert!(
         found
@@ -1426,12 +1427,12 @@ fn bounded_view_store_own_init_and_call_are_refused() {
 #[test]
 fn bounded_view_store_conversion_aggregate_and_parameter_name() {
     let cases = [
-        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<int, size 4> dst ← [2]\n    dst ↤ b\n}",
-        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let _ values ← [b]\n}",
-        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let tuple<list<int, size 4>, int> values ← [b, 1]\n}",
-        "class Holder { mut list<int, size 4> values }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut Holder h ← Holder { values = [2] }\n    h.values ← b\n}",
-        "fn use_view(ref list<int, size 4> b) → void {\n    mut list<int, size 4> dst ← [2]\n    dst ← b\n}\nmain {}",
-        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<list<int, size 4>> values ← []\n    values.append(b)\n}",
+        "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut list<signed, size 4> dst ← [2]\n    dst ↤ b\n}",
+        "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let _ values ← [b]\n}",
+        "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let tuple<list<signed, size 4>, signed> values ← [b, 1]\n}",
+        "class Holder { mut list<signed, size 4> values }\nmain {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut Holder h ← Holder { values = [2] }\n    h.values ← b\n}",
+        "fn use_view(ref list<signed, size 4> b) → void {\n    mut list<signed, size 4> dst ← [2]\n    dst ← b\n}\nmain {}",
+        "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut list<list<signed, size 4>> values ← []\n    values.append(b)\n}",
     ];
     for source in cases {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -1474,10 +1475,10 @@ fn bounded_view_store_conversion_aggregate_and_parameter_name() {
 #[test]
 fn bounded_view_store_does_not_reject_scalar_reads_or_unbounded_refs() {
     let cases = [
-        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let _ values ← [b[0]]\n    print values[0]\n}",
-        "main {\n    let list<int> a ← [1]\n    ref list<int> b ← a\n    mut list<int> c ← []\n    c ← b\n    print c.length()\n}",
-        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let list<int, size 4> c ← copy b\n    print c[0]\n}",
-        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<int, size 4> c ← [2]\n    c ← copy b\n    print c[0]\n}",
+        "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let _ values ← [b[0]]\n    print values[0]\n}",
+        "main {\n    let list<signed> a ← [1]\n    ref list<signed> b ← a\n    mut list<signed> c ← []\n    c ← b\n    print c.length()\n}",
+        "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let list<signed, size 4> c ← copy b\n    print c[0]\n}",
+        "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut list<signed, size 4> c ← [2]\n    c ← copy b\n    print c[0]\n}",
     ];
     for source in cases {
         let found = error_diagnostics(source);
@@ -1487,7 +1488,7 @@ fn bounded_view_store_does_not_reject_scalar_reads_or_unbounded_refs() {
 
 #[test]
 fn bounded_view_store_latin_reports_e1832() {
-    let source = "incipit {\n    sit lista<numerus, magnitudo 4> a ← [1]\n    de lista<numerus, magnitudo 4> b ← a\n    varia lista<numerus, magnitudo 4> c ← [2]\n    c ← b\n}";
+    let source = "incipit {\n    sit lista<signatus, magnitudo 4> a ← [1]\n    de lista<signatus, magnitudo 4> b ← a\n    varia lista<signatus, magnitudo 4> c ← [2]\n    c ← b\n}";
     let result = crate::test_support::analyze_source_la(source);
     let diagnostic = result
         .diagnostics
@@ -1524,7 +1525,7 @@ fn bounded_view_store_mut_init_is_refused() {
 
 #[test]
 fn bounded_view_store_user_method_mut_argument_is_refused() {
-    let source = "class Consumer {\n    fn take(mut list<int, size 4> xs) → void { xs[0] ← 3 }\n}\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let Consumer consumer ← Consumer {}\n    consumer.take(mut b)\n}";
+    let source = "class Consumer {\n    fn take(mut list<signed, size 4> xs) → void { xs[0] ← 3 }\n}\nmain {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let Consumer consumer ← Consumer {}\n    consumer.take(mut b)\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
@@ -1534,13 +1535,13 @@ fn bounded_view_store_user_method_mut_argument_is_refused() {
 
 #[test]
 fn bounded_view_store_struct_literal_is_refused() {
-    let source = "class Holder { mut list<int, size 4> values }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let Holder h ← Holder { values = b }\n}";
+    let source = "class Holder { mut list<signed, size 4> values }\nmain {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let Holder h ← Holder { values = b }\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
         "{found:?}"
     );
-    let control = "class Holder { mut list<int, size 4> values }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let Holder h ← Holder { values = [2] }\n    print h.values[0]\n}";
+    let control = "class Holder { mut list<signed, size 4> values }\nmain {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let Holder h ← Holder { values = [2] }\n    print h.values[0]\n}";
     let found = error_diagnostics(control);
     assert!(found.is_empty(), "{found:?}");
 }
@@ -1549,19 +1550,19 @@ fn bounded_view_store_struct_literal_is_refused() {
 fn bounded_view_escapes_carry_the_catalog_issue_discriminator() {
     let cases = [
         (
-            "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<int, size 4> c ← [2]\n    c ← b\n}\n",
+            "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut list<signed, size 4> c ← [2]\n    c ← b\n}\n",
             DiagnosticId::RefViewEscapeStore,
             "ref_view_escape_store",
             "keep the view in a local ref binding instead of storing it",
         ),
         (
-            "fn make() → ref list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    return b\n}\nmain {}\n",
+            "fn make() → ref list<signed, size 4> {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    return b\n}\nmain {}\n",
             DiagnosticId::RefViewEscapeReturn,
             "ref_view_escape_return",
             "return a ref view only when its roots are borrowed inputs",
         ),
         (
-            "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let () → void read ← fn () → void { print b[0] }\n    read()\n}\n",
+            "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let () → void read ← fn () → void { print b[0] }\n    read()\n}\n",
             DiagnosticId::RefViewEscapeClosure,
             "ref_view_escape_closure",
             "pass the source to the closure instead of capturing the view",
@@ -1690,7 +1691,7 @@ fn bounded_view_escape_corpus_sources_report_the_pinned_diagnostics() {
 fn bounded_view_store_conditional_cannot_hide_view() {
     for value in ["true ✓ b ✗ [3]", "true ✓ [3] ✗ b"] {
         let source = format!(
-            "main {{\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<int, size 4> dst ← [2]\n    dst ← {value}\n}}"
+            "main {{\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut list<signed, size 4> dst ← [2]\n    dst ← {value}\n}}"
         );
         let found = error_diagnostics(&source);
         assert!(
@@ -1699,7 +1700,7 @@ fn bounded_view_store_conditional_cannot_hide_view() {
         );
     }
     // A scalar read in the condition does not make the resulting value a view.
-    let source = "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut int dst ← 0\n    dst ← b[0] ≻ 0 ✓ 1 ✗ 2\n}";
+    let source = "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut signed dst ← 0\n    dst ← b[0] ≻ 0 ✓ 1 ✗ 2\n}";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
@@ -1707,12 +1708,12 @@ fn bounded_view_store_conditional_cannot_hide_view() {
 #[test]
 fn conditional_bounded_ref_tracks_both_sources_and_last_use() {
     for bind in [
-        "ref list<int, size 4> b ← true ✓ a ✗ other",
-        "ref list<int, size 4> b ← a\n    b ← true ✓ other ✗ a",
+        "ref list<signed, size 4> b ← true ✓ a ✗ other",
+        "ref list<signed, size 4> b ← a\n    b ← true ✓ other ✗ a",
     ] {
         for source in ["a", "other"] {
             let prefix = format!(
-                "main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    {bind}\n"
+                "main {{\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> other ← [2]\n    {bind}\n"
             );
             let blocked = format!("{prefix}    {source}[0] ← 9\n    print b[0]\n}}");
             let found = error_diagnostics(&blocked);
@@ -1729,13 +1730,13 @@ fn conditional_bounded_ref_tracks_both_sources_and_last_use() {
 
 #[test]
 fn conditional_bounded_ref_escape_and_move_are_refused() {
-    let source = "fn make() → ref list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    let list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← true ✓ a ✗ other\n    return b\n}\nmain {}";
+    let source = "fn make() → ref list<signed, size 4> {\n    let list<signed, size 4> a ← [1]\n    let list<signed, size 4> other ← [2]\n    ref list<signed, size 4> b ← true ✓ a ✗ other\n    return b\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
         "{found:?}"
     );
-    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← true ✓ a ✗ other\n    let _ moved ← own other\n    print b[0]\n}";
+    let source = "main {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> other ← [2]\n    ref list<signed, size 4> b ← true ✓ a ✗ other\n    let _ moved ← own other\n    print b[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))),
@@ -1745,7 +1746,7 @@ fn conditional_bounded_ref_escape_and_move_are_refused() {
 
 #[test]
 fn conditional_repoint_inherits_view_roots_across_loop_iterations() {
-    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> first ← a\n    ref list<int, size 4> second ← other\n    ref list<int, size 4> cur ← first\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        cur ← true ✓ first ✗ second\n        i ← i + 1\n    }\n    other[0] ← 9\n    print cur[0]\n}";
+    let source = "main {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> other ← [2]\n    ref list<signed, size 4> first ← a\n    ref list<signed, size 4> second ← other\n    ref list<signed, size 4> cur ← first\n    mut signed i ← 0\n    for ∞ while i ≺ 2 {\n        cur ← true ✓ first ✗ second\n        i ← i + 1\n    }\n    other[0] ← 9\n    print cur[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
@@ -1791,10 +1792,10 @@ fn conditional_repoint_corpus_reports_write_while_borrowed() {
 #[test]
 fn conditional_bounded_ref_with_temporary_tracks_named_source() {
     for bind in [
-        "ref list<int, size 4> b ← true ✓ a ✗ [2]",
-        "ref list<int, size 4> b ← a\n    b ← true ✓ [2] ✗ a",
+        "ref list<signed, size 4> b ← true ✓ a ✗ [2]",
+        "ref list<signed, size 4> b ← a\n    b ← true ✓ [2] ✗ a",
     ] {
-        let prefix = format!("main {{\n    mut list<int, size 4> a ← [1]\n    {bind}\n");
+        let prefix = format!("main {{\n    mut list<signed, size 4> a ← [1]\n    {bind}\n");
         let blocked = format!("{prefix}    a[0] ← 9\n    print b[0]\n}}");
         let found = error_diagnostics(&blocked);
         assert!(
@@ -1809,13 +1810,13 @@ fn conditional_bounded_ref_with_temporary_tracks_named_source() {
 
 #[test]
 fn conditional_bounded_ref_with_temporary_blocks_move_and_return() {
-    let source = "main {\n    mut list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← true ✓ a ✗ [2]\n    let _ moved ← own a\n    print b[0]\n}";
+    let source = "main {\n    mut list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← true ✓ a ✗ [2]\n    let _ moved ← own a\n    print b[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))),
         "{found:?}"
     );
-    let source = "fn make() → ref list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← true ✓ [2] ✗ a\n    return b\n}\nmain {}";
+    let source = "fn make() → ref list<signed, size 4> {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← true ✓ [2] ✗ a\n    return b\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -1825,7 +1826,7 @@ fn conditional_bounded_ref_with_temporary_blocks_move_and_return() {
 
 #[test]
 fn conditional_repoint_with_temporary_in_loop_tracks_source() {
-    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← a\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        b ← true ✓ other ✗ [3]\n        i ← i + 1\n    }\n    other[0] ← 9\n    print b[0]\n}";
+    let source = "main {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> other ← [2]\n    ref list<signed, size 4> b ← a\n    mut signed i ← 0\n    for ∞ while i ≺ 2 {\n        b ← true ✓ other ✗ [3]\n        i ← i + 1\n    }\n    other[0] ← 9\n    print b[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
@@ -1843,7 +1844,7 @@ fn mixed_bounded_conditional_freezes_text_and_queue_sources() {
             "a[0] ← 'x'",
         ),
         ("ascii<size 8>", "'abcdefgh'", "'ijklmnop'", "a[0] ← 'x'"),
-        ("queue<int, size 2>", "empty", "empty", "a.append(1)"),
+        ("queue<signed, size 2>", "empty", "empty", "a.append(1)"),
     ] {
         let prefix = format!(
             "main {{\n    mut {ty} a ← {init}\n    ref {ty} b ← true ✓ a ✗ {alternative}\n"
@@ -1862,11 +1863,10 @@ fn mixed_bounded_conditional_freezes_text_and_queue_sources() {
 
 #[test]
 fn mixed_bounded_conditional_still_refuses_store_and_closure_escape() {
-    let prefix =
-        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← true ✓ a ✗ [2]\n";
+    let prefix = "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← true ✓ a ✗ [2]\n";
     for (tail, id) in [
         (
-            "    mut list<int, size 4> c ← [3]\n    c ← b\n}",
+            "    mut list<signed, size 4> c ← [3]\n    c ← b\n}",
             DiagnosticId::RefViewEscapeStore,
         ),
         (
@@ -1884,14 +1884,14 @@ fn mixed_bounded_conditional_still_refuses_store_and_closure_escape() {
 #[test]
 fn mixed_parameter_and_temporary_view_cannot_escape() {
     for body in [
-        "ref list<int, size 4> b ← true ✓ self.values ✗ [2]\n    return b",
-        "ref list<int, size 4> b ← true ✓ [2] ✗ self.values\n    ref list<int, size 4> c ← b\n    return c",
-        "ref list<int, size 4> b ← self.values\n    b ← true ✓ self.values ✗ [2]\n    return b",
-        "ref list<int, size 4> b ← self.values\n    b ← [2]\n    return b",
-        "ref list<int, size 4> b ← self.values\n    ref list<int, size 4> c ← self.values\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        c ← b\n        b ← true ✓ self.values ✗ [2]\n        i ← i + 1\n    }\n    return c",
+        "ref list<signed, size 4> b ← true ✓ self.values ✗ [2]\n    return b",
+        "ref list<signed, size 4> b ← true ✓ [2] ✗ self.values\n    ref list<signed, size 4> c ← b\n    return c",
+        "ref list<signed, size 4> b ← self.values\n    b ← true ✓ self.values ✗ [2]\n    return b",
+        "ref list<signed, size 4> b ← self.values\n    b ← [2]\n    return b",
+        "ref list<signed, size 4> b ← self.values\n    ref list<signed, size 4> c ← self.values\n    mut signed i ← 0\n    for ∞ while i ≺ 2 {\n        c ← b\n        b ← true ✓ self.values ✗ [2]\n        i ← i + 1\n    }\n    return c",
     ] {
         let source = format!(
-            "class Holder {{\n    let list<int, size 4> values\n    fn identity() → ref list<int, size 4> {{\n        {body}\n    }}\n}}\nmain {{}}\n"
+            "class Holder {{\n    let list<signed, size 4> values\n    fn identity() → ref list<signed, size 4> {{\n        {body}\n    }}\n}}\nmain {{}}\n"
         );
         let found = error_diagnostics(&source);
         assert_eq!(
@@ -1901,9 +1901,9 @@ fn mixed_parameter_and_temporary_view_cannot_escape() {
         );
     }
     let replaced = "class Holder {
-    let list<int, size 4> values
-    fn identity() → ref list<int, size 4> {
-        ref list<int, size 4> b ← true ✓ self.values ✗ [2]
+    let list<signed, size 4> values
+    fn identity() → ref list<signed, size 4> {
+        ref list<signed, size 4> b ← true ✓ self.values ✗ [2]
         b ← self.values
         return b
     }
@@ -1915,8 +1915,8 @@ main {}
         "{:?}",
         error_diagnostics(replaced)
     );
-    let replaced_unmarked = "fn identity(list<int, size 4> a) → ref list<int, size 4> {
-    ref list<int, size 4> b ← true ✓ a ✗ [2]
+    let replaced_unmarked = "fn identity(list<signed, size 4> a) → ref list<signed, size 4> {
+    ref list<signed, size 4> b ← true ✓ a ✗ [2]
     b ← a
     return b
 }
@@ -1930,10 +1930,10 @@ main {}
 
 #[test]
 fn returned_conditional_bounded_view_freezes_both_arguments() {
-    let function = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> view ← true ✓ a ✗ b\n    return view\n}\n";
+    let function = "fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> {\n    ref list<signed, size 4> view ← true ✓ a ✗ b\n    return view\n}\n";
     for name in ["a", "b"] {
         let prefix = format!(
-            "{function}main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← choose(a, b)\n"
+            "{function}main {{\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> view ← choose(a, b)\n"
         );
         for (action, diagnostic) in [
             (format!("{name}[0] ← 9"), DiagnosticId::WriteWhileBorrowed),
@@ -1956,7 +1956,7 @@ fn returned_conditional_bounded_view_freezes_both_arguments() {
 
 #[test]
 fn returned_conditional_bounded_view_local_alternative_is_refused() {
-    let source = "fn choose(ref list<int, size 4> a) → ref list<int, size 4> {\n    let list<int, size 4> local ← [2]\n    ref list<int, size 4> view ← true ✓ a ✗ local\n    return view\n}\nmain {}";
+    let source = "fn choose(ref list<signed, size 4> a) → ref list<signed, size 4> {\n    let list<signed, size 4> local ← [2]\n    ref list<signed, size 4> view ← true ✓ a ✗ local\n    return view\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -1966,14 +1966,14 @@ fn returned_conditional_bounded_view_local_alternative_is_refused() {
 
 #[test]
 fn returned_bounded_view_ignores_unreturned_argument() {
-    let source = "fn first(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> { return a }\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← first(a, b)\n    b[0] ← 9\n    print view[0]\n}";
+    let source = "fn first(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> { return a }\nmain {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> view ← first(a, b)\n    b[0] ← 9\n    print view[0]\n}";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
 fn direct_conditional_return_refuses_local_alternative() {
-    let source = "fn choose(ref list<int, size 4> a) → ref list<int, size 4> {\n    let list<int, size 4> local ← [2]\n    return true ✓ a ✗ local\n}\nmain {}";
+    let source = "fn choose(ref list<signed, size 4> a) → ref list<signed, size 4> {\n    let list<signed, size 4> local ← [2]\n    return true ✓ a ✗ local\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -1983,10 +1983,10 @@ fn direct_conditional_return_refuses_local_alternative() {
 
 #[test]
 fn forwarded_returned_view_freezes_both_arguments() {
-    let funcs = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nfn forward(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    return choose(a, b)\n}\n";
+    let funcs = "fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> {\n    ref list<signed, size 4> v ← true ✓ a ✗ b\n    return v\n}\nfn forward(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> {\n    return choose(a, b)\n}\n";
     for name in ["a", "b"] {
         let source = format!(
-            "{funcs}main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> v ← forward(a, b)\n    {name}[0] ← 9\n    print v[0]\n}}"
+            "{funcs}main {{\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> v ← forward(a, b)\n    {name}[0] ← 9\n    print v[0]\n}}"
         );
         let found = error_diagnostics(&source);
         assert!(
@@ -1998,7 +1998,7 @@ fn forwarded_returned_view_freezes_both_arguments() {
 
 #[test]
 fn returned_bounded_view_repoint_tracks_all_call_sources() {
-    let prefix = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    mut list<int, size 4> c ← [3]\n    ref list<int, size 4> v ← c\n    v ← choose(a, b)\n";
+    let prefix = "fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> {\n    ref list<signed, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    mut list<signed, size 4> c ← [3]\n    ref list<signed, size 4> v ← c\n    v ← choose(a, b)\n";
     for source in ["a", "b"] {
         let blocked =
             error_diagnostics(&format!("{prefix}    {source}[0] ← 9\n    print v[0]\n}}"));
@@ -2014,7 +2014,7 @@ fn returned_bounded_view_repoint_tracks_all_call_sources() {
 
 #[test]
 fn returned_bounded_view_tracks_loop_carried_call_sources() {
-    let source = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> cur ← a\n    ref list<int, size 4> v ← a\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        v ← cur\n        cur ← choose(a, b)\n        i ← i + 1\n    }\n    b[0] ← 9\n    print v[0]\n}";
+    let source = "fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> {\n    ref list<signed, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> cur ← a\n    ref list<signed, size 4> v ← a\n    mut signed i ← 0\n    for ∞ while i ≺ 2 {\n        v ← cur\n        cur ← choose(a, b)\n        i ← i + 1\n    }\n    b[0] ← 9\n    print v[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
@@ -2024,7 +2024,7 @@ fn returned_bounded_view_tracks_loop_carried_call_sources() {
 
 #[test]
 fn recursive_unresolved_bounded_return_still_freezes_known_arguments() {
-    let source = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b, bool again) → ref list<int, size 4> {\n    if again { return choose(a, b, false) }\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> v ← choose(a, b, false)\n    b[0] ← 9\n    print v[0]\n}";
+    let source = "fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b, bool again) → ref list<signed, size 4> {\n    if again { return choose(a, b, false) }\n    ref list<signed, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> v ← choose(a, b, false)\n    b[0] ← 9\n    print v[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
@@ -2037,18 +2037,18 @@ fn omitted_optional_argument_does_not_drop_other_possible_view_sources() {
     for (declarations, setup, callee) in [
         ("", "", "choose"),
         (
-            "class Selector {\n fn choose(ref list<int, size 4> a, bool again, ref list<int, size 4> ∪ none extra coalesce null) → ref list<int, size 4> {\n  if again { return self.choose(a, false) }\n  return a\n }\n}\n",
+            "class Selector {\n fn choose(ref list<signed, size 4> a, bool again, ref list<signed, size 4> ∪ none extra coalesce null) → ref list<signed, size 4> {\n  if again { return self.choose(a, false) }\n  return a\n }\n}\n",
             "let Selector selector ← Selector {}\n",
             "selector.choose",
         ),
     ] {
         let function = if declarations.is_empty() {
-            "fn choose(ref list<int, size 4> a, bool again, ref list<int, size 4> ∪ none extra coalesce null) → ref list<int, size 4> {\n if again { return choose(a, false) }\n return a\n}\n"
+            "fn choose(ref list<signed, size 4> a, bool again, ref list<signed, size 4> ∪ none extra coalesce null) → ref list<signed, size 4> {\n if again { return choose(a, false) }\n return a\n}\n"
         } else {
             declarations
         };
         let prefix = format!(
-            "{function}main {{\n {setup} mut list<int, size 4> a ← [1]\n ref list<int, size 4> view ← {callee}(a, false)\n"
+            "{function}main {{\n {setup} mut list<signed, size 4> a ← [1]\n ref list<signed, size 4> view ← {callee}(a, false)\n"
         );
         let blocked = error_diagnostics(&format!("{prefix} a[0] ← 9\n print view[0]\n}}"));
         let write_error = ("SEM052", Some(DiagnosticId::WriteWhileBorrowed));
@@ -2067,7 +2067,7 @@ fn omitted_optional_argument_does_not_drop_other_possible_view_sources() {
 
 #[test]
 fn named_actuals_on_ordinary_calls_are_refused_by_the_parser() {
-    let source = "fn first(ref list<int, size 4> a) → ref list<int, size 4> { return a }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> v ← first(a: a)\n    print v[0]\n}";
+    let source = "fn first(ref list<signed, size 4> a) → ref list<signed, size 4> { return a }\nmain {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> v ← first(a: a)\n    print v[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found
@@ -2079,10 +2079,10 @@ fn named_actuals_on_ordinary_calls_are_refused_by_the_parser() {
 
 #[test]
 fn method_call_bounded_view_tracks_returned_parameters() {
-    let funcs = "class Selector {\n fn choose(ref list<int, size 4> a, ref list<int, size 4> b, ref list<int, size 4> c) → ref list<int, size 4> { return true ✓ a ✗ b }\n}\n";
+    let funcs = "class Selector {\n fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b, ref list<signed, size 4> c) → ref list<signed, size 4> { return true ✓ a ✗ b }\n}\n";
     for root in ["a", "b"] {
         let prefix = format!(
-            "{funcs}main {{\n let Selector s ← Selector {{}}\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n mut list<int, size 4> c ← [3]\n ref list<int, size 4> v ← s.choose(a, b, c)\n"
+            "{funcs}main {{\n let Selector s ← Selector {{}}\n mut list<signed, size 4> a ← [1]\n mut list<signed, size 4> b ← [2]\n mut list<signed, size 4> c ← [3]\n ref list<signed, size 4> v ← s.choose(a, b, c)\n"
         );
         for (action, id) in [
             (format!("{root}[0] ← 9"), DiagnosticId::WriteWhileBorrowed),
@@ -2106,9 +2106,9 @@ fn method_call_bounded_view_tracks_returned_parameters() {
 
 #[test]
 fn forwarded_method_bounded_return_preserves_only_actual_sources() {
-    let funcs = "class Selector {\n fn choose(ref list<int, size 4> a, ref list<int, size 4> b, ref list<int, size 4> c) → ref list<int, size 4> { return true ✓ a ✗ b }\n}\nfn forward(ref list<int, size 4> a, ref list<int, size 4> b, ref list<int, size 4> c) → ref list<int, size 4> {\n let Selector s ← Selector {}\n return s.choose(a, b, c)\n}\n";
+    let funcs = "class Selector {\n fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b, ref list<signed, size 4> c) → ref list<signed, size 4> { return true ✓ a ✗ b }\n}\nfn forward(ref list<signed, size 4> a, ref list<signed, size 4> b, ref list<signed, size 4> c) → ref list<signed, size 4> {\n let Selector s ← Selector {}\n return s.choose(a, b, c)\n}\n";
     let prefix = format!(
-        "{funcs}main {{\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n mut list<int, size 4> c ← [3]\n ref list<int, size 4> v ← forward(a, b, c)\n"
+        "{funcs}main {{\n mut list<signed, size 4> a ← [1]\n mut list<signed, size 4> b ← [2]\n mut list<signed, size 4> c ← [3]\n ref list<signed, size 4> v ← forward(a, b, c)\n"
     );
     for root in ["a", "b"] {
         let found = error_diagnostics(&format!("{prefix} {root}[0] ← 9\n print v[0]\n}}"));
@@ -2123,7 +2123,7 @@ fn forwarded_method_bounded_return_preserves_only_actual_sources() {
 
 #[test]
 fn method_return_cannot_hide_a_local_origin() {
-    let source = "class Selector {\n fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> { return true ✓ a ✗ b }\n}\nfn leak(ref list<int, size 4> p) → ref list<int, size 4> {\n let Selector s ← Selector {}\n let list<int, size 4> local ← [2]\n return s.choose(p, local)\n}\nmain {}";
+    let source = "class Selector {\n fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> { return true ✓ a ✗ b }\n}\nfn leak(ref list<signed, size 4> p) → ref list<signed, size 4> {\n let Selector s ← Selector {}\n let list<signed, size 4> local ← [2]\n return s.choose(p, local)\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2133,7 +2133,7 @@ fn method_return_cannot_hide_a_local_origin() {
 
 #[test]
 fn indirect_bounded_ref_call_freezes_argument_until_last_use() {
-    let prefix = "main {\n let _ id ← fn (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n mut list<int, size 4> source ← [1]\n ref list<int, size 4> view ← id(source)\n";
+    let prefix = "main {\n let _ id ← fn (ref list<signed, size 4> a) → ref list<signed, size 4> ∴ a\n mut list<signed, size 4> source ← [1]\n ref list<signed, size 4> view ← id(source)\n";
     for (action, id) in [
         ("source[0] ← 9", DiagnosticId::WriteWhileBorrowed),
         (
@@ -2153,7 +2153,7 @@ fn indirect_bounded_ref_call_freezes_argument_until_last_use() {
 
 #[test]
 fn indirect_bounded_return_is_not_treated_as_proven_parameter_provenance() {
-    let source = "fn forward(ref list<int, size 4> p) → ref list<int, size 4> {\n let _ id ← fn (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n return id(p)\n}\nmain {}";
+    let source = "fn forward(ref list<signed, size 4> p) → ref list<signed, size 4> {\n let _ id ← fn (ref list<signed, size 4> a) → ref list<signed, size 4> ∴ a\n return id(p)\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2163,7 +2163,7 @@ fn indirect_bounded_return_is_not_treated_as_proven_parameter_provenance() {
 
 #[test]
 fn opaque_method_result_freezes_all_possible_sources_until_last_use() {
-    let prefix = "interface Selector {\n fn choose(ref list<int, size 4> a) → ref list<int, size 4>\n}\nclass Pick implements Selector {\n fn choose(ref list<int, size 4> a) → ref list<int, size 4> { return a }\n}\nmain {\n mut Selector selector ← Pick {}\n mut list<int, size 4> a ← [1]\n ref list<int, size 4> view ← selector.choose(a)\n";
+    let prefix = "interface Selector {\n fn choose(ref list<signed, size 4> a) → ref list<signed, size 4>\n}\nclass Pick implements Selector {\n fn choose(ref list<signed, size 4> a) → ref list<signed, size 4> { return a }\n}\nmain {\n mut Selector selector ← Pick {}\n mut list<signed, size 4> a ← [1]\n ref list<signed, size 4> view ← selector.choose(a)\n";
     for action in ["a[0] ← 9", "selector ← Pick {}"] {
         let found = error_diagnostics(&format!("{prefix} {action}\n print view[0]\n}}"));
         assert!(
@@ -2179,14 +2179,14 @@ fn opaque_method_result_freezes_all_possible_sources_until_last_use() {
 
 #[test]
 fn indirect_bounded_ref_call_does_not_freeze_by_value_arguments() {
-    let source = "main {\n let _ choose ← fn (ref list<int, size 4> a, bool flag) → ref list<int, size 4> ∴ a\n mut list<int, size 4> source ← [1]\n mut bool flag ← true\n ref list<int, size 4> view ← choose(source, flag)\n flag ← false\n print view[0]\n}";
+    let source = "main {\n let _ choose ← fn (ref list<signed, size 4> a, bool flag) → ref list<signed, size 4> ∴ a\n mut list<signed, size 4> source ← [1]\n mut bool flag ← true\n ref list<signed, size 4> view ← choose(source, flag)\n flag ← false\n print view[0]\n}";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
 fn indirect_bounded_return_cannot_hide_in_conditional() {
-    let source = "fn forward(ref list<int, size 4> p) → ref list<int, size 4> {\n let _ id ← fn (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n return true ✓ id(p) ✗ p\n}\nmain {}";
+    let source = "fn forward(ref list<signed, size 4> p) → ref list<signed, size 4> {\n let _ id ← fn (ref list<signed, size 4> a) → ref list<signed, size 4> ∴ a\n return true ✓ id(p) ✗ p\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2196,14 +2196,14 @@ fn indirect_bounded_return_cannot_hide_in_conditional() {
 
 #[test]
 fn opaque_method_view_does_not_freeze_by_value_scalar_argument() {
-    let source = "interface Selector {\n fn choose(ref list<int, size 4> a, bool flag) → ref list<int, size 4>\n}\nclass Pick implements Selector {\n fn choose(ref list<int, size 4> a, bool flag) → ref list<int, size 4> { return a }\n}\nmain {\n let Selector selector ← Pick {}\n mut list<int, size 4> a ← [1]\n mut bool flag ← true\n ref list<int, size 4> view ← selector.choose(a, flag)\n flag ← false\n print view[0]\n}";
+    let source = "interface Selector {\n fn choose(ref list<signed, size 4> a, bool flag) → ref list<signed, size 4>\n}\nclass Pick implements Selector {\n fn choose(ref list<signed, size 4> a, bool flag) → ref list<signed, size 4> { return a }\n}\nmain {\n let Selector selector ← Pick {}\n mut list<signed, size 4> a ← [1]\n mut bool flag ← true\n ref list<signed, size 4> view ← selector.choose(a, flag)\n flag ← false\n print view[0]\n}";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
 fn indirect_bounded_repoint_freezes_every_possible_argument() {
-    let prefix = "main {\n let _ choose ← fn (ref list<int, size 4> a, ref list<int, size 4> b, bool flag) → ref list<int, size 4> ∴ flag ✓ a ✗ b\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n mut list<int, size 4> c ← [3]\n ref list<int, size 4> view ← c\n view ← choose(a, b, true)\n";
+    let prefix = "main {\n let _ choose ← fn (ref list<signed, size 4> a, ref list<signed, size 4> b, bool flag) → ref list<signed, size 4> ∴ flag ✓ a ✗ b\n mut list<signed, size 4> a ← [1]\n mut list<signed, size 4> b ← [2]\n mut list<signed, size 4> c ← [3]\n ref list<signed, size 4> view ← c\n view ← choose(a, b, true)\n";
     for name in ["a", "b"] {
         let found = error_diagnostics(&format!("{prefix} {name}[0] ← 9\n print view[0]\n}}"));
         assert!(
@@ -2219,7 +2219,7 @@ fn indirect_bounded_repoint_freezes_every_possible_argument() {
 
 #[test]
 fn receiver_bounded_view_freezes_its_owner_until_last_use() {
-    let prefix = "class Holder {\n mut list<int, size 4> values\n fn view() → ref list<int, size 4> { return self.values }\n}\nmain {\n mut Holder holder ← Holder { values = [1] }\n ref list<int, size 4> view ← holder.view()\n";
+    let prefix = "class Holder {\n mut list<signed, size 4> values\n fn view() → ref list<signed, size 4> { return self.values }\n}\nmain {\n mut Holder holder ← Holder { values = [1] }\n ref list<signed, size 4> view ← holder.view()\n";
     for (action, id) in [
         ("holder.values[0] ← 9", DiagnosticId::WriteWhileBorrowed),
         (
@@ -2241,14 +2241,14 @@ fn receiver_bounded_view_freezes_its_owner_until_last_use() {
 
 #[test]
 fn repointing_a_view_does_not_change_a_chained_view_of_the_old_source() {
-    let source = "main {\n mut list<int, size 4> a ← [1]\n let list<int, size 4> other ← [2]\n ref list<int, size 4> view ← a\n ref list<int, size 4> chained ← view\n view ← other\n print chained[0]\n print view[0]\n a[0] ← 9\n}";
+    let source = "main {\n mut list<signed, size 4> a ← [1]\n let list<signed, size 4> other ← [2]\n ref list<signed, size 4> view ← a\n ref list<signed, size 4> chained ← view\n view ← other\n print chained[0]\n print view[0]\n a[0] ← 9\n}";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
 fn receiver_view_freezes_aliasing_owner_storage_until_last_use() {
-    let prefix = "class Holder {\n mut list<int, size 4> values\n fn view() → ref list<int, size 4> { return self.values }\n}\nfn consume(own Holder x) → void { print x.values[0] }\nmain {\n mut Holder holder ← Holder { values = [1] }\n mut Holder alias ← holder\n ref list<int, size 4> view ← alias.view()\n";
+    let prefix = "class Holder {\n mut list<signed, size 4> values\n fn view() → ref list<signed, size 4> { return self.values }\n}\nfn consume(own Holder x) → void { print x.values[0] }\nmain {\n mut Holder holder ← Holder { values = [1] }\n mut Holder alias ← holder\n ref list<signed, size 4> view ← alias.view()\n";
     for (operation, diagnostic) in [
         (
             "holder.values[0] ← 9",
@@ -2277,7 +2277,7 @@ fn receiver_view_freezes_aliasing_owner_storage_until_last_use() {
 
 #[test]
 fn receiver_view_freezes_storage_shared_via_a_field() {
-    let prefix = "class Holder {\n mut list<int, size 4> values\n}\nclass Wrapper {\n mut Holder item\n fn view() → ref list<int, size 4> { return self.item.values }\n}\nfn change(mut Holder x) → void { x.values[0] ← 9 }\nmain {\n mut Holder holder ← Holder { values = [1] }\n let Wrapper wrapper ← Wrapper { item = holder }\n ref list<int, size 4> view ← wrapper.view()\n";
+    let prefix = "class Holder {\n mut list<signed, size 4> values\n}\nclass Wrapper {\n mut Holder item\n fn view() → ref list<signed, size 4> { return self.item.values }\n}\nfn change(mut Holder x) → void { x.values[0] ← 9 }\nmain {\n mut Holder holder ← Holder { values = [1] }\n let Wrapper wrapper ← Wrapper { item = holder }\n ref list<signed, size 4> view ← wrapper.view()\n";
     for (operation, diagnostic) in [
         (
             "holder.values[0] ← 9",
@@ -2301,7 +2301,7 @@ fn receiver_view_freezes_storage_shared_via_a_field() {
 
 #[test]
 fn receiver_and_parameter_alternatives_freeze_both_sources() {
-    let prefix = "class Holder {\n mut list<int, size 4> values\n fn choose(ref list<int, size 4> other, bool flag) → ref list<int, size 4> { if flag { return self.values } return other }\n}\nmain {\n mut Holder holder ← Holder { values = [1] }\n mut list<int, size 4> other ← [2]\n ref list<int, size 4> view ← holder.choose(other, true)\n";
+    let prefix = "class Holder {\n mut list<signed, size 4> values\n fn choose(ref list<signed, size 4> other, bool flag) → ref list<signed, size 4> { if flag { return self.values } return other }\n}\nmain {\n mut Holder holder ← Holder { values = [1] }\n mut list<signed, size 4> other ← [2]\n ref list<signed, size 4> view ← holder.choose(other, true)\n";
     for (action, id) in [
         ("holder.values[0] ← 9", DiagnosticId::WriteWhileBorrowed),
         ("other[0] ← 9", DiagnosticId::WriteWhileBorrowed),
@@ -2328,7 +2328,7 @@ fn receiver_and_parameter_alternatives_freeze_both_sources() {
 
 #[test]
 fn receiver_return_cannot_hide_a_local_origin() {
-    let source = "class Holder {\n mut list<int, size 4> values\n fn choose(bool flag) → ref list<int, size 4> {\n  let list<int, size 4> local ← [2]\n  return flag ✓ self.values ✗ local\n }\n}\nmain {}";
+    let source = "class Holder {\n mut list<signed, size 4> values\n fn choose(bool flag) → ref list<signed, size 4> {\n  let list<signed, size 4> local ← [2]\n  return flag ✓ self.values ✗ local\n }\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2338,16 +2338,16 @@ fn receiver_return_cannot_hide_a_local_origin() {
 
 #[test]
 fn forwarded_receiver_view_preserves_owner_and_rejects_local_owner() {
-    let prefix = "class Holder {\n mut list<int, size 4> values\n fn view() → ref list<int, size 4> { return self.values }\n}\nfn forward(ref Holder holder) → ref list<int, size 4> { return holder.view() }\n";
+    let prefix = "class Holder {\n mut list<signed, size 4> values\n fn view() → ref list<signed, size 4> { return self.values }\n}\nfn forward(ref Holder holder) → ref list<signed, size 4> { return holder.view() }\n";
     let found = error_diagnostics(&format!(
-        "{prefix}main {{\n mut Holder holder ← Holder {{ values = [1] }}\n ref list<int, size 4> view ← forward(holder)\n holder.values[0] ← 9\n print view[0]\n}}"
+        "{prefix}main {{\n mut Holder holder ← Holder {{ values = [1] }}\n ref list<signed, size 4> view ← forward(holder)\n holder.values[0] ← 9\n print view[0]\n}}"
     ));
     assert!(
         found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
         "{found:?}"
     );
     let found = error_diagnostics(&format!(
-        "{prefix}fn leak() → ref list<int, size 4> {{\n let Holder holder ← Holder {{ values = [1] }}\n return holder.view()\n}}\nmain {{}}"
+        "{prefix}fn leak() → ref list<signed, size 4> {{\n let Holder holder ← Holder {{ values = [1] }}\n return holder.view()\n}}\nmain {{}}"
     ));
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2357,7 +2357,7 @@ fn forwarded_receiver_view_preserves_owner_and_rejects_local_owner() {
 
 #[test]
 fn receiver_view_alias_returns_and_unrelated_argument_stays_unfrozen() {
-    let source = "class Holder {\n mut list<int, size 4> values\n fn view(ref list<int, size 4> unused) → ref list<int, size 4> {\n  ref list<int, size 4> inner ← self.values\n  return inner\n }\n}\nmain {\n let Holder holder ← Holder { values = [1] }\n mut list<int, size 4> unused ← [2]\n ref list<int, size 4> view ← holder.view(unused)\n unused[0] ← 9\n print view[0]\n}";
+    let source = "class Holder {\n mut list<signed, size 4> values\n fn view(ref list<signed, size 4> unused) → ref list<signed, size 4> {\n  ref list<signed, size 4> inner ← self.values\n  return inner\n }\n}\nmain {\n let Holder holder ← Holder { values = [1] }\n mut list<signed, size 4> unused ← [2]\n ref list<signed, size 4> view ← holder.view(unused)\n unused[0] ← 9\n print view[0]\n}";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
@@ -2366,7 +2366,7 @@ fn receiver_view_alias_returns_and_unrelated_argument_stays_unfrozen() {
 fn bounded_view_cannot_escape_owned_parameter() {
     for mode in ["own", "copy"] {
         let source = format!(
-            "fn leak({mode} list<int, size 4> source) → ref list<int, size 4> {{\n ref list<int, size 4> view ← source\n return view\n}}\nmain {{}}"
+            "fn leak({mode} list<signed, size 4> source) → ref list<signed, size 4> {{\n ref list<signed, size 4> view ← source\n return view\n}}\nmain {{}}"
         );
         let found = error_diagnostics(&source);
         assert!(
@@ -2380,7 +2380,7 @@ fn bounded_view_cannot_escape_owned_parameter() {
 fn direct_return_of_view_into_owned_parameter_is_refused() {
     for mode in ["own", "copy"] {
         let source = format!(
-            "fn leak({mode} list<int, size 4> source) → ref list<int, size 4> {{ return source }}\nmain {{}}"
+            "fn leak({mode} list<signed, size 4> source) → ref list<signed, size 4> {{ return source }}\nmain {{}}"
         );
         let found = error_diagnostics(&source);
         assert!(
@@ -2388,7 +2388,7 @@ fn direct_return_of_view_into_owned_parameter_is_refused() {
             "{mode}: {found:?}"
         );
     }
-    let local = "fn leak() → ref list<int, size 4> { let list<int, size 4> source ← [1]\n return source }\nmain {}";
+    let local = "fn leak() → ref list<signed, size 4> { let list<signed, size 4> source ← [1]\n return source }\nmain {}";
     let found = error_diagnostics(local);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2399,12 +2399,12 @@ fn direct_return_of_view_into_owned_parameter_is_refused() {
 #[test]
 fn bounded_ref_return_from_mut_parameter_is_refused() {
     for source in [
-        "fn view(mut list<int, size 4> source) → ref list<int, size 4> {\n    ref list<int, size 4> v ← source\n    return v\n}\nmain {}",
-        "fn view(mut list<int, size 4> source) → ref list<int, size 4> {\n    return source\n}\nmain {}",
-        "class Holder {\n    mut list<int, size 4> values\n}\nfn view(mut Holder holder) → ref list<int, size 4> {\n    ref list<int, size 4> v ← holder.values\n    return v\n}\nmain {}",
-        "class Holder {\n    mut list<int, size 4> values\n}\nfn view(mut Holder holder) → ref list<int, size 4> {\n    return holder.values\n}\nmain {}",
-        "main {\n    let _ leak ← fn (mut list<int, size 4> source) → ref list<int, size 4> ∴ source\n}",
-        "main {\n    let (mut list<int, [4]>) → ref list<int, [4]> leak ← fn (mut list<int, [4]> source) ∴ source\n}",
+        "fn view(mut list<signed, size 4> source) → ref list<signed, size 4> {\n    ref list<signed, size 4> v ← source\n    return v\n}\nmain {}",
+        "fn view(mut list<signed, size 4> source) → ref list<signed, size 4> {\n    return source\n}\nmain {}",
+        "class Holder {\n    mut list<signed, size 4> values\n}\nfn view(mut Holder holder) → ref list<signed, size 4> {\n    ref list<signed, size 4> v ← holder.values\n    return v\n}\nmain {}",
+        "class Holder {\n    mut list<signed, size 4> values\n}\nfn view(mut Holder holder) → ref list<signed, size 4> {\n    return holder.values\n}\nmain {}",
+        "main {\n    let _ leak ← fn (mut list<signed, size 4> source) → ref list<signed, size 4> ∴ source\n}",
+        "main {\n    let (mut list<signed, [4]>) → ref list<signed, [4]> leak ← fn (mut list<signed, [4]> source) ∴ source\n}",
     ] {
         let found = error_diagnostics(source);
         assert!(
@@ -2416,7 +2416,7 @@ fn bounded_ref_return_from_mut_parameter_is_refused() {
 
 #[test]
 fn closure_cannot_return_a_view_of_its_owned_parameter() {
-    let source = "main {\n let _ leak ← fn (own list<int, size 4> source) → ref list<int, size 4> ∴ source\n}";
+    let source = "main {\n let _ leak ← fn (own list<signed, size 4> source) → ref list<signed, size 4> ∴ source\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2426,10 +2426,10 @@ fn closure_cannot_return_a_view_of_its_owned_parameter() {
 
 #[test]
 fn contextual_bounded_closure_return_checks_every_source() {
-    let borrowed = "main {\n let (ref list<int, [4]>, ref list<int, [4]>, bool) → ref list<int, [4]> select ← fn (ref list<int, [4]> a, ref list<int, [4]> b, bool flag) ∴ flag ✓ a ✗ b\n}";
+    let borrowed = "main {\n let (ref list<signed, [4]>, ref list<signed, [4]>, bool) → ref list<signed, [4]> select ← fn (ref list<signed, [4]> a, ref list<signed, [4]> b, bool flag) ∴ flag ✓ a ✗ b\n}";
     let found = error_diagnostics(borrowed);
     assert!(found.is_empty(), "{found:?}");
-    let owned = "main {\n let (own list<int, [4]>) → ref list<int, [4]> leak ← fn (own list<int, [4]> a) ∴ a\n}";
+    let owned = "main {\n let (own list<signed, [4]>) → ref list<signed, [4]> leak ← fn (own list<signed, [4]> a) ∴ a\n}";
     assert_eq!(
         error_diagnostics(owned),
         [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))]
@@ -2490,7 +2490,7 @@ fn repointing_bounded_view_cannot_store_inner_block_storage_in_outer_binding() {
         );
 
         let source = format!(
-            "fn repoint(ref list<int> xs, ref {} b) → void {{\n for from xs let i if i ≡ 1 {{\n  let {} inner ← {}\n  b ← inner\n }}\n {}\n}}\nmain {{}}",
+            "fn repoint(ref list<signed> xs, ref {} b) → void {{\n for from xs let i if i ≡ 1 {{\n  let {} inner ← {}\n  b ← inner\n }}\n {}\n}}\nmain {{}}",
             kind.ty, kind.ty, kind.init, kind.read_b
         );
         assert_eq!(
@@ -2538,10 +2538,10 @@ fn conditional_repoint_keeps_inner_storage_only_as_long_as_the_value_reaches_use
     let source = |body, tail| {
         format!(
             "fn inspect(bool choose) → void {{
-    let list<int, size 4> a ← [1]
-    ref list<int, size 4> b ← a
+    let list<signed, size 4> a ← [1]
+    ref list<signed, size 4> b ← a
     if choose {{
-        mut list<int, size 4> inner ← [2]
+        mut list<signed, size 4> inner ← [2]
         b ← choose ✓ inner ✗ a
         {body}
     }}
@@ -2569,10 +2569,10 @@ fn repoint_cannot_carry_iteration_storage_into_the_next_iteration() {
     let source = |before, after| {
         format!(
             "main {{
-    let list<int, size 4> a ← [1]
-    ref list<int, size 4> b ← a
+    let list<signed, size 4> a ← [1]
+    ref list<signed, size 4> b ← a
     for from [1, 2] let i {{
-        let list<int, size 4> inner ← [i]
+        let list<signed, size 4> inner ← [i]
         {before}
         b ← inner
         {after}
@@ -2592,9 +2592,9 @@ fn repoint_cannot_carry_iteration_storage_into_the_next_iteration() {
 fn repoint_to_a_loop_binder_can_end_inside_the_iteration() {
     let source = |tail| {
         format!(
-            "fn inspect(ref list<list<int, size 4>> rows) → void {{
-    let list<int, size 4> a ← [1]
-    ref list<int, size 4> b ← a
+            "fn inspect(ref list<list<signed, size 4>> rows) → void {{
+    let list<signed, size 4> a ← [1]
+    ref list<signed, size 4> b ← a
     for from rows let inner {{
         b ← inner
         print b[0]
@@ -2614,11 +2614,11 @@ main {{}}"
 
 #[test]
 fn storing_a_returned_bounded_view_requires_copying_explicitly() {
-    let prefix = "fn view(ref list<int, size 4> a) → ref list<int, size 4> { return a }\nclass Holder { mut list<int, size 4> values }\nmain {\n let list<int, size 4> a ← [1]\n";
+    let prefix = "fn view(ref list<signed, size 4> a) → ref list<signed, size 4> { return a }\nclass Holder { mut list<signed, size 4> values }\nmain {\n let list<signed, size 4> a ← [1]\n";
     for store in [
         "let Holder holder ← Holder { values = view(a) }",
         "let _ values ← [view(a)]",
-        "mut list<int, size 4> dst ← [2]\n dst ← view(a)",
+        "mut list<signed, size 4> dst ← [2]\n dst ← view(a)",
     ] {
         let found = error_diagnostics(&format!("{prefix} {store}\n}}"));
         assert!(
@@ -2627,14 +2627,14 @@ fn storing_a_returned_bounded_view_requires_copying_explicitly() {
         );
     }
     let found = error_diagnostics(&format!(
-        "{prefix} mut list<int, size 4> dst ← [2]\n dst ← copy view(a)\n print dst[0]\n}}"
+        "{prefix} mut list<signed, size 4> dst ← [2]\n dst ← copy view(a)\n print dst[0]\n}}"
     ));
     assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
 fn returned_bounded_view_cannot_cross_an_unmarked_return_boundary() {
-    let source = "fn view(ref list<int, size 4> a) → ref list<int, size 4> { return a }\nfn leak(ref list<int, size 4> a) → list<int, size 4> { return view(a) }\nmain {}";
+    let source = "fn view(ref list<signed, size 4> a) → ref list<signed, size 4> { return a }\nfn leak(ref list<signed, size 4> a) → list<signed, size 4> { return view(a) }\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2679,7 +2679,7 @@ fn repoint_escape_exemplars_report_the_outer_view_name() {
 
 #[test]
 fn returning_an_aggregate_cannot_hide_a_bounded_view_of_local_storage() {
-    let source = "class Holder { mut list<int, size 4> values }\nfn leak() → Holder {\n let list<int, size 4> a ← [1]\n ref list<int, size 4> view ← a\n return Holder { values = view }\n}\nmain {}";
+    let source = "class Holder { mut list<signed, size 4> values }\nfn leak() → Holder {\n let list<signed, size 4> a ← [1]\n ref list<signed, size 4> view ← a\n return Holder { values = view }\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2689,7 +2689,7 @@ fn returning_an_aggregate_cannot_hide_a_bounded_view_of_local_storage() {
 
 #[test]
 fn branch_repointed_return_freezes_projected_argument_storage() {
-    let prefix = "class Holder { mut list<int, size 4> values }\nfn choose(ref Holder a, ref Holder b, bool flag) → ref list<int, size 4> {\n ref list<int, size 4> result ← a.values\n if flag { result ← b.values }\n return result\n}\nmain {\n mut Holder a ← Holder { values = [1] }\n mut Holder b ← Holder { values = [2] }\n ref list<int, size 4> view ← choose(a, b, true)\n";
+    let prefix = "class Holder { mut list<signed, size 4> values }\nfn choose(ref Holder a, ref Holder b, bool flag) → ref list<signed, size 4> {\n ref list<signed, size 4> result ← a.values\n if flag { result ← b.values }\n return result\n}\nmain {\n mut Holder a ← Holder { values = [1] }\n mut Holder b ← Holder { values = [2] }\n ref list<signed, size 4> view ← choose(a, b, true)\n";
     for root in ["a", "b"] {
         let write = format!("{root}.values[0] ← 9");
         let found = error_diagnostics(&format!("{prefix} {write}\n print view[0]\n}}"));
@@ -2705,7 +2705,7 @@ fn branch_repointed_return_freezes_projected_argument_storage() {
 
 #[test]
 fn projection_write_through_a_bounded_ref_call_result_is_refused() {
-    let prefix = "fn view(ref list<int, size 4> a) → ref list<int, size 4> { return a }\nclass Holder {\n mut list<int, size 4> values\n fn view() → ref list<int, size 4> { return self.values }\n}\nmain {\n mut list<int, size 4> a ← [1]\n let Holder holder ← Holder { values = [2] }\n";
+    let prefix = "fn view(ref list<signed, size 4> a) → ref list<signed, size 4> { return a }\nclass Holder {\n mut list<signed, size 4> values\n fn view() → ref list<signed, size 4> { return self.values }\n}\nmain {\n mut list<signed, size 4> a ← [1]\n let Holder holder ← Holder { values = [2] }\n";
     for target in ["view(a)[0]", "holder.view()[0]"] {
         let found = error_diagnostics(&format!("{prefix} {target} ← 2\n}}"));
         assert_eq!(
@@ -2718,7 +2718,7 @@ fn projection_write_through_a_bounded_ref_call_result_is_refused() {
 
 #[test]
 fn bounded_view_cannot_outlive_an_iteration_binding() {
-    let prefix = "main {\n let list<int, [4]> initial ← [1]\n let list<list<int, [4]>> rows ← [[2]]\n ref list<int, [4]> view ← initial\n";
+    let prefix = "main {\n let list<signed, [4]> initial ← [1]\n let list<list<signed, [4]>> rows ← [[2]]\n ref list<signed, [4]> view ← initial\n";
     for header in [
         "for from rows let row",
         "for from rows let row if true",
@@ -2732,7 +2732,7 @@ fn bounded_view_cannot_outlive_an_iteration_binding() {
             "{header}"
         );
         let accepted = format!(
-            "{prefix} {header} {{\n  ref list<int, [4]> local ← row\n  print local[0]\n }}\n print view[0]\n}}"
+            "{prefix} {header} {{\n  ref list<signed, [4]> local ← row\n  print local[0]\n }}\n print view[0]\n}}"
         );
         let found = error_diagnostics(&accepted);
         assert!(found.is_empty(), "{header}: {found:?}");
@@ -2741,7 +2741,7 @@ fn bounded_view_cannot_outlive_an_iteration_binding() {
 
 #[test]
 fn bounded_view_is_live_when_a_condition_precedes_its_last_use() {
-    let prefix = "fn change(mut list<int, [4]> a) → bool {\n a[0] ← 9\n return true\n}\nmain {\n mut list<int, [4]> a ← [1]\n ref list<int, [4]> view ← a\n let list<int> items ← [1, 2]\n";
+    let prefix = "fn change(mut list<signed, [4]> a) → bool {\n a[0] ← 9\n return true\n}\nmain {\n mut list<signed, [4]> a ← [1]\n ref list<signed, [4]> view ← a\n let list<signed> items ← [1, 2]\n";
     for header in [
         "if change(mut a)",
         "for ∞ while change(mut a)",
@@ -2762,7 +2762,7 @@ fn bounded_view_is_live_when_a_condition_precedes_its_last_use() {
 
 #[test]
 fn passing_the_source_and_its_live_view_to_one_call_is_refused() {
-    let source = "fn change(mut list<int, [4]> a, ref list<int, [4]> read) → void {\n a[0] ← 9\n print read[0]\n}\nmain {\n mut list<int, [4]> a ← [1]\n ref list<int, [4]> view ← a\n change(mut a, view)\n}";
+    let source = "fn change(mut list<signed, [4]> a, ref list<signed, [4]> read) → void {\n a[0] ← 9\n print read[0]\n}\nmain {\n mut list<signed, [4]> a ← [1]\n ref list<signed, [4]> view ← a\n change(mut a, view)\n}";
     let found = error_diagnostics(source);
     assert_eq!(
         found,
@@ -2772,12 +2772,12 @@ fn passing_the_source_and_its_live_view_to_one_call_is_refused() {
 
 #[test]
 fn bounded_view_cannot_outlive_a_match_binding() {
-    let prefix = "union Packet { Row { list<int, [4]> values } }\nmain {\n let list<int, [4]> initial ← [1]\n let Packet packet ← variant Row { values = [2] } ∷ Packet\n ref list<int, [4]> view ← initial\n match packet {\n  case Row let row {\n";
+    let prefix = "union Packet { Row { list<signed, [4]> values } }\nmain {\n let list<signed, [4]> initial ← [1]\n let Packet packet ← variant Row { values = [2] } ∷ Packet\n ref list<signed, [4]> view ← initial\n match packet {\n  case Row let row {\n";
     let suffix = "  }\n }\n print view[0]\n}";
     let found = error_diagnostics(&format!("{prefix}   view ← row\n{suffix}"));
     assert_eq!(found, [("SEM054", Some(DiagnosticId::RefViewEscapeStore))]);
     let found = error_diagnostics(&format!(
-        "{prefix}   ref list<int, [4]> local ← row\n   print local[0]\n{suffix}"
+        "{prefix}   ref list<signed, [4]> local ← row\n   print local[0]\n{suffix}"
     ));
     assert!(found.is_empty(), "{found:?}");
 }
@@ -2796,29 +2796,29 @@ fn bounded_view_cannot_outlive_a_caught_value() {
 
 #[test]
 fn a_bounded_ref_argument_lends_all_possible_sources_until_the_call_finishes() {
-    let program = "fn lend(ref list<int, [4]> xs) → ref list<int, [4]> { return xs }
-fn inspect(ref list<int, [4]> view, mut list<int, [4]> xs) → void {
+    let program = "fn lend(ref list<signed, [4]> xs) → ref list<signed, [4]> { return xs }
+fn inspect(ref list<signed, [4]> view, mut list<signed, [4]> xs) → void {
  xs[0] ← 8
  print view[0]
 }
-fn take(ref list<int, [4]> view, own list<int, [4]> xs) → void {
+fn take(ref list<signed, [4]> view, own list<signed, [4]> xs) → void {
  print view[0]
  print xs[0]
 }
 main {
- mut list<int, [4]> a ← [1]
- mut list<int, [4]> b ← [2]
- mut list<int, [4]> c ← [3]
+ mut list<signed, [4]> a ← [1]
+ mut list<signed, [4]> b ← [2]
+ mut list<signed, [4]> c ← [3]
 ";
     for (views, view, roots) in [
         ("", "true ✓ a ✗ b", &["a", "b"][..]),
         ("", "true ✓ lend(a) ✗ lend(b)", &["a", "b"]),
         (
-            " ref list<int, [4]> va ← a\n ref list<int, [4]> vb ← b\n",
+            " ref list<signed, [4]> va ← a\n ref list<signed, [4]> vb ← b\n",
             "true ✓ va ✗ vb",
             &["a", "b"],
         ),
-        (" ref list<int, [4]> va ← a\n", "va", &["a"]),
+        (" ref list<signed, [4]> va ← a\n", "va", &["a"]),
     ] {
         let program = format!("{program}{views}");
         for root in roots {
@@ -2843,18 +2843,18 @@ main {
 #[test]
 fn reborrowed_argument_uses_the_repointed_field_not_its_previous_field() {
     let source = "class Holder {
- mut list<int, [4]> items
- mut list<int, [4]> spare
+ mut list<signed, [4]> items
+ mut list<signed, [4]> spare
 }
-fn inspect(ref list<int, [4]> view, mut list<int, [4]> xs) → void {
+fn inspect(ref list<signed, [4]> view, mut list<signed, [4]> xs) → void {
  xs[0] ← 8
  print view[0]
 }
 main {
  mut Holder holder ← Holder { items = [1], spare = [2] }
- let list<int, [4]> other ← [3]
- ref list<int, [4]> alternate ← other
- ref list<int, [4]> view ← holder.items
+ let list<signed, [4]> other ← [3]
+ ref list<signed, [4]> alternate ← other
+ ref list<signed, [4]> view ← holder.items
  view ← holder.spare
  inspect(true ✓ view ✗ alternate, mut holder.items)
 }";
@@ -2893,16 +2893,16 @@ fn unmarked_bounded_parameter_ref_return_is_refused_with_e1539() {
     for source in [
         "fn first_view(pages[4] xs) → ref pages[4] {\n    ref pages[4] r ← xs\n    return r\n}\nmain {}",
         "fn first_view(pages[4] xs) → ref pages[4] {\n    return xs\n}\nmain {}",
-        "fn chained(list<int, [4]> xs) → ref list<int, [4]> {\n    ref list<int, [4]> r1 ← xs\n    ref list<int, [4]> r2 ← r1\n    return r2\n}\nmain {}",
-        "fn let_alias(list<int, [4]> xs) → ref list<int, [4]> {\n    ref list<int, [4]> r ← xs\n    let _ c ← r\n    return c\n}\nmain {}",
-        "fn repoint(ref list<int, [4]> good, list<int, [4]> bad) → ref list<int, [4]> {\n    ref list<int, [4]> r ← good\n    r ← bad\n    return r\n}\nmain {}",
-        "fn choose(ref list<int, [4]> good, list<int, [4]> bad, bool flag) → ref list<int, [4]> {\n    return flag ✓ good ✗ bad\n}\nmain {}",
-        "fn lend(ref list<int, [4]> xs) → ref list<int, [4]> { return xs }\nfn forward(list<int, [4]> xs) → ref list<int, [4]> { return lend(xs) }\nmain {}",
-        "class Holder {\n    mut list<int, [4]> values\n}\nfn view(Holder holder) → ref list<int, [4]> {\n    return holder.values\n}\nmain {}",
-        "class Holder {\n    mut list<int, [4]> values\n}\nfn view(Holder holder) → ref list<int, [4]> {\n    ref list<int, [4]> r ← holder.values\n    return r\n}\nmain {}",
-        "class Relay {\n    fn view(list<int, [4]> xs) → ref list<int, [4]> {\n        ref list<int, [4]> r ← xs\n        return r\n    }\n}\nmain {}",
-        "main {\n    let _ leak ← fn (list<int, [4]> xs) → ref list<int, [4]> ∴ xs\n}",
-        "main {\n    let (list<int, [4]>) → ref list<int, [4]> leak ← fn (list<int, [4]> xs) ∴ xs\n}",
+        "fn chained(list<signed, [4]> xs) → ref list<signed, [4]> {\n    ref list<signed, [4]> r1 ← xs\n    ref list<signed, [4]> r2 ← r1\n    return r2\n}\nmain {}",
+        "fn let_alias(list<signed, [4]> xs) → ref list<signed, [4]> {\n    ref list<signed, [4]> r ← xs\n    let _ c ← r\n    return c\n}\nmain {}",
+        "fn repoint(ref list<signed, [4]> good, list<signed, [4]> bad) → ref list<signed, [4]> {\n    ref list<signed, [4]> r ← good\n    r ← bad\n    return r\n}\nmain {}",
+        "fn choose(ref list<signed, [4]> good, list<signed, [4]> bad, bool flag) → ref list<signed, [4]> {\n    return flag ✓ good ✗ bad\n}\nmain {}",
+        "fn lend(ref list<signed, [4]> xs) → ref list<signed, [4]> { return xs }\nfn forward(list<signed, [4]> xs) → ref list<signed, [4]> { return lend(xs) }\nmain {}",
+        "class Holder {\n    mut list<signed, [4]> values\n}\nfn view(Holder holder) → ref list<signed, [4]> {\n    return holder.values\n}\nmain {}",
+        "class Holder {\n    mut list<signed, [4]> values\n}\nfn view(Holder holder) → ref list<signed, [4]> {\n    ref list<signed, [4]> r ← holder.values\n    return r\n}\nmain {}",
+        "class Relay {\n    fn view(list<signed, [4]> xs) → ref list<signed, [4]> {\n        ref list<signed, [4]> r ← xs\n        return r\n    }\n}\nmain {}",
+        "main {\n    let _ leak ← fn (list<signed, [4]> xs) → ref list<signed, [4]> ∴ xs\n}",
+        "main {\n    let (list<signed, [4]>) → ref list<signed, [4]> leak ← fn (list<signed, [4]> xs) ∴ xs\n}",
     ] {
         let found = error_diagnostics(source);
         assert!(
@@ -2912,13 +2912,13 @@ fn unmarked_bounded_parameter_ref_return_is_refused_with_e1539() {
     }
 
     // Check the structured diagnostic args (`name` and `issue`) on the exact reproducer shape.
-    let repro = "fn first_view(list<int, [4]> xs) → ref list<int, [4]> {
-    ref list<int, [4]> r ← xs
+    let repro = "fn first_view(list<signed, [4]> xs) → ref list<signed, [4]> {
+    ref list<signed, [4]> r ← xs
     return r
 }
 main {
-    mut list<int, [4]> buf ← [1, 2, 3, 4]
-    ref list<int, [4]> view ← first_view(buf)
+    mut list<signed, [4]> buf ← [1, 2, 3, 4]
+    ref list<signed, [4]> view ← first_view(buf)
     buf[1] ← 99
     print view[1]
 }";
@@ -2943,13 +2943,13 @@ main {
 
 #[test]
 fn ref_marked_bounded_parameter_return_enforces_call_site_write_and_move_freeze() {
-    let prefix = "fn first_view(ref list<int, [4]> xs) → ref list<int, [4]> {
-    ref list<int, [4]> r ← xs
+    let prefix = "fn first_view(ref list<signed, [4]> xs) → ref list<signed, [4]> {
+    ref list<signed, [4]> r ← xs
     return r
 }
 main {
-    mut list<int, [4]> buf ← [1, 2, 3, 4]
-    ref list<int, [4]> view ← first_view(buf)
+    mut list<signed, [4]> buf ← [1, 2, 3, 4]
+    ref list<signed, [4]> view ← first_view(buf)
 ";
     let write_blocked =
         error_diagnostics(&format!("{prefix}    buf[1] ← 99\n    print view[1]\n}}"));
@@ -3024,14 +3024,14 @@ fn slice_intrinsic_return_refuses_move_while_borrowed() {
 
 #[test]
 fn call_default_return_tracks_default_parameter_only() {
-    let funcs = "fn boom() → ref list<int, size 4> ⇥ string {\n    throw \"x\"\n}\nfn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    return boom() ⊥ a\n}\n";
+    let funcs = "fn boom() → ref list<signed, size 4> ⇥ string {\n    throw \"x\"\n}\nfn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> {\n    return boom() ⊥ a\n}\n";
     let unused = format!(
-        "{funcs}main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← choose(a, b)\n    b[0] ← 9\n    print view[0]\n}}\n"
+        "{funcs}main {{\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> view ← choose(a, b)\n    b[0] ← 9\n    print view[0]\n}}\n"
     );
     let found = error_diagnostics(&unused);
     assert!(found.is_empty(), "unused b should stay writable: {found:?}");
     let used = format!(
-        "{funcs}main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← choose(a, b)\n    a[0] ← 9\n    print view[0]\n}}\n"
+        "{funcs}main {{\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> view ← choose(a, b)\n    a[0] ← 9\n    print view[0]\n}}\n"
     );
     let found = error_diagnostics(&used);
     assert!(
@@ -3042,10 +3042,10 @@ fn call_default_return_tracks_default_parameter_only() {
 
 #[test]
 fn call_default_return_unions_proven_call_and_default_sources() {
-    let funcs = "fn id(ref list<int, size 4> a) → ref list<int, size 4> ⇥ string { return a }\nfn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    return id(a) ⊥ b\n}\n";
+    let funcs = "fn id(ref list<signed, size 4> a) → ref list<signed, size 4> ⇥ string { return a }\nfn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> {\n    return id(a) ⊥ b\n}\n";
     for root in ["a", "b"] {
         let source = format!(
-            "{funcs}main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← choose(a, b)\n    {root}[0] ← 9\n    print view[0]\n}}\n"
+            "{funcs}main {{\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> view ← choose(a, b)\n    {root}[0] ← 9\n    print view[0]\n}}\n"
         );
         let found = error_diagnostics(&source);
         assert!(
@@ -3059,9 +3059,9 @@ fn call_default_return_unions_proven_call_and_default_sources() {
 fn call_default_with_unproven_argument_call_keeps_argument_frozen() {
     // Opaque/recursive boom(a) is unproven; the CallDefault soft path must not
     // drop `a` and leave only `b` as a complete summary.
-    let funcs = "fn boom(ref list<int, size 4> x) → ref list<int, size 4> ⇥ string {\n    return boom(x)\n}\nfn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    return boom(a) ⊥ b\n}\n";
+    let funcs = "fn boom(ref list<signed, size 4> x) → ref list<signed, size 4> ⇥ string {\n    return boom(x)\n}\nfn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> {\n    return boom(a) ⊥ b\n}\n";
     let source = format!(
-        "{funcs}main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← choose(a, b)\n    a[0] ← 9\n    print view[0]\n}}\n"
+        "{funcs}main {{\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> view ← choose(a, b)\n    a[0] ← 9\n    print view[0]\n}}\n"
     );
     let found = error_diagnostics(&source);
     assert!(

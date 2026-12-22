@@ -110,22 +110,22 @@ fn diamond_with_norma_console_publishes_and_serves_hit() {
     .unwrap();
     std::fs::write(
         src.join("shared.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → int { return 2 }\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → signed { return 2 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("left.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → int { return shared.base() + 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → signed { return shared.base() + 1 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("right.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → int { return shared.base() + 3 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → signed { return shared.base() + 3 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let int total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let signed total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n",
     )
     .unwrap();
 
@@ -328,7 +328,7 @@ fn finalize_initial_snapshot_rejects_template_drift() {
     std::fs::create_dir_all(&tpl).unwrap();
     std::fs::write(
         tpl.join("helper.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ public\nfn v() → int { return 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn v() → signed { return 1 }\n",
     )
     .unwrap();
     std::fs::write(
@@ -346,7 +346,7 @@ fn finalize_initial_snapshot_rejects_template_drift() {
     // Simulate drift in a template-mounted directory outside `src/` during analysis.
     std::fs::write(
         tpl.join("helper.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ public\nfn v() → int { return 2 }\n",
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn v() → signed { return 2 }\n",
     )
     .unwrap();
     finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
@@ -428,7 +428,7 @@ fn finalize_initial_snapshot_rejects_external_library_content_drift() {
     .unwrap();
     std::fs::write(
         ext.join("badge.fab"),
-        "+++\nlocale = \"en\"\n+++\nimport from \"sublib:token\" let token\n@ public\nfn val() → int { return token.n() }\n",
+        "+++\nlocale = \"en\"\n+++\nimport from \"sublib:token\" let token\n@ public\nfn val() → signed { return token.n() }\n",
     )
     .unwrap();
     std::fs::write(
@@ -438,18 +438,18 @@ fn finalize_initial_snapshot_rejects_external_library_content_drift() {
     .unwrap();
     std::fs::write(
         sub.join("token.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ public\nfn n() → int { return 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn n() → signed { return 1 }\n",
     )
     .unwrap();
     write_minimal_en_pkg(
         &pkg,
-        "+++\nlocale = \"en\"\n+++\nimport from \"extlib:badge\" let badge\nmain {\n  let int x ← badge.val()\n}\n",
+        "+++\nlocale = \"en\"\n+++\nimport from \"extlib:badge\" let badge\nmain {\n  let signed x ← badge.val()\n}\n",
     );
 
     let (_temp, pre, mut capture, caps) = prepare_simple_pkg(&pkg, Some(&home));
     std::fs::write(
         sub.join("token.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ public\nfn n() → int { return 2 }\n",
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn n() → signed { return 2 }\n",
     )
     .unwrap();
     finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
@@ -617,7 +617,7 @@ fn try_serve_exact_hit_checks_metadata_before_reading_module_blobs() {
     // corrupt module blob.
     std::fs::write(
         pkg.join("src/main.fab"),
-        "+++\nlocale = \"en\"\n+++\nmain {\n  let int x ← 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\nmain {\n  let signed x ← 1\n}\n",
     )
     .unwrap();
     match try_serve_exact_hit(&ExactHitContext {
@@ -680,23 +680,23 @@ fn write_warning_diamond_package(root: &Path, complexity_budget: u32, extra_shar
     std::fs::write(
         src.join("shared.fab"),
         format!(
-            "{extra_shared_lead}+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(int n) → int {{\n  if n ≻ 0 {{ return n + 1 }}\n  if n ≺ 0 {{ return n - 1 }}\n  return 2\n}}\n"
+            "{extra_shared_lead}+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(signed n) → signed {{\n  if n ≻ 0 {{ return n + 1 }}\n  if n ≺ 0 {{ return n - 1 }}\n  return 2\n}}\n"
         ),
     )
     .unwrap();
     std::fs::write(
         src.join("left.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → int { return shared.base(2) + 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → signed { return shared.base(2) + 1 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("right.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → int { return shared.base(3) + 3 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → signed { return shared.base(3) + 3 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let int total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let signed total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n",
     )
     .unwrap();
 }
@@ -957,32 +957,32 @@ fn write_comptime_chain_package(
     std::fs::write(
         src.join("helper.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn leaf() → int {{ return {leaf_expr} }}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn leaf() → signed {{ return {leaf_expr} }}\n"
         ),
     )
     .unwrap();
     std::fs::write(
         src.join("provider.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n@ public\nfn compute() → int {{ return {provider_body} }}\n"
+            "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n@ public\nfn compute() → signed {{ return {provider_body} }}\n"
         ),
     )
     .unwrap();
     std::fs::write(
         src.join("fold.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./provider\" let provider\n@ public\nconst int ANSWER = comptime {\n  return provider.compute()\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./provider\" let provider\n@ public\nconst signed ANSWER = comptime {\n  return provider.compute()\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("unrelated.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn untouched() → int {{ return {unrelated_val} }}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn untouched() → signed {{ return {unrelated_val} }}\n"
         ),
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./fold\" let fold\nimport from \"./unrelated\" let unrelated\nimport from \"norma:console\" let console\nconst int TOP = fold.ANSWER + 1\nmain {\n  console.print(\"§\"(TOP + unrelated.untouched()))\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./fold\" let fold\nimport from \"./unrelated\" let unrelated\nimport from \"norma:console\" let console\nconst signed TOP = fold.ANSWER + 1\nmain {\n  console.print(\"§\"(TOP + unrelated.untouched()))\n}\n",
     )
     .unwrap();
 }
@@ -1003,7 +1003,7 @@ fn resolve_norma_identity_is_path_independent_across_homes() {
         .unwrap();
         std::fs::write(
             src.join("io.fab"),
-            "+++\nlocale = \"en\"\n+++\n@ public\nfn ok() → int { return 1 }\n",
+            "+++\nlocale = \"en\"\n+++\n@ public\nfn ok() → signed { return 1 }\n",
         )
         .unwrap();
     }
@@ -1015,7 +1015,7 @@ fn resolve_norma_identity_is_path_independent_across_homes() {
 
     std::fs::write(
         home_b.join("norma/src/io.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ public\nfn ok() → int { return 2 }\n",
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn ok() → signed { return 2 }\n",
     )
     .unwrap();
     let id_b_mut = resolve_norma_identity(&LibraryResolver::new(&home_b)).expect("norma id b mut");
@@ -1031,15 +1031,15 @@ fn exact_hit_reuses_across_identical_homes_and_invalidates_on_change_or_collisio
     let home_b = dir.path().join("home-b");
     let home_c = dir.path().join("home-c");
 
-    let ext_v1 = "+++\nlocale = \"en\"\n+++\n@ public\nfn val() → int { return 7 }\n";
-    let ext_v2 = "+++\nlocale = \"en\"\n+++\n@ public\nfn val() → int { return 9 }\n";
+    let ext_v1 = "+++\nlocale = \"en\"\n+++\n@ public\nfn val() → signed { return 7 }\n";
+    let ext_v2 = "+++\nlocale = \"en\"\n+++\n@ public\nfn val() → signed { return 9 }\n";
     write_extlib_provider(&home_a, ext_v1);
     write_extlib_provider(&home_b, ext_v1);
     write_extlib_provider(&home_c, ext_v2);
 
     write_minimal_en_pkg(
         &pkg,
-        "+++\nlocale = \"en\"\n+++\nimport from \"extlib:badge\" let badge\nmain {\n  let int x ← badge.val()\n}\n",
+        "+++\nlocale = \"en\"\n+++\nimport from \"extlib:badge\" let badge\nmain {\n  let signed x ← badge.val()\n}\n",
     );
 
     let (temp, pre, mut capture, caps) = prepare_simple_pkg(&pkg, Some(&home_a));
@@ -1349,22 +1349,22 @@ fn template_deps_driver_persists_verifies_and_fails_closed_on_corruption() {
     .unwrap();
     std::fs::write(
         src.join("provider.fab"),
-        "+++\nlocale = \"la\"\n+++\n\n@ privata\nfunctio leaf_bias(numerus n) → numerus {\n    redde n + 1\n}\n\n@ publica\nfunctio apply_template<T>(T item, numerus n) → numerus {\n    redde leaf_bias(n) * 2\n}\n\n@ publica\nfunctio ordinary_add(numerus a, numerus b) → numerus {\n    redde a + b\n}\n",
+        "+++\nlocale = \"la\"\n+++\n\n@ privata\nfunctio leaf_bias(signatus n) → signatus {\n    redde n + 1\n}\n\n@ publica\nfunctio apply_template<T>(T item, signatus n) → signatus {\n    redde leaf_bias(n) * 2\n}\n\n@ publica\nfunctio ordinary_add(signatus a, signatus b) → signatus {\n    redde a + b\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("tc.fab"),
-        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" sit prov\n@ publica\nfunctio run() → numerus {\n    redde prov.apply_template(1, 2)\n}\n",
+        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" sit prov\n@ publica\nfunctio run() → signatus {\n    redde prov.apply_template(1, 2)\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("oc.fab"),
-        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" sit prov\n@ publica\nfunctio run() → numerus {\n    redde prov.ordinary_add(3, 4)\n}\n",
+        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" sit prov\n@ publica\nfunctio run() → signatus {\n    redde prov.ordinary_add(3, 4)\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./tc\" sit tc\nimporta ex \"./oc\" sit oc\n@ publica\nfunctio main_val() → numerus {\n    redde tc.run() + oc.run()\n}\n",
+        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./tc\" sit tc\nimporta ex \"./oc\" sit oc\n@ publica\nfunctio main_val() → signatus {\n    redde tc.run() + oc.run()\n}\n",
     )
     .unwrap();
 
@@ -1691,7 +1691,7 @@ fn single_module_exact_miss_skips_frontend_skip_and_pre_encode_reuse() {
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "@ public\nfn compute(int x) → int {\n    return x + 1\n}\n",
+        "@ public\nfn compute(signed x) → signed {\n    return x + 1\n}\n",
     )
     .unwrap();
 
@@ -1777,7 +1777,7 @@ fn single_module_exact_miss_skips_frontend_skip_and_pre_encode_reuse() {
     // short-circuits immediately with zero analyzed modules.
     std::fs::write(
         src.join("main.fab"),
-        "@ public\nfn compute(int x) → int {\n    return x + 2\n}\n",
+        "@ public\nfn compute(signed x) → signed {\n    return x + 2\n}\n",
     )
     .unwrap();
     let ctx = ExactHitContext {

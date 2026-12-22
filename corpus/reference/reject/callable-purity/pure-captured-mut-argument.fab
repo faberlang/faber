@@ -16,14 +16,14 @@ diagnostic = "E0980"
 check_only = true
 
 +++ faber
-fn grow(mut int n) pure → void { n ↑ }
+fn grow(mut signed n) pure → void { n ↑ }
 class Worker {
-    fn grow(mut int n) pure → void { n ↑ }
+    fn grow(mut signed n) pure → void { n ↑ }
 }
 main {
-    mut int n ← 10
+    mut signed n ← 10
     let Worker worker ← Worker {}
-    let () capture pure → int f ← fn () capture pure → int {
+    let () capture pure → signed f ← fn () capture pure → signed {
         grow(mut n)
         worker.grow(mut n)
         return n

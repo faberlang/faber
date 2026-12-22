@@ -12,11 +12,11 @@ importa ex "norma:console"
 # write) and the ⊥ fallback on a miss.
 incipit {
     varia matrix<f32, [2, 2]> grid ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
-    sit numerus r ← 1
+    sit signatus r ← 1
     sit f32 read ← grid.apud([r, 0]) ⊥ 0.0
     grid.ponde([r, 1], 8.5)
     sit f32 written ← grid.apud([r, r]) ⊥ 0.0
-    sit numerus far ← 5
+    sit signatus far ← 5
     sit f32 miss ← grid.apud([far, 0]) ⊥ 0.0
     console.out ⇇ "§\n"(read)
     console.out ⇇ "§\n"(written)

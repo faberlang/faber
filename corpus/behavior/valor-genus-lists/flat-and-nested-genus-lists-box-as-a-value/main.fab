@@ -11,8 +11,8 @@ import from "norma:console"
 # declaration order, a list of such lists as an array of arrays, and the flat
 # array converts back to the typed list.
 class Punctum {
-    let int x
-    mut int y
+    let signed x
+    mut signed y
 }
 
 main {

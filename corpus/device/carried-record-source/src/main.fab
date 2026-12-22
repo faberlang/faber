@@ -38,7 +38,7 @@ main {
     let tensor<f32, [4]> replacement_small ← [9.0, 9.0, 9.0, 9.0] ↦ tensor<f32, [4]>
     let tensor<f32, [8]> large ← tf32[8] {}
     let Inputs initial ← Inputs { small = small, large = large }
-    let int limit ← 3
+    let signed limit ← 3
     # Both sources use the same bound. The replacement exists before stop, but is not returned.
     let Inputs current ← reduce exclusive limit with exclusive limit carry initial as state let i with j {
         let Inputs replacement ← Inputs { small = replacement_small, large = state.large }

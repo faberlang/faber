@@ -3,11 +3,11 @@ locale = "en"
 diagnostics = ["E0615"]
 
 +++ faber
-fn probe() → int {
+fn probe() → signed {
     if true {
-        let int self ← 1
-        let int y ← self + 1
-        let int ? ← y
+        let signed self ← 1
+        let signed y ← self + 1
+        let signed ? ← y
     }
 
     return self

@@ -93,12 +93,12 @@ fn portable_hir_validity_rejects_untyped_returned_locals_in_each_unit() {
         }
     }
     let session = Session::new(Config::default().with_target(crate::codegen::Target::HirFhir));
-    let source = "fn identity(int x) → int { return x }\nmain { mut int y ← 1\n y ← identity(y)\n print y }\n";
+    let source = "fn identity(signed x) → signed { return x }\nmain { mut signed y ← 1\n y ← identity(y)\n print y }\n";
     let mut unit = analyze_source(&session, "unit.fab", source, AnalyzeRequest::default()).unwrap();
     let provider = crate::program::provider_unit_for_target(
         &session,
         std::path::Path::new("provider.fab"),
-        "fn identity(int x) → int { return x }\n",
+        "fn identity(signed x) → signed { return x }\n",
     );
     assert!(provider.lock_unit().is_some());
     unit.provider_units.insert("./provider", provider);

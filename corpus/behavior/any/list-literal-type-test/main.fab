@@ -9,13 +9,13 @@ import from "norma:console"
 
 main {
     let any xs ← [1, 2, 3]
-    let list<int> direct ← [1, 2, 3]
+    let list<signed> direct ← [1, 2, 3]
     let any copied ← direct
     let any n ← 42
-    console.out ⇇ "§\n"(xs ⊨ list<int>)
+    console.out ⇇ "§\n"(xs ⊨ list<signed>)
     console.out ⇇ "§\n"(xs ⊨ list<string>)
-    console.out ⇇ "§\n"(copied ⊨ list<int>)
-    console.out ⇇ "§\n"(n ⊨ list<int>)
+    console.out ⇇ "§\n"(copied ⊨ list<signed>)
+    console.out ⇇ "§\n"(n ⊨ list<signed>)
     console.out ⇇ "§\n"(direct[1])
 }
 

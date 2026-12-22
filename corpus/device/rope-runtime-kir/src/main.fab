@@ -7,19 +7,19 @@ import from "norma:console"
 const size D = 2
 
 @ public
-kernel rope<size T, size N, size P>(int pos, tensor<f32, [T, N]> x, tensor<f32, [T, P, 3]> table) → tensor<f32, [T, N]> {
+kernel rope<size T, size N, size P>(signed pos, tensor<f32, [T, N]> x, tensor<f32, [T, P, 3]> table) → tensor<f32, [T, N]> {
     return x.rope<size 2>(pos, table)
 }
 
-fn runtime(int value) → int {
+fn runtime(signed value) → signed {
     return value
 }
 
 main {
-    let int rows ← runtime(2)
-    let int width ← runtime(2)
-    let int dim ← runtime(2)
-    let int pos ← runtime(1)
+    let signed rows ← runtime(2)
+    let signed width ← runtime(2)
+    let signed dim ← runtime(2)
+    let signed pos ← runtime(1)
     let size T ← rows
     let size N ← width
     let size P ← dim / 2

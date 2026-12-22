@@ -17,6 +17,6 @@ check_only = true
 +++ faber
 # `⇥` names an error type, not a recovery value; use `⊥` after a conversion.
 main {
-    let int n ← 1
+    let signed n ← 1
     let u8 small ← n ↦ u8 ⇥ 0
 }

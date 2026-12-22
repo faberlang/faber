@@ -23,7 +23,7 @@ check_only = true
 # binding would write through a read-only receiver, so the call is rejected.
 
 class Counter {
-    mut int value
+    mut signed value
 
     fn bump() {
         self.value ← self.value + 1

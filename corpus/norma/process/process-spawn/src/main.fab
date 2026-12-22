@@ -10,14 +10,14 @@ import from "norma:console"
 # Spawn/wait, kill/wait, and detach through native processus routes.
 
 main {
-    let int exited ← call 'processus:genera' (["sh", "-c", "exit 3"]) ↦ int
-    let int exitStatus ← call 'processus:exspecta' (exited) ↦ int
+    let signed exited ← call 'processus:genera' (["sh", "-c", "exit 3"]) ↦ signed
+    let signed exitStatus ← call 'processus:exspecta' (exited) ↦ signed
     assert exitStatus ≡ 3
-    let int sleeper ← call 'processus:genera' (["sleep", "30"]) ↦ int
+    let signed sleeper ← call 'processus:genera' (["sleep", "30"]) ↦ signed
     let void ? ← call 'processus:neca' (sleeper) ↦ void
-    let int killed ← call 'processus:exspecta' (sleeper) ↦ int
+    let signed killed ← call 'processus:exspecta' (sleeper) ↦ signed
     assert killed ≢ 0
-    let int dismissed ← call 'processus:dimitte' (["sleep", "0"]) ↦ int
+    let signed dismissed ← call 'processus:dimitte' (["sleep", "0"]) ↦ signed
     assert dismissed ≻ 0
     console.out ⇇ "§\n"( "process-spawn-ok")
 }

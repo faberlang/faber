@@ -323,7 +323,7 @@ fn fac_discipline_reference_source_roundtrip() {
                 "fac machina purus generis",
                 "fac purus",
                 "fac immutata",
-                "functio () → numerus {",
+                "functio () → signatus {",
             ],
         ),
         (
@@ -334,7 +334,7 @@ fn fac_discipline_reference_source_roundtrip() {
                 "do device pure static",
                 "do pure",
                 "do readonly",
-                "fn () → int {",
+                "fn () → signed {",
             ],
         ),
     ] {

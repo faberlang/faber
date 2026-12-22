@@ -264,7 +264,7 @@ fn k_scale(tensor<f32, [4]> a, mut tensor<f32, [4]> t) → void {
 @ cli { name = \"emit-metal-cli-operand\" }
 @ operand { type = int, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     mut tensor<f32, [4]> t ← tf32[4] {}
     let tensor<f32, [4]> a ← tf32[4] {}
     do device {

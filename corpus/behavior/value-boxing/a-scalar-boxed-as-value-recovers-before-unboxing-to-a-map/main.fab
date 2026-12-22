@@ -10,9 +10,9 @@ import from "norma:console"
 
 main {
     let value scalar ← 7 ↦ value
-    mut map<string, int> fallback ← empty
+    mut map<string, signed> fallback ← empty
     fallback.put("fallback", 11)
-    let map<string, int> recovered ← scalar ↦ map<string, int> ⊥ fallback
+    let map<string, signed> recovered ← scalar ↦ map<string, signed> ⊥ fallback
     console.out ⇇ "§\n"(recovered.get("fallback") coalesce 0)
 }
 

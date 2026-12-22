@@ -113,8 +113,8 @@ fn analyze_imported(source: &str) -> AnalyzedFixture {
 #[test]
 fn local_axis_parameter_requires_the_marker() {
     let unit = test_support::analyze_source_la(
-        "functio rows(axis numerus a) → numerus { redde a + 1 }\n\
-incipit {\n    sit numerus x ← rows(1)\n}",
+        "functio rows(axis signatus a) → signatus { redde a + 1 }\n\
+incipit {\n    sit signatus x ← rows(1)\n}",
     );
     assert!(
         has_diagnostic_id(&unit, EXPECTED_ID),
@@ -126,8 +126,8 @@ incipit {\n    sit numerus x ← rows(1)\n}",
 #[test]
 fn local_instance_method_axis_parameter_requires_the_marker() {
     let unit = test_support::analyze_source_la(
-        "genus Row {\n    functio rows(axis numerus a) → numerus { redde a + 1 }\n}\n\
-functio use(Row r) → numerus { redde r.rows(1) }",
+        "genus Row {\n    functio rows(axis signatus a) → signatus { redde a + 1 }\n}\n\
+functio use(Row r) → signatus { redde r.rows(1) }",
     );
     assert!(
         has_diagnostic_id(&unit, EXPECTED_ID),
@@ -144,7 +144,7 @@ fn imported_axis_parameter_requires_the_marker() {
         r#"importa ex "./lib" lib
 
 incipit {
-    sit numerus x ← lib.rows(1)
+    sit signatus x ← lib.rows(1)
 }"#,
     );
     assert!(
@@ -160,7 +160,7 @@ fn imported_axis_parameter_accepts_the_marker() {
         r#"importa ex "./lib" lib
 
 incipit {
-    sit numerus x ← lib.rows(axis 1)
+    sit signatus x ← lib.rows(axis 1)
 }"#,
     );
     assert!(
@@ -175,7 +175,7 @@ fn imported_instance_method_axis_parameter_requires_the_marker() {
     let unit = analyze_imported(
         r#"importa ex "./lib" lib
 
-functio use(lib.Row r) → numerus {
+functio use(lib.Row r) → signatus {
     redde r.rows(1)
 }"#,
     );

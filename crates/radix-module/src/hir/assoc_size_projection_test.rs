@@ -5,7 +5,7 @@ use radix_hir::{DefId, HirExpression, HirExpressionKind, HirFunction};
 #[test]
 fn assoc_size_projection_artifact_roundtrip() {
     let session = Session::new(Config::default().with_latin_locale());
-    let source = "implendum A { fixum magnitudo D } functio f<M implet A>() → numerus { redde magnitudo M.D + 1 }";
+    let source = "implendum A { fixum magnitudo D } functio f<M implet A>() → signatus { redde magnitudo M.D + 1 }";
     let original = analyze_source(&session, "projection.fab", source, AnalyzeRequest::default()).expect("analysis");
     let artifact = crate::hir::serialize::from_analyzed(&original, "test", "projection.fab");
     let wire = radix_hir_fhir::encode_sexp(&artifact).expect("encode");

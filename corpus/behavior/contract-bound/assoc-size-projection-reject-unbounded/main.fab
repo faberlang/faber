@@ -3,4 +3,4 @@ locale = "la"
 diagnostics = ["E1931"]
 
 +++ faber
-functio f<M>() → numerus { redde magnitudo M.D }
+functio f<M>() → signatus { redde magnitudo M.D }

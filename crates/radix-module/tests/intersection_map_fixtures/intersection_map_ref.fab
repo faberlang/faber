@@ -3,11 +3,11 @@ locale = "en"
 
 +++ faber
 interface A {
-    fn a() → int
+    fn a() → signed
 }
 
 interface B {
-    fn b() → int
+    fn b() → signed
 }
 
 fn fallback(ref map<string, A ∩ B> m) → string {

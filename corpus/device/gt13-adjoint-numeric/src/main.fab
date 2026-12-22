@@ -37,7 +37,7 @@ kernel bias_gradient(tensor<f32, [2, 2]> cotangent, mut tensor<f32, [2]> output)
     }
 }
 
-fn outside(f64 got, f64 want) → int {
+fn outside(f64 got, f64 want) → signed {
     if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
 
     return 0
@@ -137,11 +137,11 @@ main {
     let [dx, dw, db, dt] ← gradients
     let list<f64> want ← reference(x_values, w_values, b_values, target_values)
 
-    mut int bad_loss ← outside(loss ↦ f64, want[0])
-    mut int bad_dx ← 0
-    mut int bad_dw ← 0
-    mut int bad_db ← 0
-    mut int bad_dt ← 0
+    mut signed bad_loss ← outside(loss ↦ f64, want[0])
+    mut signed bad_dx ← 0
+    mut signed bad_dw ← 0
+    mut signed bad_db ← 0
+    mut signed bad_dt ← 0
 
     for exclusive 2 let i {
         for exclusive 3 let k {
@@ -166,7 +166,7 @@ main {
     let tensor<f32, [2, 2]> cotangent ← cotangent_values ↦ tensor<f32, [2, 2]>
     mut tensor<f32, [2]> reduced_bias_gradient ← tf32[2] {}
     bias_gradient(cotangent, mut reduced_bias_gradient)
-    mut int bad_reduced ← 0
+    mut signed bad_reduced ← 0
 
     for exclusive 2 let j {
         let f64 column ← (cotangent_values[j] ↦ f64) + (cotangent_values[2 + j] ↦ f64)

@@ -10,7 +10,7 @@ import from "norma:console"
 # A union whose variants contain the union itself, evaluated recursively.
 union Expr {
     Num {
-        int value
+        signed value
     },
     Add {
         Expr left
@@ -22,7 +22,7 @@ union Expr {
     }
 }
 
-fn eval(Expr e) → int {
+fn eval(Expr e) → signed {
     match e {
         case Num let value {
             return value
@@ -36,11 +36,11 @@ fn eval(Expr e) → int {
     }
 }
 
-fn bigger(int a, int b) → int {
+fn bigger(signed a, signed b) → signed {
     return when a ≽ b then a else b
 }
 
-fn depth(Expr e) → int {
+fn depth(Expr e) → signed {
     match e {
         case Num let value {
             return 1
@@ -57,7 +57,7 @@ fn depth(Expr e) → int {
 # Mutually recursive classes: one cycle edge in each direction, with a list
 # and a class outside the cycle.
 class Tree {
-    mut int value
+    mut signed value
     mut Forest ∪ none forest
 }
 

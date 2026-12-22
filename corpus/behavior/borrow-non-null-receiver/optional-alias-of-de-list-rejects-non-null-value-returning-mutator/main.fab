@@ -4,8 +4,8 @@ locale = "la"
 diagnostics = ["E1543"]
 
 +++ faber
-functio f(de lista<numerus> xs) → vacuum {
- sit lista<numerus> ∪ nihil ys ← xs
+functio f(de lista<signatus> xs) → vacuum {
+ sit lista<signatus> ∪ nihil ys ← xs
  ys!detrahe()
 }
 incipit { }

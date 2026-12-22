@@ -152,7 +152,7 @@ fn imported_union_payload_arity_still_checked() {
 functio kind_name(token.TokenKind k) → textus {
     discerne k {
         casu token.TokenKind.Palabra { redde "palabra" }
-        casu token.TokenKind.Numerus { redde "numerus" }
+        casu token.TokenKind.Numerus { redde "signatus" }
     }
 }"#;
     let diagnostics = analyze_consumer_diagnostics(source);
@@ -178,7 +178,7 @@ fn imported_union_full_path_with_local_shadow_binds_imported_identity() {
     let source = r#"importa ex "./token" token
 
 discretio TokenKind {
-    Numerus { numerus code },
+    Numerus { signatus code },
     Palabra
 }
 
@@ -287,7 +287,7 @@ fn match_case_reject_raises_resolve_stage_unknown_variant() {
         r#"discretio A { X }
 
 functio f(A a) → textus {
-    sit numerus missing ← 1
+    sit signatus missing ← 1
     elige a {
         casu missing.A.X { redde "x" }
         ceterum { redde "?" }

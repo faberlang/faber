@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [2, 4]
+    let list<signed> xs ← [2, 4]
 
     for exclusive 2 let i {
         for from xs let x {

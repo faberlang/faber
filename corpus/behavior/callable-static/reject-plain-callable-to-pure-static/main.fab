@@ -6,12 +6,12 @@ diagnostics = ["E0877"]
 +++ faber
 import from "norma:console"
 
-fn apply_static((int) static → int f, int x) → int {
+fn apply_static((signed) static → signed f, signed x) → signed {
     return f(x)
 }
 
 main {
-    mut _ plain ← fn (int x) → int ∴ x + 1
-    plain ← fn (int x) → int ∴ x + 2
+    mut _ plain ← fn (signed x) → signed ∴ x + 1
+    plain ← fn (signed x) → signed ∴ x + 2
     console.out ⇇ "§\n"(apply_static(plain, 1))
 }

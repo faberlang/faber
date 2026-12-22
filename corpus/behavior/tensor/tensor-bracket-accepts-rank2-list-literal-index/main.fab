@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio put(varia tf32[4, 4] grid, numerus r, numerus c, f32 value) → f32 {
+functio put(varia tf32[4, 4] grid, signatus r, signatus c, f32 value) → f32 {
     grid[[r, c]] ← value
     redde grid[[r, c]]
 }

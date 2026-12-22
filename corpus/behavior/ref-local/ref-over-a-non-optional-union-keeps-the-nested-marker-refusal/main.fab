@@ -6,8 +6,8 @@ diagnostics = ["E1697"]
 +++ faber
 import from "norma:console"
 
-class A { mut int x }
-class B { mut int y }
+class A { mut signed x }
+class B { mut signed y }
 main {
     let A a ← A { x = 1 }
     let B b ← B { y = 2 }

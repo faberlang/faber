@@ -38,7 +38,7 @@ class Box<T> {
         return self.items ⊭ none
     }
 
-    fn count() → int {
+    fn count() → signed {
         let list<T> fallback ← []
         let list<T> xs ← self.items coalesce fallback
         return xs.length()
@@ -46,8 +46,8 @@ class Box<T> {
 }
 
 main {
-    let Box<int> b ← Box<int> { val ← 42, items ← [1, 2, 3] }
-    let Box<int> empty_box ← Box<int> {}
+    let Box<signed> b ← Box<signed> { val ← 42, items ← [1, 2, 3] }
+    let Box<signed> empty_box ← Box<signed> {}
     console.out ⇇ "§\n"(b.val coalesce 0)
     console.out ⇇ "§\n"(b.has_items())
     console.out ⇇ "§\n"(b.count())

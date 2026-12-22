@@ -9,14 +9,14 @@ import from "norma:console"
 
 # Count primes below four million after the same fresh-list initialization as
 # the sieve benchmark. Composite marks must survive the pre-sized fill.
-fn prime_count(int limit) → int {
+fn prime_count(signed limit) → signed {
     mut list<bool> composite ← []
 
     for exclusive limit {
         composite.append(false)
     }
 
-    mut int p ← 2
+    mut signed p ← 2
 
     for ∞ while p * p ≺ limit {
         if ¬ composite[p] {

@@ -644,7 +644,7 @@ fn validate_inst(
                         func: func.name.clone(),
                         block,
                         detail: format!(
-                            "integer binary op requires matching int operands, got {lt} and {rt}"
+                            "integer binary op requires matching signed operands, got {lt} and {rt}"
                         ),
                     });
                 } else {
@@ -659,7 +659,7 @@ fn validate_inst(
                         func: func.name.clone(),
                         block,
                         detail: format!(
-                            "overflow op requires matching int operands, got {lt} and {rt}"
+                            "overflow op requires matching signed operands, got {lt} and {rt}"
                         ),
                     });
                 } else if inst.results.len() != 2
@@ -902,7 +902,7 @@ fn validate_inst(
                 errors.push(ValidationError::TypeMismatch {
                     func: func.name.clone(),
                     block,
-                    detail: format!("memcpy requires (ptr, ptr, int), got ({dt}, {st}, {lt})"),
+                    detail: format!("memcpy requires (ptr, ptr, signed), got ({dt}, {st}, {lt})"),
                 });
             }
             if !inst.results.is_empty() {
@@ -920,7 +920,7 @@ fn validate_inst(
                 errors.push(ValidationError::TypeMismatch {
                     func: func.name.clone(),
                     block,
-                    detail: format!("memzero requires (ptr, int), got ({dt}, {lt})"),
+                    detail: format!("memzero requires (ptr, signed), got ({dt}, {lt})"),
                 });
             }
             if !inst.results.is_empty() {
@@ -1043,7 +1043,7 @@ fn validate_inst(
                         errors.push(ValidationError::TypeMismatch {
                             func: func.name.clone(),
                             block,
-                            detail: "atomic load must produce one int result".to_owned(),
+                            detail: "atomic load must produce one signed result".to_owned(),
                         });
                     }
                 }
@@ -1128,7 +1128,7 @@ fn validate_inst(
                                     func: func.name.clone(),
                                     block,
                                     detail: format!(
-                                        "atomic cmpxchg val/expected must be the same int type, got ({vt}, {et})"
+                                        "atomic cmpxchg val/expected must be the same signed type, got ({vt}, {et})"
                                     ),
                                 });
                             } else if inst.results.len() != 1 || inst.results[0].1 != vt {

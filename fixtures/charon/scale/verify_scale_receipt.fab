@@ -19,7 +19,7 @@ import from "norma:process"
 
 import from "norma:value"
 
-const int MAX_TRACKED_BYTES = 262144
+const signed MAX_TRACKED_BYTES = 262144
 
 const string RECEIPT_PATH = "fixtures/charon/scale/measurements.json"
 
@@ -61,13 +61,13 @@ fn get_str(value ∪ none obj, string key) → string {
     }
 }
 
-fn get_int(value ∪ none obj, string key) → int ∪ none {
+fn get_int(value ∪ none obj, string key) → signed ∪ none {
     let value ∪ none v ← get_val(obj, key)
 
     if v ≡ null then return null
 
     do {
-        let int n ↤ v
+        let signed n ↤ v
         return n
     }
     catch err {
@@ -100,7 +100,7 @@ fn has_key(value ∪ none obj, string key) → bool {
 fn find_fsh() → string {
     let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
     expect(res ≢ null, "could not locate fsh on PATH")
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
     expect(status ≡ 0 and out.length() ≻ 0, "which fsh failed")
     return out
@@ -213,7 +213,7 @@ fn verify_budgets_equal(value a, value b, string ctx) → void {
 fn verify_suite_triad(list<value> runs, string suite_id, string cache) → void {
     let list<string> needed ← ["default_structured", "no_code_duplication", "ullbc"]
     mut value ∪ none baseline ← null
-    mut int found ← 0
+    mut signed found ← 0
 
     for from needed let mode {
         mut bool matched ← false
@@ -283,12 +283,12 @@ fn verify_offline_control(string fsh_bin) → void {
     let string ok_dest ← fs.join([tmp_dir, "ok_dest"])
     let value tight_res ← process.capture([fsh_bin, "tools/charon-import/src/main.fab", "inspect", "--input", "fixtures/charon/scalar/scalar.llbc.json", "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", tight_dest, "--max-bytes", "1024"]) ⊥ null
     expect(tight_res ≢ null, "failed to invoke charon-import tight control")
-    expect(value.get(tight_res, "status") ↦ int ⊥ -1 ≡ 65, "expected tight --max-bytes control exit 65")
+    expect(value.get(tight_res, "status") ↦ signed ⊥ -1 ≡ 65, "expected tight --max-bytes control exit 65")
     let string tight_err ← value.get(tight_res, "stderr") ↦ string ⊥ ""
     expect(tight_err.contains("file_too_large"), "expected file_too_large in tight control stderr")
     let value ok_res ← process.capture([fsh_bin, "tools/charon-import/src/main.fab", "inspect", "--input", "fixtures/charon/scalar/scalar.llbc.json", "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", ok_dest, "--max-bytes", "67108864"]) ⊥ null
     expect(ok_res ≢ null, "failed to invoke charon-import ok control")
-    expect(value.get(ok_res, "status") ↦ int ⊥ -1 ≡ 0, "expected ok control exit 0")
+    expect(value.get(ok_res, "status") ↦ signed ⊥ -1 ≡ 0, "expected ok control exit 0")
     let string ok_out ← value.get(ok_res, "stdout") ↦ string ⊥ ""
     expect(ok_out.contains(«"ok":true»), "expected ok:true in control stdout")
     expect(¬ fs.exists(tight_dest) and ¬ fs.exists(ok_dest), "inspect must not create --dest")
@@ -296,7 +296,7 @@ fn verify_offline_control(string fsh_bin) → void {
 
 main {
     expect(fs.exists(RECEIPT_PATH), "missing §"(RECEIPT_PATH))
-    let int byte_len ← fs.byte_length(RECEIPT_PATH) ⊥ -1
+    let signed byte_len ← fs.byte_length(RECEIPT_PATH) ⊥ -1
     expect(byte_len ≻ 0 and byte_len ≺ MAX_TRACKED_BYTES, "receipt size § outside (0, §)"(byte_len, MAX_TRACKED_BYTES))
     let string raw ← fs.read_file<string>(RECEIPT_PATH) ⊥ ""
     expect(raw.length() ≻ 0, "failed to read §"(RECEIPT_PATH))

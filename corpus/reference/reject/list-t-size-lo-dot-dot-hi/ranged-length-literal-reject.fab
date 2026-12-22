@@ -33,6 +33,6 @@ import from "norma:console"
 #   • Expecting the length check to wait for run time; build it from a list with ↦ and recover with ⊥ instead.
 
 main {
-    let list<int, [2 ‥ 5]> xs ← [1]
+    let list<signed, [2 ‥ 5]> xs ← [1]
     console.out ⇇ "§\n"( xs)
 }

@@ -14,7 +14,7 @@ import from "norma:console"
 import from "shapes:sizes" sizes
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
     let tensor<f32, [3]> t3 ← tf32[3] {}
     total ← total + sizes.value<size 3>(t3)
     let tensor<f32, [4]> t4 ← tf32[4] {}

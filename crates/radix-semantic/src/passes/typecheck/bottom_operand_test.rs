@@ -39,29 +39,29 @@ fn eager_operators_with_a_bottom_operand_typecheck_in_a_failable_body() {
     for (name, body) in [
         (
             "left_throw",
-            "functio left_throw() → numerus ⇥ textus { redde 1 + fail() }",
+            "functio left_throw() → signatus ⇥ textus { redde 1 + fail() }",
         ),
         (
             "right_throw",
-            "functio right_throw() → numerus ⇥ textus { redde fail() + 1 }",
+            "functio right_throw() → signatus ⇥ textus { redde fail() + 1 }",
         ),
-        ("neg", "functio neg() → numerus ⇥ textus { redde -fail() }"),
+        ("neg", "functio neg() → signatus ⇥ textus { redde -fail() }"),
         (
             "bit_not",
-            "functio bit_not() → numerus ⇥ textus { redde ∼stop() }",
+            "functio bit_not() → signatus ⇥ textus { redde ∼stop() }",
         ),
-        ("not", "functio not() → numerus ⇥ textus { redde ¬stop() }"),
+        ("not", "functio not() → signatus ⇥ textus { redde ¬stop() }"),
         (
             "order",
-            "functio order() → numerus ⇥ textus { redde fail() ≺ 2 }",
+            "functio order() → signatus ⇥ textus { redde fail() ≺ 2 }",
         ),
         (
             "right_hard",
-            "functio right_hard() → numerus ⇥ textus { redde 3 * stop() }",
+            "functio right_hard() → signatus ⇥ textus { redde 3 * stop() }",
         ),
         (
             "bitwise",
-            "functio bitwise() → numerus ⇥ textus { redde 1 ∨ fail() }",
+            "functio bitwise() → signatus ⇥ textus { redde 1 ∨ fail() }",
         ),
         (
             "text",
@@ -84,7 +84,7 @@ fn eager_operators_with_a_bottom_operand_typecheck_in_a_failable_body() {
 #[test]
 fn eager_bottom_result_is_bottom_rather_than_the_peer_type() {
     let result = analyze_source_la(&format!(
-        "{CALLEES}functio f() → numerus ⇥ textus {{ redde 1 + fail() }}"
+        "{CALLEES}functio f() → signatus ⇥ textus {{ redde 1 + fail() }}"
     ));
     assert!(result.is_ok(), "{:?}", result.diagnostics);
     assert!(matches!(
@@ -93,7 +93,7 @@ fn eager_bottom_result_is_bottom_rather_than_the_peer_type() {
     ));
     // Like a bare bottom initializer, it does not initialize its local.
     let result = analyze_source_la(&format!(
-        "{CALLEES}functio f() → numerus ⇥ textus {{ sit numerus x ← 1 + stop() redde x }}"
+        "{CALLEES}functio f() → signatus ⇥ textus {{ sit signatus x ← 1 + stop() redde x }}"
     ));
     assert!(
         result
@@ -108,7 +108,7 @@ fn eager_bottom_result_is_bottom_rather_than_the_peer_type() {
 #[test]
 fn short_circuit_operators_complete_only_through_their_left_operand() {
     for body in [
-        "functio left() → numerus ⇥ textus { redde fail() et verum }",
+        "functio left() → signatus ⇥ textus { redde fail() et verum }",
         "functio right() → bivalens ⇥ textus { redde verum aut fail() }",
         "functio right_hard() → bivalens ⇥ textus { redde falsum et stop() }",
     ] {
@@ -116,7 +116,7 @@ fn short_circuit_operators_complete_only_through_their_left_operand() {
         assert!(result.is_ok(), "{body}: {:?}", result.diagnostics);
     }
     let source = format!(
-        "{CALLEES}functio right() → numerus ⇥ textus {{ sit bivalens seen ← verum aut fail() redde 1 }}"
+        "{CALLEES}functio right() → signatus ⇥ textus {{ sit bivalens seen ← verum aut fail() redde 1 }}"
     );
     analyze_ok_la(&source);
 }
@@ -124,7 +124,7 @@ fn short_circuit_operators_complete_only_through_their_left_operand() {
 #[test]
 fn a_bottom_operand_does_not_hide_errors_in_the_other_operand() {
     let result = analyze_source_la(&format!(
-        "{CALLEES}functio f() → numerus ⇥ textus {{ redde 1 + stop(1) }}"
+        "{CALLEES}functio f() → signatus ⇥ textus {{ redde 1 + stop(1) }}"
     ));
     assert!(
         result.diagnostics.iter().any(|d| d.is_error()),
@@ -132,7 +132,7 @@ fn a_bottom_operand_does_not_hide_errors_in_the_other_operand() {
         result.diagnostics
     );
     let result = analyze_source_la(&format!(
-        "{CALLEES}functio f() → numerus ⇥ textus {{ redde 1 + fail() }}"
+        "{CALLEES}functio f() → signatus ⇥ textus {{ redde 1 + fail() }}"
     ));
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
@@ -140,7 +140,7 @@ fn a_bottom_operand_does_not_hide_errors_in_the_other_operand() {
 #[test]
 fn a_bottom_operand_keeps_the_failable_call_handler_requirement() {
     let result = analyze_source_la(&format!(
-        "{CALLEES}functio f() → numerus {{ redde 1 + fail() }}"
+        "{CALLEES}functio f() → signatus {{ redde 1 + fail() }}"
     ));
     assert!(
         result
@@ -152,7 +152,7 @@ fn a_bottom_operand_keeps_the_failable_call_handler_requirement() {
     );
     // Without a handler the call is still failable from an operand position.
     let result = analyze_source_la(&format!(
-        "{CALLEES}functio f() → numerus {{ sit numerus x ← 1 + fail() redde x }}"
+        "{CALLEES}functio f() → signatus {{ sit signatus x ← 1 + fail() redde x }}"
     ));
     assert!(
         result
@@ -196,7 +196,7 @@ fn a_bottom_generic_argument_does_not_pin_the_type_parameter() {
 #[test]
 fn the_returned_bottom_expression_is_the_binary_operator_itself() {
     let result = analyze_source_la(&format!(
-        "{CALLEES}functio f() → numerus ⇥ textus {{ redde 1 + fail() }}"
+        "{CALLEES}functio f() → signatus ⇥ textus {{ redde 1 + fail() }}"
     ));
     assert!(matches!(
         returned_expression(&result, "f").kind,
@@ -207,8 +207,8 @@ fn the_returned_bottom_expression_is_the_binary_operator_itself() {
 #[test]
 fn mask_logic_with_bottom_right_operand_is_bottom() {
     for body in [
-        "functio f(lista<bivalens> mask) → numerus ⇥ textus { redde mask et fail() }",
-        "functio f(lista<bivalens> mask) → numerus ⇥ textus { redde mask aut fail() }",
+        "functio f(lista<bivalens> mask) → signatus ⇥ textus { redde mask et fail() }",
+        "functio f(lista<bivalens> mask) → signatus ⇥ textus { redde mask aut fail() }",
     ] {
         let result = analyze_source_la(&format!("{CALLEES}{body}"));
         assert!(result.is_ok(), "{body}: {:?}", result.diagnostics);
@@ -225,10 +225,10 @@ fn mask_logic_with_bottom_right_operand_is_bottom() {
 #[test]
 fn product_glyph_operators_with_bottom_operands_are_bottom() {
     for body in [
-        "functio f(vector<numerus, [3]> v) → numerus ⇥ textus { redde v ⋅ fail() }",
-        "functio f(vector<numerus, [3]> v) → numerus ⇥ textus { redde fail() ⊙ v }",
-        "functio f(vector<numerus, [3]> v) → numerus ⇥ textus { redde v × fail() }",
-        "functio f(vector<numerus, [3]> v) → numerus ⇥ textus { redde fail() ⊗ v }",
+        "functio f(vector<signatus, [3]> v) → signatus ⇥ textus { redde v ⋅ fail() }",
+        "functio f(vector<signatus, [3]> v) → signatus ⇥ textus { redde fail() ⊙ v }",
+        "functio f(vector<signatus, [3]> v) → signatus ⇥ textus { redde v × fail() }",
+        "functio f(vector<signatus, [3]> v) → signatus ⇥ textus { redde fail() ⊗ v }",
     ] {
         let result = analyze_source_la(&format!("{CALLEES}{body}"));
         assert!(result.is_ok(), "{body}: {:?}", result.diagnostics);
@@ -247,19 +247,19 @@ fn membership_operators_with_bottom_operands_are_bottom() {
     for (name, body) in [
         (
             "left_set",
-            "functio left_set(copia<numerus> xs) → numerus ⇥ textus { redde fail() ∈ xs }",
+            "functio left_set(copia<signatus> xs) → signatus ⇥ textus { redde fail() ∈ xs }",
         ),
         (
             "right_set",
-            "functio right_set() → numerus ⇥ textus { redde 1 ∈ fail() }",
+            "functio right_set() → signatus ⇥ textus { redde 1 ∈ fail() }",
         ),
         (
             "left_not",
-            "functio left_not(copia<numerus> xs) → numerus ⇥ textus { redde stop() ∉ xs }",
+            "functio left_not(copia<signatus> xs) → signatus ⇥ textus { redde stop() ∉ xs }",
         ),
         (
             "left_range",
-            "functio left_range() → numerus ⇥ textus { redde fail() ∈ 1 … 10 }",
+            "functio left_range() → signatus ⇥ textus { redde fail() ∈ 1 … 10 }",
         ),
     ] {
         let _ = analyze_ok_la(&format!("{CALLEES}{body}"));

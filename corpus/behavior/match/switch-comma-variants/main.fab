@@ -9,7 +9,7 @@ import from "norma:console"
 
 enum C { a, b, c, d }
 
-fn select(C x) → int {
+fn select(C x) → signed {
     switch x {
         case C.a, C.b {
             console.out ⇇ "§\n"("group")

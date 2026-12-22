@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1631"]
 
 +++ faber
-functio f() → numerus {
-    fixum numerus n = 4 / 0
+functio f() → signatus {
+    fixum signatus n = 4 / 0
     redde n
 }

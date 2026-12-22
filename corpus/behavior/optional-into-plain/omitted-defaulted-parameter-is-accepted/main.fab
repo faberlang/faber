@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio take(numerus n vel 3) → vacuum {
+functio take(signatus n vel 3) → vacuum {
     console.out ⇇ "§\n"(n)
 }
 

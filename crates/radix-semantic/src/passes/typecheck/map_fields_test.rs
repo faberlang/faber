@@ -49,14 +49,14 @@ fn map_fields_over_genus_bind_each_field_at_its_own_type() {
         r#"
 genus Mixtura {
     sit textus nomen
-    sit numerus quantitas
+    sit signatus quantitas
     sit bivalens activum
-    fixum numerus SPECIES = 3
+    fixum signatus SPECIES = 3
 }
 
 functio copia(Mixtura m) → Mixtura {
     redde mapa ex m sit v {
-        sit numerus w ← 1
+        sit signatus w ← 1
         redde v
     }
 }
@@ -143,14 +143,14 @@ fn map_fields_discerne_prunes_arms_per_field() {
         r#"
 genus Mixtura {
     sit textus nomen
-    sit numerus quantitas
+    sit signatus quantitas
 }
 
 functio copia(Mixtura m) → Mixtura {
     redde mapa ex m sit v {
         discerne v {
             casu textus ut s { redde s }
-            casu numerus ut n { redde n }
+            casu signatus ut n { redde n }
         }
     }
 }
@@ -184,7 +184,7 @@ functio copia(Mixtura m) → Mixtura {
 fn map_fields_step_bodies_are_pure_clones_of_the_authored_body() {
     let result = test_support::analyze_source_la(
         r#"
-functio copia(ratio<nomen: textus, aetas: numerus> r) → ratio<nomen: textus, aetas: numerus> {
+functio copia(ratio<nomen: textus, aetas: signatus> r) → ratio<nomen: textus, aetas: signatus> {
     redde mapa ex r sit x { redde x }
 }
 "#,
@@ -235,7 +235,7 @@ functio copia(ratio<nomen: textus, aetas: numerus> r) → ratio<nomen: textus, a
 fn map_fields_requires_single_valued_return_in_each_step() {
     let result = test_support::analyze_source_la(
         r#"
-functio f(ratio<aetas: numerus> r) → ratio<aetas: numerus> {
+functio f(ratio<aetas: signatus> r) → ratio<aetas: signatus> {
     redde mapa ex r sit x {
         redde x
         redde x
@@ -256,7 +256,7 @@ functio f(ratio<aetas: numerus> r) → ratio<aetas: numerus> {
 fn map_fields_empty_term_body_is_refused() {
     let result = test_support::analyze_source_la(
         r#"
-functio f(ratio<aetas: numerus> r) → ratio<aetas: numerus> {
+functio f(ratio<aetas: signatus> r) → ratio<aetas: signatus> {
     redde mapa ex r sit x { }
 }
 "#,
@@ -365,7 +365,7 @@ fn map_fields_private_class_field_is_refused_once() {
         ),
         (
             "mapa ex r et a sit x et valor { redde x }",
-            "ratio<secretum: numerus, apertum: numerus>",
+            "ratio<secretum: signatus, apertum: signatus>",
         ),
         (
             "mapa ex r et a sit x et valor → textus { redde \"a\" }",
@@ -386,7 +386,7 @@ fn map_fields_private_class_field_is_refused_once() {
         let source = format!(
             r#"
 importa ex "./arcae" arcae
-functio mostra(arcae.Arca a, ratio<secretum: numerus, apertum: numerus> r) → {result_type} {{
+functio mostra(arcae.Arca a, ratio<secretum: signatus, apertum: signatus> r) → {result_type} {{
     redde {expression}
 }}
 "#
@@ -409,7 +409,7 @@ functio mostra(arcae.Arca a, ratio<secretum: numerus, apertum: numerus> r) → {
 #[test]
 fn map_fields_freshening_remaps_stored_binder_and_reads_in_independent_clones() {
     let result = test_support::analyze_source_la(
-        "functio f(ratio<a: numerus> r) → ratio<a: numerus> { redde mapa ex r sit x { redde x } }",
+        "functio f(ratio<a: signatus> r) → ratio<a: signatus> { redde mapa ex r sit x { redde x } }",
     );
     assert!(result.is_ok(), "{:?}", result.result.diagnostics);
     struct Find(Option<HirExpression>);
@@ -461,9 +461,9 @@ fn map_fields_freshening_remaps_stored_binder_and_reads_in_independent_clones() 
 fn map_fields_allows_pure_local_allocation() {
     let result = test_support::analyze_source_la(
         r#"
-functio f(ratio<a: numerus> r) → ratio<a: numerus> {
+functio f(ratio<a: signatus> r) → ratio<a: signatus> {
     redde mapa ex r sit x {
-        sit lista<numerus> values ← [1, 2]
+        sit lista<signatus> values ← [1, 2]
         redde x
     }
 }
@@ -476,8 +476,8 @@ functio f(ratio<a: numerus> r) → ratio<a: numerus> {
 fn map_fields_allows_pure_host_call() {
     let result = test_support::analyze_source_la(
         r#"
-functio idem(numerus x) purus → numerus { redde x }
-functio f(ratio<a: numerus> r) → ratio<a: numerus> {
+functio idem(signatus x) purus → signatus { redde x }
+functio f(ratio<a: signatus> r) → ratio<a: signatus> {
     redde mapa ex r sit x { redde idem(x) }
 }
 "#,
@@ -489,7 +489,7 @@ functio f(ratio<a: numerus> r) → ratio<a: numerus> {
 fn map_fields_conversion_returns_record_of_requested_type() {
     let result = test_support::analyze_source_la(
         r#"
-genus Mixtura { sit numerus a sit bivalens b }
+genus Mixtura { sit signatus a sit bivalens b }
 functio f(Mixtura r) → ratio<a: textus, b: textus> {
     redde mapa ex r sit x → textus { redde "ok" }
 }
@@ -502,7 +502,7 @@ functio f(Mixtura r) → ratio<a: textus, b: textus> {
 fn map_fields_lockstep_name_and_label_mismatch() {
     let result = test_support::analyze_source_la(
         r#"
-functio f(ratio<a: numerus, b: textus> a, ratio<b: bivalens, a: textus> b) → ratio<a: textus, b: textus> {
+functio f(ratio<a: signatus, b: textus> a, ratio<b: bivalens, a: textus> b) → ratio<a: textus, b: textus> {
     redde mapa ex a et b apud [n] sit x et y → textus { redde n }
 }
 "#,
@@ -510,7 +510,7 @@ functio f(ratio<a: numerus, b: textus> a, ratio<b: bivalens, a: textus> b) → r
     assert!(result.is_ok(), "{:?}", result.result.diagnostics);
     let mismatch = test_support::analyze_source_la(
         r#"
-functio f(ratio<a: numerus> a, ratio<b: numerus> b) → ratio<a: numerus> {
+functio f(ratio<a: signatus> a, ratio<b: signatus> b) → ratio<a: signatus> {
     redde mapa ex a et b sit x et y { redde x }
 }
 "#,
@@ -531,7 +531,7 @@ functio f(ratio<a: numerus> a, ratio<b: numerus> b) → ratio<a: numerus> {
 fn map_fields_conversion_wrong_return_identifies_field() {
     let result = test_support::analyze_source_la(
         r#"
-functio f(ratio<a: numerus> a) → ratio<a: textus> {
+functio f(ratio<a: signatus> a) → ratio<a: textus> {
     redde mapa ex a sit x → textus { redde x }
 }
 "#,
@@ -551,8 +551,8 @@ fn map_fields_private_fields_visible_in_defining_module() {
         r#"
 genus Arca {
     @ privata
-    sit numerus secretum
-    fixum numerus constante = 3
+    sit signatus secretum
+    fixum signatus constante = 3
 }
 functio f(Arca a) → Arca {
     redde mapa ex a sit x { redde x }
@@ -570,7 +570,7 @@ functio copia<T>(T res) → T {
     redde mapa ex res sit v { redde v }
 }
 incipit {
-    sit ratio<a: numerus> r1 ← ratio<a: numerus> { a = 1 }
+    sit ratio<a: signatus> r1 ← ratio<a: signatus> { a = 1 }
     sit ratio<x: textus, y: bivalens> r2 ← ratio<x: textus, y: bivalens> { x = "hi", y = verum }
     nota copia(r1)
     nota copia(r2)
@@ -830,7 +830,7 @@ incipit {
 fn concrete_map_contributes_to_complexity() {
     let result = test_support::analyze_source_la(
         r#"
-functio copy(ratio<a: numerus> r) → ratio<a: numerus> {
+functio copy(ratio<a: signatus> r) → ratio<a: signatus> {
     redde mapa ex r sit x { redde x }
 }
 "#,

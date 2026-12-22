@@ -18,8 +18,8 @@ kernel lane_form<size N>(tensor<f32, [N]> x, mut tensor<f32, [N]> o) → void {
     }
 }
 
-fn outside<size N>(tensor<f32, [N]> x, tensor<f32, [N]> o) → int {
-    mut int bad ← 0
+fn outside<size N>(tensor<f32, [N]> x, tensor<f32, [N]> o) → signed {
+    mut signed bad ← 0
 
     for exclusive N let i {
         let f64 want ← (x[[i]] ↦ f64).tanh()

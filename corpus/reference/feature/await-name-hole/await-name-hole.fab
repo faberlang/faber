@@ -16,13 +16,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn perform() async → int {
+fn perform() async → signed {
     console.out ⇇ "§\n"("called")
     return 7
 }
 
 main async {
-    let int ? ↢ perform()
+    let signed ? ↢ perform()
 }
 
 +++ text stdout

@@ -1,7 +1,7 @@
 import from "norma:console"
 
 @ public
-fn assert_positive(int value) → void {
+fn assert_positive(signed value) → void {
     assert value ≻ 0
 }
 
@@ -23,7 +23,7 @@ describe "isolation and helpers" {
 
 describe "repeat" {
     test "mutable state starts fresh on every attempt" repeat 3 {
-        mut int counter ← 0
+        mut signed counter ← 0
         counter ← counter + 1
         emit_marker("repeat:fresh")
         assert counter ≡ 1

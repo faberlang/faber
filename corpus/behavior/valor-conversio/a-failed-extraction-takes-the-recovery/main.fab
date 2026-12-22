@@ -9,8 +9,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Punctum {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 # An extraction that cannot succeed takes the ⊥ recovery: a list value into a
 # string list, a genus, and a map.
@@ -20,7 +20,7 @@ main {
     console.out ⇇ "§\n"(bad)
     let Punctum miss ← xs ↦ Punctum ⊥ Punctum { x = 1, y = 2 }
     console.out ⇇ "§\n"(miss)
-    let map<string, int> notmap ← xs ↦ map<string, int> ⊥ { "k": 0 }
+    let map<string, signed> notmap ← xs ↦ map<string, signed> ⊥ { "k": 0 }
     console.out ⇇ "§\n"(notmap.get("k") coalesce (-1))
 }
 

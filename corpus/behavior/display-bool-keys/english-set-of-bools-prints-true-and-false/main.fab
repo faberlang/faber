@@ -14,7 +14,7 @@ main {
     mut set<bool> s ← empty
     s.add(true)
     console.out ⇇ "§\n"(s)
-    mut set<int> one ← empty
+    mut set<signed> one ← empty
     one.add(7)
     console.out ⇇ "§\n"(one)
 }

@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     console.out ⇇ "§\n"(m["missing"])
 }
 

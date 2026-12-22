@@ -17,10 +17,10 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn rank_or_value(tensor<f32, [2]> ∪ int value) → int {
+fn rank_or_value(tensor<f32, [2]> ∪ signed value) → signed {
     match value {
         case tensor as t { return t.rank() }
-        case int { return value }
+        case signed { return value }
     }
 }
 

@@ -2,32 +2,32 @@
 locale = "la"
 
 +++ faber
-functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {
+functio pick(de lista<signatus> a, de lista<signatus> b) → de lista<signatus> {
     redde a
 }
 
-functio pick_second(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {
+functio pick_second(de lista<signatus> a, de lista<signatus> b) → de lista<signatus> {
     redde b
 }
 
-functio f() → numerus {
-    varia lista<numerus> a ← [1]
-    varia lista<numerus> b ← [2, 3]
-    varia lista<numerus> y ← pick(a, b)
+functio f() → signatus {
+    varia lista<signatus> a ← [1]
+    varia lista<signatus> b ← [2, 3]
+    varia lista<signatus> y ← pick(a, b)
     redde y.longitudo()
 }
 
-functio empty_first() → numerus {
-    varia lista<numerus> a ← []
-    varia lista<numerus> b ← [2, 3]
-    varia lista<numerus> y ← pick(a, b)
+functio empty_first() → signatus {
+    varia lista<signatus> a ← []
+    varia lista<signatus> b ← [2, 3]
+    varia lista<signatus> y ← pick(a, b)
     redde y.longitudo()
 }
 
-functio second_length() → numerus {
-    varia lista<numerus> a ← [1]
-    varia lista<numerus> b ← [2, 3]
-    varia lista<numerus> y ← pick_second(a, b)
+functio second_length() → signatus {
+    varia lista<signatus> a ← [1]
+    varia lista<signatus> b ← [2, 3]
+    varia lista<signatus> y ← pick_second(a, b)
     redde y.longitudo()
 }
 

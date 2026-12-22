@@ -56,13 +56,13 @@ import from "norma:console"
 # peer exactly. Decimal/fractus remains rejected by the cross-family gate.
 
 main {
-    let int small ← 3
+    let signed small ← 3
     let float lata ← 3.5
     let bool int_lt ← small ≺ lata
     console.out ⇇ "§\n"(int_lt)
     let bool int_gt ← small ≻ lata
     console.out ⇇ "§\n"(int_gt)
-    let int above ← 9007199254740993
+    let signed above ← 9007199254740993
     let float boundary ← 9007199254740992.0
     let bool exact_lt ← above ≺ boundary
     console.out ⇇ "§\n"(exact_lt)
@@ -72,7 +72,7 @@ main {
     let d64 wide_decimal ← 1.0
     let bool decimal_width_gt ← narrow_decimal ≻ wide_decimal
     console.out ⇇ "§\n"(decimal_width_gt)
-    let int integer_limit ← 10
+    let signed integer_limit ← 10
     let bool decimal_integer_gt ← narrow_decimal ≻ integer_limit
     console.out ⇇ "§\n"(decimal_integer_gt)
 }

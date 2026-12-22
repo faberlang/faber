@@ -4,10 +4,10 @@ locale = "la"
 diagnostics = ["E0899"]
 
 +++ faber
-functio wants(queue<numerus, [4]> q) → numerus {
+functio wants(queue<signatus, [4]> q) → signatus {
     redde 0
 }
 
-functio caller(queue<numerus, [8]> q) → numerus {
+functio caller(queue<signatus, [8]> q) → signatus {
     redde wants(q)
 }

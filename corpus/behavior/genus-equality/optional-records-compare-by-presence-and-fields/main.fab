@@ -11,8 +11,8 @@ import from "norma:console"
 # Optional records: two absent values are equal, an absent and a present value
 # are not, and two present values compare by their fields.
 class Point {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 main {

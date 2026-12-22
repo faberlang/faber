@@ -25,18 +25,18 @@ kernel shifted_prefixes(tf32[4] xs, f32 offset) → tf32[4] {
 }
 
 main {
-    let int offset ← 10
-    let int count ← 3
+    let signed offset ← 10
+    let signed count ← 3
     console.out ⇇ "§\n"(∑ exclusive count let k ∴ k + offset)
 
-    let list<int> values ← [3, 1, 2]
-    let int total ← reduce from values carry 0 as acc let x {
+    let list<signed> values ← [3, 1, 2]
+    let signed total ← reduce from values carry 0 as acc let x {
         return acc + x + offset
     }
     console.out ⇇ "§\n"(total)
 
-    let int direction ← -1
-    let list<int> sorted ← sort via asc from values let x {
+    let signed direction ← -1
+    let list<signed> sorted ← sort via asc from values let x {
         return x * direction
     }
     console.out ⇇ "§\n"(sorted)

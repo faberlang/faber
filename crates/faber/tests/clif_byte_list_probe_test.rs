@@ -64,8 +64,8 @@ fn byte_scalar_source(len: i64, iterations: i64) -> String {
 locale = "en"
 
 +++ faber
-fn byte_checksum_scalar(int n) → int {{
-    mut int sum ← 0
+fn byte_checksum_scalar(signed n) → signed {{
+    mut signed sum ← 0
     for exclusive n let j {{
         let u8 u ← (j % 256) ↦ u8
         let b8 b ← u ↦ b8
@@ -74,8 +74,8 @@ fn byte_checksum_scalar(int n) → int {{
     return sum
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     for exclusive {iterations} let _i {{
         total ← total + byte_checksum_scalar({len})
     }}
@@ -91,22 +91,22 @@ fn byte_list_source(len: i64, iterations: i64) -> String {
 locale = "en"
 
 +++ faber
-fn byte_checksum_list(int n) → int {{
+fn byte_checksum_list(signed n) → signed {{
     mut list<b8> buf ← []
     for exclusive n let j {{
         let u8 u ← (j % 256) ↦ u8
         let b8 b ← u ↦ b8
         buf.append(b)
     }}
-    mut int sum ← 0
+    mut signed sum ← 0
     for exclusive buf.length() let i {{
         sum ← sum + (buf[i] ↦ u8)
     }}
     return sum
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     for exclusive {iterations} let _i {{
         total ← total + byte_checksum_list({len})
     }}
@@ -122,7 +122,7 @@ fn byte_escape_source(len: i64, iterations: i64) -> String {
 locale = "en"
 
 +++ faber
-fn build_byte_list(int n) → list<b8> {{
+fn build_byte_list(signed n) → list<b8> {{
     mut list<b8> buf ← []
     for exclusive n let j {{
         let u8 u ← (j % 256) ↦ u8
@@ -132,12 +132,12 @@ fn build_byte_list(int n) → list<b8> {{
     return buf
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     mut list<b8> last ← []
     for exclusive {iterations} let _i {{
         let list<b8> buf ← build_byte_list({len})
-        mut int sum ← 0
+        mut signed sum ← 0
         for exclusive buf.length() let i {{
             sum ← sum + (buf[i] ↦ u8)
         }}
@@ -168,17 +168,17 @@ fn byte_borrowed_text_source(iterations: i64) -> String {
 locale = "en"
 
 +++ faber
-fn checksum_borrowed(ref list<b8> view) → int {{
-    mut int sum ← 0
+fn checksum_borrowed(ref list<b8> view) → signed {{
+    mut signed sum ← 0
     for exclusive view.length() let i {{
         sum ← sum + (view[i] ↦ u8)
     }}
     return sum
 }}
 
-fn probe() → int {{
+fn probe() → signed {{
     let string payload ← "{text}"
-    mut int total ← 0
+    mut signed total ← 0
     for exclusive {iterations} let _i {{
         ref list<b8> view ← payload.bytes()
         total ← total + checksum_borrowed(view)
@@ -251,7 +251,7 @@ fn run_probe(label: &'static str, length: i64, iterations: i64, source: &str) ->
                 assert_eq!(
                     cell[0],
                     radix_mir_clif::abi::TAG_INT,
-                    "{label} len={length} n={iterations} returned non-int tag"
+                    "{label} len={length} n={iterations} returned non-signed tag"
                 );
                 value = cell[1];
             });
@@ -499,11 +499,11 @@ locale = "en"
 
 +++ faber
 class Boxed {{
-    let int id
+    let signed id
     let list<b8> bytes
 }}
 
-fn build_bytes(int n) → list<b8> {{
+fn build_bytes(signed n) → list<b8> {{
     mut list<b8> buf ← []
     for exclusive n let j {{
         let u8 u ← (j % 256) ↦ u8 ⊥ 0
@@ -512,8 +512,8 @@ fn build_bytes(int n) → list<b8> {{
     return buf
 }}
 
-fn checksum_ref(ref list<b8> view) → int {{
-    mut int sum ← 0
+fn checksum_ref(ref list<b8> view) → signed {{
+    mut signed sum ← 0
     for exclusive view.length() let i {{
         sum ← sum + (view[i] ↦ u8)
     }}
@@ -524,7 +524,7 @@ fn wrap_opt(list<b8> data) → list<b8> ∪ none {{
     return data
 }}
 
-fn probe() → int {{
+fn probe() → signed {{
     let list<b8> built ← build_bytes({LEN})
     let Boxed holder ← Boxed {{ id ← 1, bytes ← built }}
     let list<b8> ∪ none opt ← wrap_opt(holder.bytes)
@@ -566,15 +566,15 @@ fn maybe_frame(list<b8> b) → Frame ∪ none {{
     return Frame {{ data ← b }}
 }}
 
-fn sum_ref(ref list<b8> view) → int {{
-    mut int sum ← 0
+fn sum_ref(ref list<b8> view) → signed {{
+    mut signed sum ← 0
     for exclusive view.length() let i {{
         sum ← sum + (view[i] ↦ u8)
     }}
     return sum
 }}
 
-fn probe() → int {{
+fn probe() → signed {{
     let list<b8> raw ← load_bytes("{path_str}") ⊥ ||
     let Frame ∪ none maybe ← maybe_frame(raw)
     if maybe ≡ null {{
@@ -595,7 +595,7 @@ fn probe() → int {{
 locale = "en"
 
 +++ faber
-fn build_in_arena(int n) arena → list<b8> {{
+fn build_in_arena(signed n) arena → list<b8> {{
     mut list<b8> buf ← []
     for exclusive n let j {{
         let u8 u ← (j % 256) ↦ u8 ⊥ 0
@@ -604,15 +604,15 @@ fn build_in_arena(int n) arena → list<b8> {{
     return buf
 }}
 
-fn sum_owned(list<b8> data) → int {{
-    mut int sum ← 0
+fn sum_owned(list<b8> data) → signed {{
+    mut signed sum ← 0
     for exclusive data.length() let i {{
         sum ← sum + (data[i] ↦ u8)
     }}
     return sum
 }}
 
-fn probe() → int {{
+fn probe() → signed {{
     let list<b8> promoted ← build_in_arena({LEN})
     if promoted.length() ≢ {LEN} or (promoted[0] ↦ u8) ≢ 0 or (promoted[{LEN} - 1] ↦ u8) ≢ 255 {{
         return -1

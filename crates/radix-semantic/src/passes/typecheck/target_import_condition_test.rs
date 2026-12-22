@@ -63,7 +63,7 @@ fn a_local_int_condition_stays_refused() {
     let result = test_support::analyze_source_for_target_la(
         r#"
 incipit {
-    sit numerus n ← 1
+    sit signatus n ← 1
     si n {
         scribe 1
     }

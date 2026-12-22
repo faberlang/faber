@@ -42,30 +42,30 @@ import from "norma:console"
 # -----------------------------------------------------------------------------
 
 interface A {
-    fn a() → int
+    fn a() → signed
 }
 
 interface B {
-    fn b() → int
+    fn b() → signed
 }
 
 class C implements A, B {
-    mut int v = 3
+    mut signed v = 3
 
-    fn a() → int {
+    fn a() → signed {
         return self.v
     }
 
-    fn b() → int {
+    fn b() → signed {
         return self.v * 2
     }
 }
 
-fn useA(A x) → int {
+fn useA(A x) → signed {
     return x.a()
 }
 
-fn useB(B x) → int {
+fn useB(B x) → signed {
     return x.b()
 }
 
@@ -74,22 +74,22 @@ fn useB(B x) → int {
 # -----------------------------------------------------------------------------
 
 interface Shape {
-    fn area() → int
+    fn area() → signed
 }
 
 class Sq implements Shape {
-    mut int s
+    mut signed s
 
-    fn area() → int {
+    fn area() → signed {
         return self.s * self.s
     }
 }
 
 class Rect implements Shape {
-    mut int w
-    mut int h
+    mut signed w
+    mut signed h
 
-    fn area() → int {
+    fn area() → signed {
         return self.w * self.h
     }
 }
@@ -101,7 +101,7 @@ main {
     mut list<Shape> xs ← empty
     xs.append(Sq { s = 3 })
     xs.append(Rect { w = 2, h = 5 })
-    mut int t ← 0
+    mut signed t ← 0
 
     for from xs let s {
         t ← t + s.area()

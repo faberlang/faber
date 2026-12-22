@@ -87,7 +87,7 @@ fn json_value_ascribed_to_map_rejects_non_text_key_type() {
     assert_compile_fails_with_id(
         &session,
         "key-mismatch.fab",
-        "incipit {\n    sit tabula<numerus, numerus> bad ← { \"a\": 1 }\n    nota bad\n}",
+        "incipit {\n    sit tabula<signatus, numerus> bad ← { \"a\": 1 }\n    nota bad\n}",
         DiagnosticId::JsonMapKeyMustBeString,
     );
 }

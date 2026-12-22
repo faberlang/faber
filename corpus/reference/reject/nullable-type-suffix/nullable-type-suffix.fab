@@ -15,6 +15,6 @@ diagnostics = ["E0428"]
 check_only = true
 
 +++ faber
-fn find() → int? {
+fn find() → signed? {
     return null
 }

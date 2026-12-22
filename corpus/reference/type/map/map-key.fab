@@ -43,15 +43,15 @@ enum Color {
 
 union Shape {
     Circle {
-        int r
+        signed r
     },
     Square {
-        int side
+        signed side
     }
 }
 
 main {
-    mut map<Color, int> weight ← empty
+    mut map<Color, signed> weight ← empty
     weight[Color.red] ← 1
     weight[Color.blue] ← 3
     weight[Color.red] ← weight[Color.red] + 10
@@ -66,7 +66,7 @@ main {
     console.out ⇇ "§\n"(seen.length())
     console.out ⇇ "§\n"(seen.has(Color.green))
     console.out ⇇ "§\n"(seen.has(Color.blue))
-    mut map<Shape, int> area ← empty
+    mut map<Shape, signed> area ← empty
     area[variant Circle { r = 2 }] ← 12
     area[variant Square { side = 3 }] ← 9
     area[variant Circle { r = 2 }] ← 13

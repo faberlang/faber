@@ -430,7 +430,7 @@ impl FunctionBuilder<'_> {
         let shape_type = lista_numerus_type(self.types).or_else(|| {
             self.errors.push(MirError::unsupported(
                 span,
-                "lista<numerus> shape type missing before lista-to-tensor MIR lowering",
+                "lista<signatus> shape type missing before lista-to-tensor MIR lowering",
             ));
             None
         })?;

@@ -27,7 +27,8 @@ impl KeywordSurface for LatinSurface {
         match kind {
             TypeBindingKind::Primitive(Primitive::None) => "nihil",
             TypeBindingKind::Collection(CollectionKind::List) => "lista",
-            _ => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
+            _ => "signatus",
         }
     }
 }
@@ -139,14 +140,14 @@ fn single_parameter_generic_compact_closure_is_parenthesized_for_roundtrip() {
 
     let code = render_with_parameter_types(&types, vec![list], body);
     assert!(
-        code.starts_with("functio (lista<numerus, [4]> p0) ∴ "),
+        code.starts_with("functio (lista<signatus, [4]> p0) ∴ "),
         "{code}"
     );
     parsed_body(&code, 1);
 
     // Even a single bare identifier parameter is parenthesized.
     let code = render(1, expr(HirExpressionKind::Literal(HirLiteral::Int(0))));
-    assert!(code.starts_with("functio (numerus p0) ∴ "), "{code}");
+    assert!(code.starts_with("functio (signatus p0) ∴ "), "{code}");
 }
 
 #[test]

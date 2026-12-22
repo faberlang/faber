@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1401"]
 
 +++ faber
-functio takesPromissum(fiet<numerus> p) → numerus {
-  sit _ n ← p ↦ numerus
+functio takesPromissum(fiet<signatus> p) → signatus {
+  sit _ n ← p ↦ signatus
   redde n
 }

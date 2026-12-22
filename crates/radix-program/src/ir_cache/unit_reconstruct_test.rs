@@ -448,9 +448,11 @@ fn serialize_reduced_module(unit: &AnalyzedModule, label: &str, path: &str) -> V
 
 #[test]
 fn reconstructs_renamed_import_and_matches_fresh_analysis() {
-    let provider_src = "@ public\nfn value() → int { return 42 }\n";
-    let main_src_alias_a = "import from \"./provider\" alpha\nmain { let int x ← alpha.value() }\n";
-    let main_src_alias_b = "import from \"./provider\" beta\nmain { let int x ← beta.value() }\n";
+    let provider_src = "@ public\nfn value() → signed { return 42 }\n";
+    let main_src_alias_a =
+        "import from \"./provider\" alpha\nmain { let signed x ← alpha.value() }\n";
+    let main_src_alias_b =
+        "import from \"./provider\" beta\nmain { let signed x ← beta.value() }\n";
 
     let dir = TempDir::new().expect("tempdir");
     let root = dir.path().join("pkg");
@@ -619,9 +621,9 @@ fn reconstructs_renamed_import_and_matches_fresh_analysis() {
 
 #[test]
 fn provider_only_body_edit_attaches_updated_provider_handle_and_value() {
-    let provider_v1 = "@ public\nfn answer() → int { return 10 }\n";
-    let provider_v2 = "@ public\nfn answer() → int { return 99 }\n";
-    let main_src = "import from \"./provider\" prov\nmain { let int x ← prov.answer() }\n";
+    let provider_v1 = "@ public\nfn answer() → signed { return 10 }\n";
+    let provider_v2 = "@ public\nfn answer() → signed { return 99 }\n";
+    let main_src = "import from \"./provider\" prov\nmain { let signed x ← prov.answer() }\n";
 
     let dir = TempDir::new().expect("tempdir");
     let root = dir.path().join("pkg");
@@ -716,8 +718,8 @@ fn provider_only_body_edit_attaches_updated_provider_handle_and_value() {
 
 #[test]
 fn corrupt_table_malformed_hir_and_smuggled_providers_fall_back_to_source() {
-    let provider_src = "@ public\nfn value() → int { return 7 }\n";
-    let main_src = "import from \"./provider\" prov\nmain { let int x ← prov.value() }\n";
+    let provider_src = "@ public\nfn value() → signed { return 7 }\n";
+    let main_src = "import from \"./provider\" prov\nmain { let signed x ← prov.value() }\n";
 
     let dir = TempDir::new().expect("tempdir");
     let root = dir.path().join("pkg");
@@ -905,8 +907,8 @@ fn corrupt_table_malformed_hir_and_smuggled_providers_fall_back_to_source() {
 
 #[test]
 fn stale_policy_mismatched_derivation_and_missing_provider_fall_back_to_source() {
-    let provider_src = "@ public\nfn value() → int { return 5 }\n";
-    let main_src = "import from \"./provider\" prov\nmain { let int x ← prov.value() }\n";
+    let provider_src = "@ public\nfn value() → signed { return 5 }\n";
+    let main_src = "import from \"./provider\" prov\nmain { let signed x ← prov.value() }\n";
 
     let dir = TempDir::new().expect("tempdir");
     let root = dir.path().join("pkg");
@@ -1077,8 +1079,8 @@ fn stale_policy_mismatched_derivation_and_missing_provider_fall_back_to_source()
 
 #[test]
 fn target_refusal_and_source_error_are_preserved_and_retry_is_clean() {
-    let provider_src = "@ public\nfn value() → int { return 1 }\n";
-    let main_src = "@ unstable wasm \"unsupported on wasm\"\nfn blocked() → int { return 1 }\n\nimport from \"./provider\" prov\nmain {\n    let int a ← blocked()\n    let int b ← prov.value()\n}\n";
+    let provider_src = "@ public\nfn value() → signed { return 1 }\n";
+    let main_src = "@ unstable wasm \"unsupported on wasm\"\nfn blocked() → signed { return 1 }\n\nimport from \"./provider\" prov\nmain {\n    let signed a ← blocked()\n    let signed b ← prov.value()\n}\n";
 
     let dir = TempDir::new().expect("tempdir");
     let root = dir.path().join("pkg");

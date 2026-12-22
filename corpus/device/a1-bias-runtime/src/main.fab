@@ -21,11 +21,11 @@ kernel add_bias<size B, size D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias, mu
 }
 
 @ cli { name = "a1-bias-runtime" }
-@ operand { type = int, binding = b }
-@ operand { type = int, binding = d }
+@ operand { type = signed, binding = b }
+@ operand { type = signed, binding = d }
 main args args {
-    let int b ← args.b
-    let int d ← args.d
+    let signed b ← args.b
+    let signed d ← args.d
     let size B ← b
     let size D ← d
     mut tensor<f32, [size B, size D]> x ← tf32[size B, size D] {}

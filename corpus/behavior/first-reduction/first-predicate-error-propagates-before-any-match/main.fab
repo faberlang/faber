@@ -14,15 +14,15 @@ importa ex "norma:console"
 
 # A predicate error before any match rides the error channel; it is never
 # converted into a `nihil` result.
-functio elige(tensor<numerus, [1]> x) → numerus ∪ nihil {
+functio elige(tensor<signatus, [1]> x) → signatus ∪ nihil {
     redde reducta via prima ex x sit v {
         redde 10 / v ≻ 1
     }
 }
 
 incipit {
-    sit lista<numerus> flat ← [0]
-    sit tensor<numerus, [1]> a ← flat ↦ tensor<numerus, [1]>
-    sit numerus out ← elige(a) vel (-1)
+    sit lista<signatus> flat ← [0]
+    sit tensor<signatus, [1]> a ← flat ↦ tensor<signatus, [1]>
+    sit signatus out ← elige(a) vel (-1)
     console.out ⇇ "§\n"(out)
 }

@@ -11,26 +11,26 @@ fn hard_stop() → never ⇥ never {
     panic "unexpected hard stop"
 }
 
-fn fail(int value) → never ⇥ string {
+fn fail(signed value) → never ⇥ string {
     console.out ⇇ "§\n"( value)
     throw "refused"
 }
 
-fn value() → int ⇥ never {
+fn value() → signed ⇥ never {
     return 5
 }
 
-fn ordinary(bool refused) → int ⇥ string {
+fn ordinary(bool refused) → signed ⇥ string {
     if refused then fail(6)
 
     return value()
 }
 
-fn nested(bool choose) → int {
+fn nested(bool choose) → signed {
     return choose ✓ value() ✗ hard_stop()
 }
 
-fn recover() → int {
+fn recover() → signed {
     do {
         fail(3)
     } catch err {
@@ -40,11 +40,11 @@ fn recover() → int {
     return 4
 }
 
-fn propagate() → int ⇥ string {
+fn propagate() → signed ⇥ string {
     return fail(8)
 }
 
-fn eager(bool refused) → int ⇥ string {
+fn eager(bool refused) → signed ⇥ string {
     if refused then return 2 * fail(2)
 
     return 7

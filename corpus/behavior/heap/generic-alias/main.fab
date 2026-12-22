@@ -11,15 +11,15 @@ fn preserve<T, size N>(heap<T, size N, via desc> value) → heap<T, size N, via 
     return value
 }
 
-fn concrete(Priority<int, size 4> value) → heap<int, size 4, via desc> {
+fn concrete(Priority<signed, size 4> value) → heap<signed, size 4, via desc> {
     return preserve(value)
 }
 
-fn canonical(heap<int, size 4> value) → heap<int, size 4, via asc> {
+fn canonical(heap<signed, size 4> value) → heap<signed, size 4, via asc> {
     return value
 }
 
-fn alias_ops(mut Priority<int, size 4> h) → int ∪ none ⇥ string {
+fn alias_ops(mut Priority<signed, size 4> h) → signed ∪ none ⇥ string {
     h.push(3)
     h ⇇ 4
     return h.peek()

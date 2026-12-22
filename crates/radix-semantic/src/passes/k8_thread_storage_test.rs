@@ -35,7 +35,7 @@ fn rejected(source: &str, reason: &str) {
 fn kernel(grid: &str, statement: &str) -> String {
     format!(
         r"incipit {{
-    varia tensor<numerus, [4]> grid ← {grid}
+    varia tensor<signatus, [4]> grid ← {grid}
     itera ex grid apud [i] filum lane sit value {{
         {statement}
     }}
@@ -55,12 +55,12 @@ fn created_tensor_is_fresh_storage() {
 #[test]
 fn flat_built_tensor_is_fresh_storage() {
     accepted(&kernel(
-        "[1, 2, 3, 4] ↦ tensor<numerus, [4]>",
+        "[1, 2, 3, 4] ↦ tensor<signatus, [4]>",
         "grid[i] ← value + 1",
     ));
     rejected(
         &kernel(
-            "[1, 2, 3, 4] ↦ tensor<numerus, [4]>",
+            "[1, 2, 3, 4] ↦ tensor<signatus, [4]>",
             "grid[i] ← grid[i + 1]",
         ),
         "written_storage_neighbor_read",
@@ -74,8 +74,8 @@ fn other_call_result_keeps_unknown_identity() {
     rejected(
         &format!(
             r"incipit {{
-    varia tensor<numerus, [4]> fresh ← ti64[4] {{}}
-    varia tensor<numerus, [4]> grid ← fresh.addita(fresh)
+    varia tensor<signatus, [4]> fresh ← ti64[4] {{}}
+    varia tensor<signatus, [4]> grid ← fresh.addita(fresh)
     itera ex grid apud [i] filum lane sit value {{
         grid[i] ← value
     }}
@@ -93,7 +93,7 @@ fn other_call_result_keeps_unknown_identity() {
 // parameters may name one another's tensor and share one root class.
 // =============================================================================
 
-const GRID: &str = "tensor<numerus, [4]>";
+const GRID: &str = "tensor<signatus, [4]>";
 
 /// `statement` runs once per lane of `src` inside a `filum` body; `params` are
 /// the kernel's parameters.
@@ -154,7 +154,7 @@ fn mut_param_written_then_read_at_a_neighbour_is_rejected() {
     rejected(
         &with_src(
             &format!("in {GRID} out"),
-            "out[i] ← value\n        sit numerus next ← out[i + 1]",
+            "out[i] ← value\n        sit signatus next ← out[i + 1]",
         ),
         "written_storage_neighbor_read",
     );
@@ -164,7 +164,7 @@ fn mut_param_written_then_read_at_a_neighbour_is_rejected() {
 fn read_param_read_at_neighbours_and_never_written_is_accepted() {
     accepted(&kernel_fn(
         &format!("de {GRID} src"),
-        "sit numerus next ← src[i + 1]",
+        "sit signatus next ← src[i + 1]",
     ));
     // Paired with a local that owns its storage.
     accepted(&format!(
@@ -190,7 +190,7 @@ fn two_mut_params_written_at_own_coordinates_are_accepted() {
 #[test]
 fn bind_alias_of_a_mut_param_joins_its_root() {
     rejected(
-        &with_out_alias("alias[i] ← value\n        sit numerus next ← out[i + 1]"),
+        &with_out_alias("alias[i] ← value\n        sit signatus next ← out[i + 1]"),
         "written_storage_neighbor_read",
     );
     accepted(&with_out_alias("alias[i] ← src[i + 1]"));
@@ -238,7 +238,7 @@ fn own_param_has_no_known_storage() {
 #[test]
 fn list_param_write_keeps_unknown_identity() {
     rejected(
-        &with_src("in lista<numerus> xs", "xs[i] ← value"),
+        &with_src("in lista<signatus> xs", "xs[i] ← value"),
         "unknown_storage_identity",
     );
 }

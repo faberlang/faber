@@ -5,7 +5,7 @@ diagnostics = ["E1515"]
 +++ faber
 import from "norma:console"
 
-fn partial<via P ∈ [low, mid, high]>(int x) → int {
+fn partial<via P ∈ [low, mid, high]>(signed x) → signed {
     match P {
         case low {
             return x + 1

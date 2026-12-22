@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> input ← [2, 4, 6]
-    mut list<int> output ← [0, 0, 0]
-    let int offset ← 3
+    let list<signed> input ← [2, 4, 6]
+    mut list<signed> output ← [0, 0, 0]
+    let signed offset ← 3
 
     for from input at [i] thread lane let value {
         output[i] ← value
@@ -24,8 +24,8 @@ main {
     console.out ⇇ "§\n"(output[1])
     console.out ⇇ "§\n"(output[2])
 
-    let list<int> empty ← []
-    mut list<int> untouched ← [9]
+    let list<signed> empty ← []
+    mut list<signed> untouched ← [9]
 
     for from empty at [i] thread lane let value {
         untouched[i] ← offset
@@ -33,8 +33,8 @@ main {
 
     console.out ⇇ "§\n"(untouched[0])
 
-    mut list<int> captured ← [0, 0]
-    let list<int> supplied ← [8, 9]
+    mut list<signed> captured ← [0, 0]
+    let list<signed> supplied ← [8, 9]
 
     for from supplied at [i] thread lane let value {
         for exclusive offset let j {
@@ -45,7 +45,7 @@ main {
     console.out ⇇ "§\n"(captured[0])
     console.out ⇇ "§\n"(captured[1])
 
-    mut list<int> same ← [1, 2]
+    mut list<signed> same ← [1, 2]
 
     for from same at [i] thread lane let value {
         same[i] ← value
@@ -54,7 +54,7 @@ main {
     console.out ⇇ "§\n"(same[0])
     console.out ⇇ "§\n"(same[1])
 
-    mut list<int> sequential ← [0, 0, 0]
+    mut list<signed> sequential ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
         sequential[i] ← value + offset
@@ -64,7 +64,7 @@ main {
     console.out ⇇ "§\n"(sequential[1])
     console.out ⇇ "§\n"(sequential[2])
 
-    mut list<int> indexed ← [0, 0, 0]
+    mut list<signed> indexed ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
         indexed[i] ← input[i]

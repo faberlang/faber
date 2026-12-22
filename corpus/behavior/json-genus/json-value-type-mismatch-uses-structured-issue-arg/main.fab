@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0936"]
 
 +++ faber
-incipit { sit tabula<textus, numerus> m ← { "key": "not_a_number" } }
+incipit { sit tabula<textus, signatus> m ← { "key": "not_a_number" } }

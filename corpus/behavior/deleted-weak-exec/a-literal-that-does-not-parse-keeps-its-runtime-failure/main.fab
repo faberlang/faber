@@ -15,7 +15,7 @@ import from "norma:console"
 # away at compile time and nothing prints.
 main {
     console.out ⇇ "§\n"("before")
-    let int bad ← "x" ↦ int
+    let signed bad ← "x" ↦ signed
     console.out ⇇ "§\n"(bad)
 }
 

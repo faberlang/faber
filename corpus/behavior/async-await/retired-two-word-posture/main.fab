@@ -3,4 +3,4 @@ locale = "en"
 diagnostics = ["E0282"]
 
 +++ faber
-fn values() async generator → int { yield 1 }
+fn values() async generator → signed { yield 1 }

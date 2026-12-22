@@ -12,23 +12,23 @@ enum Strategy {
     second
 }
 
-fn tag<via V ∈ Strategy = first>(int x) → int {
+fn tag<via V ∈ Strategy = first>(signed x) → signed {
     return x
 }
 
-fn listed<via V ∈ [low, high] = high>(int x) → int {
+fn listed<via V ∈ [low, high] = high>(signed x) → signed {
     return x
 }
 
-fn forward<via V ∈ [low]>(int x) → int {
+fn forward<via V ∈ [low]>(signed x) → signed {
     return listed<via V>(x)
 }
 
 main {
-    let int a ← tag(7)
-    let int b ← tag<via second>(8)
-    let int c ← listed(9)
-    let int d ← listed<via low>(10)
+    let signed a ← tag(7)
+    let signed b ← tag<via second>(8)
+    let signed c ← listed(9)
+    let signed d ← listed<via low>(10)
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)
     console.out ⇇ "§\n"(c)

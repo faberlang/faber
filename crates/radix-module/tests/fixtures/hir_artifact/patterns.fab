@@ -12,7 +12,7 @@ discretio Color {
     Caeruleum
 }
 
-functio elige_describe(numerus x) → textus {
+functio elige_describe(signatus x) → textus {
     elige x {
         casu 0 {
             redde "zero"

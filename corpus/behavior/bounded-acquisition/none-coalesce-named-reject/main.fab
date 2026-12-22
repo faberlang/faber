@@ -7,7 +7,7 @@ import from "norma:console"
 
 main {
     let none missing ← null
-    let list<int, [4]> fallback ← [1]
-    let list<int, [4]> a ← missing coalesce fallback
+    let list<signed, [4]> fallback ← [1]
+    let list<signed, [4]> a ← missing coalesce fallback
     console.out ⇇ "§\n"(a[0])
 }

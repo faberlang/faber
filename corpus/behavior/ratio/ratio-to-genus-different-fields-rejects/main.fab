@@ -8,12 +8,12 @@ importa ex "norma:console"
 
 genus Q {
     varia f64 g
-    varia numerus w
-    varia numerus extra
+    varia signatus w
+    varia signatus extra
 }
 
 incipit {
-    sit ratio<g: f64, w: numerus> r ← ratio<g: f64, w: numerus> { g = 1.0, w = 2 }
+    sit ratio<g: f64, w: signatus> r ← ratio<g: f64, w: signatus> { g = 1.0, w = 2 }
     sit Q q ← r ↦ Q
     console.out ⇇ "§\n"( q.g)
 }

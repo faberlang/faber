@@ -16,7 +16,7 @@ kernel write_pair(mut tensor<f32, [2]> a, mut tensor<f32, [2]> b) → void {
     }
 }
 
-fn store(mut c.Cache p, int i, int j) → void {
+fn store(mut c.Cache p, signed i, signed j) → void {
     write_pair(mut p.keys[i], mut p.keys[j])
 }
 

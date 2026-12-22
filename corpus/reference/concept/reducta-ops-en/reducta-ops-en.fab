@@ -17,7 +17,7 @@ fn total(tf32[4] a) → f32 {
     return reduce via product from a
 }
 
-fn big(tf32[4] a) → int {
+fn big(tf32[4] a) → signed {
     return reduce via count from a at [i] let s {
         return s ≻ 2.0
     }

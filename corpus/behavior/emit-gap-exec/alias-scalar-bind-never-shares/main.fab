@@ -9,8 +9,8 @@ import from "norma:console"
 
 # A scalar bind copies the value: writing `b` leaves `a` alone.
 main {
-    mut int a ← 1
-    mut int b ← a
+    mut signed a ← 1
+    mut signed b ← a
     b ← 2
     console.out ⇇ "§\n"( a)
     console.out ⇇ "§\n"( b)

@@ -56,13 +56,13 @@ fn poke(tensor<f32, [4]> src, i32 read, i32 write, mut tensor<f32, [8]> dst) →
 }
 
 @ cli "c4-single-lane-index-fault"
-@ operand int read
-@ operand int write
-@ operand int mode
+@ operand signed read
+@ operand signed write
+@ operand signed mode
 main args args {
-    let int read ← args.read
-    let int write ← args.write
-    let int mode ← args.mode
+    let signed read ← args.read
+    let signed write ← args.write
+    let signed mode ← args.mode
 
     mut tensor<f32, [4]> src ← tf32[4] {}
 

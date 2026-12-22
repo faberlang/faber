@@ -13,7 +13,7 @@ fn argmax_resolves_on_numeric_list_as_integer_option() {
     let unit = analyze_ok_la(
         r"incipit {
     sit lista<fractus> xs ← vacua
-    sit numerus ∪ nihil winner ← xs.argmaxima()
+    sit signatus ∪ nihil winner ← xs.argmaxima()
     nota winner
 }",
     );
@@ -21,8 +21,8 @@ fn argmax_resolves_on_numeric_list_as_integer_option() {
     assert_eq!(tys.len(), 2, "one lista local and one winner local");
     assert!(
         matches!(unit.types.get(tys[1]), Type::Option(inner)
-            if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Int))),
-        "argmaxima must return numerus ∪ nihil, got {:?}",
+            if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Signed))),
+        "argmaxima must return signatus ∪ nihil, got {:?}",
         unit.types.get(tys[1])
     );
 }
@@ -32,15 +32,15 @@ fn argmin_mirrors_argmax_on_numeric_list() {
     let unit = analyze_ok_la(
         r"incipit {
     sit lista<fractus> xs ← vacua
-    sit numerus ∪ nihil winner ← xs.argminima()
+    sit signatus ∪ nihil winner ← xs.argminima()
     nota winner
 }",
     );
     let tys = entry_local_tys(&unit);
     assert!(
         matches!(unit.types.get(tys[1]), Type::Option(inner)
-            if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Int))),
-        "argminima must mirror argmaxima's numerus ∪ nihil shape, got {:?}",
+            if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Signed))),
+        "argminima must mirror argmaxima's signatus ∪ nihil shape, got {:?}",
         unit.types.get(tys[1])
     );
 }

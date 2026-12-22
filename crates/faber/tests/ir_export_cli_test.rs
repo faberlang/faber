@@ -79,7 +79,7 @@ fn publish_reduced_nested_package(pkg_root: &Path, smuggle_local_provider: bool)
                 "import from \"./a/branch\" let branch_a\n",
                 "import from \"./b/branch\" let branch_b\n",
                 "main {\n",
-                "    let int sum ← branch_a.get_a() + branch_b.get_b()\n",
+                "    let signed sum ← branch_a.get_a() + branch_b.get_b()\n",
                 "    assert sum ≡ 30\n",
                 "}\n",
             ),
@@ -87,22 +87,22 @@ fn publish_reduced_nested_package(pkg_root: &Path, smuggle_local_provider: bool)
         ),
         (
             "src/a/branch.fab",
-            "import from \"./util\" let util\n@ public\nfn get_a() → int { return util.val() }\n",
+            "import from \"./util\" let util\n@ public\nfn get_a() → signed { return util.val() }\n",
             vec!["a".to_owned(), "branch".to_owned()],
         ),
         (
             "src/b/branch.fab",
-            "import from \"./util\" let util\n@ public\nfn get_b() → int { return util.val() }\n",
+            "import from \"./util\" let util\n@ public\nfn get_b() → signed { return util.val() }\n",
             vec!["b".to_owned(), "branch".to_owned()],
         ),
         (
             "src/a/util.fab",
-            "@ public\nfn val() → int { return 11 }\n",
+            "@ public\nfn val() → signed { return 11 }\n",
             vec!["a".to_owned(), "util".to_owned()],
         ),
         (
             "src/b/util.fab",
-            "@ public\nfn val() → int { return 19 }\n",
+            "@ public\nfn val() → signed { return 19 }\n",
             vec!["b".to_owned(), "util".to_owned()],
         ),
     ];
@@ -340,11 +340,11 @@ fn publish_reduced_nested_package(pkg_root: &Path, smuggle_local_provider: bool)
 fn ir_export_dual_and_strip_round_trip_bytes_and_determinism() {
     let dir = tempfile::tempdir().expect("tempdir");
     let cases: [(&str, &[u8]); 5] = [
-        ("lf.fab", b"main {\n    let int x \xe2\x86\x90 1\n    assert x \xe2\x89\xa1 1\n}\n"),
+        ("lf.fab", b"main {\n    let signed x \xe2\x86\x90 1\n    assert x \xe2\x89\xa1 1\n}\n"),
         ("no_nl.fab", b"main {}"),
         (
             "crlf_comments.fab",
-            b"+++ faber\r\n# keep comment\r\nmain {\r\n    let int x \xe2\x86\x90 2\r\n    assert x \xe2\x89\xa1 2\r\n}\r\n\r\n+++ text stdout\r\nok\r\n",
+            b"+++ faber\r\n# keep comment\r\nmain {\r\n    let signed x \xe2\x86\x90 2\r\n    assert x \xe2\x89\xa1 2\r\n}\r\n\r\n+++ text stdout\r\nok\r\n",
         ),
         (
             "leading_comment.fab",
@@ -462,7 +462,7 @@ fn ir_export_dual_and_strip_refuse_in_place_links_signed_dest_and_tampering() {
     let dual_hard = dir.path().join("hard_to_dual.fab");
     let signed_dest = dir.path().join("signed_dest.fab");
 
-    let src_bytes = b"main {\n    let int x \xe2\x86\x90 42\n    assert x \xe2\x89\xa1 42\n}\n";
+    let src_bytes = b"main {\n    let signed x \xe2\x86\x90 42\n    assert x \xe2\x89\xa1 42\n}\n";
     fs::write(&src, src_bytes).expect("write src");
     symlink(&src, &sym).expect("symlink src");
     fs::hard_link(&src, &hard).expect("hardlink src");
@@ -608,7 +608,7 @@ fn ir_export_dual_complete_carriage_and_bad_from_ir_rejected() {
     let stripped_ir = dir.path().join("stripped_ir.fab");
     let stripped_out = dir.path().join("stripped_out.fab");
 
-    fs::write(&helper, "@ public\nfn answer() → int { return 7 }\n").expect("write helper");
+    fs::write(&helper, "@ public\nfn answer() → signed { return 7 }\n").expect("write helper");
     let main_src =
         "import from \"./helper\" let helper\nmain {\n    assert helper.answer() ≡ 7\n}\n";
     fs::write(&main_file, main_src).expect("write main");

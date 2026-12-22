@@ -5,5 +5,5 @@ diagnostics = ["E0900"]
 
 +++ faber
 incipit {
-    sit numerus ? ← verum
+    sit signatus ? ← verum
 }

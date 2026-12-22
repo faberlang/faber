@@ -3,5 +3,5 @@ locale = "en"
 diagnostics = ["E0705"]
 
 +++ faber
-class Box<via V> { mut int value }
-fn use_box(Box<_> box) → int { return 0 }
+class Box<via V> { mut signed value }
+fn use_box(Box<_> box) → signed { return 0 }

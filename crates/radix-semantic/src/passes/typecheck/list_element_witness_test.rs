@@ -73,7 +73,7 @@ fn fill<size C>(mut list<tensor<f32, [C, 4]>> ka, tensor<f32, [2, C]> sc) → vo
     }
 }
 
-fn run(int capacity) → void {
+fn run(signed capacity) → void {
     let size C ← capacity
     let tensor<f32, [2, C]> sc ← tf32[2, C] {}
     mut list<tensor<f32, [C, 4]>> ka ← empty
@@ -114,7 +114,7 @@ fn fill<size C>(tensor<f32, [2, C]> sc, mut list<tensor<f32, [C, 4]>> ka) → vo
     print ka.length()
 }
 
-fn run(int capacity) → void {
+fn run(signed capacity) → void {
     let size C ← capacity
     let tensor<f32, [2, C]> sc ← tf32[2, C] {}
     mut list<tensor<f32, [C, 4]>> ka ← empty
@@ -146,11 +146,11 @@ main {
 fn a_list_without_another_carrier_still_witnesses_through_its_first_element() {
     let result = analyzed(
         r#"
-fn rows<size C>(list<tensor<f32, [C, 4]>> ka) → int {
+fn rows<size C>(list<tensor<f32, [C, 4]>> ka) → signed {
     return C
 }
 
-fn run(int capacity) → void {
+fn run(signed capacity) → void {
     let size C ← capacity
     mut list<tensor<f32, [C, 4]>> ka ← empty
     let tensor<f32, [C, 4]> x ← tf32[C, 4] {}

@@ -32,22 +32,22 @@ fn write_diamond_package(root: &Path, manifest_extra: &str) {
     .unwrap();
     std::fs::write(
         src.join("shared.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → int { return 2 }\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → signed { return 2 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("left.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\n@ public\nfn left_val() → int { return shared.base() + 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\n@ public\nfn left_val() → signed { return shared.base() + 1 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("right.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\n@ public\nfn right_val() → int { return shared.base() + 3 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\n@ public\nfn right_val() → signed { return shared.base() + 3 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" left\nimport from \"./right\" right\nmain { let int total ← left.left_val() + right.right_val() }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" left\nimport from \"./right\" right\nmain { let signed total ← left.left_val() + right.right_val() }\n",
     )
     .unwrap();
 }

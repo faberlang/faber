@@ -45,8 +45,8 @@ union ShapeError {
 
     Incompatible,
     ElementMismatch {
-        int expected
-        int actual
+        signed expected
+        signed actual
     }
 }
 

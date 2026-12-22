@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
 
     for exclusive 3 with reverse 1 … 3 let i with j {
         total ← total + i + j

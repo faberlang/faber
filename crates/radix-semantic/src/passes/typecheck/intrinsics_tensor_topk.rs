@@ -22,7 +22,7 @@ fn is_ordered_real_numeric_element(types: &TypeTable, mut ty: TypeId) -> bool {
     loop {
         match types.get(ty) {
             Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
-            Type::Primitive(Primitive::Int | Primitive::Float) => return true,
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float) => return true,
             Type::SizedNumeric(
                 Primitive::Int,
                 NumericWidth::I8

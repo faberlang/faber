@@ -24,21 +24,21 @@ fn run_la(source: &str) -> Result<Vec<String>, String> {
 fn valid_rounding_methods_succeed_in_error_channel_and_fac_cape() {
     let out = run_la(
         r#"
-functio prop(fractus x) → numerus ⇥ textus {
+functio prop(fractus x) → signatus ⇥ textus {
     redde x.round()
 }
 
 incipit {
     fac {
         nota 2.7.floor()
-        sit numerus a ← (-2.3).ceiling()
+        sit signatus a ← (-2.3).ceiling()
         nota a
-        sit numerus b ← (-2.9).truncate()
+        sit signatus b ← (-2.9).truncate()
         nota b
         nota 2.5.round()
         nota 3.5.round()
         nota prop(4.5)
-        sit numerus c ← (-9223372036854775808.0).floor()
+        sit signatus c ← (-9223372036854775808.0).floor()
         nota c
     } cape e {
         nota "err: " + e
@@ -66,17 +66,17 @@ fn run_en(source: &str) -> Result<Vec<String>, String> {
 fn explicit_via_rounding_reports_non_finite_and_out_of_range_on_error_channel() {
     let out = run_en(
         r#"
-fn prop_floor(f64 x) → int ⇥ string { return x ↦ int via floor }
-fn prop_round(f64 x) → int ⇥ string { return x ↦ int via half_even }
-fn prop_ceil(f64 x) → int ⇥ string { return x ↦ int via ceil }
-fn prop_trunc(f64 x) → int ⇥ string { return x ↦ int via trunc }
+fn prop_floor(f64 x) → signed ⇥ string { return x ↦ signed via floor }
+fn prop_round(f64 x) → signed ⇥ string { return x ↦ signed via half_even }
+fn prop_ceil(f64 x) → signed ⇥ string { return x ↦ signed via ceil }
+fn prop_trunc(f64 x) → signed ⇥ string { return x ↦ signed via trunc }
 
 fn check(f64 x) → string {
     do {
-        let int a ← prop_floor(x)
-        let int b ← prop_round(x)
-        let int c ← prop_ceil(x)
-        let int d ← prop_trunc(x)
+        let signed a ← prop_floor(x)
+        let signed b ← prop_round(x)
+        let signed c ← prop_ceil(x)
+        let signed d ← prop_trunc(x)
         return "ok"
     } catch e {
         return "caught"
@@ -94,10 +94,10 @@ main {
     print check(-1e30)
     print check(9223372036854775808.0)
 
-    let int e1 ← 1e30 ↦ int via floor ⊥ -1
-    let int e2 ← (0.0 / 0.0) ↦ int via half_even ⊥ -2
-    let int e3 ← (1.0 / 0.0) ↦ int via ceil ⊥ -3
-    let int e4 ← (-1e30) ↦ int via trunc ⊥ -4
+    let signed e1 ← 1e30 ↦ signed via floor ⊥ -1
+    let signed e2 ← (0.0 / 0.0) ↦ signed via half_even ⊥ -2
+    let signed e3 ← (1.0 / 0.0) ↦ signed via ceil ⊥ -3
+    let signed e4 ← (-1e30) ↦ signed via trunc ⊥ -4
     print e1
     print e2
     print e3
@@ -120,7 +120,7 @@ fn rounding_methods_and_glyph_twins_both_lower_without_try_call() {
     let glyph_src = r#"+++
 locale = "la"
 +++
-functio glyph(fractus x) → numerus {
+functio glyph(fractus x) → signatus {
     redde ⌊x⌋ + ⌈x⌉ + ⌊x⌉
 }
 "#;
@@ -139,7 +139,7 @@ functio glyph(fractus x) → numerus {
     let method_src = r#"+++
 locale = "la"
 +++
-functio method_round(fractus x) → numerus {
+functio method_round(fractus x) → signatus {
     redde x.floor() + x.ceiling() + x.round() + x.truncate()
 }
 "#;
@@ -165,17 +165,17 @@ fn hir_targets_emit_infallible_rounding_methods_and_glyphs() {
 locale = "la"
 +++
 functio method_rounds(fractus x) {
-    sit numerus a ← x.floor()
-    sit numerus b ← x.round()
-    sit numerus c ← x.ceiling()
-    sit numerus d ← x.truncate()
+    sit signatus a ← x.floor()
+    sit signatus b ← x.round()
+    sit signatus c ← x.ceiling()
+    sit signatus d ← x.truncate()
     nota a, b, c, d
 }
 
 functio glyph(fractus x) {
-    sit numerus a ← ⌊x⌋
-    sit numerus b ← ⌈x⌉
-    sit numerus c ← ⌊x⌉
+    sit signatus a ← ⌊x⌋
+    sit signatus b ← ⌈x⌉
+    sit signatus c ← ⌊x⌉
     nota a, b, c
 }
 

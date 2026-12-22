@@ -234,8 +234,8 @@ fn reload_cached_provider_corrupt_blob_after_pin_falls_back_cleanly() {
     let root = dir.path().join("pkg");
     let src_dir = root.join("src");
     fs::create_dir_all(&src_dir).expect("create src");
-    let prov_src = "@ public\nfn value() → int {\n    return 13\n}\n";
-    let main_src = "import from \"./provider\" let prov\n\n@ public\nfn run() → int {\n    return prov.value()\n}\n";
+    let prov_src = "@ public\nfn value() → signed {\n    return 13\n}\n";
+    let main_src = "import from \"./provider\" let prov\n\n@ public\nfn run() → signed {\n    return prov.value()\n}\n";
     fs::write(
         root.join("faber.toml"),
         "[package]\nname = \"lazy_corrupt\"\nversion = \"0.1.0\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",

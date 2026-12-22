@@ -22,41 +22,41 @@ import from "norma:console"
 # write form is legal and none of them reaches the caller.
 
 class Cell {
-    mut int n = 0
+    mut signed n = 0
 
     fn bump() → void {
         self.n ← self.n + 1
     }
 }
 
-fn grow(copy list<int> xs) → int {
+fn grow(copy list<signed> xs) → signed {
     xs.append(9)
     return xs.length()
 }
 
-fn rebuild(copy list<int> xs) → int {
+fn rebuild(copy list<signed> xs) → signed {
     xs ← [1, 2]
     return xs.length()
 }
 
-fn poke(copy list<int> xs) → int {
+fn poke(copy list<signed> xs) → signed {
     xs[0] ← 7
     return xs[0]
 }
 
-fn store(copy Cell c) → int {
+fn store(copy Cell c) → signed {
     c.n ← 5
     return c.n
 }
 
-fn step(copy Cell c) → int {
+fn step(copy Cell c) → signed {
     c.bump()
     c.bump()
     return c.n
 }
 
 main {
-    let list<int> a ← [1, 2, 3]
+    let list<signed> a ← [1, 2, 3]
     let Cell k ← Cell {}
     console.out ⇇ "§\n"(grow(copy a))
     console.out ⇇ "§\n"(rebuild(copy a))

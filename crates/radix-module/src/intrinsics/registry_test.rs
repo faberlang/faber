@@ -134,7 +134,7 @@ fn map_values_typechecks_as_value_list() {
     let source = r#"
 incipit {
   sit tabula<textus, numerus> scores ← { "aelia": 95 }
-  sit lista<numerus> values ← scores.valores()
+  sit lista<signatus> values ← scores.valores()
   nota values
 }
 "#;
@@ -158,8 +158,8 @@ fn range_clamp_is_registered_as_interval_clamp() {
 fn range_clamp_typechecks_as_range() {
     let source = r"
 incipit {
-  sit intervallum<numerus> wide ← 0‥10
-  sit intervallum<numerus> narrow ← wide.clamp(2…8)
+  sit intervallum<signatus> wide ← 0‥10
+  sit intervallum<signatus> narrow ← wide.clamp(2…8)
   nota narrow
 }
 ";
@@ -535,7 +535,7 @@ incipit {
 }
 "#;
     let Err(diagnostics) = analyze_regex_replace(source) else {
-        panic!("a numerus result is not a replacement");
+        panic!("a signatus result is not a replacement");
     };
     crate::test_support::assert_has_error_id(&diagnostics, crate::diagnostics::DiagnosticId::ExpressionTypeMismatch);
 }
@@ -545,7 +545,7 @@ fn regex_replace_rejects_a_closure_parameter_that_is_not_the_match() {
     let source = r#"
 incipit {
   sit regex r ← "a+" ↦ regex
-  nota r.muta("caab", functio (numerus m) ∴ "x")
+  nota r.muta("caab", functio (signatus m) ∴ "x")
 }
 "#;
     let Err(diagnostics) = analyze_regex_replace(source) else {

@@ -19,15 +19,15 @@ stderr_contains = ["rust_reduction_expression_reached_codegen_not_yet"]
 import from "norma:console"
 
 main {
-    let list<int> flat ← [-3, 2, -1, 4, 6]
-    let tensor<int, [5]> t ← flat ↦ tensor<int, [5]>
+    let list<signed> flat ← [-3, 2, -1, 4, 6]
+    let tensor<signed, [5]> t ← flat ↦ tensor<signed, [5]>
 
-    let int s ← reduce via sum from t let x if x ≻ 0 {
+    let signed s ← reduce via sum from t let x if x ≻ 0 {
         return 2 * x
     }
     console.out ⇇ "§\n"(s)
 
-    let int p ← reduce via product from t let x if x ≻ 0 if x ≺ 5 {
+    let signed p ← reduce via product from t let x if x ≻ 0 if x ≺ 5 {
         return x
     }
     console.out ⇇ "§\n"(p)
@@ -42,27 +42,27 @@ main {
     }
     console.out ⇇ "§\n"(any_gt10)
 
-    let int cnt ← reduce via count from t let x if x ≻ 0 {
+    let signed cnt ← reduce via count from t let x if x ≻ 0 {
         return x ≺ 5
     }
     console.out ⇇ "§\n"(cnt)
 
-    let int m_hit ← (reduce via max from t let x if x ≻ 0 {
+    let signed m_hit ← (reduce via max from t let x if x ≻ 0 {
         return x
     }) coalesce -1
     console.out ⇇ "§\n"(m_hit)
 
-    let int m_empty ← (reduce via min from t let x if x ≻ 100 {
+    let signed m_empty ← (reduce via min from t let x if x ≻ 100 {
         return x
     }) coalesce -99
     console.out ⇇ "§\n"(m_empty)
 
-    let int r_sum ← reduce via sum from 1 … 6 let k if k % 2 ≡ 0 {
+    let signed r_sum ← reduce via sum from 1 … 6 let k if k % 2 ≡ 0 {
         return k
     }
     console.out ⇇ "§\n"(r_sum)
 
-    let int bare ← reduce via sum from t let x if x ≻ 0 {
+    let signed bare ← reduce via sum from t let x if x ≻ 0 {
         return x
     }
     console.out ⇇ "§\n"(bare)

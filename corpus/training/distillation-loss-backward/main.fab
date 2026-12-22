@@ -60,7 +60,7 @@ fn distill(tensor<f32, [3, 2]> student, tensor<f32, [3, 2]> teacher, tensor<f32,
 }
 
 # Softmax over two class logits; k selects the class.
-fn prob(f64 a, f64 b, int k) → f64 {
+fn prob(f64 a, f64 b, signed k) → f64 {
     let f64 ea ← a.exp()
     let f64 eb ← b.exp()
     let f64 total ← ea + eb
@@ -79,7 +79,7 @@ fn row_loss(f64 sa, f64 sb, f64 ta, f64 tb, f64 k0, f64 k1) → f64 {
 }
 
 @ public
-fn weighted_grad(f64 a, f64 b, f64 k0, f64 k1, int j, f64 weight) → f64 {
+fn weighted_grad(f64 a, f64 b, f64 k0, f64 k1, signed j, f64 weight) → f64 {
     let f64 p0 ← prob(a, b, 0)
     let f64 p1 ← prob(a, b, 1)
     let f64 u0 ← k0 / (p0 + 0.0000001)
@@ -91,15 +91,15 @@ fn weighted_grad(f64 a, f64 b, f64 k0, f64 k1, int j, f64 weight) → f64 {
     return weight * p1 * (dot - u1)
 }
 
-fn student_grad(f64 a, f64 b, f64 k0, f64 k1, int j) → f64 {
+fn student_grad(f64 a, f64 b, f64 k0, f64 k1, signed j) → f64 {
     return weighted_grad(a, b, k0, k1, j, 2.0)
 }
 
-fn teacher_grad(f64 a, f64 b, f64 k0, f64 k1, int j) → f64 {
+fn teacher_grad(f64 a, f64 b, f64 k0, f64 k1, signed j) → f64 {
     return weighted_grad(a, b, k0, k1, j, 0.5)
 }
 
-fn outside_tolerance(f32 got, f64 want, f64 tolerance) → int {
+fn outside_tolerance(f32 got, f64 want, f64 tolerance) → signed {
     let _ bits ← (got ↦ b32) ↦ u32
     let _ exponent ← bits ⇒ 23 ∧ 255 ∷ u32
 
@@ -110,11 +110,11 @@ fn outside_tolerance(f32 got, f64 want, f64 tolerance) → int {
     return 0
 }
 
-fn outside(f32 got, f64 want) → int {
+fn outside(f32 got, f64 want) → signed {
     return outside_tolerance(got, want, 0.00001)
 }
 
-fn nonzero(f32 got) → int {
+fn nonzero(f32 got) → signed {
     if got ≇ 0.0 then return 1
 
     return 0
@@ -132,7 +132,7 @@ main {
     let f64 want1 ← row_loss(0.5, -16.0, -0.4, 0.35, 1.0, 1.0)
     let f64 want2 ← row_loss(1.25, -0.5, 0.3, 0.6, 0.0, 0.0)
     let f64 want ← want0 + want1 + want2
-    mut int bad ← 0
+    mut signed bad ← 0
 
     bad ← bad + outside_tolerance(loss, want, 0.0001)
 

@@ -15,7 +15,7 @@ locale = "en"
 check_only = true
 
 +++ faber
-fn fold(tensor<int, [4]> xs) → int {
+fn fold(tensor<signed, [4]> xs) → signed {
     return reduce from xs carry 0 as acc let x {
         for from xs at [i] thread lane let y {
             stop

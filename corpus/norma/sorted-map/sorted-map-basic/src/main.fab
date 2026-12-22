@@ -16,7 +16,7 @@ import from "norma:console"
 import from "norma:sorted_map" let sorted_map
 
 main {
-    mut sorted_map.SortedMap<string, int> m ← sorted_map.empty<string, int>()
+    mut sorted_map.SortedMap<string, signed> m ← sorted_map.empty<string, signed>()
     console.out ⇇ "§\n"( m.is_empty())
     m.put("b", 2)
     m.put("a", 1)

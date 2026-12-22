@@ -10,6 +10,6 @@ import from "norma:console"
 # by name there.
 @ kernel
 @ public
-fn launch(list<int, [1 … ∞]> xs, u32 lane) → void {
+fn launch(list<signed, [1 … ∞]> xs, u32 lane) → void {
 }
 main { console.out ⇇ "§\n"( 1) }

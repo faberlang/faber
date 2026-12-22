@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio f(tabula<textus, lista<numerus>> p) → numerus {
+functio f(tabula<textus, lista<signatus>> p) → signatus {
     itera ex p.claves() sit k {
         varia textus t ← k
         console.out ⇇ "§\n"(t)

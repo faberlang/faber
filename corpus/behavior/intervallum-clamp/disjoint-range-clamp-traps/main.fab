@@ -13,7 +13,7 @@ import from "norma:console"
 
 # Clamping disjoint ranges traps with `RangeFault::IntervalClampEmpty`.
 main {
-    let range<int> left ← 0 ‥ 5
-    let range<int> empty ← left.clamp(5 … 10)
+    let range<signed> left ← 0 ‥ 5
+    let range<signed> empty ← left.clamp(5 … 10)
     console.out ⇇ "§\n"(empty.length())
 }

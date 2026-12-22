@@ -12,9 +12,9 @@ import from "norma:console"
 # 2^60 + 2^37). Rounding the integer once to f32 gives 2^60 + 2^37; going via
 # f64 first would land on the exact midpoint and round the other way.
 main {
-    let int n ← 1152921573326323713
+    let signed n ← 1152921573326323713
     let f32 f ← n ↦ f32
-    let int back ← f ↦ int via trunc
+    let signed back ← f ↦ signed via trunc
     console.out ⇇ "§\n"(back)
 }
 

@@ -19,7 +19,7 @@ union GradusError {
 }
 
 @ public
-fn wrapper(int x) → int ⇥ GradusError {
+fn wrapper(signed x) → signed ⇥ GradusError {
     return nn.linear_carrier(x)
 }
 

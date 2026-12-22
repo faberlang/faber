@@ -152,8 +152,8 @@ fn an_unknown_tier_is_refused_by_name() {
 #[test]
 fn a_tier_on_a_non_kernel_declaration_is_refused_by_name() {
     for source in [
-        "@ kernel relaxed\nclass P { let int a }\n",
-        "class P {\n    @ kernel unsafe\n    let int a\n}\n",
+        "@ kernel relaxed\nclass P { let signed a }\n",
+        "class P {\n    @ kernel unsafe\n    let signed a\n}\n",
     ] {
         let unit = analyze_en(source);
         assert!(
@@ -167,7 +167,7 @@ fn a_tier_on_a_non_kernel_declaration_is_refused_by_name() {
 #[test]
 fn a_tier_on_a_kernel_method_is_accepted() {
     let unit = analyze_en(
-        "class P {\n    let int a\n    @ kernel relaxed\n    fn k(f32 x) → f32 { return x }\n}\n",
+        "class P {\n    let signed a\n    @ kernel relaxed\n    fn k(f32 x) → f32 { return x }\n}\n",
     );
     assert!(
         !diagnostic_ids(&unit).contains(&DiagnosticId::KernelTierNotKernel),

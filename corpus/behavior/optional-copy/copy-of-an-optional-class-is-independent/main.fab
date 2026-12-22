@@ -10,20 +10,20 @@ import from "norma:console"
 # `copy` of an optional class value duplicates it, as `copy` of a plain class
 # value does.
 class Counter {
-    mut int count
+    mut signed count
 
-    fn advance(int by) → int {
+    fn advance(signed by) → signed {
         self.count ← self.count + by
         return self.count
     }
 }
 
-fn via_plain(Counter c) → int {
+fn via_plain(Counter c) → signed {
     mut Counter h ← copy c
     return h.advance(5)
 }
 
-fn via_optional(Counter ∪ none c) → int {
+fn via_optional(Counter ∪ none c) → signed {
     mut Counter ∪ none h ← copy c
 
     if h ≢ null then return h.advance(5)

@@ -938,8 +938,10 @@ impl InstanceConstantStoreChecker<'_> {
             self.types.get(self.value_type(source_ty)),
             self.types.get(self.value_type(*target)),
         );
-        if let (Type::Bits(width), Type::Primitive(radix_types::Primitive::Int)) =
-            (source_kind, target_kind)
+        if let (
+            Type::Bits(width),
+            Type::Primitive(radix_types::Primitive::Int | radix_types::Primitive::Signed),
+        ) = (source_kind, target_kind)
             && width.bits() >= 64
             && recovery.is_none()
             && crate::passes::typecheck::convert::static_integer_magnitude(source)

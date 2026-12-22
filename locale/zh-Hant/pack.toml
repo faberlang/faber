@@ -264,7 +264,6 @@ RangeFault = "RangeFault"
 ArithmeticaFault = "ArithmeticaFault"
 ascii = "ascii"
 textus = "文字"
-numerus = "整數"
 modulus = "模數类型"
 saturatus = "飽和"
 exactus = "精確"
@@ -785,7 +784,7 @@ help = "請在呼叫的 `(` 之前以 `>` 關閉型別引數清單"
 
 [diagnostics.E0117]
 message = "在類別主體之後預期應有右大括號"
-help = "請在成員之後關閉類別，例如 `{genus} Name {{ {sit} {numerus} value }`"
+help = "請在成員之後關閉類別，例如 `{genus} Name {{ {sit} {signatus} value }`"
 
 [diagnostics.E0118]
 message = "在閉包簽章之後預期應有 `∴`"
@@ -1177,7 +1176,7 @@ help = "請在記錄型別引數之後以 `{{` 開始其欄位"
 
 [diagnostics.E0215]
 message = "`{ratio}` 型別引數必須帶有標籤"
-help = "請將每個 `{ratio}` 型別引數寫成 `field: type`，例如 `name: {numerus}`"
+help = "請將每個 `{ratio}` 型別引數寫成 `field: type`，例如 `name: {signatus}`"
 
 [diagnostics.E0216]
 message = "{ratio} 型別引數之後預期為 `>`"
@@ -1273,11 +1272,11 @@ help = "請使用 `≡` 與 `{verum}` 或 `{falsum}` 比較；若要測試空值
 
 [diagnostics.E0239]
 message = "schema 主體之後預期為右大括號"
-help = "請在欄位定義之後結束 schema，例如 `{schema} Name {{ {columna} {numerus} id }`"
+help = "請在欄位定義之後結束 schema，例如 `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0240]
 message = "schema 主體預期為左大括號"
-help = "請以 `{{` 開始 schema 主體，例如 `{schema} Name {{ {columna} {numerus} id }`"
+help = "請以 `{{` 開始 schema 主體，例如 `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0241]
 message = "{scriptum} 引數之後預期為 `)`"
@@ -1389,7 +1388,7 @@ help = "一般繫結請使用 `←`；等待繫結請搭配 `{sit}` / `{in}` 與
 
 [diagnostics.E0268]
 message = "轉換導向指派 `↤` 需要具體的目標型別"
-help = "請為繫結寫上具體型別，例如 `{sit} {numerus} x ↤ value`"
+help = "請為繫結寫上具體型別，例如 `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0269]
 message = "宣告區塊的成員不以逗號分隔"
@@ -1921,7 +1920,7 @@ help = "請以引號包圍格式規格，例如 `x ¶ \".2\"`；不允許動態�
 
 [diagnostics.E0403]
 message = "排序或歸約運算式不可直接作為迴圈來源"
-help = "請先將其繫結至名稱，再對該名稱進行迴圈：`{sit} {lista}<{numerus}> ys ← {ordinata} {via} {ascendens} {ex} xs`，接著 `{itera} {ex} ys {sit} x`"
+help = "請先將其繫結至名稱，再對該名稱進行迴圈：`{sit} {lista}<{signatus}> ys ← {ordinata} {via} {ascendens} {ex} xs`，接著 `{itera} {ex} ys {sit} x`"
 
 [diagnostics.E0404]
 message = "`{glyph}` 為已停用的運算子；`≡` 的否定應寫為 `{replacement}`"
@@ -2685,7 +2684,7 @@ help = "請寫成 `{magnitudo} _` 表示推導的數量或容量；數量位置�
 
 [diagnostics.E0594]
 message = "容量須寫在 `{magnitudo}` 之後"
-help = "請寫成 `{queue}<{numerus}, {magnitudo} 4>`、`{stack}<{numerus}, {magnitudo} 4>`、`{textus}<{magnitudo} 8>` 或 `{ascii}<{magnitudo} 8>` 來表示最多該數量的容量；單獨的數字並非容量"
+help = "請寫成 `{queue}<{signatus}, {magnitudo} 4>`、`{stack}<{signatus}, {magnitudo} 4>`、`{textus}<{magnitudo} 8>` 或 `{ascii}<{magnitudo} 8>` 來表示最多該數量的容量；單獨的數字並非容量"
 
 [diagnostics.E0595]
 message = "註解沒有可附著的降階陳述式或項目"
@@ -2874,7 +2873,7 @@ help = "使用 instant 界限時請移除步長，寫為 `{intervallum}<{instans
 
 [diagnostics.E0642]
 message = "range 步長必須是正整數字面值"
-help = "請使用正整數字面值作為編譯期步長，例如 `{intervallum}<{numerus}, 2>`"
+help = "請使用正整數字面值作為編譯期步長，例如 `{intervallum}<{signatus}, 2>`"
 
 [diagnostics.E0643]
 message = "降階期間產生了無效的運算式"
@@ -2934,7 +2933,7 @@ help = "請僅在套用字串或範本字面值時使用具標籤實參"
 
 [diagnostics.E0657]
 message = "清單數量應寫在 `{magnitudo}` 之後"
-help = "請寫為 `{lista}<{numerus}, {magnitudo} 4>`（最多 4 個元素）或 `{lista}<{numerus}, {magnitudo} 1 … 8>`（數量範圍）；裸範圍約束的是值，而非元素數量"
+help = "請寫為 `{lista}<{signatus}, {magnitudo} 4>`（最多 4 個元素）或 `{lista}<{signatus}, {magnitudo} 1 … 8>`（數量範圍）；裸範圍約束的是值，而非元素數量"
 
 [diagnostics.E0658]
 message = "{lista} 需要一個型別參數"
@@ -3025,7 +3024,7 @@ message = "核心不可使用 `{family}` 值（{site}）；該型別需要主機
 help = "請改用張量、向量、矩陣、實值型別或具有靜態容量的有界集合"
 
 [diagnostics.E0680]
-message = "核心不可使用 `{numerus}`（{site}）；核心中的整數必須具有明確寬度"
+message = "核心不可使用 `{signatus}`（{site}）；核心中的整數必須具有明確寬度"
 help = "請寫為 i32 或 i64"
 
 [diagnostics.E0681]
@@ -3182,11 +3181,11 @@ help = "清單長度不可為負數，兩端點請皆使用非負值"
 
 [diagnostics.E0719]
 message = "清單長度範圍的端點必須是非負整數字面值或 ∞"
-help = "請使用整數值或無限大標記（`-∞` 僅可用於下界），例如 `{lista}<{numerus}, {magnitudo} 1 ‥ ∞>`；名稱與尺寸運算式並非編譯期常數界限"
+help = "請使用整數值或無限大標記（`-∞` 僅可用於下界），例如 `{lista}<{signatus}, {magnitudo} 1 ‥ ∞>`；名稱與尺寸運算式並非編譯期常數界限"
 
 [diagnostics.E0720]
 message = "清單長度範圍不接受儲存策略關鍵字"
-help = "請直接將範圍寫在清單上，例如 `{lista}<{numerus}, {magnitudo} 1 … 8>`；清單長度範圍一律會觸發陷阱，而 saturating、trapping 與 wrapping 僅適用於數值寬度"
+help = "請直接將範圍寫在清單上，例如 `{lista}<{signatus}, {magnitudo} 1 … 8>`；清單長度範圍一律會觸發陷阱，而 saturating、trapping 與 wrapping 僅適用於數值寬度"
 
 [diagnostics.E0721]
 message = "此清單長度範圍不包含任何有效長度"
@@ -3522,7 +3521,7 @@ help = "短旗標必須恰好為一個字元，且不得包含前導連字號"
 
 [diagnostics.E0804]
 message = "CLI 清單型別必須使用具名元素型別"
-help = "請使用具名元素型別，例如 `{lista}<{textus}>` 或 `{lista}<{numerus}>`"
+help = "請使用具名元素型別，例如 `{lista}<{textus}>` 或 `{lista}<{signatus}>`"
 
 [diagnostics.E0805]
 message = "{label} 運算元 `{binding}` 與全域 CLI 繫結衝突"
@@ -3574,11 +3573,11 @@ help = "請將根 `{incipit}` 本體留空，並將命令實作放在 `@ {imperi
 
 [diagnostics.E0817]
 message = "不支援的 CLI 清單元素型別 `{type}`"
-help = "CLI 清單請使用元素為 `{textus}`、`{numerus}` 或 `b8` 的 `{lista}`"
+help = "CLI 清單請使用元素為 `{textus}`、`{signatus}` 或 `b8` 的 `{lista}`"
 
 [diagnostics.E0818]
 message = "不支援的 CLI 型別 `{type}`"
-help = "請使用 `{textus}`、`{numerus}`、`{fractus}`、`{bivalens}`、`{ignotum}` 或受支援的 `{lista}` 型別"
+help = "請使用 `{textus}`、`{signatus}`、`{fractus}`、`{bivalens}`、`{ignotum}` 或受支援的 `{lista}` 型別"
 
 [diagnostics.E0819]
 message = "不支援的 CLI 型別結構"
@@ -3742,7 +3741,7 @@ help = "請從相同 {genus} 型別的值複製"
 
 [diagnostics.E0859]
 message = "轉換導向指派 `↤` 需要已解析的目標型別"
-help = "請為目標寫出具體型別，例如 `{sit} {numerus} x ↤ value`"
+help = "請為目標寫出具體型別，例如 `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0860]
 message = "傳遞的 {conversio} 失敗通道不相符"
@@ -3754,7 +3753,7 @@ help = "請使 `⊥` 備選值成為轉換目標型別的值"
 
 [diagnostics.E0862]
 message = "{copia} 元素型別不可雜湊"
-help = "請使用可雜湊的元素，例如 {textus}、{numerus} 或各部分皆可雜湊的 {iuncta}；避免使用 {fractus}、{json}、正規表示式與可變集合"
+help = "請使用可雜湊的元素，例如 {textus}、{signatus} 或各部分皆可雜湊的 {iuncta}；避免使用 {fractus}、{json}、正規表示式與可變集合"
 
 [diagnostics.E0863]
 message = "'⇇' 無法將值 {value} 複製到目標 {target}"
@@ -3930,7 +3929,7 @@ help = "請使用 `↦` 明確轉換該整數"
 
 [diagnostics.E0906]
 message = "範圍邊界型別必須為整數或時間點"
-help = "請使用 {numerus} 或 {instans} 邊界；指定位寬的 {numerus} 與 {instans} 型別亦可適用"
+help = "請使用 {signatus} 或 {instans} 邊界；指定位寬的 {signatus} 與 {instans} 型別亦可適用"
 
 [diagnostics.E0907]
 message = "此範圍不支援以值作為步進"
@@ -4193,7 +4192,7 @@ message = "需要數值運算元"
 help = "請對此運算子的兩個運算元皆使用數值"
 
 [diagnostics.E0972]
-message = "整數字面值超出 {numerus} 範圍"
+message = "整數字面值超出 {signatus} 範圍"
 help = "請撰寫介於 -9223372036854775808 至 9223372036854775807 之間的值、將較大的非負值存於 `u64` 槽位中，或將槽位宣告為 `inf` 以容納任意整數"
 
 [diagnostics.E0973]
@@ -4590,7 +4589,7 @@ help = "請在 `+` 兩側使用 `{textus}` 或 `{ascii}` 值；其他值請先�
 
 [diagnostics.E1072]
 message = "{tabula} 鍵型別不可雜湊"
-help = "請使用可雜湊的鍵，例如 {textus}、{numerus} 或各部分皆可雜湊的 {iuncta}；避免使用 {fractus}、{json}、正規表示式與可變集合"
+help = "請使用可雜湊的鍵，例如 {textus}、{signatus} 或各部分皆可雜湊的 {iuncta}；避免使用 {fractus}、{json}、正規表示式與可變集合"
 
 [diagnostics.E1073]
 message = "{exspecta} 需要非同步上下文"
@@ -4914,7 +4913,7 @@ help = "請縮並內部維度：向量寬度必須相符，且矩陣欄數必須
 
 [diagnostics.E1156]
 message = "運算子 {op} 需要數值元素型別"
-help = "請使用數值元素型別（{numerus}、{fractus} 或定寬數值型別）"
+help = "請使用數值元素型別（{signatus}、{fractus} 或定寬數值型別）"
 
 [diagnostics.E1157]
 message = "運算子 {op} 不適用於這些運算元型別"
@@ -4997,12 +4996,12 @@ message = "範圍邊界型別必須為 int 或 instant"
 help = "請使用 int、float、instant 或定寬純量邊界"
 
 [diagnostics.E1178]
-message = "範圍展開輔助函式僅支援純 {numerus} 邊界"
-help = "目前展開輔助函式僅支援純 {numerus} {intervallum} 邊界"
+message = "範圍展開輔助函式僅支援純 {signatus} 邊界"
+help = "目前展開輔助函式僅支援純 {signatus} {intervallum} 邊界"
 
 [diagnostics.E1179]
-message = "範圍 `{longitudo}` 需要 `{numerus}` 邊界"
-help = "傳遞給 `.{longitudo}()` 的範圍請使用 `{numerus}` 邊界"
+message = "範圍 `{longitudo}` 需要 `{signatus}` 邊界"
+help = "傳遞給 `.{longitudo}()` 的範圍請使用 `{signatus}` 邊界"
 
 [diagnostics.E1180]
 message = "沒有已定義的寫入操作能為目標 {target} 接受值 {value}"
@@ -5026,7 +5025,7 @@ help = "請使用字面值範圍邊界與靜態基底範圍，並僅以已證明
 
 [diagnostics.E1185]
 message = "`ldexp` 的指數必須是固定寬度整數"
-help = "請傳入固定寬度的有號或無號整數（例如 `{numerus}`、`i32`、`u8`）或相同形狀的整數容器"
+help = "請傳入固定寬度的有號或無號整數（例如 `{signatus}`、`i32`、`u8`）或相同形狀的整數容器"
 
 [diagnostics.E1186]
 message = "不支援對位元值列表進行大小排序；位元列表僅具整體值相等性"
@@ -5449,7 +5448,7 @@ message = "張量接收者方法 `from_flat` 已停用"
 help = "請寫作 `flat ↦ {tensor}<f32, [2, 2]>` 以將扁平資料轉換為張量"
 
 [diagnostics.E1292]
-message = "張量型別引數必須是完整的張量型別，例如 tf32[2, 2] 或 `{tensor}<{numerus}, [4]>`"
+message = "張量型別引數必須是完整的張量型別，例如 tf32[2, 2] 或 `{tensor}<{signatus}, [4]>`"
 help = "請在張量型別引數中同時包含元素型別與形狀"
 
 [diagnostics.E1293]
@@ -5665,8 +5664,8 @@ message = "轉換為 {bivalens} 不會失敗，因此不接受 `⊥` 預設值"
 help = "請移除復原分支；直接使用真值結果即可"
 
 [diagnostics.E1351]
-message = "{code} 提示僅支援 `textus[1] ↦ u32 {via} {code}`（讀取碼位）以及 `{numerus} ↦ textus[1] {via} {code}`（建構字元）"
-help = "請使用 `textus[1] ↦ u32 {via} {code}` 或 `{numerus} ↦ textus[1] {via} {code}`；不使用 {code} 時，數值會轉換為其數字字元"
+message = "{code} 提示僅支援 `textus[1] ↦ u32 {via} {code}`（讀取碼位）以及 `{signatus} ↦ textus[1] {via} {code}`（建構字元）"
+help = "請使用 `textus[1] ↦ u32 {via} {code}` 或 `{signatus} ↦ textus[1] {via} {code}`；不使用 {code} 時，數值會轉換為其數字字元"
 
 [diagnostics.E1352]
 message = "在複數值與 `{lista}<b8>` 之間轉換需要明確指定位元組序"
@@ -5730,7 +5729,7 @@ help = "請在不使用進位制提示的情況下剖析十進位文字；若要
 
 [diagnostics.E1367]
 message = "浮點數或十進位數在未指定捨入規則時無法轉換為整數"
-help = "請指定捨入規則，例如 `x ↦ {numerus} {via} {floor}` 或 `x ↦ {numerus} {via} {half_even}`（亦支援 `{ceil}` 與 `{trunc}`）"
+help = "請指定捨入規則，例如 `x ↦ {signatus} {via} {floor}` 或 `x ↦ {signatus} {via} {half_even}`（亦支援 `{ceil}` 與 `{trunc}`）"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` 會建構預期型別，但預期型別是多個型別的聯集"
@@ -5833,7 +5832,7 @@ message = "`∷` 陳述編譯器可證明的型別事實；此數值型別歸屬
 help = "請使用 `↦` 進行明確轉換，例如 `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "從 `{numerus}`、`{fractus}` 或 `{bivalens}` 轉換為 `{lista}<b8>` 沒有預設的位元組寬度或位元組序"
+message = "從 `{signatus}`、`{fractus}` 或 `{bivalens}` 轉換為 `{lista}<b8>` 沒有預設的位元組寬度或位元組序"
 help = "請選擇 16、32 或 64 位元的數值，並使用 `{via} {le}` 或 `{via} {be}` 將其轉換為 `{lista}<b8, {magnitudo} N>`；將 N 設為其位元組寬度"
 
 [diagnostics.E1394]
@@ -5849,7 +5848,7 @@ message = "從 `{lista}<b8>` 轉換為 `{fractus}` 沒有預設寬度或位元�
 help = "請以明確的位元組序讀取精確寬度的位元組視窗，例如 `raw[0 ‥ 4] ↦ f32 {via} {le}`"
 
 [diagnostics.E1397]
-message = "從 `{lista}<b8>` 轉換為 `{numerus}` 沒有預設寬度或位元組序"
+message = "從 `{lista}<b8>` 轉換為 `{signatus}` 沒有預設寬度或位元組序"
 help = "請選擇定寬目標與精確的位元組視窗，例如 `bytes[0 ‥ 4] ↦ u32 {via} {le}`"
 
 [diagnostics.E1398]
@@ -5998,7 +5997,7 @@ help = "請先將 `{valor}` 轉換為 `{textus}`，例如 `{valor} ↦ {textus} 
 
 [diagnostics.E1434]
 message = "不支援將 {valor} 擷取為指定大小的數值型別"
-help = "請先將數值擷取為 `{numerus}` 或 `{fractus}`，再轉換為指定大小的型別"
+help = "請先將數值擷取為 `{signatus}` 或 `{fractus}`，再轉換為指定大小的型別"
 
 [diagnostics.E1435]
 message = "不支援 `{valor} ∷ T`，因為動態值的形狀無法在編譯期斷言"
@@ -6038,7 +6037,7 @@ help = "請僅將此合約套用於 {functio} 宣告"
 
 [diagnostics.E1444]
 message = "註解合約欄位 `{field}` 必須為純量型別"
-help = "請僅宣告純量欄位：`{textus} name`、`{numerus} n`、`{fractus} f` 或 `{bivalens} flag`"
+help = "請僅宣告純量欄位：`{textus} name`、`{signatus} n`、`{fractus} f` 或 `{bivalens} flag`"
 
 [diagnostics.E1445]
 message = "無效的 `@ {annotatio}` 標記{?detail|：|}"
@@ -6050,7 +6049,7 @@ help = "請使用與欄位型別相符的字串、數值、布林值或 `{nulla}
 
 [diagnostics.E1447]
 message = "註解合約不可宣告方法{?method|：|}"
-help = "請僅宣告純量欄位：`{textus} name`、`{numerus} n`、`{fractus} f` 或 `{bivalens} flag`"
+help = "請僅宣告純量欄位：`{textus} name`、`{signatus} n`、`{fractus} f` 或 `{bivalens} flag`"
 
 [diagnostics.E1448]
 message = "`@ {annotatio}` 僅在緊鄰 {genus} 宣告之前有效{?placement|，不能用於 |}"
@@ -6205,8 +6204,8 @@ message = "有第二個 {implendum} 宣告主張了排序合約"
 help = "每個編譯器角色僅能使用一個合約；請移除多餘的宣告或匯入"
 
 [diagnostics.E1486]
-message = "排序合約必須在單一型別參數上恰好宣告 `compare(T other) → {numerus}`"
-help = "請宣告 `{implendum} Orderable<T>`，且僅包含單一方法 `{functio} compare(T other) → {numerus}`"
+message = "排序合約必須在單一型別參數上恰好宣告 `compare(T other) → {signatus}`"
+help = "請宣告 `{implendum} Orderable<T>`，且僅包含單一方法 `{functio} compare(T other) → {signatus}`"
 
 [diagnostics.E1487]
 message = "@ faber contract 僅在 {implendum} 上有效"
@@ -6454,7 +6453,7 @@ help = "請於呼叫處依照簽章宣告寫出該標記，例如 `f({axis} 1)`"
 
 [diagnostics.E1548]
 message = "此處寫出了 `{axis}` 標記，但對應的參數並未宣告為 `{axis}`"
-help = "請移除 `{axis}` 標記，或將參數宣告為 `{axis} {numerus}`"
+help = "請移除 `{axis}` 標記，或將參數宣告為 `{axis} {signatus}`"
 
 [diagnostics.E1549]
 message = "此引數標記為 `{found}`，但其對應參數宣告為 `{expected}`"
@@ -6542,7 +6541,7 @@ help = "請透過 `{copy}` 繫結以複製來源"
 
 [diagnostics.E1570]
 message = "此引數為 `{magnitudo}` 引數，必須連同 `{magnitudo}` 標記一起書寫"
-help = "請依照簽章宣告的參數寫出該標記，例如 `f<{numerus}, {magnitudo} 4>(x)`"
+help = "請依照簽章宣告的參數寫出該標記，例如 `f<{signatus}, {magnitudo} 4>(x)`"
 
 [diagnostics.E1571]
 message = "此處寫出了 `{magnitudo}` 標記，但被呼叫端並未宣告 `{magnitudo}` 參數"
@@ -6590,7 +6589,7 @@ help = "請在 AIR 通道函式中使用有界整數型別，或將 `inf` 值移
 
 [diagnostics.E1582]
 message = "@ faber {{ lane = \"{lane}\" } 拒絕沒有大小上限的清單：反向自動微分（AD）會展開至最大上限的每個槽位"
-help = "請為清單指定有限常數大小，例如 `{lista}<{numerus}, {magnitudo} 1 … 8>`，或將該清單移出此通道"
+help = "請為清單指定有限常數大小，例如 `{lista}<{signatus}, {magnitudo} 1 … 8>`，或將該清單移出此通道"
 
 [diagnostics.E1583]
 message = "@ faber {{ lane = \"{lane}\" } 拒絕此函式主體：賦值屬於 v1 AIR 子集之外的可變操作"
@@ -7843,7 +7842,7 @@ help = "請改用 `{filum}` 迴圈搭配 `{apud}` 來繫結迭代座標：`{iter
 
 [diagnostics.W0053]
 message = "核心內的索引無法證明在範圍內；將保留執行期檢查（每個通道一次比較，越界即致命錯誤）"
-help = "請使用範圍型別（例如 `{saturatus}<{numerus}, 0 ‥ N>`）或邊界守衛來約束索引，或改用 `{accipe}` 讀取"
+help = "請使用範圍型別（例如 `{saturatus}<{signatus}, 0 ‥ N>`）或邊界守衛來約束索引，或改用 `{accipe}` 讀取"
 
 [diagnostics.W0054]
 message = "字串字面值不必要地跳脫了 `\\\"`"

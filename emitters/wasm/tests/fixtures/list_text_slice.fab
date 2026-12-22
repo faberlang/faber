@@ -14,12 +14,12 @@ main {
     console.write_line(parts[1])
     console.write_line(parts[2])
 
-    mut list<int> nums ← [9, 1, 5, 3]
+    mut list<signed> nums ← [9, 1, 5, 3]
     nums.reverse()
     console.write_line(«first_rev=§»(nums.first() coalesce -1))
     nums.sort()
     console.write_line(«sorted0=§»(nums[0]))
-    let list<int> midnums ← nums.slice(1, 3)
+    let list<signed> midnums ← nums.slice(1, 3)
     console.write_line(«slice_len=§»(midnums.length()))
     console.write_line(«slice0=§»(midnums[0]))
 }

@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus finis ← -3
+    sit signatus finis ← -3
 
     itera ante -3 sit i {
         console.out ⇇ "§\n"(i)
@@ -26,7 +26,7 @@ incipit {
         console.out ⇇ "§\n"(i)
     }
 
-    varia numerus visum ← 0
+    varia signatus visum ← 0
 
     itera ante 2, usque finis sit i, j {
         visum ← visum + 1

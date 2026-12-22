@@ -11,7 +11,7 @@ use radix_hir::{
 fn rejects_de_var_reproduction_at_binding_site() {
     test_support::assert_rejects_with_id_la(
         r"
-functio bad(lista<numerus> ys) → vacuum {
+functio bad(lista<signatus> ys) → vacuum {
     itera de ys varia y {
         y ← y + 5
     }
@@ -25,13 +25,13 @@ functio bad(lista<numerus> ys) → vacuum {
 fn accepts_reference_const_bindings_for_array_index_and_map_key() {
     let _ = test_support::analyze_ok_la(
         r"
-functio arrays(lista<numerus> ys) → vacuum {
+functio arrays(lista<signatus> ys) → vacuum {
     itera de ys sit index {
         nota index
     }
 }
 
-functio maps(tabula<textus, numerus> values) → vacuum {
+functio maps(tabula<textus, signatus> values) → vacuum {
     itera de values sit key {
         nota key
     }
@@ -44,7 +44,7 @@ functio maps(tabula<textus, numerus> values) → vacuum {
 fn accepts_from_var_element_binding() {
     let _ = test_support::analyze_ok_la(
         r"
-functio values(lista<numerus> ys) → vacuum {
+functio values(lista<signatus> ys) → vacuum {
     itera ex ys varia value {
         value ← value + 5
     }
@@ -67,15 +67,15 @@ fn assert_diagnostic_kind(source: &str, kind: crate::SemanticErrorKind, expected
 fn lockstep_reuses_dominating_length_guards_on_immutable_bindings() {
     let _ = test_support::analyze_ok_la(
         r#"
-functio require_guard(lista<numerus> xs, lista<bivalens> keep) → numerus ⇥ textus {
+functio require_guard(lista<signatus> xs, lista<bivalens> keep) → signatus ⇥ textus {
     requirit xs.longitudo() ≡ keep.longitudo() iace "lengths differ"
-    varia numerus n ← 0
+    varia signatus n ← 0
     itera ex xs cum keep sit x cum k {
         si k { n ← n + 1 }
     }
     redde n
 }
-functio reject_guard(lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
+functio reject_guard(lista<signatus> xs, lista<signatus> ys) → vacuum ⇥ textus {
     reice xs.longitudo() ≢ ys.longitudo() iace "lengths differ"
     itera ex xs cum ys sit x cum y { nota x, y }
 }
@@ -87,8 +87,8 @@ functio reject_guard(lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus
 fn lockstep_guarded_equalities_do_not_survive_list_mutation() {
     assert_diagnostic_kind(
         r#"
-functio changed(in lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
-    sit lista<numerus> stable ← xs
+functio changed(in lista<signatus> xs, lista<signatus> ys) → vacuum ⇥ textus {
+    sit lista<signatus> stable ← xs
     requirit stable.longitudo() ≡ ys.longitudo() iace "lengths differ"
     xs.appende(0)
     itera ex stable cum ys sit x cum y { nota x, y }
@@ -103,11 +103,11 @@ functio changed(in lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
 fn lockstep_length_guards_must_dominate_the_walk_over_immutable_bindings() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
-functio mutable_bindings(in lista<numerus> a, in lista<numerus> b) → vacuum ⇥ textus {
+functio mutable_bindings(in lista<signatus> a, in lista<signatus> b) → vacuum ⇥ textus {
     requirit a.longitudo() ≡ b.longitudo() iace "lengths differ"
     itera ex a cum b sit x cum y { nota x, y }
 }
-functio guarded_branch(lista<numerus> xs, lista<numerus> ys, bivalens gate) → vacuum ⇥ textus {
+functio guarded_branch(lista<signatus> xs, lista<signatus> ys, bivalens gate) → vacuum ⇥ textus {
     si gate {
         requirit xs.longitudo() ≡ ys.longitudo() iace "lengths differ"
     }
@@ -133,8 +133,8 @@ functio guarded_branch(lista<numerus> xs, lista<numerus> ys, bivalens gate) → 
 fn lockstep_admits_adjacent_pair_windows_of_one_immutable_list() {
     let _ = test_support::analyze_ok_la(
         r"
-functio adjacent(lista<numerus> xs) → vacuum {
-    sit numerus n ← xs.longitudo()
+functio adjacent(lista<signatus> xs) → vacuum {
+    sit signatus n ← xs.longitudo()
     itera ex xs[0 ‥ n - 1] cum xs[1 ‥ n] sit left cum right {
         nota left, right
     }
@@ -147,8 +147,8 @@ functio adjacent(lista<numerus> xs) → vacuum {
 fn lockstep_adjacent_windows_keep_length_refusals() {
     assert_diagnostic_kind(
         r"
-functio other_binding(lista<numerus> xs, lista<numerus> ys) → vacuum {
-    sit numerus n ← xs.longitudo()
+functio other_binding(lista<signatus> xs, lista<signatus> ys) → vacuum {
+    sit signatus n ← xs.longitudo()
     itera ex xs[0 ‥ n - 1] cum ys[1 ‥ n] sit left cum right {
         nota left, right
     }
@@ -160,8 +160,8 @@ functio other_binding(lista<numerus> xs, lista<numerus> ys) → vacuum {
     assert_diagnostic_kind(
         r"
 functio mutable_binding() → vacuum {
-    varia lista<numerus> xs ← [1, 2, 3]
-    sit numerus n ← xs.longitudo()
+    varia lista<signatus> xs ← [1, 2, 3]
+    sit signatus n ← xs.longitudo()
     itera ex xs[0 ‥ n - 1] cum xs[1 ‥ n] sit left cum right {
         nota left, right
     }
@@ -172,8 +172,8 @@ functio mutable_binding() → vacuum {
     );
     assert_diagnostic_kind(
         r"
-functio unequal_ranges(lista<numerus> xs) → vacuum {
-    sit numerus n ← xs.longitudo()
+functio unequal_ranges(lista<signatus> xs) → vacuum {
+    sit signatus n ← xs.longitudo()
     itera ex xs[0 ‥ n - 1] cum xs[2 ‥ n] sit left cum right {
         nota left, right
     }
@@ -209,8 +209,8 @@ fn lockstep_sources_accept_two_and_three_provably_equal_lists() {
     let _ = test_support::analyze_ok_la(
         r#"
 functio two() → vacuum {
-    sit lista<numerus> xs ← [1, 2]
-    sit lista<numerus> ys ← [3, 4]
+    sit lista<signatus> xs ← [1, 2]
+    sit lista<signatus> ys ← [3, 4]
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 functio three() → vacuum {
@@ -237,7 +237,7 @@ functio coordinated() → vacuum {
 fn lockstep_tensors_keep_the_carrier_refusal_and_named_shape_check() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
-functio tensors(tensor<numerus, [2]> xs, tensor<numerus, [3]> ys) → vacuum {
+functio tensors(tensor<signatus, [2]> xs, tensor<signatus, [3]> ys) → vacuum {
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
@@ -261,17 +261,17 @@ functio tensors(tensor<numerus, [2]> xs, tensor<numerus, [3]> ys) → vacuum {
 fn lockstep_equal_shape_independent_tensors_are_admitted() {
     for source in [
         r#"
-functio tensors(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
+functio tensors(tensor<signatus, [2]> xs, tensor<signatus, [2]> ys) → vacuum {
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
         r#"
-functio coordinated(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
+functio coordinated(tensor<signatus, [2]> xs, tensor<signatus, [2]> ys) → vacuum {
     itera ex xs cum ys apud [i] sit x cum y { nota i, x, y }
 }
 "#,
         r#"
-functio generic<magnitudo N>(tensor<numerus, [N]> xs, tensor<numerus, [N]> ys) → vacuum {
+functio generic<magnitudo N>(tensor<signatus, [N]> xs, tensor<signatus, [N]> ys) → vacuum {
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
@@ -284,7 +284,7 @@ functio generic<magnitudo N>(tensor<numerus, [N]> xs, tensor<numerus, [N]> ys) �
 fn lockstep_mixing_a_tensor_with_a_list_keeps_the_carrier_refusal() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
-functio mixed(tensor<numerus, [2]> xs, lista<numerus> ys) → vacuum {
+functio mixed(tensor<signatus, [2]> xs, lista<signatus> ys) → vacuum {
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
@@ -303,7 +303,7 @@ functio mixed(tensor<numerus, [2]> xs, lista<numerus> ys) → vacuum {
 fn lockstep_admitted_tensor_binders_keep_their_element_type() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
-functio typed(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
+functio typed(tensor<signatus, [2]> xs, tensor<signatus, [2]> ys) → vacuum {
     itera ex xs cum ys apud [i] sit x cum y {
         sit textus s ← x
         nota s
@@ -315,7 +315,7 @@ functio typed(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
         diagnostics
             .iter()
             .any(|diagnostic| diagnostic.kind == crate::SemanticErrorKind::TypeMismatch),
-        "expected a type mismatch assigning a numerus tensor binder to textus: {diagnostics:?}"
+        "expected a type mismatch assigning a signatus tensor binder to textus: {diagnostics:?}"
     );
     assert!(
         !diagnostics.iter().any(|diagnostic| diagnostic.diagnostic_id
@@ -328,7 +328,7 @@ functio typed(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
 fn lockstep_tensor_sources_need_independent_storage_not_equal_shape() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
-functio same_binding(tensor<numerus, [2]> xs) → vacuum {
+functio same_binding(tensor<signatus, [2]> xs) → vacuum {
     itera ex xs cum xs sit x cum y { nota x, y }
 }
 "#,
@@ -347,8 +347,8 @@ functio same_binding(tensor<numerus, [2]> xs) → vacuum {
     );
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
-functio local_alias(tensor<numerus, [2]> xs) → vacuum {
-    sit tensor<numerus, [2]> ys ← xs
+functio local_alias(tensor<signatus, [2]> xs) → vacuum {
+    sit tensor<signatus, [2]> ys ← xs
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
@@ -371,10 +371,10 @@ functio local_alias(tensor<numerus, [2]> xs) → vacuum {
 fn lockstep_tensor_body_keeps_neighbour_reads_refused() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
-functio neighbour(in tensor<numerus, [4]> xs, tensor<numerus, [4]> ys) → vacuum {
+functio neighbour(in tensor<signatus, [4]> xs, tensor<signatus, [4]> ys) → vacuum {
     itera ex xs cum ys apud [i] sit x cum y {
         xs[i] ← x
-        sit numerus n ← xs[i - 1] + y
+        sit signatus n ← xs[i - 1] + y
         nota n
     }
 }
@@ -398,7 +398,7 @@ functio neighbour(in tensor<numerus, [4]> xs, tensor<numerus, [4]> ys) → vacuu
 fn lockstep_unknown_lengths_need_proof_and_immutable_identity_is_proof() {
     assert_diagnostic_kind(
         r#"
-functio unknown(lista<numerus> xs, lista<numerus> ys) → vacuum {
+functio unknown(lista<signatus> xs, lista<signatus> ys) → vacuum {
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
@@ -407,7 +407,7 @@ functio unknown(lista<numerus> xs, lista<numerus> ys) → vacuum {
     );
     let _ = test_support::analyze_ok_la(
         r#"
-functio same(lista<numerus> xs) → vacuum {
+functio same(lista<signatus> xs) → vacuum {
     itera ex xs cum xs sit x cum y { nota x, y }
 }
 "#,
@@ -415,7 +415,7 @@ functio same(lista<numerus> xs) → vacuum {
     assert_diagnostic_kind(
         r#"
 functio mutable_source() → vacuum {
-    varia lista<numerus> xs ← [1, 2]
+    varia lista<signatus> xs ← [1, 2]
     itera ex xs cum xs sit x cum y { nota x, y }
 }
 "#,
@@ -428,18 +428,18 @@ functio mutable_source() → vacuum {
 fn lockstep_dynamic_implied_ranges_admit_mixed_direct_ranges() {
     let _ = test_support::analyze_ok_la(
         r#"
-functio implied(numerus n, numerus m) → vacuum {
+functio implied(signatus n, signatus m) → vacuum {
     itera ante n per 2 cum usque m per 3 sit x cum y { nota x, y }
 }
 "#,
     );
     let _ = test_support::analyze_ok_la(
-        r#"functio explicit(numerus n, numerus m) → vacuum {
+        r#"functio explicit(signatus n, signatus m) → vacuum {
     itera ab 0 ‥ n cum 0 ‥ m sit x cum y { nota x, y }
 }"#,
     );
     let _ = test_support::analyze_ok_la(
-        r#"functio mixed(numerus n, numerus m) → vacuum {
+        r#"functio mixed(signatus n, signatus m) → vacuum {
     itera ante n cum 0 ‥ m sit x cum y { nota x, y }
 }"#,
     );
@@ -456,7 +456,7 @@ functio implied(numerus n, numerus m) → vacuum {
 fn swift_lockstep_admits_dynamic_mixed_sources_in_either_order() {
     for head in ["ex xs cum ante n cum 0 ‥ n", "ante n cum xs cum 0 ‥ n"] {
         let source = format!(
-            "functio walk(lista<numerus> xs, numerus n) → vacuum {{ itera {head} sit a cum b cum c {{ nota a, b, c }} }}"
+            "functio walk(lista<signatus> xs, signatus n) → vacuum {{ itera {head} sit a cum b cum c {{ nota a, b, c }} }}"
         );
         let result = test_support::analyze_source_with_config_la(
             &source,
@@ -468,7 +468,7 @@ fn swift_lockstep_admits_dynamic_mixed_sources_in_either_order() {
 
 #[test]
 fn explicit_dynamic_range_admission_preserves_unguarded_target_refusal() {
-    let source = r#"functio walk(numerus n, numerus m) → vacuum {
+    let source = r#"functio walk(signatus n, signatus m) → vacuum {
     itera ab 0 ‥ n cum 0 ‥ m sit x cum y { nota x, y }
 }"#;
     for target in [
@@ -521,7 +521,7 @@ fn clif_range_with_scalar_companion_rejects_non_iterable_source() {
 
 #[test]
 fn mixed_collection_range_lockstep_keeps_its_named_refusal_on_unguarded_targets() {
-    let source = "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ex xs cum 0‥n sit x cum i { } }";
+    let source = "functio bad(lista<signatus> xs, signatus n) → vacuum { itera ex xs cum 0‥n sit x cum i { } }";
     for target in [radix_target::Target::MirAmd, radix_target::Target::MirMetal] {
         let result = test_support::analyze_source_with_config_la(
             source,
@@ -577,7 +577,7 @@ fn c_lockstep_admits_dynamic_mixed_sources_in_any_order() {
             "a cum b"
         };
         let source = format!(
-            "functio walk(lista<numerus> xs, numerus n, numerus m, numerus s) → vacuum {{ itera {head} sit {binders} {{ nota a }} }}"
+            "functio walk(lista<signatus> xs, signatus n, signatus m, signatus s) → vacuum {{ itera {head} sit {binders} {{ nota a }} }}"
         );
         let result = test_support::analyze_source_with_config_la(
             &source,
@@ -598,7 +598,7 @@ fn lockstep_full_width_literal_lengths_are_compared_before_dynamic_admission() {
             (format!("0 ‥ n cum {full} cum 0 … 0"), "x cum y cum z"),
         ] {
             let source = format!(
-                "functio walk(numerus n) → vacuum {{ itera ab {head} sit {bindings} {{ }} }}"
+                "functio walk(signatus n) → vacuum {{ itera ab {head} sit {bindings} {{ }} }}"
             );
             let result = test_support::analyze_source_with_config_la(
                 &source,
@@ -634,7 +634,7 @@ functio empty() → vacuum {
 functio inclusive_zero() → vacuum {
     itera usque 0 cum 7 … 7 sit x cum y { nota x, y }
 }
-functio dynamic_steps(numerus n, numerus m, numerus stride) → vacuum {
+functio dynamic_steps(signatus n, signatus m, signatus stride) → vacuum {
     itera ante n per stride cum usque m per stride sit x cum y { nota x, y }
 }
 "#,
@@ -655,7 +655,7 @@ functio dynamic_steps(numerus n, numerus m, numerus stride) → vacuum {
     );
     // Known unequal lengths remain a mismatch even with a dynamic companion.
     assert_diagnostic_kind(
-        r#"functio dynamic_mismatch(numerus n) → vacuum {
+        r#"functio dynamic_mismatch(signatus n) → vacuum {
     itera ante 0 cum usque 2 cum 0 ‥ n sit x cum y cum z { nota x, y, z }
 }"#,
         crate::SemanticErrorKind::TypeMismatch,
@@ -668,8 +668,8 @@ fn lockstep_initializer_lengths_are_static_proofs() {
     let _ = test_support::analyze_ok_la(
         r#"
 functio known() → vacuum {
-    sit lista<numerus> xs ← [1, 2]
-    sit lista<numerus> ys ← [3, 4]
+    sit lista<signatus> xs ← [1, 2]
+    sit lista<signatus> ys ← [3, 4]
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
@@ -677,8 +677,8 @@ functio known() → vacuum {
     assert_diagnostic_kind(
         r#"
 functio known_unequal() → vacuum {
-    sit lista<numerus> xs ← [1, 2]
-    sit lista<numerus> ys ← [3]
+    sit lista<signatus> xs ← [1, 2]
+    sit lista<signatus> ys ← [3]
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
@@ -692,15 +692,15 @@ fn lockstep_mutation_invalidates_copied_list_length_snapshots() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
 functio matching_after_mutation() → vacuum {
-    varia lista<numerus> xs ← [1]
+    varia lista<signatus> xs ← [1]
     xs.appende(2)
-    sit lista<numerus> ys ← xs
+    sit lista<signatus> ys ← xs
     itera ex ys cum [3, 4] sit y cum z { nota y, z }
 }
 functio mismatching_after_mutation() → vacuum {
-    varia lista<numerus> xs ← [1]
+    varia lista<signatus> xs ← [1]
     xs.appende(2)
-    sit lista<numerus> ys ← xs
+    sit lista<signatus> ys ← xs
     itera ex ys cum [3] sit y cum z { nota y, z }
 }
 ",
@@ -730,13 +730,13 @@ fn lockstep_keeps_immutable_literal_lengths_across_calls() {
         r"
 functio pinge() → vacuum { }
 functio matching_after_call() → vacuum {
-    sit lista<numerus> xs ← [1, 2]
-    sit lista<numerus> ys ← xs
+    sit lista<signatus> xs ← [1, 2]
+    sit lista<signatus> ys ← xs
     pinge()
     itera ex ys cum [3, 4] sit y cum z { nota y, z }
 }
 functio mismatching_after_call() → vacuum {
-    sit lista<numerus> xs ← [1, 2]
+    sit lista<signatus> xs ← [1, 2]
     pinge()
     itera ex xs cum [3] sit x cum z { nota x, z }
 }
@@ -764,12 +764,12 @@ functio mismatching_after_call() → vacuum {
 fn lockstep_maps_and_sets_have_their_own_refusal() {
     for source in [
         r#"
-functio bad(tabula<textus, numerus> m, lista<numerus> xs) → vacuum {
+functio bad(tabula<textus, signatus> m, lista<signatus> xs) → vacuum {
     itera ex m cum xs sit x cum y { nota x, y }
 }
 "#,
         r#"
-functio bad(copia<numerus> s, lista<numerus> xs) → vacuum {
+functio bad(copia<signatus> s, lista<signatus> xs) → vacuum {
     itera ex s cum xs sit x cum y { nota x, y }
 }
 "#,
@@ -820,7 +820,7 @@ functio mutate_range() → vacuum {
 fn implied_and_explicit_nested_ranges_keep_distinct_origins() {
     let unit = test_support::analyze_ok_la(
         r"
-functio grid(numerus m, numerus n) → vacuum {
+functio grid(signatus m, signatus n) → vacuum {
     itera ante m, ab 0‥n sit i, j { nota i, j }
 }
 ",
@@ -858,7 +858,7 @@ functio grid(numerus m, numerus n) → vacuum {
 fn joined_range_lockstep_head_is_retained_for_checking() {
     let unit = test_support::analyze_ok_la(
         r"
-functio walk(numerus m, numerus n) → vacuum {
+functio walk(signatus m, signatus n) → vacuum {
     itera ante 4 cum usque 3 sit i cum j { nota i, j }
 }
 ",
@@ -893,8 +893,8 @@ fn joined_range_source_order_and_binder_alignment() {
         r"
 functio walk() → vacuum {
     itera ante 4 cum usque 3 sit i cum j {
-        sit numerus first ← i
-        sit numerus second ← j
+        sit signatus first ← i
+        sit signatus second ← j
     }
 }
 ",
@@ -947,8 +947,8 @@ fn explicit_joined_range_source_order_and_binder_alignment() {
         r"
 functio walk() → vacuum {
     itera ab 3‥0 cum 0‥3 sit i cum j {
-        sit numerus first ← i
-        sit numerus second ← j
+        sit signatus first ← i
+        sit signatus second ← j
     }
 }
 ",
@@ -1102,7 +1102,7 @@ functio bad() → vacuum {
     );
     let _ = test_support::analyze_ok_la(
         r"
-functio dynamic(numerus m, numerus n) → vacuum {
+functio dynamic(signatus m, signatus n) → vacuum {
     itera ab 0‥m cum 0‥n sit i cum j { nota i, j }
 }
 ",
@@ -1258,7 +1258,7 @@ fn collection_first_mixed_lockstep_checks_all_lengths() {
         let _ = test_support::analyze_ok_la(&source);
     }
     let _ = test_support::analyze_ok_la(
-        "functio empty() → vacuum { sit lista<numerus> xs ← [] itera ex xs cum ante 0 sit x cum i { } }",
+        "functio empty() → vacuum { sit lista<signatus> xs ← [] itera ex xs cum ante 0 sit x cum i { } }",
     );
     assert_diagnostic_kind(
         "functio bad() → vacuum { itera ex [1, 2] cum ante 0 sit x cum i { } }",
@@ -1291,7 +1291,7 @@ functio bad() → vacuum {
 fn comma_binder_group_mismatch_is_named() {
     assert_diagnostic_kind(
         r#"
-functio bad(lista<numerus> xs) → vacuum {
+functio bad(lista<signatus> xs) → vacuum {
     itera ex xs sit a, b { nota a }
 }
 "#,
@@ -1403,7 +1403,7 @@ fn loop_body(unit: &AnalyzedFixture) -> &HirBlock {
 fn array_loop_binder_matches_binding_position_reads() {
     let binding = test_support::analyze_ok_la(
         r"
-functio bind(lista<numerus> pair) → vacuum {
+functio bind(lista<signatus> pair) → vacuum {
     sit [a, b] ← pair
     tacet
 }
@@ -1411,7 +1411,7 @@ functio bind(lista<numerus> pair) → vacuum {
     );
     let looping = test_support::analyze_ok_la(
         r"
-functio loopum(lista<lista<numerus>> pairs) → vacuum {
+functio loopum(lista<lista<signatus>> pairs) → vacuum {
     itera ex pairs sit [a, b] {
         tacet
     }
@@ -1431,8 +1431,8 @@ fn object_loop_binder_matches_binding_position_fields_and_aliases() {
     let binding = test_support::analyze_ok_la(
         r"
 genus Point {
-    varia numerus x = 0
-    varia numerus y = 0
+    varia signatus x = 0
+    varia signatus y = 0
 }
 
 functio bind(Point point) → vacuum {
@@ -1444,8 +1444,8 @@ functio bind(Point point) → vacuum {
     let looping = test_support::analyze_ok_la(
         r"
 genus Point {
-    varia numerus x = 0
-    varia numerus y = 0
+    varia signatus x = 0
+    varia signatus y = 0
 }
 
 functio loopum(lista<Point> points) → vacuum {
@@ -1467,7 +1467,7 @@ functio loopum(lista<Point> points) → vacuum {
 fn labeled_tuple_loop_binder_binds_by_label() {
     let binding = test_support::analyze_ok_la(
         r"
-functio bind(iuncta<gx: numerus, gw: numerus> pair) → vacuum {
+functio bind(iuncta<gx: signatus, gw: signatus> pair) → vacuum {
     sit {gx} ← pair
     tacet
 }
@@ -1476,9 +1476,9 @@ functio bind(iuncta<gx: numerus, gw: numerus> pair) → vacuum {
     let looping = test_support::analyze_ok_la(
         r"
 functio loopum() → vacuum {
-    sit lista<iuncta<gx: numerus, gw: numerus>> xs ← [
-        iuncta<numerus, numerus> [1, 2],
-        iuncta<numerus, numerus> [3, 4]
+    sit lista<iuncta<gx: signatus, gw: signatus>> xs ← [
+        iuncta<signatus, signatus> [1, 2],
+        iuncta<signatus, signatus> [3, 4]
     ]
     itera ex xs sit {gx} {
         tacet
@@ -1499,7 +1499,7 @@ functio loopum() → vacuum {
 fn loop_pattern_failure_uses_binding_position_issue() {
     test_support::assert_rejects_with_id_la(
         r"
-functio bad(iuncta<numerus> pair) → vacuum {
+functio bad(iuncta<signatus> pair) → vacuum {
     sit [a, b] ← pair
     tacet
 }
@@ -1508,7 +1508,7 @@ functio bad(iuncta<numerus> pair) → vacuum {
     );
     test_support::assert_rejects_with_id_la(
         r"
-functio bad(lista<iuncta<numerus>> pairs) → vacuum {
+functio bad(lista<iuncta<signatus>> pairs) → vacuum {
     itera ex pairs sit [a, b] {
         tacet
     }
@@ -1522,7 +1522,7 @@ functio bad(lista<iuncta<numerus>> pairs) → vacuum {
 fn mutable_loop_pattern_locals_inherit_binding_mutability() {
     let looping = test_support::analyze_ok_la(
         r"
-functio loopum(lista<lista<numerus>> pairs) → vacuum {
+functio loopum(lista<lista<signatus>> pairs) → vacuum {
     itera ex pairs varia [?, head, ceteri tail] {
         tacet
     }
@@ -1553,14 +1553,14 @@ functio loopum(lista<lista<numerus>> pairs) → vacuum {
 fn nested_range_clauses_are_accepted_in_outer_to_inner_order() {
     for source in [
         r#"
-functio grid(numerus m, numerus n) → vacuum {
+functio grid(signatus m, signatus n) → vacuum {
     itera ab 0‥m, ab 1‥n sit i, j {
         nota i, j
     }
 }
 "#,
         r#"
-functio cube(numerus m, numerus n, numerus k) → vacuum {
+functio cube(signatus m, signatus n, signatus k) → vacuum {
     itera ab 0‥m, ab 1‥n, ab 2‥k sit i, j, p {
         nota i, j, p
     }
@@ -1575,23 +1575,23 @@ functio cube(numerus m, numerus n, numerus k) → vacuum {
 fn multi_clause_heads_are_accepted_by_the_checker() {
     for source in [
         r#"
-functio list_then_range(lista<numerus> xs, numerus n) → vacuum {
+functio list_then_range(lista<signatus> xs, signatus n) → vacuum {
     itera ex xs, ab 0‥n sit x, i { nota x, i }
 }
 "#,
         r#"
-functio range_then_list(numerus n, lista<numerus> xs) → vacuum {
+functio range_then_list(signatus n, lista<signatus> xs) → vacuum {
     itera ab 0‥n, ex xs sit i, x { nota i, x }
 }
 "#,
         r#"
-functio range_product(numerus m, numerus n) → vacuum {
+functio range_product(signatus m, signatus n) → vacuum {
     itera ab 0‥m, ab 0‥n sit i, j { nota i, j }
 }
 "#,
         r#"
 functio lockstep_coordinates() → vacuum {
-    sit lista<numerus> zs ← [5, 6]
+    sit lista<signatus> zs ← [5, 6]
     itera ex [1, 2] cum [3, 4], ex zs apud [i, ii] varia x cum y, z {
         x ← x + 1
         y ← y + 1
@@ -1609,14 +1609,14 @@ functio lockstep_coordinates() → vacuum {
 fn two_clause_range_head_matches_hand_written_nested_loops() {
     let combined = test_support::analyze_ok_la(
         r#"
-functio combined(numerus m, numerus n) → vacuum {
+functio combined(signatus m, signatus n) → vacuum {
     itera ab 0‥m, ab 1‥n sit i, j { nota i, j }
 }
 "#,
     );
     let written = test_support::analyze_ok_la(
         r#"
-functio written(numerus m, numerus n) → vacuum {
+functio written(signatus m, signatus n) → vacuum {
     itera ab 0‥m sit i {
         itera ab 1‥n sit j { nota i, j }
     }
@@ -1721,7 +1721,7 @@ fn nested_loop_signature(unit: &AnalyzedFixture) -> String {
 fn single_range_from_stays_on_shared_iteration_node() {
     let unit = test_support::analyze_ok_la(
         r"
-functio line(numerus m) → vacuum {
+functio line(signatus m) → vacuum {
     itera ab 0‥m sit i {
         nota i
     }
@@ -1749,7 +1749,7 @@ functio line(numerus m) → vacuum {
 fn range_clause_rejects_source_binder_count_mismatch() {
     test_support::assert_rejects_with_id_la(
         r"
-functio short(numerus m) → vacuum {
+functio short(signatus m) → vacuum {
     itera ab 0‥m sit i cum j {
         nota i
     }
@@ -1759,7 +1759,7 @@ functio short(numerus m) → vacuum {
     );
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
-functio short(numerus m) → vacuum {
+functio short(signatus m) → vacuum {
     itera ab 0‥m sit i cum j {
         nota i
     }
@@ -1791,7 +1791,7 @@ functio short(numerus m) → vacuum {
 fn multiple_range_clauses_are_lowered_as_nested_loops() {
     let _ = test_support::analyze_ok_la(
         r"
-functio shadow(numerus m, numerus n) → vacuum {
+functio shadow(signatus m, signatus n) → vacuum {
     itera ab 0‥m, ab 0‥n sit i, j {
         nota i, j
     }
@@ -1804,7 +1804,7 @@ functio shadow(numerus m, numerus n) → vacuum {
 fn joined_range_head_refuses_non_iterable_companion_source() {
     test_support::assert_rejects_with_id_la(
         r"
-functio mixed(numerus m, numerus n) → vacuum {
+functio mixed(signatus m, signatus n) → vacuum {
     itera ab 0‥m cum n sit i cum j {
         nota i
     }
@@ -1850,7 +1850,7 @@ functio zip() → vacuum {
 fn comma_head_with_range_coords_records_witnesses_and_preserves_nested_signature() {
     let unit = test_support::analyze_ok_la(
         r"
-functio grid(numerus m, numerus n) → vacuum {
+functio grid(signatus m, signatus n) → vacuum {
     itera ab 0‥m, ab 0‥n apud [r, c] sit i, j {
         nota r, c, i, j
     }
@@ -1864,7 +1864,7 @@ functio grid(numerus m, numerus n) → vacuum {
     );
     let written = test_support::analyze_ok_la(
         r"
-functio grid(numerus m, numerus n) → vacuum {
+functio grid(signatus m, signatus n) → vacuum {
     itera ab 0‥m apud [r] sit i {
         itera ab 0‥n apud [c] sit j {
             nota r, c, i, j
@@ -1886,7 +1886,7 @@ fn accepts_filum_lane_binder_on_single_source_itera() {
     // single-source `Itera` node; the runner keeps plain-loop semantics.
     let _ = test_support::analyze_ok_la(
         r"
-functio walk(tensor<numerus, [4]> ys) → vacuum {
+functio walk(tensor<signatus, [4]> ys) → vacuum {
     itera ex ys apud [i] filum lane sit y { }
 }
 ",
@@ -1899,7 +1899,7 @@ fn lockstep_lane_clause_keeps_the_equal_extent_law() {
     // lowering; the equal-extent law still applies to the aligned sources.
     test_support::assert_rejects_with_id_la(
         r"
-functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
+functio zip_walk(lista<signatus> ks, lista<signatus> vs) → vacuum {
     itera ex ks cum vs apud [i] filum lane sit k cum v {
         nota k, v
     }
@@ -1913,7 +1913,7 @@ functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
 fn accepts_filum_clause_on_range_clauses() {
     let _ = test_support::analyze_ok_la(
         r"
-functio grid_walk(numerus m, numerus n) → vacuum {
+functio grid_walk(signatus m, signatus n) → vacuum {
     itera ab 0‥m, ab 0‥n filum lane sit r, c { }
 }
 ",
@@ -1938,7 +1938,7 @@ functio bad() → vacuum {
 fn nested_lockstep_lane_keeps_the_equal_extent_law() {
     test_support::assert_rejects_with_id_la(
         r"
-functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuum {
+functio declined(signatus n, lista<signatus> left, lista<signatus> right) → vacuum {
     itera ante n, ex left cum right filum lane sit i, a cum b { }
 }
 ",
@@ -1962,7 +1962,7 @@ fn nested_collection_first_mixed_lockstep_checks_lengths() {
 fn lockstep_range_compares_wide_tensor_extent() {
     for (head, expected, actual) in [("ante 1 cum a", "1", "18446744073709551616")] {
         let source = format!(
-            "functio walk(tensor<numerus, [4294967296, 4294967296]> a) → vacuum {{ itera {head} sit x cum y {{ }} }}"
+            "functio walk(tensor<signatus, [4294967296, 4294967296]> a) → vacuum {{ itera {head} sit x cum y {{ }} }}"
         );
         let result = test_support::analyze_source_with_config_la(
             &source,
@@ -2004,7 +2004,7 @@ fn artifact_targets_admit_dynamic_mixed_sources_in_any_order() {
             "a cum b"
         };
         let source = format!(
-            "functio walk(lista<numerus> xs, numerus n, numerus m, numerus s) → vacuum {{ itera {head} sit {binders} {{ nota a }} }}"
+            "functio walk(lista<signatus> xs, signatus n, signatus m, signatus s) → vacuum {{ itera {head} sit {binders} {{ nota a }} }}"
         );
         for target in [
             radix_target::Target::HirFaber,

@@ -9,11 +9,11 @@ check_only = true
 genus Cista<T> {
     varia T res
 
-    functio numerare() → numerus {
+    functio numerare() → signatus {
         redde 1
     }
 }
 
-functio a(Cista<textus> b) → numerus {
+functio a(Cista<textus> b) → signatus {
     redde b.numerare()
 }

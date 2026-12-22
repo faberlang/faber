@@ -10,15 +10,15 @@ import from "norma:console"
 
 # A list-measuring function used as a function value is called through its
 # type with the caller's list.
-type Reader = (list<int>) → int
+type Reader = (list<signed>) → signed
 
-fn size(list<int> xs) → int {
+fn size(list<signed> xs) → signed {
     return xs.length()
 }
 
 main {
     let Reader reader ← size
-    let list<int> values ← [1, 2]
+    let list<signed> values ← [1, 2]
     console.out ⇇ "§\n"(reader(values))
     console.out ⇇ "§\n"(size(values))
 }

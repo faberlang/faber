@@ -27,11 +27,11 @@ import from "norma:console"
 # =============================================================================
 
 class Point {
-    let int x
+    let signed x
 }
 
 @ radix { lane = "air" }
-fn make(int x) → Point {
+fn make(signed x) → Point {
     return Point { x = x }
 }
 

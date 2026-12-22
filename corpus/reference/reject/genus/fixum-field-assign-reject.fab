@@ -17,8 +17,8 @@ check_only = true
 
 +++ faber
 class Punctum {
-    let int x
-    mut int y
+    let signed x
+    mut signed y
 }
 
 main {

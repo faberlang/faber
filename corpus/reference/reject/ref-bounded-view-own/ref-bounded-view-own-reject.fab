@@ -26,9 +26,9 @@ importa ex "norma:console"
 # diagnostic is `cannot_move_while_borrowed`.
 
 incipit {
-    varia lista<numerus, [4]> a ← [1, 2, 3, 4]
+    varia lista<signatus, [4]> a ← [1, 2, 3, 4]
 
-    de lista<numerus, [4]> b ← a
-    sit lista<numerus, [4]> c ← penes a
+    de lista<signatus, [4]> b ← a
+    sit lista<signatus, [4]> c ← penes a
     console.out ⇇ "§\n"(b[0])
 }

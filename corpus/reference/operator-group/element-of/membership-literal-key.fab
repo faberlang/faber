@@ -31,7 +31,7 @@ import from "norma:console"
 #   literal key out
 
 main {
-    mut map<string, int> puncta ← empty
+    mut map<string, signed> puncta ← empty
     puncta["alpha"] ← 1
     puncta["beta"] ← 2
 

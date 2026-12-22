@@ -678,7 +678,7 @@ fn impure_effect_body_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio dirty() → numerus {
+functio dirty() → signatus {
     itera ab 0‥4 sit i {
         nota i
     }
@@ -749,7 +749,7 @@ fn generic_or_runtime_bound_declines_not_concrete() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio runtime_n(numerus n, tensor<f32, [4]> x) → f32 {
+functio runtime_n(signatus n, tensor<f32, [4]> x) → f32 {
     varia tensor<f32, [4]> acc ← copy x
     itera ab 0‥n sit i {
         acc ← acc + x
@@ -765,8 +765,8 @@ functio runtime_n(numerus n, tensor<f32, [4]> x) → f32 {
 fn non_air_lane_range_loop_is_left_in_place() {
     let result = analyze(
         r"
-functio host_loop() → numerus {
-    varia numerus total ← 0
+functio host_loop() → signatus {
+    varia signatus total ← 0
     itera ab 0‥4 sit i {
         total ← total + i
     }
@@ -867,7 +867,7 @@ fn in_region_scalar_comparison_declines_with_reason() {
         r#"
 @ radix lane "air"
 @ radix backward "cmp_backward"
-functio cmp_mask(tensor<f32, [4]> x, numerus len) → f32 ⇥ textus {
+functio cmp_mask(tensor<f32, [4]> x, signatus len) → f32 ⇥ textus {
     varia tensor<f32, [4]> acc ← copy x
     itera ab 0‥4 sit i {
         si i ≺ len {
@@ -1379,7 +1379,7 @@ fn apud_triangular_arithmetic_body_admits_per_lane_conditions() {
 functio triangular(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> ⇥ textus {
     varia tensor<f32, [2, 2]> acc ← copy x
     itera ex x apud [i, j] sit cell {
-        sit numerus idx ← i * 2 + j
+        sit signatus idx ← i * 2 + j
         si idx ≻ 2 { iace "upper" }
         acc ← acc + x
     }
@@ -1717,7 +1717,7 @@ fn nested_not_concrete_inner_declines_whole_with_reason() {
     let result = analyze(
         r#"
 @ radix lane "air"
-functio runtime_inner(tensor<f32, [2, 3]> x, numerus n) → f32 {
+functio runtime_inner(tensor<f32, [2, 3]> x, signatus n) → f32 {
     varia f32 total ← 0.0
     itera ex x apud [i, j] sit cell {
         itera ab 0‥n sit k {
@@ -1903,8 +1903,8 @@ fn nested_range_clauses_reach_air_unroll() {
     let result = analyze(
         r#"
 @ radix lane "air"
-functio grid(numerus m, numerus n) → numerus {
-    varia numerus total ← 0
+functio grid(signatus m, signatus n) → signatus {
+    varia signatus total ← 0
     itera ab 0‥m, ab 0‥n sit i, j {
         total ← i
     }
@@ -1934,7 +1934,7 @@ functio grid(numerus m, numerus n) → numerus {
 fn nested_range_clauses_reach_off_air_checks() {
     let result = analyze(
         r"
-functio grid(numerus m, numerus n) → vacuum {
+functio grid(signatus m, signatus n) → vacuum {
     itera ab 0‥m, ab 0‥n sit i, j { }
 }
 ",
@@ -2043,7 +2043,7 @@ fn countdown_range_unrolls_in_written_order() {
 @ radix lane "air"
 functio countdown() → vacuum {
     itera retro 0 ‥ 5 per 2 sit i {
-        sit numerus value ← i
+        sit signatus value ← i
     }
 }
 "#,

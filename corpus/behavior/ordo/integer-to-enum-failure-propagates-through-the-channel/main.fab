@@ -21,11 +21,11 @@ ordo Status {
     deletum
 }
 
-functio lege(numerus n) → Color ⇥ textus {
+functio lege(signatus n) → Color ⇥ textus {
     redde n ↦ Color
 }
 
-functio tuta(numerus n) → textus {
+functio tuta(signatus n) → textus {
     fac {
         redde lege(n) ↦ textus
     }

@@ -6,26 +6,26 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio queue_add(queue<numerus> a, queue<numerus> b) → queue<numerus> {
+functio queue_add(queue<signatus> a, queue<signatus> b) → queue<signatus> {
     redde a + b
 }
 
-functio queue_sub(queue<numerus> a, numerus scalar) → queue<numerus> {
+functio queue_sub(queue<signatus> a, signatus scalar) → queue<signatus> {
     redde a - scalar
 }
 
-functio queue_scale(queue<numerus> a, numerus scalar) → queue<numerus> {
+functio queue_scale(queue<signatus> a, signatus scalar) → queue<signatus> {
     redde a * scalar
 }
 
-functio stack_div(numerus scalar, stack<numerus> b) → stack<numerus> {
+functio stack_div(signatus scalar, stack<signatus> b) → stack<signatus> {
     redde scalar / b
 }
 
-functio stack_hadamard(stack<numerus> a, stack<numerus> b) → stack<numerus> {
+functio stack_hadamard(stack<signatus> a, stack<signatus> b) → stack<signatus> {
     redde a ⊙ b
 }
 
-functio queue_hadamard_div(queue<numerus> a, queue<numerus> b) → queue<numerus> {
+functio queue_hadamard_div(queue<signatus> a, queue<signatus> b) → queue<signatus> {
     redde a ⊘ b
 }

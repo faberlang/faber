@@ -31,7 +31,7 @@ main {
 
     do readonly { pass } catch err { pass }
 
-    let () → int f ← fn () → int { do pure { return 1 } }
+    let () → signed f ← fn () → signed { do pure { return 1 } }
     console.out ⇇ "§\n"(f())
 }
 

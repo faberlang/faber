@@ -9,5 +9,5 @@ functio id<T>(T x) → T {
 }
 
 incipit {
-    sit _ x ← id<numerus>("salve")
+    sit _ x ← id<signatus>("salve")
 }

@@ -2,4 +2,4 @@
 locale = "en"
 
 +++ faber
-type Bad = int ∩ float
+type Bad = signed ∩ float

@@ -18,11 +18,11 @@ import from "norma:console"
 
 import from "./maths"
 
-fn double_it(int x) → int {
+fn double_it(signed x) → signed {
     return x + 1000
 }
 
-fn local_total(int x) → int {
+fn local_total(signed x) → signed {
     return double_it(x) + maths.double_it(x)
 }
 

@@ -125,9 +125,9 @@ locale = "en"
 @ public
 class Attribute {
     mut string name
-    mut int count
+    mut signed count
 
-    fn scalar_count() → int {
+    fn scalar_count() → signed {
         return self.count
     }
 }
@@ -146,7 +146,7 @@ import from "geolib:attribute" attribute
 class Geometry {
     mut list<attribute.Attribute> attributes
 
-    fn attribute_scalar_count(string name) → int ∪ none {
+    fn attribute_scalar_count(string name) → signed ∪ none {
         let attribute.Attribute ∪ none found ← self.attributes.find(
             fn (attribute.Attribute attr) → bool ∴ attr.name ≡ name
         )
@@ -452,11 +452,11 @@ locale = "en"
 
 @ public
 class Item {
-    let int base
+    let signed base
 }
 
 @ public
-fn score(Item item) → int {
+fn score(Item item) → signed {
     return item.base * 2
 }
 "#;
@@ -468,7 +468,7 @@ import from "./shared" shared
 
 @ public
 class Box {
-    let int value
+    let signed value
 }
 
 @ public
@@ -477,18 +477,18 @@ enum Tag {
     high
 }
 
-fn _apply((int) capture → int f, int x) → int {
+fn _apply((signed) capture → signed f, signed x) → signed {
     return f(x)
 }
 
 @ public
-fn compute(Box b) → int {
-    let int bias ← shared.score(shared.Item { base = b.value })
-    return _apply(fn (int n) capture → int ∴ n + bias, 3)
+fn compute(Box b) → signed {
+    let signed bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (signed n) capture → signed ∴ n + bias, 3)
 }
 
 @ public
-fn label(Tag t) → int {
+fn label(Tag t) → signed {
     switch t {
         case Tag.low {
             return 10
@@ -507,7 +507,7 @@ import from "./shared" shared
 
 @ public
 class Box {
-    let int value
+    let signed value
 }
 
 @ public
@@ -516,18 +516,18 @@ enum Tag {
     high
 }
 
-fn _apply((int) capture → int f, int x) → int {
+fn _apply((signed) capture → signed f, signed x) → signed {
     return f(x)
 }
 
 @ public
-fn compute(Box b) → int {
-    let int bias ← shared.score(shared.Item { base = b.value })
-    return _apply(fn (int n) capture → int ∴ n + bias + 100, 5)
+fn compute(Box b) → signed {
+    let signed bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (signed n) capture → signed ∴ n + bias + 100, 5)
 }
 
 @ public
-fn label(Tag t) → int {
+fn label(Tag t) → signed {
     switch t {
         case Tag.low {
             return 30
@@ -547,9 +547,9 @@ import from "./right" right
 import from "./shared" shared
 
 main {
-    let int a ← left.compute(left.Box { value = 4 })
-    let int b ← right.compute(right.Box { value = 6 })
-    let int s ← shared.score(shared.Item { base = 5 })
+    let signed a ← left.compute(left.Box { value = 4 })
+    let signed b ← right.compute(right.Box { value = 6 })
+    let signed s ← shared.score(shared.Item { base = 5 })
     print a
     print b
     print left.label(left.Tag.high)
@@ -616,8 +616,8 @@ locale = "en"
 
 @ public
 class Pair {
-    let int first
-    let int second
+    let signed first
+    let signed second
 }
 
 @ public
@@ -627,12 +627,12 @@ enum Mode {
 }
 
 @ public
-fn alpha(Pair p) → int {
+fn alpha(Pair p) → signed {
     return p.first * 10 + p.second
 }
 
 @ public
-fn beta(Mode m, int x) → int {
+fn beta(Mode m, signed x) → signed {
     switch m {
         case Mode.add {
             return x + 7
@@ -648,7 +648,7 @@ locale = "en"
 +++
 
 @ public
-fn beta(Mode m, int x) → int {
+fn beta(Mode m, signed x) → signed {
     switch m {
         case Mode.add {
             return x + 7
@@ -666,14 +666,14 @@ enum Mode {
 }
 
 @ public
-fn alpha(Pair p) → int {
+fn alpha(Pair p) → signed {
     return p.first * 10 + p.second
 }
 
 @ public
 class Pair {
-    let int second
-    let int first
+    let signed second
+    let signed first
 }
 "#;
     let sibling_source = r#"+++
@@ -683,7 +683,7 @@ locale = "en"
 import from "./provider" provider
 
 @ public
-fn summarize(int a, int b) → int {
+fn summarize(signed a, signed b) → signed {
     let provider.Pair p ← provider.Pair { first = a, second = b }
     return provider.alpha(p) + provider.beta(provider.Mode.add, a) + provider.beta(provider.Mode.sub, b)
 }
@@ -757,12 +757,12 @@ fn clif_mixed_mir_corrupted_blob_and_dangling_callee_recover_safely() {
 locale = "en"
 +++
 
-fn inner(int x) → int {
+fn inner(signed x) → signed {
     return x + 1
 }
 
 @ public
-fn compute(int x) → int {
+fn compute(signed x) → signed {
     return inner(x) * 2
 }
 "#;
@@ -894,7 +894,7 @@ locale = "en"
 +++
 
 @ public
-fn double(int x) → int {
+fn double(signed x) → signed {
     return x * 2
 }
 "#;
@@ -905,7 +905,7 @@ locale = "en"
 import from "./shared" shared
 
 @ public
-fn left_val(int x) → int {
+fn left_val(signed x) → signed {
     return shared.double(x) + 10
 }
 "#;
@@ -916,7 +916,7 @@ locale = "en"
 import from "./shared" shared
 
 @ public
-fn right_val(int x) → int {
+fn right_val(signed x) → signed {
     return shared.double(x) + 20
 }
 "#;
@@ -1289,7 +1289,7 @@ fn link_args_include_trampoline_and_dead_strip_flags() {
 
 #[test]
 fn isa_no_entry_trampoline_reports_missing_entry_and_exits_70() {
-    assert!(ISA_NO_ENTRY_TRAMPOLINE_C.contains("int main(void)"));
+    assert!(ISA_NO_ENTRY_TRAMPOLINE_C.contains("signed main(void)"));
     assert!(ISA_NO_ENTRY_TRAMPOLINE_C.contains("error: no entry function in MIR program"));
     assert!(ISA_NO_ENTRY_TRAMPOLINE_C.contains("return 70;"));
     assert!(!ISA_NO_ENTRY_TRAMPOLINE_C.contains("__faber_program_entry_v1"));

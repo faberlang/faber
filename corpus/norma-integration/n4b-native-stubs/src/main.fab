@@ -30,7 +30,7 @@ main {
     let instant<ns> first ← ticks.next()
     assert (first ↦ string).length() ≻ 0
     let listener.Listener server ← net.listen(0)
-    let int port ← server.port()
+    let signed port ← server.port()
     assert port ≻ 0
     server.close()
     console.out ⇇ "§\n"( "n4b-ok")

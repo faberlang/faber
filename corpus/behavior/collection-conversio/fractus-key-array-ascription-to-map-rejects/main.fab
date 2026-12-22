@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1342"]
 
 +++ faber
-incipit { sit tabula<fractus, numerus> m ← [] ∷ tabula<fractus, numerus> }
+incipit { sit tabula<fractus, signatus> m ← [] ∷ tabula<fractus, signatus> }

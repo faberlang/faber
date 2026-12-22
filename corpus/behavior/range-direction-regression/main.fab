@@ -16,7 +16,7 @@ main {
         console.out ⇇ "unexpected §\n"(i)
     }
 
-    let int ∪ none smallest ← reduce via min from 3 … -1 let k { return k * 2 }
+    let signed ∪ none smallest ← reduce via min from 3 … -1 let k { return k * 2 }
     console.out ⇇ "§\n"(smallest coalesce 7)
 }
 

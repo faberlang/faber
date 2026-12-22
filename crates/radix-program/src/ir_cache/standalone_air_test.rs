@@ -396,7 +396,7 @@ fn dependency_mutation_misses_while_body_only_edit_stays_hit() {
 
     std::fs::write(
         &provider_path,
-        "@ public\nfn double(int x) → int {\n    return x + x\n}\n",
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n",
     )
     .expect("write provider");
     let consumer_source = concat!(
@@ -478,7 +478,7 @@ fn dependency_mutation_misses_while_body_only_edit_stays_hit() {
     // Provider body-only edit keeps the exported interface digest unchanged -> cache hit.
     std::fs::write(
         &provider_path,
-        "# body-only edit\n@ public\nfn double(int x) → int {\n    let int y ← x * 2\n    return y\n}\n",
+        "# body-only edit\n@ public\nfn double(signed x) → signed {\n    let signed y ← x * 2\n    return y\n}\n",
     )
     .expect("rewrite provider body");
     let deps_v2 = read_dep_map(&config);
@@ -500,7 +500,7 @@ fn dependency_mutation_misses_while_body_only_edit_stays_hit() {
     // Public interface mutation changes dependency digest -> cache miss and fresh recompute.
     std::fs::write(
         &provider_path,
-        "@ public\nfn double(int x) → int {\n    return x + x\n}\n\n@ public\nfn extra() → int {\n    return 1\n}\n",
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n\n@ public\nfn extra() → signed {\n    return 1\n}\n",
     )
     .expect("rewrite provider interface");
     let deps_v3 = read_dep_map(&config);

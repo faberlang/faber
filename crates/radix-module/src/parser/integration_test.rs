@@ -33,7 +33,7 @@ fn parse_ok(source: &str) -> ParseResult {
 
 #[test]
 fn conversion_coalesce_fallback_reports_migration_diagnostic() {
-    let source = r#"sit _ n ← "bad" ↦ numerus vel 0"#;
+    let source = r#"sit _ n ← "bad" ↦ signatus vel 0"#;
     let result = parse(lex_with_locale_pack(source, &la_pack()));
     let err = result
         .errors
@@ -205,7 +205,7 @@ fn scalar_type_call_constructor_is_rejected() {
 
 #[test]
 fn list_type_call_constructor_is_rejected() {
-    assert_semantic_rejection("incipit { sit _ xs ← lista<numerus>([1, 2]) }");
+    assert_semantic_rejection("incipit { sit _ xs ← lista<signatus>([1, 2]) }");
 }
 
 #[test]
@@ -245,18 +245,18 @@ fn list_bracket_constructor_as_call_argument_is_accepted() {
     // The stated bracket constructor is a value expression at any depth: a
     // call argument builds the `verte` over the array like an initializer.
     assert_list_bracket_constructor_accepted(
-        "functio f(lista<numerus> xs) → vacuum { nota xs }\nincipit { f(lista<numerus>[1, 2]) }",
+        "functio f(lista<signatus> xs) → vacuum { nota xs }\nincipit { f(lista<signatus>[1, 2]) }",
     );
 }
 
 #[test]
 fn list_bracket_constructor_parenthesized_is_accepted() {
-    assert_list_bracket_constructor_accepted("incipit { sit lista<numerus> xs ← (lista<numerus>[1, 2])\n nota xs }");
+    assert_list_bracket_constructor_accepted("incipit { sit lista<signatus> xs ← (lista<signatus>[1, 2])\n nota xs }");
 }
 
 #[test]
 fn list_bracket_constructor_bound_to_a_name_is_accepted() {
-    assert_list_bracket_constructor_accepted("incipit { sit lista<numerus> xs ← lista<numerus>[1, 2]\n nota xs }");
+    assert_list_bracket_constructor_accepted("incipit { sit lista<signatus> xs ← lista<signatus>[1, 2]\n nota xs }");
 }
 
 // =============================================================================
@@ -291,7 +291,7 @@ fn matrix_sugar_constructor_is_rejected() {
 // Inline comment lex diagnostic bridge
 // =============================================================================
 
-const BRACE_INLINE_FIXTURE: &str = "functio f() → vacuum { sit numerus x ← 1 + # inline\n  2 }\n";
+const BRACE_INLINE_FIXTURE: &str = "functio f() → vacuum { sit signatus x ← 1 + # inline\n  2 }\n";
 
 #[test]
 fn parser_bridge_normalizes_inline_comment_as_lex_diagnostic() {

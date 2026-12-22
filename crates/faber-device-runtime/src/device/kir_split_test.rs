@@ -30,8 +30,8 @@ fn recipes_of(
         let source = source
             .replace("@ operand { type = int, binding = n }\n", "")
             .replace(
-                "main args args {\n    let int n ← args.n",
-                "main {\n    let int n ← 1",
+                "main args args {\n    let signed n ← args.n",
+                "main {\n    let signed n ← 1",
             );
         let source = source
             .lines()

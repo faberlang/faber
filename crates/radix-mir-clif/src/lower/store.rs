@@ -69,10 +69,10 @@ fn unbounded_numeric_tensor_retag(
     };
     matches!(
         resolve(table, *from),
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
     ) && matches!(
         resolve(table, *to),
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
     )
 }
 
@@ -952,7 +952,7 @@ impl FunctionLower<'_, '_> {
                     Type::Primitive(Primitive::Value)
                 ) && matches!(
                     resolve(self.state.input.types, *to),
-                    Type::Primitive(Primitive::Int)
+                    Type::Primitive(Primitive::Int | Primitive::Signed)
                 )
             }
             (Type::Map(from_key, from_value), Type::Map(to_key, to_value)) => {
@@ -963,7 +963,7 @@ impl FunctionLower<'_, '_> {
                     )
                     && matches!(
                         resolve(self.state.input.types, *to_value),
-                        Type::Primitive(Primitive::Int)
+                        Type::Primitive(Primitive::Int | Primitive::Signed)
                     )
             }
             _ => false,

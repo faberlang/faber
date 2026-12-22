@@ -7,8 +7,8 @@ check_only = true
 
 +++ faber
 @ radix { lane = "air" }
-functio loss(i32 x, i32 y) → numerus {
-    sit numerus sum ← x + y
+functio loss(i32 x, i32 y) → signatus {
+    sit signatus sum ← x + y
 
     si sum ≻ 0 ergo redde sum
     secus ergo redde 0

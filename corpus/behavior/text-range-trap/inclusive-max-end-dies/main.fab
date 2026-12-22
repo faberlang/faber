@@ -12,7 +12,7 @@ import from "norma:console"
 
 main {
     let string s ← "abc"
-    mut int end ← 9223372036854775807
+    mut signed end ← 9223372036854775807
     console.out ⇇ "§\n"(s[0 … end])
     console.out ⇇ "§\n"("unreachable")
 }

@@ -441,7 +441,7 @@ fn literal_matches_type(
         Type::Primitive(Primitive::Json) | Type::Primitive(Primitive::Value) => {
             matches!(lit, radix_hir::HirLiteral::JsonValue(_))
         }
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
         | Type::SizedNumeric(..)
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)

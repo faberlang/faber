@@ -19,7 +19,7 @@ const SHAPE_ERROR: &str = r"discretio ShapeError {
     textus message
 
     Incompatible,
-    ElementMismatch { numerus expected numerus actual }
+    ElementMismatch { signatus expected signatus actual }
 }
 ";
 

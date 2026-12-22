@@ -50,7 +50,7 @@ uses it too, outside any test.
 
 +++ faber
 test "assertions validate invariants" {
-    let int x ← 10
+    let signed x ← 10
     assert x ≻ 0
     assert x ≡ 10 panic "x decem esse debet"
     let string nomen ← "Marcus"
@@ -62,7 +62,7 @@ test "assertions validate invariants" {
 }
 
 main {
-    let int x ← 10
+    let signed x ← 10
 
     assert x ≻ 0
 

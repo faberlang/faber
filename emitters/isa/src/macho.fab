@@ -4,31 +4,31 @@ locale = "en"
 +++ faber
 # Pure-Faber zero-dependency 64-bit ARM64 Mach-O relocatable object (`.o`) writer.
 
-const int MH_MAGIC_64 = 0xfeedfacf
-const int CPU_TYPE_ARM64 = 0x0100000c
-const int CPU_SUBTYPE_ARM64_ALL = 0
-const int MH_OBJECT = 1
+const signed MH_MAGIC_64 = 0xfeedfacf
+const signed CPU_TYPE_ARM64 = 0x0100000c
+const signed CPU_SUBTYPE_ARM64_ALL = 0
+const signed MH_OBJECT = 1
 
-const int LC_SEGMENT_64 = 0x19
-const int LC_SYMTAB = 0x02
-const int LC_BUILD_VERSION = 0x32
+const signed LC_SEGMENT_64 = 0x19
+const signed LC_SYMTAB = 0x02
+const signed LC_BUILD_VERSION = 0x32
 
-const int VM_PROT_ALL = 0x07
-const int S_ZEROFILL = 0x00000001
-const int S_ATTR_PURE_INSTRUCTIONS = 0x80000000
-const int S_ATTR_SOME_INSTRUCTIONS = 0x00000400
+const signed VM_PROT_ALL = 0x07
+const signed S_ZEROFILL = 0x00000001
+const signed S_ATTR_PURE_INSTRUCTIONS = 0x80000000
+const signed S_ATTR_SOME_INSTRUCTIONS = 0x00000400
 
-const int PLATFORM_MACOS = 1
-const int MACOS_14_0 = 0x000e0000
+const signed PLATFORM_MACOS = 1
+const signed MACOS_14_0 = 0x000e0000
 
-const int N_EXT = 0x01
-const int N_SECT = 0x0e
-const int N_UNDF = 0x00
+const signed N_EXT = 0x01
+const signed N_SECT = 0x0e
+const signed N_UNDF = 0x00
 
-const int ARM64_RELOC_UNSIGNED = 0
-const int ARM64_RELOC_BRANCH26 = 2
-const int ARM64_RELOC_PAGE21 = 3
-const int ARM64_RELOC_PAGEOFF12 = 4
+const signed ARM64_RELOC_UNSIGNED = 0
+const signed ARM64_RELOC_BRANCH26 = 2
+const signed ARM64_RELOC_PAGE21 = 3
+const signed ARM64_RELOC_PAGEOFF12 = 4
 
 @ public
 enum SectionKind {
@@ -50,45 +50,45 @@ enum Arm64RelocKind {
 class DefinedSym {
     let string name
     let SectionKind section
-    let int offset
+    let signed offset
     let bool global
 }
 
 @ public
 class TextReloc {
-    let int offset
+    let signed offset
     let string symbol
     let Arm64RelocKind kind
 }
 
 @ public
 class DataReloc {
-    let int offset
+    let signed offset
     let string symbol
 }
 
 @ public
 class MachOInput {
-    let list<int> text_words
-    let list<int> const_data
-    let int const_align
-    let list<int> rw_data
-    let int rw_data_align
-    let int bss_size
-    let int bss_align
+    let list<signed> text_words
+    let list<signed> const_data
+    let signed const_align
+    let list<signed> rw_data
+    let signed rw_data_align
+    let signed bss_size
+    let signed bss_align
     let list<DefinedSym> defined
     let list<TextReloc> text_relocs
     let list<DataReloc> data_relocs
 }
 
 @ public
-fn push_u16_le(mut list<int> out, int v) → void {
+fn push_u16_le(mut list<signed> out, signed v) → void {
     out.append(v ∧ 0xFF)
     out.append((v ⇒ 8) ∧ 0xFF)
 }
 
 @ public
-fn push_u32_le(mut list<int> out, int v) → void {
+fn push_u32_le(mut list<signed> out, signed v) → void {
     out.append(v ∧ 0xFF)
     out.append((v ⇒ 8) ∧ 0xFF)
     out.append((v ⇒ 16) ∧ 0xFF)
@@ -96,40 +96,40 @@ fn push_u32_le(mut list<int> out, int v) → void {
 }
 
 @ public
-fn push_u64_le(mut list<int> out, int v) → void {
+fn push_u64_le(mut list<signed> out, signed v) → void {
     push_u32_le(mut out, v ∧ 0xFFFFFFFF)
     push_u32_le(mut out, (v ⇒ 32) ∧ 0xFFFFFFFF)
 }
 
-fn push_fixed16(mut list<int> out, string name) → void {
+fn push_fixed16(mut list<signed> out, string name) → void {
     let lb8 raw ↤ name
-    let int n ← raw.length()
+    let signed n ← raw.length()
 
     for range 0 ‥ 16 let i {
         if i ≺ n {
             let u8 u ↤ raw[i]
-            let int v ↤ u ⊥ 0
+            let signed v ↤ u ⊥ 0
             out.append(v ∧ 0xFF)
         }
         else then out.append(0)
     }
 }
 
-fn align_up(int v, int align) → int {
+fn align_up(signed v, signed align) → signed {
     if align ≼ 1 ∴ v
 
-    let int rem ← v % align
+    let signed rem ← v % align
 
     if rem ≡ 0 ∴ v
 
     return v + (align - rem)
 }
 
-fn align_log2(int align) → int {
+fn align_log2(signed align) → signed {
     if align ≼ 1 ∴ 0
 
-    mut int p ← 1
-    mut int shift ← 0
+    mut signed p ← 1
+    mut signed shift ← 0
 
     for ∞ while p ≺ align {
         p ← p ⇐ 1
@@ -139,32 +139,32 @@ fn align_log2(int align) → int {
     return shift
 }
 
-fn effective_section_align(int align) → int {
-    let int base ← when align ≻ 8 then align else 8
+fn effective_section_align(signed align) → signed {
+    let signed base ← when align ≻ 8 then align else 8
     return 1 ⇐ align_log2(base)
 }
 
-fn pad_to(mut list<int> out, int target) → void {
+fn pad_to(mut list<signed> out, signed target) → void {
     for ∞ while out.length() ≺ target {
         out.append(0)
     }
 }
 
-fn string_bytes(string s) → list<int> {
+fn string_bytes(string s) → list<signed> {
     let lb8 raw ↤ s
-    mut list<int> out ← []
+    mut list<signed> out ← []
 
     for from raw let b {
         let u8 u ↤ b
-        let int v ↤ u ⊥ 0
+        let signed v ↤ u ⊥ 0
         out.append(v ∧ 0xFF)
     }
 
     return out
 }
 
-fn find_name_idx(list<string> names, string target) → int {
-    mut int i ← 0
+fn find_name_idx(list<string> names, string target) → signed {
+    mut signed i ← 0
 
     for from names let n {
         if n ≡ target ∴ i
@@ -212,7 +212,7 @@ fn has_sym_in_section(list<DefinedSym> syms, SectionKind target) → bool {
     return false
 }
 
-fn push_section_header(mut list<int> out, string sectname, string segname, int addr, int size, int offset, int align_pow2, int reloff, int nreloc, int flags) → void {
+fn push_section_header(mut list<signed> out, string sectname, string segname, signed addr, signed size, signed offset, signed align_pow2, signed reloff, signed nreloc, signed flags) → void {
     push_fixed16(mut out, sectname)
     push_fixed16(mut out, segname)
     push_u64_le(mut out, addr)
@@ -227,10 +227,10 @@ fn push_section_header(mut list<int> out, string sectname, string segname, int a
     push_u32_le(mut out, 0)
 }
 
-fn pack_reloc(int sym_idx, Arm64RelocKind kind) → int {
-    mut int r_type ← ARM64_RELOC_BRANCH26
-    mut int r_pcrel ← 1
-    mut int r_length ← 2
+fn pack_reloc(signed sym_idx, Arm64RelocKind kind) → signed {
+    mut signed r_type ← ARM64_RELOC_BRANCH26
+    mut signed r_pcrel ← 1
+    mut signed r_length ← 2
 
     match kind {
         case Unsigned64 {
@@ -258,7 +258,7 @@ fn pack_reloc(int sym_idx, Arm64RelocKind kind) → int {
     return (sym_idx ∧ 0x00FFFFFF) ∨ (r_pcrel ⇐ 24) ∨ (r_length ⇐ 25) ∨ (1 ⇐ 27) ∨ ((r_type ∧ 0xF) ⇐ 28)
 }
 
-fn resolve_sym_sect(SectionKind section, int text_sect, int const_sect, int data_sect, int bss_sect) → int {
+fn resolve_sym_sect(SectionKind section, signed text_sect, signed const_sect, signed data_sect, signed bss_sect) → signed {
     match section {
         case Text then return text_sect
         case Const then return const_sect
@@ -267,7 +267,7 @@ fn resolve_sym_sect(SectionKind section, int text_sect, int const_sect, int data
     }
 }
 
-fn resolve_sym_base(SectionKind section, int const_vmaddr, int data_vmaddr, int bss_vmaddr) → int {
+fn resolve_sym_base(SectionKind section, signed const_vmaddr, signed data_vmaddr, signed bss_vmaddr) → signed {
     match section {
         case Text then return 0
         case Const then return const_vmaddr
@@ -277,48 +277,48 @@ fn resolve_sym_base(SectionKind section, int const_vmaddr, int data_vmaddr, int 
 }
 
 @ public
-fn emit_arm64_object(MachOInput input) → list<int> {
+fn emit_arm64_object(MachOInput input) → list<signed> {
     let bool has_const ← input.const_data.length() ≻ 0 or has_sym_in_section(input.defined, SectionKind.Const)
     let bool has_data ← input.rw_data.length() ≻ 0 or input.data_relocs.length() ≻ 0 or has_sym_in_section(input.defined, SectionKind.Data)
     let bool has_bss ← input.bss_size ≻ 0 or has_sym_in_section(input.defined, SectionKind.Bss)
 
-    mut int next_sect ← 1
-    let int text_sect ← next_sect
+    mut signed next_sect ← 1
+    let signed text_sect ← next_sect
     next_sect ↑
 
-    mut int const_sect ← 0
+    mut signed const_sect ← 0
 
     if has_const {
         const_sect ← next_sect
         next_sect ↑
     }
 
-    mut int data_sect ← 0
+    mut signed data_sect ← 0
 
     if has_data {
         data_sect ← next_sect
         next_sect ↑
     }
 
-    mut int bss_sect ← 0
+    mut signed bss_sect ← 0
 
     if has_bss {
         bss_sect ← next_sect
         next_sect ↑
     }
 
-    let int nsects ← next_sect - 1
-    let int header_size ← 32
-    let int seg_cmd_size ← 72 + 80 * nsects
-    let int build_ver_size ← 24
-    let int symtab_cmd_size ← 24
-    let int sizeofcmds ← seg_cmd_size + build_ver_size + symtab_cmd_size
-    let int text_fileoff ← align_up(header_size + sizeofcmds, 8)
-    let int text_size ← input.text_words.length() * 4
+    let signed nsects ← next_sect - 1
+    let signed header_size ← 32
+    let signed seg_cmd_size ← 72 + 80 * nsects
+    let signed build_ver_size ← 24
+    let signed symtab_cmd_size ← 24
+    let signed sizeofcmds ← seg_cmd_size + build_ver_size + symtab_cmd_size
+    let signed text_fileoff ← align_up(header_size + sizeofcmds, 8)
+    let signed text_size ← input.text_words.length() * 4
 
-    mut int cursor_vm ← text_size
-    let int const_eff_align ← effective_section_align(input.const_align)
-    mut int const_vmaddr ← 0
+    mut signed cursor_vm ← text_size
+    let signed const_eff_align ← effective_section_align(input.const_align)
+    mut signed const_vmaddr ← 0
 
     if has_const {
         cursor_vm ← align_up(cursor_vm, const_eff_align)
@@ -326,9 +326,9 @@ fn emit_arm64_object(MachOInput input) → list<int> {
         cursor_vm ← cursor_vm + input.const_data.length()
     }
 
-    let int const_fileoff ← text_fileoff + const_vmaddr
-    let int data_eff_align ← effective_section_align(input.rw_data_align)
-    mut int data_vmaddr ← 0
+    let signed const_fileoff ← text_fileoff + const_vmaddr
+    let signed data_eff_align ← effective_section_align(input.rw_data_align)
+    mut signed data_vmaddr ← 0
 
     if has_data {
         cursor_vm ← align_up(cursor_vm, data_eff_align)
@@ -336,11 +336,11 @@ fn emit_arm64_object(MachOInput input) → list<int> {
         cursor_vm ← cursor_vm + input.rw_data.length()
     }
 
-    let int data_fileoff ← text_fileoff + data_vmaddr
-    let int seg_filesize ← cursor_vm
+    let signed data_fileoff ← text_fileoff + data_vmaddr
+    let signed seg_filesize ← cursor_vm
 
-    let int bss_eff_align ← effective_section_align(input.bss_align)
-    mut int bss_vmaddr ← 0
+    let signed bss_eff_align ← effective_section_align(input.bss_align)
+    mut signed bss_vmaddr ← 0
 
     if has_bss {
         cursor_vm ← align_up(cursor_vm, bss_eff_align)
@@ -348,13 +348,13 @@ fn emit_arm64_object(MachOInput input) → list<int> {
         cursor_vm ← cursor_vm + input.bss_size
     }
 
-    let int seg_vmsize ← cursor_vm
+    let signed seg_vmsize ← cursor_vm
 
     # Build symbol table: defined local -> defined external -> undefined external.
     mut list<string> sym_names ← []
-    mut list<int> sym_types ← []
-    mut list<int> sym_sects ← []
-    mut list<int> sym_values ← []
+    mut list<signed> sym_types ← []
+    mut list<signed> sym_sects ← []
+    mut list<signed> sym_values ← []
 
     for from input.defined let s {
         if ¬ s.global and find_name_idx(sym_names, s.name) ≺ 0 {
@@ -393,8 +393,8 @@ fn emit_arm64_object(MachOInput input) → list<int> {
     }
 
     # Build NUL-prefixed string table padded to 8 bytes.
-    mut list<int> strtab ← [0]
-    mut list<int> sym_strx ← []
+    mut list<signed> strtab ← [0]
+    mut list<signed> sym_strx ← []
 
     for from sym_names let name {
         sym_strx.append(strtab.length())
@@ -410,8 +410,8 @@ fn emit_arm64_object(MachOInput input) → list<int> {
         strtab.append(0)
     }
 
-    mut int file_cursor ← text_fileoff + seg_filesize
-    mut int text_reloff ← 0
+    mut signed file_cursor ← text_fileoff + seg_filesize
+    mut signed text_reloff ← 0
 
     if input.text_relocs.length() ≻ 0 {
         file_cursor ← align_up(file_cursor, 4)
@@ -419,7 +419,7 @@ fn emit_arm64_object(MachOInput input) → list<int> {
         file_cursor ← file_cursor + input.text_relocs.length() * 8
     }
 
-    mut int data_reloff ← 0
+    mut signed data_reloff ← 0
 
     if input.data_relocs.length() ≻ 0 {
         file_cursor ← align_up(file_cursor, 4)
@@ -427,10 +427,10 @@ fn emit_arm64_object(MachOInput input) → list<int> {
         file_cursor ← file_cursor + input.data_relocs.length() * 8
     }
 
-    let int symoff ← align_up(file_cursor, 8)
-    let int stroff ← symoff + sym_names.length() * 16
+    let signed symoff ← align_up(file_cursor, 8)
+    let signed stroff ← symoff + sym_names.length() * 16
 
-    mut list<int> out ← []
+    mut list<signed> out ← []
 
     # 1. mach_header_64 (32 bytes)
     push_u32_le(mut out, MH_MAGIC_64)
@@ -508,7 +508,7 @@ fn emit_arm64_object(MachOInput input) → list<int> {
         pad_to(mut out, text_reloff)
 
         for from input.text_relocs let r {
-            let int sym_idx ← find_name_idx(sym_names, r.symbol)
+            let signed sym_idx ← find_name_idx(sym_names, r.symbol)
             push_u32_le(mut out, r.offset)
             push_u32_le(mut out, pack_reloc(sym_idx, r.kind))
         }
@@ -519,7 +519,7 @@ fn emit_arm64_object(MachOInput input) → list<int> {
         pad_to(mut out, data_reloff)
 
         for from input.data_relocs let r {
-            let int sym_idx ← find_name_idx(sym_names, r.symbol)
+            let signed sym_idx ← find_name_idx(sym_names, r.symbol)
             push_u32_le(mut out, r.offset)
             push_u32_le(mut out, pack_reloc(sym_idx, Arm64RelocKind.Unsigned64))
         }
@@ -545,7 +545,7 @@ fn emit_arm64_object(MachOInput input) → list<int> {
 }
 
 @ public
-fn to_b8_list(list<int> raw) → lb8 {
+fn to_b8_list(list<signed> raw) → lb8 {
     mut lb8 out ← []
 
     for from raw let v {

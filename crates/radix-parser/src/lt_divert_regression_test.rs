@@ -18,7 +18,7 @@
 //! | `ratio < 5` | parses as comparison (was `ratio_type_arg_label_required`) |
 //! | `iuncta` as declaration name | stays rejected (lexer keyword) |
 //! | `sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }` (la) | keeps parsing |
-//! | `sit record<g: int> r ← record<g: int> { g = 1 }` (en pack) | constructs; head canonicalizes to `ratio` |
+//! | `sit record<g: signed> r ← record<g: signed> { g = 1 }` (en pack) | constructs; head canonicalizes to `ratio` |
 //! | `record < 5` (la) | parses (unmapped spelling, comparison) |
 //! | `text(5)` | parses; check-phase name resolution rejects the type-name callee |
 //! | `string(5)` (en pack) | parses; check-phase name resolution rejects the type-name callee |
@@ -65,7 +65,7 @@ impl KeywordPack for EnLikeTestPack {
             "map" => Some("tabula"),
             "list" => Some("lista"),
             "record" => Some("ratio"),
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             _ => None,
         }
     }
@@ -175,9 +175,9 @@ fn en_record_declaration_and_constructor_parse() {
     // Locale completeness (unit 047eef65): under a reader pack the ratio
     // type surface (`record`) must claim the constructor slot too, mirroring
     // the `iuncta` identity claim — same-locale surface, no mixed
-    // `record<g: int>` annotation + `ratio<g: int>` initializer.
+    // `record<g: signed>` annotation + `ratio<g: signed>` initializer.
     let result = parse_ok_with_en_like_pack(
-        "incipit {\n    sit record<g: int> r ← record<g: int> { g = 1 }\n}",
+        "incipit {\n    sit record<g: signed> r ← record<g: signed> { g = 1 }\n}",
     );
     let init = incipit_init_expr(&result);
     let ExprKind::Ascribe(verte) = &init.kind else {
@@ -202,7 +202,7 @@ fn en_record_declaration_and_constructor_parse() {
 #[test]
 fn unmapped_record_stays_ordinary_on_latin_surface() {
     // On the plain Latin surface `record` is unmapped: `record < 5` stays a
-    // comparison and `record<g: int> { … }` is not a ratio constructor.
+    // comparison and `record<g: signed> { … }` is not a ratio constructor.
     assert_init_is_binary("record < 5");
 }
 

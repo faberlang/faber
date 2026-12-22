@@ -51,7 +51,7 @@ fn take(value v) → inf {
 
 main {
     # 1. Integer payloads convert exactly.
-    let int small ← 7
+    let signed small ← 7
     let u8 byte ← 200
     let inf big ← 18446744073709551616
     let inf big_negative ← -18446744073709551617

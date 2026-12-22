@@ -225,7 +225,9 @@ pub fn host_lane_copy_candidate(
     if *element != *binding_ty
         || !matches!(
             resolved_type(types, *element),
-            Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
+            Type::Primitive(
+                Primitive::Int | Primitive::Signed | Primitive::Float | Primitive::Bool
+            )
         )
     {
         return None;
@@ -627,7 +629,9 @@ fn is_numeric_scalar(ty: Option<TypeId>, types: &TypeTable) -> bool {
     ty.is_some_and(|id| {
         matches!(
             resolved_type(types, id),
-            Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
+            Type::Primitive(
+                Primitive::Int | Primitive::Signed | Primitive::Float | Primitive::Bool
+            )
         )
     })
 }

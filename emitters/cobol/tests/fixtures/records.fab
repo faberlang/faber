@@ -8,13 +8,13 @@ enum Level {
 }
 
 class Counter {
-    mut int count
+    mut signed count
     mut bool armed
     let u8 limit
     mut Level level = Level.low
 }
 
-fn run(int n) → int {
+fn run(signed n) → signed {
     mut Counter c ← Counter { count = 0, armed = true, limit = 3 }
 
     for exclusive n let i {

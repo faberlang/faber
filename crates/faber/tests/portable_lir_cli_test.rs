@@ -240,7 +240,7 @@ fn portable_lir_emit_reuses_fresh_section_without_relowering() {
     // This body passes analysis cleanly, while MIR→LIR lowering refuses `set<int>`.
     // Stamping a valid target-free LIR section onto it proves `emit --target lir`
     // consumes the fresh section without re-lowering.
-    let bypass_source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn keep(set<int> items) → set<int> {\n    return items\n}\n";
+    let bypass_source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn keep(set<signed> items) → set<signed> {\n    return items\n}\n";
     let split = radix::module::driver::split_frontmatter(bypass_source).expect("split");
     let stamp = radix::services::portable_lir_freshness_stamp(split.body, &[]);
     let stamped =

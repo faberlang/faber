@@ -65,7 +65,7 @@ test "vel supplies a fallback for nihil" {
 }
 
 test "vel preserves non-nihil values" {
-    let int ∪ none nihilum ← 0
+    let signed ∪ none nihilum ← 0
     let string ∪ none vacuus ← ""
     let bool ∪ none falsus2 ← false
     assert nihilum coalesce 999 ≡ 0
@@ -81,13 +81,13 @@ test "vel chains to the first non-nihil value" {
     assert primum ≡ "inventum"
 }
 
-fn fortasse(bool adest) → int ∪ none {
+fn fortasse(bool adest) → signed ∪ none {
     if adest then return 7
 
     return null
 }
 
-fn supplementum(int valor) → int {
+fn supplementum(signed valor) → signed {
     console.out ⇇ "§\n"("supplementum")
     return valor
 }
@@ -101,7 +101,7 @@ main {
     let _ ostensum2 ← adest coalesce "ignotus"
     console.out ⇇ "§\n"(ostensum2)
 
-    let int ∪ none nihilum ← 0
+    let signed ∪ none nihilum ← 0
     let string ∪ none vacuus ← ""
     let bool ∪ none falsus2 ← false
 

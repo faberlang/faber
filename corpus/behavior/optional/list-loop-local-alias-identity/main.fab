@@ -8,18 +8,18 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int> ∪ none saved ← null
-    mut list<int> ∪ none peer ← null
+    mut list<signed> ∪ none saved ← null
+    mut list<signed> ∪ none peer ← null
 
     for exclusive 0 let i {
-        mut list<int> unused ← [i]
+        mut list<signed> unused ← [i]
         saved ← unused
     }
 
     console.out ⇇ "§\n"(saved ≡ null)
 
     for exclusive 2 let i {
-        mut list<int> xs ← [i]
+        mut list<signed> xs ← [i]
 
         if i ≡ 1 {
             peer ← saved

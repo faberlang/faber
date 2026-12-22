@@ -15,7 +15,7 @@ fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
 #[test]
 fn optional_chain_index_on_tuple_yields_the_element_type() {
     let accepted = compile(
-        r"functio second(iuncta<numerus, textus> t) → textus ∪ nihil {
+        r"functio second(iuncta<signatus, textus> t) → textus ∪ nihil {
     sit textus ∪ nihil s ← t?[1]
     redde s
 }",
@@ -23,8 +23,8 @@ fn optional_chain_index_on_tuple_yields_the_element_type() {
     assert!(accepted.is_ok(), "diagnostics: {:?}", accepted.diagnostics);
     // The element type is real: a mismatched slot is refused.
     let rejected = compile(
-        r"functio wrong(iuncta<numerus, textus> t) → numerus ∪ nihil {
-    sit numerus ∪ nihil s ← t?[1]
+        r"functio wrong(iuncta<signatus, textus> t) → signatus ∪ nihil {
+    sit signatus ∪ nihil s ← t?[1]
     redde s
 }",
     );
@@ -38,10 +38,10 @@ fn optional_chain_index_on_tuple_yields_the_element_type() {
 #[test]
 fn payload_variant_requires_constructor() {
     for source in [
-        "discretio Porta { PortaNumerus { numerus numerus } } incipit { sit _ x ← Porta.PortaNumerus }",
-        "discretio Porta { PortaNumerus { numerus numerus } } incipit { sit _ x ← PortaNumerus }",
+        "discretio Porta { PortaNumerus { signatus signatus } } incipit { sit _ x ← Porta.PortaNumerus }",
+        "discretio Porta { PortaNumerus { signatus signatus } } incipit { sit _ x ← PortaNumerus }",
         "discretio Porta { @ commune
- numerus n
+ signatus n
  Prima } incipit { sit _ x ← Porta.Prima }",
     ] {
         let result = compile(source);

@@ -41,7 +41,7 @@ import from "norma:console"
 # See also: store-sites, store-sites-trap
 # =============================================================================
 
-fn grow(int n) → trapping<u8> {
+fn grow(signed n) → trapping<u8> {
     return n + 100
 }
 

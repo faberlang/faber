@@ -11,8 +11,8 @@ importa ex "norma:console"
 # `≺ ≻ ≼ ≽` lift per element over numeric lists and scalars;
 # `≅ ≇` and `≡` compare whole lists and return one `bivalens`.
 incipit {
-    sit lista<numerus> xs ← [1, 5, 3]
-    sit lista<numerus> ys ← [2, 4, 3]
+    sit lista<signatus> xs ← [1, 5, 3]
+    sit lista<signatus> ys ← [2, 4, 3]
     console.out ⇇ "§\n"(xs ≺ ys)
     console.out ⇇ "§\n"(xs ≻ ys)
     console.out ⇇ "§\n"(xs ≼ ys)

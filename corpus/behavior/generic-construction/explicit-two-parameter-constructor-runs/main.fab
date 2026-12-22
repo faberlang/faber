@@ -15,7 +15,7 @@ class Pair<A, B> {
 }
 
 main {
-    let Pair<int, string> p ← Pair<int, string> { first = 1, second = "x" }
+    let Pair<signed, string> p ← Pair<signed, string> { first = 1, second = "x" }
     console.out ⇇ "§\n"(p.first)
     console.out ⇇ "§\n"(p.second)
 }

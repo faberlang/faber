@@ -5,6 +5,6 @@ diagnostics = ["E0391"]
 +++ faber
 main {
     let string raw ← "42"
-    let int n ← raw ↦ int ⁇ 0
-    let int ? ← n
+    let signed n ← raw ↦ signed ⁇ 0
+    let signed ? ← n
 }

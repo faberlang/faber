@@ -17,10 +17,10 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn unknown_lengths(list<int> xs, list<int> ys) → void {
+fn unknown_lengths(list<signed> xs, list<signed> ys) → void {
     for from xs with ys let x with y { console.out ⇇ "§ §\n"( x, y) }
 }
 
-fn tensor_shapes(tensor<int, [2]> xs, tensor<int, [3]> ys) → void {
+fn tensor_shapes(tensor<signed, [2]> xs, tensor<signed, [3]> ys) → void {
     for from xs with ys let x with y { console.out ⇇ "§ §\n"( x, y) }
 }

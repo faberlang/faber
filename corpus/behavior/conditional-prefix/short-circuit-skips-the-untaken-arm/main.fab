@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 # Only the taken arm is evaluated: the untaken call never prints.
-functio boom() → numerus {
+functio boom() → signatus {
     console.out ⇇ "§"("boom")
     redde 0
 }

@@ -16,22 +16,22 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn empty_bound() → int {
+fn empty_bound() → signed {
     console.out ⇇ "§\n"("bound")
     return -2
 }
 
-fn stride() → int {
+fn stride() → signed {
     console.out ⇇ "§\n"("step")
     return 2
 }
 
-fn start_bound() → int {
+fn start_bound() → signed {
     console.out ⇇ "§\n"("start")
     return 0
 }
 
-fn end_bound() → int {
+fn end_bound() → signed {
     console.out ⇇ "§\n"("end")
     return 5
 }

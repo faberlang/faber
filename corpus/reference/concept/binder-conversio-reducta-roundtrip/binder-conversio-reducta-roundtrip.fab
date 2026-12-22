@@ -16,7 +16,7 @@ check_only = true
 
 +++ faber
 @ public
-fn converted_tensor_sum(tensor<int, [4]> xs) → f32 {
+fn converted_tensor_sum(tensor<signed, [4]> xs) → f32 {
     return ∑ from xs let value ↦ f32 if value ≻ 2.0 ∴ value
 }
 

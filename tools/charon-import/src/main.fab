@@ -36,7 +36,7 @@ import from "./translate"
 
 import from "./validate"
 
-fn fail_and_exit(diagnostic.Diagnostic diag, int code) → never {
+fn fail_and_exit(diagnostic.Diagnostic diag, signed code) → never {
     diagnostic.write_diagnostic(diag)
     process.exit_process(code)
 }
@@ -74,8 +74,8 @@ fn run_diff(cli.CliOptions opts) → never {
     process.exit_process(1)
 }
 
-fn check_iter_borrows_or_exit(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, int expected_width) → void {
-    let int ∪ none maybe_width ← when expected_width ≻ 0 then expected_width else null
+fn check_iter_borrows_or_exit(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, signed expected_width) → void {
+    let signed ∪ none maybe_width ← when expected_width ≻ 0 then expected_width else null
     let generics.TargetWidthResult tw ← generics.resolve_target_width(llbc_tree, maybe_width)
 
     if tw.error ≢ null or tw.info ≡ null {

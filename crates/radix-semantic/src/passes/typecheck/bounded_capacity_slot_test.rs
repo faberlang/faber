@@ -69,10 +69,10 @@ fn resolve_interns_capacity_holes() {
         "octeti<magnitudo _>"
     );
 
-    let (types, ty) = resolve_alias("typus X = lista<numerus, magnitudo _>");
+    let (types, ty) = resolve_alias("typus X = lista<signatus, magnitudo _>");
     assert!(
         interned_capacity_is_infer(&types, ty),
-        "lista<numerus, magnitudo _>"
+        "lista<signatus, magnitudo _>"
     );
 }
 
@@ -82,7 +82,7 @@ fn resolve_interns_bracketed_capacity_holes_and_bounds() {
         "typus X = ascii[_]",
         "typus X = textus[_]",
         "typus X = lista<b8, [_]>",
-        "typus X = lista<numerus, [_]>",
+        "typus X = lista<signatus, [_]>",
     ] {
         let (types, ty) = resolve_alias(source);
         assert!(
@@ -92,14 +92,14 @@ fn resolve_interns_bracketed_capacity_holes_and_bounds() {
         );
     }
 
-    let (types, ty) = resolve_alias("typus X = queue<numerus, [_]>");
+    let (types, ty) = resolve_alias("typus X = queue<signatus, [_]>");
     assert!(matches!(
         types.get(ty),
         Type::BoundedQueue { capacity, .. }
             if matches!(types.get_index(*capacity), IndexExpr::Infer(_))
     ));
 
-    let (types, ty) = resolve_alias("typus X = stack<numerus, [_]>");
+    let (types, ty) = resolve_alias("typus X = stack<signatus, [_]>");
     assert!(matches!(
         types.get(ty),
         Type::BoundedStack { capacity, .. }
@@ -112,7 +112,7 @@ fn resolve_interns_bracketed_capacity_holes_and_bounds() {
         Type::Vector(_, width) if matches!(types.get_index(*width), IndexExpr::Infer(_))
     ));
 
-    let (types, ty) = resolve_alias("typus X = lista<numerus, [1 … 8]>");
+    let (types, ty) = resolve_alias("typus X = lista<signatus, [1 … 8]>");
     assert!(matches!(
         types.get(ty),
         Type::RangedArray {
@@ -122,7 +122,7 @@ fn resolve_interns_bracketed_capacity_holes_and_bounds() {
         }
     ));
 
-    let (types, ty) = resolve_alias("typus X = lista<numerus, [1 ‥ 8]>");
+    let (types, ty) = resolve_alias("typus X = lista<signatus, [1 ‥ 8]>");
     assert!(matches!(
         types.get(ty),
         Type::RangedArray {
@@ -224,7 +224,7 @@ fn harness_twins_unify_same_family() {
     );
     assert!(
         checker.errors.is_empty(),
-        "lista<numerus, magnitudo 4> → lista<numerus, magnitudo _> must unify: {:?}",
+        "lista<signatus, magnitudo 4> → lista<signatus, magnitudo _> must unify: {:?}",
         checker.errors
     );
 }

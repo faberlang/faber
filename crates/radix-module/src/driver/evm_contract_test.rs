@@ -10,10 +10,10 @@ locale = "en"
 @ contract { target = "evm" }
 class Arithmetic {
     @ public
-    fn add(int a, int b) → int { return a + b }
-    fn double(int a) → int { return a * 2 }
+    fn add(signed a, signed b) → signed { return a + b }
+    fn double(signed a) → signed { return a * 2 }
     @ public
-    fn twice(int a) → int { return self.double(a) }
+    fn twice(signed a) → signed { return self.double(a) }
     @ public
     fn empty() → void { }
 }
@@ -57,7 +57,7 @@ fn contract_marker_and_public_private_methods_reemit_without_receiver_changes() 
         panic!("expected Faber output")
     };
     assert!(output.code.contains("@ contract { target = \"evm\" }"));
-    assert!(output.code.contains("fn twice(int a)"));
+    assert!(output.code.contains("fn twice(signed a)"));
     let again = compile(&output.code, Target::HirFaber);
     assert!(again.success(), "{:?}", again.diagnostics);
 }
@@ -97,7 +97,7 @@ fn contract_marker_payload_is_exact_and_class_only() {
         refuses(&CONTRACT.replace(from, to), DiagnosticId::ContractAnnotationInvalid, reason);
     }
     refuses(
-        "+++\nlocale = \"en\"\n+++\n@ contract { target = \"evm\" }\nfn f() → int { return 1 }",
+        "+++\nlocale = \"en\"\n+++\n@ contract { target = \"evm\" }\nfn f() → signed { return 1 }",
         DiagnosticId::ContractAnnotationInvalid,
         "class_required",
     );
@@ -106,10 +106,10 @@ fn contract_marker_payload_is_exact_and_class_only() {
 #[test]
 fn unsupported_contract_profile_shapes_are_named() {
     for (from, to, reason) in [
-        ("class Arithmetic {", "class Arithmetic {\n let int stored", "fields"),
+        ("class Arithmetic {", "class Arithmetic {\n let signed stored", "fields"),
         ("class Arithmetic {", "class Arithmetic<T> {", "generic_class"),
         (
-            "fn add(int a, int b) → int",
+            "fn add(signed a, signed b) → signed",
             "fn add(string a, string b) → string",
             "parameter_shape",
         ),
@@ -123,13 +123,13 @@ fn unsupported_contract_profile_shapes_are_named() {
         "no_public_entries",
     );
     refuses(
-        &format!("{CONTRACT}\nfn construct() → int {{\n let Arithmetic value ← Arithmetic {{ }}\n return 0\n}}"),
+        &format!("{CONTRACT}\nfn construct() → signed {{\n let Arithmetic value ← Arithmetic {{ }}\n return 0\n}}"),
         DiagnosticId::EvmContractUnsupportedNotYet,
         "construction",
     );
     refuses(
         &format!(
-            "{CONTRACT}\n@ contract {{ target = \"evm\" }}\nclass Another {{ @ public\nfn f() → int {{ return 1 }} }}"
+            "{CONTRACT}\n@ contract {{ target = \"evm\" }}\nclass Another {{ @ public\nfn f() → signed {{ return 1 }} }}"
         ),
         DiagnosticId::EvmContractUnsupportedNotYet,
         "multiple_contracts",

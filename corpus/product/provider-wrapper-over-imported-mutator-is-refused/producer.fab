@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 @ public
 class Cell {
-    mut int value
+    mut signed value
 
     fn grow() pure → void { self.value ↑ }
 }

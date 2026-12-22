@@ -11,7 +11,7 @@ fn bracket_list_with_wrong_part_type_rejects() {
     let result = test_support::analyze_source_la(
         r#"
 incipit {
-    varia tabula<iuncta<textus, numerus>, numerus> m ← vacua
+    varia tabula<iuncta<textus, signatus>, signatus> m ← vacua
     nota m[[2024, "east"]]
 }"#,
     );

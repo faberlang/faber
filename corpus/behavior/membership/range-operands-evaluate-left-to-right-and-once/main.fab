@@ -10,7 +10,7 @@ importa ex "norma:console"
 
 # The left operand prints before the bounds, and each side effect fires
 # exactly once.
-functio tick(numerus v) → numerus {
+functio tick(signatus v) → signatus {
     console.out ⇇ "§\n"(v)
     redde v
 }

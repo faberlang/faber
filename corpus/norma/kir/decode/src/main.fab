@@ -54,7 +54,7 @@ fn outcome(string source, kir.KirLimits budget) → string {
     }
 }
 
-fn target_outcome(string source, int bytes, int depth) → string {
+fn target_outcome(string source, signed bytes, signed depth) → string {
     do {
         target.decode(source, bytes, depth)
         return "ok"

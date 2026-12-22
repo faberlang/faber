@@ -264,7 +264,6 @@ RangeFault = "RangeFault"
 ArithmeticaFault = "ArithmeticaFault"
 ascii = "ascii"
 textus = "văn_bản"
-numerus = "số"
 modulus = "môđun_kiểu"
 saturatus = "bão_hòa"
 exactus = "chính_xác"
@@ -785,7 +784,7 @@ help = "hãy đóng danh sách đối số kiểu bằng `>` trước dấu `(` 
 
 [diagnostics.E0117]
 message = "cần dấu ngoặc nhọn đóng sau thân lớp"
-help = "hãy đóng lớp sau các thành viên của nó, như trong `{genus} Name {{ {sit} {numerus} value }`"
+help = "hãy đóng lớp sau các thành viên của nó, như trong `{genus} Name {{ {sit} {signatus} value }`"
 
 [diagnostics.E0118]
 message = "cần `∴` sau chữ ký của closure"
@@ -1177,7 +1176,7 @@ help = "sau các đối số kiểu của bản ghi, hãy bắt đầu các trư
 
 [diagnostics.E0215]
 message = "một đối số kiểu `{ratio}` phải có nhãn"
-help = "hãy viết mỗi đối số kiểu `{ratio}` theo dạng `field: type`, ví dụ `name: {numerus}`"
+help = "hãy viết mỗi đối số kiểu `{ratio}` theo dạng `field: type`, ví dụ `name: {signatus}`"
 
 [diagnostics.E0216]
 message = "thiếu `>` sau các đối số kiểu {ratio}"
@@ -1273,11 +1272,11 @@ help = "hãy so sánh bằng `≡` với `{verum}` hoặc `{falsum}`; dùng `⊨
 
 [diagnostics.E0239]
 message = "thiếu dấu ngoặc nhọn đóng sau thân lược đồ"
-help = "hãy đóng lược đồ sau các cột của nó, như `{schema} Name {{ {columna} {numerus} id }`"
+help = "hãy đóng lược đồ sau các cột của nó, như `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0240]
 message = "thiếu dấu ngoặc nhọn mở cho thân lược đồ"
-help = "hãy bắt đầu thân lược đồ bằng `{{`, như `{schema} Name {{ {columna} {numerus} id }`"
+help = "hãy bắt đầu thân lược đồ bằng `{{`, như `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0241]
 message = "thiếu `)` sau các đối số {scriptum}"
@@ -1389,7 +1388,7 @@ help = "hãy giữ `←` cho các ràng buộc thông thường; ràng buộc ch
 
 [diagnostics.E0268]
 message = "phép gán định hướng chuyển đổi `↤` yêu cầu kiểu đích cụ thể"
-help = "hãy viết kiểu cụ thể cho ràng buộc, ví dụ `{sit} {numerus} x ↤ value`"
+help = "hãy viết kiểu cụ thể cho ràng buộc, ví dụ `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0269]
 message = "dấu phẩy không dùng để phân tách các thành viên trong khối khai báo"
@@ -1921,7 +1920,7 @@ help = "hãy viết đặc tả trong dấu ngoặc kép, như `x ¶ \".2\"`; kh
 
 [diagnostics.E0403]
 message = "biểu thức sắp xếp hoặc thu gọn không thể làm nguồn cho vòng lặp"
-help = "hãy gán nó vào một tên trước rồi lặp qua tên đó: `{sit} {lista}<{numerus}> ys ← {ordinata} {via} {ascendens} {ex} xs`, sau đó `{itera} {ex} ys {sit} x`"
+help = "hãy gán nó vào một tên trước rồi lặp qua tên đó: `{sit} {lista}<{signatus}> ys ← {ordinata} {via} {ascendens} {ex} xs`, sau đó `{itera} {ex} ys {sit} x`"
 
 [diagnostics.E0404]
 message = "`{glyph}` là toán tử đã bị loại bỏ; phép phủ định của `≡` được viết là `{replacement}`"
@@ -2685,7 +2684,7 @@ help = "hãy viết `{magnitudo} _` cho số lượng hoặc sức chứa đư�
 
 [diagnostics.E0594]
 message = "sức chứa được viết sau `{magnitudo}`"
-help = "hãy viết `{queue}<{numerus}, {magnitudo} 4>`, `{stack}<{numerus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` hoặc `{ascii}<{magnitudo} 8>` cho sức chứa tối đa bấy nhiêu; một con số trần không phải là sức chứa"
+help = "hãy viết `{queue}<{signatus}, {magnitudo} 4>`, `{stack}<{signatus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` hoặc `{ascii}<{magnitudo} 8>` cho sức chứa tối đa bấy nhiêu; một con số trần không phải là sức chứa"
 
 [diagnostics.E0595]
 message = "chú thích không có câu lệnh hay mục đã hạ bậc nào để gắn vào"
@@ -2874,7 +2873,7 @@ help = "hãy bỏ bước nhảy khi dùng cận instant; viết `{intervallum}<
 
 [diagnostics.E0642]
 message = "bước nhảy của range phải là một hằng số nguyên dương"
-help = "hãy dùng một hằng số nguyên dương cho bước nhảy tại thời điểm biên dịch, chẳng hạn `{intervallum}<{numerus}, 2>`"
+help = "hãy dùng một hằng số nguyên dương cho bước nhảy tại thời điểm biên dịch, chẳng hạn `{intervallum}<{signatus}, 2>`"
 
 [diagnostics.E0643]
 message = "tạo ra biểu thức không hợp lệ trong quá trình hạ bậc"
@@ -2934,7 +2933,7 @@ help = "chỉ dùng các đối số thực có nhãn khi áp dụng hằng chu�
 
 [diagnostics.E0657]
 message = "số lượng phần tử của danh sách được viết sau `{magnitudo}`"
-help = "hãy viết `{lista}<{numerus}, {magnitudo} 4>` cho tối đa 4 phần tử, hoặc `{lista}<{numerus}, {magnitudo} 1 … 8>` cho một khoảng; một khoảng đứng riêng chỉ giới hạn giá trị, không giới hạn số lượng"
+help = "hãy viết `{lista}<{signatus}, {magnitudo} 4>` cho tối đa 4 phần tử, hoặc `{lista}<{signatus}, {magnitudo} 1 … 8>` cho một khoảng; một khoảng đứng riêng chỉ giới hạn giá trị, không giới hạn số lượng"
 
 [diagnostics.E0658]
 message = "{lista} yêu cầu một tham số kiểu"
@@ -3025,7 +3024,7 @@ message = "nhân không thể dùng giá trị `{family}` ({site}); kiểu này 
 help = "hãy dùng tensor, vector, ma trận, kiểu giá trị, hoặc tập hợp giới hạn có sức chứa tĩnh"
 
 [diagnostics.E0680]
-message = "nhân không thể dùng `{numerus}` ({site}); số nguyên trong nhân cần độ rộng tường minh"
+message = "nhân không thể dùng `{signatus}` ({site}); số nguyên trong nhân cần độ rộng tường minh"
 help = "hãy viết i32 hoặc i64"
 
 [diagnostics.E0681]
@@ -3182,11 +3181,11 @@ help = "hãy dùng giá trị không âm cho cả hai đầu mút, vì độ dà
 
 [diagnostics.E0719]
 message = "đầu mút khoảng độ dài danh sách phải là hằng số nguyên không âm hoặc ∞"
-help = "hãy dùng giá trị nguyên hoặc ký hiệu vô cực (`-∞` chỉ ở đầu dưới), chẳng hạn `{lista}<{numerus}, {magnitudo} 1 ‥ ∞>`; tên biến và biểu thức kích thước không phải là cận hằng"
+help = "hãy dùng giá trị nguyên hoặc ký hiệu vô cực (`-∞` chỉ ở đầu dưới), chẳng hạn `{lista}<{signatus}, {magnitudo} 1 ‥ ∞>`; tên biến và biểu thức kích thước không phải là cận hằng"
 
 [diagnostics.E0720]
 message = "khoảng độ dài danh sách không nhận từ khóa chính sách lưu trữ"
-help = "hãy viết khoảng trên danh sách, chẳng hạn `{lista}<{numerus}, {magnitudo} 1 … 8>`; nó luôn bẫy (trap), còn saturating, trapping và wrapping nhận độ rộng số"
+help = "hãy viết khoảng trên danh sách, chẳng hạn `{lista}<{signatus}, {magnitudo} 1 … 8>`; nó luôn bẫy (trap), còn saturating, trapping và wrapping nhận độ rộng số"
 
 [diagnostics.E0721]
 message = "khoảng độ dài danh sách không chứa độ dài nào"
@@ -3522,7 +3521,7 @@ help = "sử dụng đúng một ký tự cho cờ ngắn, không có dấu gạ
 
 [diagnostics.E0804]
 message = "kiểu danh sách CLI phải dùng kiểu phần tử có tên"
-help = "sử dụng kiểu phần tử có tên, chẳng hạn `{lista}<{textus}>` hoặc `{lista}<{numerus}>`"
+help = "sử dụng kiểu phần tử có tên, chẳng hạn `{lista}<{textus}>` hoặc `{lista}<{signatus}>`"
 
 [diagnostics.E0805]
 message = "toán hạng {label} `{binding}` xung đột với một tên gắn kết CLI toàn cục"
@@ -3574,11 +3573,11 @@ help = "để trống thân `{incipit}` gốc; đặt hành vi của lệnh vào
 
 [diagnostics.E0817]
 message = "kiểu phần tử danh sách CLI `{type}` không được hỗ trợ"
-help = "sử dụng `{lista}` với các phần tử `{textus}`, `{numerus}` hoặc `b8` cho danh sách CLI"
+help = "sử dụng `{lista}` với các phần tử `{textus}`, `{signatus}` hoặc `b8` cho danh sách CLI"
 
 [diagnostics.E0818]
 message = "kiểu CLI `{type}` không được hỗ trợ"
-help = "sử dụng `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}` hoặc một kiểu `{lista}` được hỗ trợ"
+help = "sử dụng `{textus}`, `{signatus}`, `{fractus}`, `{bivalens}`, `{ignotum}` hoặc một kiểu `{lista}` được hỗ trợ"
 
 [diagnostics.E0819]
 message = "dạng kiểu CLI không được hỗ trợ"
@@ -3742,7 +3741,7 @@ help = "sao chép từ một giá trị có cùng kiểu {genus}"
 
 [diagnostics.E0859]
 message = "phép gán định hướng chuyển đổi `↤` yêu cầu kiểu đích đã được phân giải"
-help = "viết một kiểu cụ thể cho đích, ví dụ `{sit} {numerus} x ↤ value`"
+help = "viết một kiểu cụ thể cho đích, ví dụ `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0860]
 message = "kênh lỗi lan truyền của {conversio} không khớp"
@@ -3754,7 +3753,7 @@ help = "làm cho giá trị dự phòng `⊥` có kiểu đích của phép chuy
 
 [diagnostics.E0862]
 message = "kiểu phần tử của {copia} không thể băm được"
-help = "sử dụng các phần tử có thể băm như {textus}, {numerus} hoặc {iuncta} có các thành phần băm được; tránh {fractus}, {json}, biểu thức chính quy và các tập hợp khả biến"
+help = "sử dụng các phần tử có thể băm như {textus}, {signatus} hoặc {iuncta} có các thành phần băm được; tránh {fractus}, {json}, biểu thức chính quy và các tập hợp khả biến"
 
 [diagnostics.E0863]
 message = "'⇇' không thể sao chép giá trị {value} vào đích {target}"
@@ -3930,7 +3929,7 @@ help = "chuyển đổi số nguyên tường minh bằng `↦`"
 
 [diagnostics.E0906]
 message = "kiểu cận của khoảng phải là số nguyên hoặc thời điểm"
-help = "sử dụng các cận kiểu {numerus} hoặc {instans}; các kiểu {numerus} và {instans} có kích thước cũng dùng được"
+help = "sử dụng các cận kiểu {signatus} hoặc {instans}; các kiểu {signatus} và {instans} có kích thước cũng dùng được"
 
 [diagnostics.E0907]
 message = "bước giá trị không được hỗ trợ cho khoảng này"
@@ -4193,7 +4192,7 @@ message = "yêu cầu các toán hạng kiểu số"
 help = "sử dụng giá trị kiểu số cho cả hai toán hạng của toán tử này"
 
 [diagnostics.E0972]
-message = "hằng số nguyên nằm ngoài phạm vi của {numerus}"
+message = "hằng số nguyên nằm ngoài phạm vi của {signatus}"
 help = "viết giá trị từ -9223372036854775808 đến 9223372036854775807, lưu giá trị không âm lớn hơn trong ô `u64`, hoặc khai báo ô là `inf` để chứa mọi số nguyên"
 
 [diagnostics.E0973]
@@ -4590,7 +4589,7 @@ help = "hãy dùng giá trị `{textus}` hoặc `{ascii}` ở cả hai vế củ
 
 [diagnostics.E1072]
 message = "kiểu khóa của {tabula} không thể băm được"
-help = "hãy dùng các khóa có thể băm như {textus}, {numerus}, hoặc {iuncta} có các thành phần băm được; tránh {fractus}, {json}, regex và các tập hợp khả biến"
+help = "hãy dùng các khóa có thể băm như {textus}, {signatus}, hoặc {iuncta} có các thành phần băm được; tránh {fractus}, {json}, regex và các tập hợp khả biến"
 
 [diagnostics.E1073]
 message = "{exspecta} yêu cầu ngữ cảnh bất đồng bộ"
@@ -4914,7 +4913,7 @@ help = "hãy co chiều bên trong cho khớp: độ rộng vector phải bằng
 
 [diagnostics.E1156]
 message = "toán tử {op} yêu cầu kiểu phần tử là kiểu số"
-help = "hãy dùng các kiểu phần tử số ({numerus}, {fractus} hoặc kiểu số có kích thước cố định)"
+help = "hãy dùng các kiểu phần tử số ({signatus}, {fractus} hoặc kiểu số có kích thước cố định)"
 
 [diagnostics.E1157]
 message = "toán tử {op} không áp dụng cho các kiểu toán hạng này"
@@ -4997,12 +4996,12 @@ message = "kiểu cận của khoảng phải là int hoặc instant"
 help = "hãy dùng các cận vô hướng kiểu int, float, instant hoặc kiểu có kích thước"
 
 [diagnostics.E1178]
-message = "các hàm hỗ trợ mở rộng khoảng chỉ hỗ trợ cận {numerus} thuần"
-help = "hiện tại hãy dùng các cận {intervallum} kiểu {numerus} thuần cho các hàm hỗ trợ mở rộng"
+message = "các hàm hỗ trợ mở rộng khoảng chỉ hỗ trợ cận {signatus} thuần"
+help = "hiện tại hãy dùng các cận {intervallum} kiểu {signatus} thuần cho các hàm hỗ trợ mở rộng"
 
 [diagnostics.E1179]
-message = "phương thức `{longitudo}` của khoảng yêu cầu các cận kiểu `{numerus}`"
-help = "hãy dùng các cận `{numerus}` cho khoảng được truyền vào `.{longitudo}()`"
+message = "phương thức `{longitudo}` của khoảng yêu cầu các cận kiểu `{signatus}`"
+help = "hãy dùng các cận `{signatus}` cho khoảng được truyền vào `.{longitudo}()`"
 
 [diagnostics.E1180]
 message = "không có phép chuyển vào (into) nào được định nghĩa chấp nhận giá trị {value} cho đích {target}"
@@ -5026,7 +5025,7 @@ help = "hãy dùng các cận khoảng hằng và kích thước nền tĩnh, đ
 
 [diagnostics.E1185]
 message = "số mũ của `ldexp` phải là số nguyên có độ rộng cố định"
-help = "hãy truyền một số nguyên có dấu hoặc không dấu cố định (ví dụ `{numerus}`, `i32`, `u8`) hoặc một container số nguyên cùng hình dạng"
+help = "hãy truyền một số nguyên có dấu hoặc không dấu cố định (ví dụ `{signatus}`, `i32`, `u8`) hoặc một container số nguyên cùng hình dạng"
 
 [diagnostics.E1186]
 message = "không hỗ trợ sắp thứ tự danh sách giá trị bit; danh sách bit chỉ hỗ trợ so sánh bằng trên toàn bộ giá trị"
@@ -5449,7 +5448,7 @@ message = "phương thức `from_flat` trên đối tượng nhận tensor đã 
 help = "viết `flat ↦ {tensor}<f32, [2, 2]>` để chuyển dữ liệu phẳng thành tensor"
 
 [diagnostics.E1292]
-message = "đối số kiểu tensor phải là kiểu tensor đầy đủ như tf32[2, 2] hoặc `{tensor}<{numerus}, [4]>`"
+message = "đối số kiểu tensor phải là kiểu tensor đầy đủ như tf32[2, 2] hoặc `{tensor}<{signatus}, [4]>`"
 help = "bao gồm cả kiểu phần tử và hình dạng trong đối số kiểu tensor"
 
 [diagnostics.E1293]
@@ -5665,8 +5664,8 @@ message = "phép chuyển đổi sang {bivalens} không thể thất bại nên 
 help = "hãy bỏ nhánh phục hồi; dùng trực tiếp kết quả đúng/sai"
 
 [diagnostics.E1351]
-message = "gợi ý {code} chỉ chuyển đổi `textus[1] ↦ u32 {via} {code}` (đọc mã điểm) và `{numerus} ↦ textus[1] {via} {code}` (tạo ký tự)"
-help = "hãy dùng `textus[1] ↦ u32 {via} {code}` hoặc `{numerus} ↦ textus[1] {via} {code}`; không có {code} thì số sẽ chuyển đổi thành các chữ số của nó"
+message = "gợi ý {code} chỉ chuyển đổi `textus[1] ↦ u32 {via} {code}` (đọc mã điểm) và `{signatus} ↦ textus[1] {via} {code}` (tạo ký tự)"
+help = "hãy dùng `textus[1] ↦ u32 {via} {code}` hoặc `{signatus} ↦ textus[1] {via} {code}`; không có {code} thì số sẽ chuyển đổi thành các chữ số của nó"
 
 [diagnostics.E1352]
 message = "việc chuyển đổi giữa giá trị phức và `{lista}<b8>` yêu cầu thứ tự byte tường minh"
@@ -5730,7 +5729,7 @@ help = "hãy phân tích văn bản số thập phân mà không dùng gợi ý 
 
 [diagnostics.E1367]
 message = "số thực hoặc số thập phân không thể chuyển đổi sang số nguyên nếu không chỉ rõ cách làm tròn"
-help = "hãy chỉ rõ quy tắc làm tròn, ví dụ `x ↦ {numerus} {via} {floor}` hoặc `x ↦ {numerus} {via} {half_even}` (cũng có `{ceil}` và `{trunc}`)"
+help = "hãy chỉ rõ quy tắc làm tròn, ví dụ `x ↦ {signatus} {via} {floor}` hoặc `x ↦ {signatus} {via} {half_even}` (cũng có `{ceil}` và `{trunc}`)"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` tạo kiểu kỳ vọng, nhưng kiểu kỳ vọng lại là hợp của nhiều kiểu"
@@ -5833,7 +5832,7 @@ message = "`∷` khẳng định một sự thật mà trình biên dịch có t
 help = "hãy chuyển đổi tường minh bằng `↦`, chẳng hạn `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "phép chuyển đổi sang `{lista}<b8>` từ `{numerus}`, `{fractus}` hoặc `{bivalens}` không có độ rộng byte hay thứ tự byte mặc định"
+message = "phép chuyển đổi sang `{lista}<b8>` từ `{signatus}`, `{fractus}` hoặc `{bivalens}` không có độ rộng byte hay thứ tự byte mặc định"
 help = "hãy chọn số 16, 32 hoặc 64 bit và chuyển đổi sang `{lista}<b8, {magnitudo} N>` với `{via} {le}` hoặc `{via} {be}`; đặt N bằng độ rộng byte của nó"
 
 [diagnostics.E1394]
@@ -5849,7 +5848,7 @@ message = "phép chuyển đổi từ `{lista}<b8>` sang `{fractus}` không có 
 help = "hãy đọc một cửa sổ byte có độ rộng chính xác với thứ tự tường minh, ví dụ `raw[0 ‥ 4] ↦ f32 {via} {le}`"
 
 [diagnostics.E1397]
-message = "phép chuyển đổi từ `{lista}<b8>` sang `{numerus}` không có độ rộng hay thứ tự byte mặc định"
+message = "phép chuyển đổi từ `{lista}<b8>` sang `{signatus}` không có độ rộng hay thứ tự byte mặc định"
 help = "hãy chọn đích có độ rộng cố định và một cửa sổ byte chính xác, ví dụ `bytes[0 ‥ 4] ↦ u32 {via} {le}`"
 
 [diagnostics.E1398]
@@ -5998,7 +5997,7 @@ help = "hãy chuyển đổi `{valor}` sang `{textus}` trước, chẳng hạn `
 
 [diagnostics.E1434]
 message = "trích xuất {valor} sang kiểu số có kích thước cố định không được hỗ trợ"
-help = "hãy trích xuất giá trị số dưới dạng `{numerus}` hoặc `{fractus}` trước, sau đó chuyển đổi sang kiểu có kích thước cố định"
+help = "hãy trích xuất giá trị số dưới dạng `{signatus}` hoặc `{fractus}` trước, sau đó chuyển đổi sang kiểu có kích thước cố định"
 
 [diagnostics.E1435]
 message = "`{valor} ∷ T` không được hỗ trợ vì hình dạng của giá trị động không thể khẳng định tại thời điểm biên dịch"
@@ -6038,7 +6037,7 @@ help = "chỉ áp dụng hợp đồng này cho các khai báo {functio}"
 
 [diagnostics.E1444]
 message = "trường `{field}` của hợp đồng chú thích phải có kiểu vô hướng"
-help = "chỉ khai báo các trường vô hướng: `{textus} name`, `{numerus} n`, `{fractus} f`, hoặc `{bivalens} flag`"
+help = "chỉ khai báo các trường vô hướng: `{textus} name`, `{signatus} n`, `{fractus} f`, hoặc `{bivalens} flag`"
 
 [diagnostics.E1445]
 message = "đánh dấu `@ {annotatio}` không hợp lệ{?detail|: |}"
@@ -6050,7 +6049,7 @@ help = "hãy dùng literal chuỗi, số, boolean hoặc `{nulla}` khớp với 
 
 [diagnostics.E1447]
 message = "hợp đồng chú thích không thể khai báo phương thức{?method|: |}"
-help = "chỉ khai báo các trường vô hướng: `{textus} name`, `{numerus} n`, `{fractus} f`, hoặc `{bivalens} flag`"
+help = "chỉ khai báo các trường vô hướng: `{textus} name`, `{signatus} n`, `{fractus} f`, hoặc `{bivalens} flag`"
 
 [diagnostics.E1448]
 message = "`@ {annotatio}` chỉ hợp lệ ngay trước khai báo {genus}{?placement|, không phải trên |}"
@@ -6205,8 +6204,8 @@ message = "một {implendum} thứ hai đang nhận hợp đồng sắp xếp th
 help = "chỉ dùng một hợp đồng cho mỗi vai trò trình biên dịch; hãy xóa khai báo hoặc lệnh nhập thừa"
 
 [diagnostics.E1486]
-message = "hợp đồng sắp xếp thứ tự phải khai báo chính xác `compare(T other) → {numerus}` trên một tham số kiểu"
-help = "hãy khai báo `{implendum} Orderable<T>` với phương thức duy nhất `{functio} compare(T other) → {numerus}`"
+message = "hợp đồng sắp xếp thứ tự phải khai báo chính xác `compare(T other) → {signatus}` trên một tham số kiểu"
+help = "hãy khai báo `{implendum} Orderable<T>` với phương thức duy nhất `{functio} compare(T other) → {signatus}`"
 
 [diagnostics.E1487]
 message = "@ faber contract chỉ hợp lệ trên một {implendum}"
@@ -6454,7 +6453,7 @@ help = "viết dấu hiệu tại lời gọi đúng như khai báo trong chữ 
 
 [diagnostics.E1548]
 message = "dấu hiệu `{axis}` được viết ở đây nhưng tham số không được khai báo `{axis}`"
-help = "xóa dấu hiệu `{axis}`, hoặc khai báo tham số là `{axis} {numerus}`"
+help = "xóa dấu hiệu `{axis}`, hoặc khai báo tham số là `{axis} {signatus}`"
 
 [diagnostics.E1549]
 message = "đối số này được đánh dấu `{found}` nhưng tham số của nó được khai báo là `{expected}`"
@@ -6542,7 +6541,7 @@ help = "ràng buộc qua `{copy}` để nhân bản giá trị nguồn"
 
 [diagnostics.E1570]
 message = "đối số này là đối số `{magnitudo}` và phải được viết kèm dấu hiệu `{magnitudo}`"
-help = "viết dấu hiệu đúng như chữ ký hàm khai báo tham số, ví dụ `f<{numerus}, {magnitudo} 4>(x)`"
+help = "viết dấu hiệu đúng như chữ ký hàm khai báo tham số, ví dụ `f<{signatus}, {magnitudo} 4>(x)`"
 
 [diagnostics.E1571]
 message = "dấu hiệu `{magnitudo}` được viết ở đây nhưng hàm được gọi không khai báo tham số `{magnitudo}` nào"
@@ -6590,7 +6589,7 @@ help = "dùng kiểu số nguyên có giới hạn trong các hàm thuộc làn 
 
 [diagnostics.E1582]
 message = "@ faber {{ lane = \"{lane}\" } từ chối danh sách không có kích thước tối đa: AD ngược trải toàn bộ các phần tử đến giới hạn tối đa"
-help = "đặt kích thước hằng hữu hạn cho danh sách, chẳng hạn `{lista}<{numerus}, {magnitudo} 1 … 8>`, hoặc đưa danh sách ra khỏi làn"
+help = "đặt kích thước hằng hữu hạn cho danh sách, chẳng hạn `{lista}<{signatus}, {magnitudo} 1 … 8>`, hoặc đưa danh sách ra khỏi làn"
 
 [diagnostics.E1583]
 message = "@ faber {{ lane = \"{lane}\" } từ chối thân hàm này: phép gán là thao tác biến đổi ngoài tập con AIR v1"
@@ -7843,7 +7842,7 @@ help = "gắn tọa độ lặp bằng `{apud}` trên vòng lặp `{filum}`: `{i
 
 [diagnostics.W0053]
 message = "một chỉ mục bên trong kernel không thể chứng minh nằm trong phạm vi; nó vẫn được kiểm tra (một phép so sánh mỗi lane, lỗi nghiêm trọng nếu trượt)"
-help = "giới hạn chỉ mục bằng kiểu có miền giá trị (như `{saturatus}<{numerus}, 0 ‥ N>`) hoặc kiểm tra biên, hoặc đọc bằng `{accipe}`"
+help = "giới hạn chỉ mục bằng kiểu có miền giá trị (như `{saturatus}<{signatus}, 0 ‥ N>`) hoặc kiểm tra biên, hoặc đọc bằng `{accipe}`"
 
 [diagnostics.W0054]
 message = "hằng xâu ký tự dùng ký tự thoát `\\\"` không cần thiết"

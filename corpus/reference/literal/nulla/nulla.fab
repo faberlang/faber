@@ -56,12 +56,12 @@ side. The two names are never interchangeable: \texttt{none} is the type and
 +++ faber
 import from "norma:console"
 
-fn maybe() → int ∪ none {
+fn maybe() → signed ∪ none {
     return 42
 }
 
 main {
-    let int ∪ none absent ← null
+    let signed ∪ none absent ← null
     console.out ⇇ "§\n"(absent)
     let bool nihilne ← absent ⊨ none
     console.out ⇇ "§\n"(nihilne)

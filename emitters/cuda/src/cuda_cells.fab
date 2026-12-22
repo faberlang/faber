@@ -15,7 +15,7 @@ import from "./cuda_context"
 import from "./cuda_memory"
 
 @ public {}
-const int FAULT_FATAL_ARITHMETIC = 2147483650
+const signed FAULT_FATAL_ARITHMETIC = 2147483650
 
 @ public {}
 fn check_flat_fault_launch(program.Launch launch) → void ⇥ protocol.EmitError {
@@ -35,7 +35,7 @@ fn check_flat_fault_launch(program.Launch launch) → void ⇥ protocol.EmitErro
 }
 
 @ public {}
-fn emit_fault_jump(mut cuda_context.KernelPrinter kp, int code, string detail_reg, string detail_ty) → void ⇥ protocol.EmitError {
+fn emit_fault_jump(mut cuda_context.KernelPrinter kp, signed code, string detail_reg, string detail_ty) → void ⇥ protocol.EmitError {
     check_flat_fault_launch(kp.launch)
 
     if kp.fault_reg ≡ "" {

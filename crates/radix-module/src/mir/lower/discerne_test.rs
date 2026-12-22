@@ -50,7 +50,7 @@ functio describe(Status status) → vacuum {
 fn lowers_payload_variant_discerne_to_branch_chain_and_field_bindings() {
     let dump = dump_source(
         r#"discretio Event {
-  Click { numerus x numerus y },
+  Click { signatus x signatus y },
   Quit
 }
 
@@ -117,7 +117,7 @@ incipit {
 #[test]
 fn lowers_itera_to_condition_body_and_after_blocks() {
     let dump = dump_source(
-        "functio totalis(numerus n) → numerus { varia numerus i ← 0 varia numerus total ← 0 itera ∞ dum i ≺ n { total ← total + i i ← i + 1 } redde total }",
+        "functio totalis(signatus n) → signatus { varia signatus i ← 0 varia signatus total ← 0 itera ∞ dum i ≺ n { total ← total + i i ← i + 1 } redde total }",
     );
 
     assert_eq!(
@@ -138,9 +138,9 @@ function f0 -> ty#1 {
     %3: ty#1
     %4: ty#1
   bb0:
-    _1 = const int 0: ty#1
-    _2 = const int 0: ty#1
-    _3 = const int 0: ty#1
+    _1 = const signed 0: ty#1
+    _2 = const signed 0: ty#1
+    _3 = const signed 0: ty#1
     goto bb1
   bb1:
     %0 = _1 < _0: ty#3
@@ -153,7 +153,7 @@ function f0 -> ty#1 {
     %1 = _2 + _1: ty#1
     %2 = runtime convert runtime ty#1 -> ty#1(%1) -> ty#1
     _2 = %2: ty#1
-    %3 = _1 + const int 1: ty#1
+    %3 = _1 + const signed 1: ty#1
     %4 = runtime convert runtime ty#1 -> ty#1(%3) -> ty#1
     _1 = %4: ty#1
     goto bb2
@@ -170,8 +170,8 @@ fn unbounded_itera_english_tail_return_lowers_valid_mir() {
         r#"+++
 locale = "en"
 +++
-fn f() → int {
-    mut int i ← 0
+fn f() → signed {
+    mut signed i ← 0
     for ∞ {
         i ← i + 1
         if i ≡ 3 {
@@ -209,14 +209,14 @@ main {
 fn unbounded_itera_tail_return_lowers_valid_mir() {
     // An unbounded iteration has no exit path; a tail return must still lower.
     let dump = dump_source(
-        r"functio f() → numerus { varia numerus i ← 0 itera ∞ { i ← i + 1 si i ≡ 4 ergo redde i * 10 } } incipit { nota f() }",
+        r"functio f() → signatus { varia signatus i ← 0 itera ∞ { i ← i + 1 si i ≡ 4 ergo redde i * 10 } } incipit { nota f() }",
     );
     assert!(dump.contains("bb0:"), "valid lowered dump must be emitted:\n{dump}");
 }
 
 #[test]
 fn lowers_rumpe_inside_fac_to_breakable_exit() {
-    let dump = dump_source("functio exemplo() → numerus { fac { rumpe } cape err { redde 0 } redde 1 }");
+    let dump = dump_source("functio exemplo() → signatus { fac { rumpe } cape err { redde 0 } redde 1 }");
     // WHY: the entry block must reach the after-block via the rumpe goto edge,
     // not be sealed unreachable. A broken CFG leaves the entry block dead and
     // the after-block unreachable.
@@ -226,7 +226,7 @@ fn lowers_rumpe_inside_fac_to_breakable_exit() {
         !entry.contains("unreachable"),
         "fac entry must not be sealed unreachable: {dump}"
     );
-    assert!(dump.contains("const int 1"), "fac rumpe must reach redde 1: {dump}");
+    assert!(dump.contains("const signed 1"), "fac rumpe must reach redde 1: {dump}");
 }
 
 #[test]
@@ -247,7 +247,7 @@ fn rejects_statement_level_stream_ad_for_mir() {
 #[test]
 fn loop_rumpe_target_wins_over_enclosing_fac() {
     let dump = dump_source(
-        "functio praecedentia() → numerus { fac { varia numerus x ← 0 itera ∞ dum x ≺ 3 { x ← x + 1 si x ≡ 2 ergo rumpe } redde x } cape err { redde 0 } }",
+        "functio praecedentia() → signatus { fac { varia signatus x ← 0 itera ∞ dum x ≺ 3 { x ← x + 1 si x ≡ 2 ergo rumpe } redde x } cape err { redde 0 } }",
     );
     // The rumpe inside the itera loop must resolve to the itera loop's exit (the
     // `redde x` after the loop, which is bb6 in this dump), not to the enclosing
@@ -262,7 +262,7 @@ fn loop_rumpe_target_wins_over_enclosing_fac() {
 #[test]
 fn lowers_rumpe_and_perge_to_loop_targets() {
     let dump = dump_source(
-        "functio primus(numerus n) → numerus { varia numerus i ← 0 itera ∞ dum i ≺ n { i ← i + 1 si i ≺ 3 ergo perge rumpe } redde i }",
+        "functio primus(signatus n) → signatus { varia signatus i ← 0 itera ∞ dum i ≺ n { i ← i + 1 si i ≺ 3 ergo perge rumpe } redde i }",
     );
 
     assert_eq!(
@@ -281,8 +281,8 @@ function f0 -> ty#1 {
     %2: ty#1
     %3: ty#3
   bb0:
-    _1 = const int 0: ty#1
-    _2 = const int 0: ty#1
+    _1 = const signed 0: ty#1
+    _2 = const signed 0: ty#1
     goto bb1
   bb1:
     %0 = _1 < _0: ty#3
@@ -292,10 +292,10 @@ function f0 -> ty#1 {
   bb3:
     return _1
   bb4:
-    %1 = _1 + const int 1: ty#1
+    %1 = _1 + const signed 1: ty#1
     %2 = runtime convert runtime ty#1 -> ty#1(%1) -> ty#1
     _1 = %2: ty#1
-    %3 = _1 < const int 3: ty#3
+    %3 = _1 < const signed 3: ty#3
     branch %3 bb5 bb6
   bb5:
     goto bb2
@@ -311,7 +311,7 @@ fn lowers_perge_inside_fac_to_enclosing_loop_head() {
     // Ruling R3: `perge` passes through a plain `fac` block to the enclosing
     // loop. The perge edge must goto the iteration head, never the cape block.
     let dump = dump_source(
-        "functio f(numerus n) → numerus { varia numerus i ← 0 itera ∞ dum i ≺ n { i ← i + 1 fac { si i ≡ 2 ergo perge } cape err { redde 0 } } redde i }",
+        "functio f(signatus n) → signatus { varia signatus i ← 0 itera ∞ dum i ≺ n { i ← i + 1 fac { si i ≡ 2 ergo perge } cape err { redde 0 } } redde i }",
     );
     assert!(dump.contains("bb1:\n    %0 = _1 < _0"), "iteration head must be bb1: {dump}");
     let perge_edges = dump.matches("goto bb1").count();
@@ -326,7 +326,7 @@ fn lowers_perge_to_guard_after_first_trip() {
     // The first-trip flag preserves post-test behavior, and perge must return
     // to the guard before starting another trip.
     let dump = dump_source(
-        "functio f(numerus n) → numerus { varia numerus i ← 0 varia bivalens first ← verum itera ∞ dum first aut i ≺ n { first ← falsum
+        "functio f(signatus n) → signatus { varia signatus i ← 0 varia bivalens first ← verum itera ∞ dum first aut i ≺ n { first ← falsum
  i ← i + 1 si i ≡ 2 ergo perge } redde i }",
     );
     assert!(dump.contains("bb1:\n    branch _2 bb5 bb4"), "{dump}");
@@ -343,7 +343,7 @@ fn lowers_perge_to_guard_after_first_trip() {
 #[test]
 fn closed_si_arms_do_not_emit_spurious_join_edges() {
     let dump = dump_source(
-        "functio opta(numerus n) → numerus { varia numerus x ← n si x ≻ 0 { redde x } secus { x ← x + 1 } redde x }",
+        "functio opta(signatus n) → signatus { varia signatus x ← n si x ≻ 0 { redde x } secus { x ← x + 1 } redde x }",
     );
 
     assert_eq!(
@@ -361,12 +361,12 @@ function f0 -> ty#1 {
     %2: ty#1
   bb0:
     _1 = _0: ty#1
-    %0 = _1 > const int 0: ty#3
+    %0 = _1 > const signed 0: ty#3
     branch %0 bb1 bb2
   bb1:
     return _1
   bb2:
-    %1 = _1 + const int 1: ty#1
+    %1 = _1 + const signed 1: ty#1
     %2 = runtime convert runtime ty#1 -> ty#1(%1) -> ty#1
     _1 = %2: ty#1
     goto bb3
@@ -379,7 +379,7 @@ function f0 -> ty#1 {
 
 #[test]
 fn edge_si_no_secus_lowers_to_single_arm_branch_and_join() {
-    let dump = dump_source("functio noop_if_zero(numerus n) → vacuum { si n ≻ 0 ergo nota \"positive\" }");
+    let dump = dump_source("functio noop_if_zero(signatus n) → vacuum { si n ≻ 0 ergo nota \"positive\" }");
 
     assert!(
         dump.contains("branch %0 bb1 bb2"),
@@ -397,8 +397,8 @@ fn edge_si_no_secus_lowers_to_single_arm_branch_and_join() {
 #[test]
 fn lowers_numeric_range_for_range_to_loop_cfg() {
     let dump = dump_source(
-        r"functio range_sum() → numerus {
-  varia numerus total ← 0
+        r"functio range_sum() → signatus {
+  varia signatus total ← 0
   itera ab 0‥4 sit i {
     total ← total + i
   }
@@ -407,9 +407,9 @@ fn lowers_numeric_range_for_range_to_loop_cfg() {
     );
 
     assert!(dump.contains("var _1: ty#1"));
-    assert!(dump.contains("_1 = const int 0: ty#1"));
-    assert!(dump.contains("_2 = const int 4: ty#1"));
-    assert!(dump.contains("_3 = const int 1: ty#1"));
+    assert!(dump.contains("_1 = const signed 0: ty#1"));
+    assert!(dump.contains("_2 = const signed 4: ty#1"));
+    assert!(dump.contains("_3 = const signed 1: ty#1"));
     assert!(dump.contains("_1 < _2: ty#3"));
     assert!(dump.contains("_0 + _1: ty#1"));
     assert!(dump.contains("_1 + _3: ty#1"));
@@ -475,8 +475,8 @@ fn range_itera_stops_when_bounds_fail_to_lower() {
 #[test]
 fn edge_empty_range_for_range_skips_loop_body() {
     let dump = dump_source(
-        r"functio noop() → numerus {
-  varia numerus total ← 0
+        r"functio noop() → signatus {
+  varia signatus total ← 0
   itera ab 0‥0 sit i {
     total ← total + i
   }
@@ -484,7 +484,7 @@ fn edge_empty_range_for_range_skips_loop_body() {
 }",
     );
 
-    assert!(dump.contains("_0 = const int 0: ty#1"), "total must be initialized: {dump}");
+    assert!(dump.contains("_0 = const signed 0: ty#1"), "total must be initialized: {dump}");
     assert!(dump.contains("return _0"), "must return the unchanged total: {dump}");
     // The range itera lowering generates a loop CFG even for 0‥0; the
     // condition check ensures the body never executes at runtime.
@@ -548,8 +548,8 @@ fn lowers_shaped_tensor_and_matrix_collections() {
 #[test]
 fn lowers_array_itera_ex_and_de_to_index_loops() {
     let ex_dump = dump_source(
-        r"functio sumArray(lista<numerus> nums) → numerus {
-  varia numerus total ← 0
+        r"functio sumArray(lista<signatus> nums) → signatus {
+  varia signatus total ← 0
   itera ex nums sit n {
     total ← total + n
   }
@@ -563,7 +563,7 @@ fn lowers_array_itera_ex_and_de_to_index_loops() {
     assert!(!ex_dump.contains("itera collection before iterator MIR lowering"));
 
     let de_dump = dump_source(
-        r"functio firstIndex(lista<numerus> nums) → numerus {
+        r"functio firstIndex(lista<signatus> nums) → signatus {
   itera de nums sit index {
     redde index
   }
@@ -583,10 +583,10 @@ fn lowers_lockstep_itera_to_one_aligned_index_walk() {
     // length comes from the first source, each further source is guarded
     // equal before the loop, and every binder reads its own projection.
     let dump = dump_source(
-        r"functio summaVecta() → numerus {
-  sit lista<numerus> ks ← [1, 2, 3]
-  sit lista<numerus> vs ← [10, 20, 30]
-  varia numerus total ← 0
+        r"functio summaVecta() → signatus {
+  sit lista<signatus> ks ← [1, 2, 3]
+  sit lista<signatus> vs ← [10, 20, 30]
+  varia signatus total ← 0
   itera ex ks cum vs sit k cum v {
     total ← total + k + v
   }
@@ -671,8 +671,8 @@ fn borrowed_receiver_itera_ex_lowers_by_pointee_with_by_value_identical_dump() {
 
     let list_borrowed = twin_dump(
         "de",
-        r"functio summa(MODUS lista<numerus> xs) → numerus {
-  varia numerus total ← 0
+        r"functio summa(MODUS lista<signatus> xs) → signatus {
+  varia signatus total ← 0
   itera ex xs sit n {
     total ← total + n
   }
@@ -681,8 +681,8 @@ fn borrowed_receiver_itera_ex_lowers_by_pointee_with_by_value_identical_dump() {
     );
     let list_by_value = twin_dump(
         "",
-        r"functio summa(MODUS lista<numerus> xs) → numerus {
-  varia numerus total ← 0
+        r"functio summa(MODUS lista<signatus> xs) → signatus {
+  varia signatus total ← 0
   itera ex xs sit n {
     total ← total + n
   }
@@ -698,11 +698,11 @@ fn borrowed_receiver_itera_ex_lowers_by_pointee_with_by_value_identical_dump() {
     let field_borrowed = twin_dump(
         "de",
         r"genus Crater {
-  varia lista<numerus> mensurae
+  varia lista<signatus> mensurae
 }
 
-functio summaCrateris(MODUS Crater c) → numerus {
-  varia numerus total ← 0
+functio summaCrateris(MODUS Crater c) → signatus {
+  varia signatus total ← 0
   itera ex c.mensurae sit n {
     total ← total + n
   }
@@ -712,11 +712,11 @@ functio summaCrateris(MODUS Crater c) → numerus {
     let field_by_value = twin_dump(
         "",
         r"genus Crater {
-  varia lista<numerus> mensurae
+  varia lista<signatus> mensurae
 }
 
-functio summaCrateris(MODUS Crater c) → numerus {
-  varia numerus total ← 0
+functio summaCrateris(MODUS Crater c) → signatus {
+  varia signatus total ← 0
   itera ex c.mensurae sit n {
     total ← total + n
   }
@@ -734,8 +734,8 @@ functio summaCrateris(MODUS Crater c) → numerus {
 
     let map_borrowed = twin_dump(
         "de",
-        r"functio summaPondereum(MODUS tabula<textus, numerus> pondera) → numerus {
-  varia numerus total ← 0
+        r"functio summaPondereum(MODUS tabula<textus, numerus> pondera) → signatus {
+  varia signatus total ← 0
   itera ex pondera sit v {
     total ← total + v
   }
@@ -744,8 +744,8 @@ functio summaCrateris(MODUS Crater c) → numerus {
     );
     let map_by_value = twin_dump(
         "",
-        r"functio summaPondereum(MODUS tabula<textus, numerus> pondera) → numerus {
-  varia numerus total ← 0
+        r"functio summaPondereum(MODUS tabula<textus, numerus> pondera) → signatus {
+  varia signatus total ← 0
   itera ex pondera sit v {
     total ← total + v
   }
@@ -769,8 +769,8 @@ functio summaCrateris(MODUS Crater c) → numerus {
     // lowers through the same MapKeys lane as the by-value twin.
     let keys_borrowed = twin_dump(
         "de",
-        r"functio numerateClaves(MODUS tabula<textus, numerus> pondera) → numerus {
-  varia numerus total ← 0
+        r"functio numerateClaves(MODUS tabula<textus, numerus> pondera) → signatus {
+  varia signatus total ← 0
   itera de pondera sit k {
     total ← total + pondera[k]
   }
@@ -779,8 +779,8 @@ functio summaCrateris(MODUS Crater c) → numerus {
     );
     let keys_by_value = twin_dump(
         "",
-        r"functio numerateClaves(MODUS tabula<textus, numerus> pondera) → numerus {
-  varia numerus total ← 0
+        r"functio numerateClaves(MODUS tabula<textus, numerus> pondera) → signatus {
+  varia signatus total ← 0
   itera de pondera sit k {
     total ← total + pondera[k]
   }
@@ -803,8 +803,8 @@ functio summaCrateris(MODUS Crater c) → numerus {
 #[test]
 fn itera_ex_over_copia_lowers_through_a_list_snapshot() {
     let dump = dump_source(
-        r"functio summa(copia<numerus> elementa) → numerus {
-  varia numerus total ← 0
+        r"functio summa(copia<signatus> elementa) → signatus {
+  varia signatus total ← 0
   itera ex elementa sit x {
     total ← total + x
   }
@@ -837,8 +837,8 @@ fn borrowed_tensor_receiver_itera_ex_lowers_like_its_by_value_twin() {
     // (the earlier decline pinned tensor admission as pending; it is landed).
     let twin = |mode: &str| {
         dump_source(
-            &r"functio summaTensoris(MODUS tensor<numerus, [8]> t) → numerus {
-  varia numerus total ← 0
+            &r"functio summaTensoris(MODUS tensor<signatus, [8]> t) → signatus {
+  varia signatus total ← 0
   itera ex t sit x {
     total ← total + x
   }
@@ -862,8 +862,8 @@ fn borrowed_tensor_receiver_itera_ex_lowers_like_its_by_value_twin() {
 #[test]
 fn textus_itera_ex_lowers_to_index_loop_with_runtime_length() {
     let dump = dump_source(
-        r#"functio numerumSeptem(textus s) → numerus {
-  varia numerus count ← 0
+        r#"functio numerumSeptem(textus s) → signatus {
+  varia signatus count ← 0
   itera ex s sit c {
     sit textus t ← c ↦ textus
     si t ≡ "7" {
@@ -891,8 +891,8 @@ fn textus_itera_ex_runs_char_inspection_through_clif_jit() {
 
     // Run-row law for prior work: `itera ex` over text executes through
     // the CLIF JIT, yielding one character per iteration.
-    let source = r#"functio numerumSeptem(textus s) → numerus {
-  varia numerus count ← 0
+    let source = r#"functio numerumSeptem(textus s) → signatus {
+  varia signatus count ← 0
   itera ex s sit c {
     sit textus t ← c ↦ textus
     si t ≡ "7" {
@@ -915,7 +915,7 @@ incipit {
 fn textus_itera_de_and_scalar_receivers_keep_fail_closed_decline() {
     // Only `ex` admits text value iteration (`de` would invent an index law);
     // non-iterable scalars keep the generic decline fail-closed.
-    let de_case = r"functio indices(textus s) → numerus {
+    let de_case = r"functio indices(textus s) → signatus {
   itera de s sit i {
     nota i
   }
@@ -934,7 +934,7 @@ fn textus_itera_de_and_scalar_receivers_keep_fail_closed_decline() {
         "itera de over textus must keep the decline: {errors:?}"
     );
 
-    let scalar_case = r"functio overScalar(numerus n) → vacuum {
+    let scalar_case = r"functio overScalar(signatus n) → vacuum {
   itera ex n sit x {
     nota x
   }
@@ -977,8 +977,8 @@ fn tensor_sum(tf32[4] x) → f32 {
 
 #[test]
 fn tensor_itera_ex_rank1_lowers_to_literal_bound_index_loop() {
-    let source = r"functio sumTensor(tensor<numerus, [8]> t) → numerus {
-  varia numerus total ← 0
+    let source = r"functio sumTensor(tensor<signatus, [8]> t) → signatus {
+  varia signatus total ← 0
   itera ex t sit x {
     total ← total + x
   }
@@ -1028,7 +1028,7 @@ fn tensor_itera_ex_rank2_lowers_to_nested_coordinate_loops() {
 #[test]
 fn tensor_itera_ex_rank3_lowers_three_nested_coordinate_loops() {
     let dump = dump_source(
-        r"functio visitCube(tensor<numerus, [2, 2, 2]> cube) → vacuum {
+        r"functio visitCube(tensor<signatus, [2, 2, 2]> cube) → vacuum {
   itera ex cube apud [i, j, k] sit cell {
     nota i
     nota j
@@ -1064,8 +1064,8 @@ fn rejects_deferred_control_flow_constructs_with_explicit_diagnostics() {
     assert!(iter_de_dump.contains("runtime collection length("));
 
     let iter_ex_unit = analyze(
-        r"functio sumValues(tabula<textus, numerus> nums) → numerus {
-            varia numerus total ← 0
+        r"functio sumValues(tabula<textus, numerus> nums) → signatus {
+            varia signatus total ← 0
             itera ex nums sit value {
                 total ← total + value
             }
@@ -1083,7 +1083,7 @@ fn rejects_deferred_control_flow_constructs_with_explicit_diagnostics() {
     let Err(discerne_errors) = crate::driver::analyze_source(
         &session,
         "test.fab",
-        "functio handle(numerus n) → vacuum { discerne n { casu x { nota x } } }",
+        "functio handle(signatus n) → vacuum { discerne n { casu x { nota x } } }",
         AnalyzeRequest::default(),
     ) else {
         panic!("binding discerne arm must fail closed at analysis")
@@ -1104,7 +1104,7 @@ fn rejects_deferred_control_flow_constructs_with_explicit_diagnostics() {
 fn rejects_fabricated_iace_without_alternate_exit_type() {
     use crate::hir::{HirExpression, HirExpressionKind, HirId, HirLiteral, HirStatement, HirStatementKind};
 
-    let mut unit = analyze("functio fail() → numerus { redde 0 }");
+    let mut unit = analyze("functio fail() → signatus { redde 0 }");
     let textus = unit.types.primitive(crate::semantic::Primitive::String);
     let span = crate::lexer::Span::default();
     let crate::hir::HirItemKind::Function(function) = &mut unit.hir.items[0].kind else {
@@ -1143,13 +1143,13 @@ fn rejects_fabricated_iace_without_alternate_exit_type() {
 
 #[test]
 fn lowers_fac_cape_iace_to_local_handler_edge() {
-    let dump = dump_source(r#"functio handled() → numerus { fac { iace "bad" } cape err { redde 0 } redde 1 }"#);
+    let dump = dump_source(r#"functio handled() → signatus { fac { iace "bad" } cape err { redde 0 } redde 1 }"#);
 
     assert!(dump.starts_with("function f0 -> ty#1 {\n"));
     assert!(dump.contains("locals:\n    let _0: ty#0\n"));
     assert!(dump.contains("%0 = const string sym#"));
     assert!(dump.contains("_0 = %0: ty#0\n    goto bb1"));
-    assert!(dump.contains("bb1:\n    %1 = const int 0: ty#1\n    return %1"));
+    assert!(dump.contains("bb1:\n    %1 = const signed 0: ty#1\n    return %1"));
     assert!(!dump.contains("return_error"));
 }
 
@@ -1184,7 +1184,7 @@ fn lowers_trap_failable_call_to_try_call_carrier_wrap_never_return_error() {
     // trapping function (the callee's own return_error is its channel, not an escape).
     let dump = dump_source(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
+functio fail() → signatus ⇥ textus { iace "bad" }
 functio safe() → vacuum {
     sit _ r ← capta { fail() }
     discerne r {
@@ -1239,7 +1239,7 @@ fn lowers_trap_thrown_variant_payload_projection() {
     let dump = dump_source(
         r#"
         genus Errata { varia textus message }
-        functio fail() → numerus ⇥ Errata { iace Errata { message = "bad" } }
+        functio fail() → signatus ⇥ Errata { iace Errata { message = "bad" } }
         functio inspect() → vacuum {
             sit _ r ← capta { fail() }
             discerne r {
@@ -1262,7 +1262,7 @@ fn lowers_trap_inside_fac_routes_to_innermost_boundary() {
     // handler is not entered by the trapped call.
     let dump = dump_source(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
+functio fail() → signatus ⇥ textus { iace "bad" }
 functio safe() → vacuum {
     fac {
         sit _ r ← capta { fail() }
@@ -1297,8 +1297,8 @@ functio safe() → vacuum {
 fn lowers_fac_cape_failable_call_to_try_call_edge() {
     let dump = dump_source(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
-functio safe() → numerus { fac { redde fail() } cape err { redde 0 } }
+functio fail() → signatus ⇥ textus { iace "bad" }
+functio safe() → signatus { fac { redde fail() } cape err { redde 0 } }
 "#,
     );
 
@@ -1313,7 +1313,7 @@ functio safe() → numerus { fac { redde fail() } cape err { redde 0 } }
         "cape handler should receive the propagated error binding: {dump}"
     );
     assert!(
-        dump.contains("const int 0: ty#1"),
+        dump.contains("const signed 0: ty#1"),
         "cape handler should still return the recovery literal: {dump}"
     );
 }
@@ -1321,25 +1321,25 @@ functio safe() → numerus { fac { redde fail() } cape err { redde 0 } }
 #[test]
 fn lowers_itera_cape_iace_to_handler_and_loop_exit() {
     let dump = dump_source(
-        r#"functio loop(bivalens ready) → numerus { varia numerus x ← 0 itera ∞ dum ready { iace "bad" } cape err { x ← 1 } redde x }"#,
+        r#"functio loop(bivalens ready) → signatus { varia signatus x ← 0 itera ∞ dum ready { iace "bad" } cape err { x ← 1 } redde x }"#,
     );
 
     assert!(dump.contains("branch _0 bb6 bb5"), "{dump}");
     assert!(dump.contains("_2 = %0: ty#0\n    goto bb1"));
-    assert!(dump.contains("bb1:\n    _1 = const int 1: ty#1\n    goto bb2"));
+    assert!(dump.contains("bb1:\n    _1 = const signed 1: ty#1\n    goto bb2"));
     assert!(dump.contains("bb2:\n    return _1"));
 }
 
 #[test]
 fn lowers_si_arm_cape_iace_to_arm_handler() {
     let dump = dump_source(
-        r#"functio choose(bivalens ready) → numerus { si ready { iace "bad" } cape err { redde 0 } secus { redde 2 } redde 1 }"#,
+        r#"functio choose(bivalens ready) → signatus { si ready { iace "bad" } cape err { redde 0 } secus { redde 2 } redde 1 }"#,
     );
 
     assert!(dump.contains("branch _0 bb1 bb2"));
     assert!(dump.contains("_1 = %0: ty#0\n    goto bb4"));
-    assert!(dump.contains("bb2:\n    %2 = const int 2: ty#1\n    return %2"));
-    assert!(dump.contains("bb4:\n    %1 = const int 0: ty#1\n    return %1"));
+    assert!(dump.contains("bb2:\n    %2 = const signed 2: ty#1\n    return %2"));
+    assert!(dump.contains("bb4:\n    %1 = const signed 0: ty#1\n    return %1"));
     assert!(!dump.contains("return_error"));
 }
 
@@ -1365,19 +1365,19 @@ functio causa(FormaError e) → textus {
         casu FormaInvalida sit causa { redde causa }
     }
 }
-functio mensura(lista<numerus> x, lista<numerus> w) → numerus ⇥ FormaError {
+functio mensura(lista<signatus> x, lista<signatus> w) → signatus ⇥ FormaError {
     si x.longitudo() ≢ 2 {
         iace finge FormaInvalida { causa = "matmul requires rank-2 operands" }
     }
     redde w.longitudo()
 }
-functio addendum(numerus a, numerus b) → numerus ⇥ FormaError {
+functio addendum(signatus a, signatus b) → signatus ⇥ FormaError {
     si a ≺ 0 {
         iace finge FormaInvalida { causa = "shapes not broadcastable" }
     }
     redde a + b
 }
-functio typo_par_tres(lista<numerus> a, lista<numerus> b, lista<numerus> c) → bivalens ⇥ NnError {
+functio typo_par_tres(lista<signatus> a, lista<signatus> b, lista<signatus> c) → bivalens ⇥ NnError {
     sit textus ta ← "f32"
     sit textus tb ← "f32"
     sit textus tc ← "f32"
@@ -1389,23 +1389,23 @@ functio typo_par_tres(lista<numerus> a, lista<numerus> b, lista<numerus> c) → 
     }
     redde verum
 }
-functio linear(lista<numerus> x, lista<numerus> w, lista<numerus> b) → numerus ⇥ NnError {
-    sit lista<numerus> fx ← x
-    sit lista<numerus> fw ← w
+functio linear(lista<signatus> x, lista<signatus> w, lista<signatus> b) → signatus ⇥ NnError {
+    sit lista<signatus> fx ← x
+    sit lista<signatus> fw ← w
     si fx.longitudo() ≢ 2 {
         iace finge GradusMismatch { causa = "linear requires rank-2 input" }
     }
     si fw.longitudo() ≢ 2 {
         iace finge GradusMismatch { causa = "linear requires rank-2 weight" }
     }
-    sit numerus m ← fx.accipe(0) vel 1
-    sit numerus k ← fx.accipe(1) vel 1
-    sit numerus n ← fw.accipe(1) vel 1
+    sit signatus m ← fx.accipe(0) vel 1
+    sit signatus k ← fx.accipe(1) vel 1
+    sit signatus n ← fw.accipe(1) vel 1
     si k ≢ (fw.accipe(0) vel 1) {
         iace finge Incompatibilis { causa = "inner dimensions mismatch" }
     }
     sit bivalens ? ← typo_par_tres(x, w, b)
-    sit lista<numerus> fb ← b
+    sit lista<signatus> fb ← b
     si fb.longitudo() ≡ 1 {
         si (fb.accipe(0) vel 1) ≢ n {
             iace finge FormaMismatch { causa = "bias does not match output width" }
@@ -1422,7 +1422,7 @@ functio linear(lista<numerus> x, lista<numerus> w, lista<numerus> b) → numerus
         }
     }
     fac {
-        sit numerus prediction ← mensura(x, w)
+        sit signatus prediction ← mensura(x, w)
         redde addendum(prediction, n)
     }
     cape err {
@@ -1502,7 +1502,7 @@ functio causa(FormaError e) → textus {
         casu FormaInvalida sit causa { redde causa }
     }
 }
-functio quantitas(lista<numerus> f) → numerus ⇥ NnError {
+functio quantitas(lista<signatus> f) → signatus ⇥ NnError {
     fac {
         redde mensura(f)
     }
@@ -1514,7 +1514,7 @@ functio quantitas(lista<numerus> f) → numerus ⇥ NnError {
         iace finge FormaMismatch { causa = c }
     }
 }
-functio mensura(lista<numerus> f) → numerus ⇥ FormaError {
+functio mensura(lista<signatus> f) → signatus ⇥ FormaError {
     si f.longitudo() ≻ 100 {
         iace finge FormaInvalida { causa = "too many" }
     }

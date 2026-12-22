@@ -110,13 +110,17 @@ impl<'u> LiteralBuilder<'u> {
     pub(super) fn build(&mut self, value: &Value, ty: TypeId) -> Result<HirExpression, SemanticError> {
         let resolved = self.resolve(ty);
         match (self.unit.types.get(resolved).clone(), value) {
-            (Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _), Value::Int(v)) => {
+            (
+                Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _),
+                Value::Int(v),
+            ) => {
                 let magnitude = self.literal(HirLiteral::Int(v.unsigned_abs()), ty);
                 Ok(if *v < 0 { self.negated(magnitude, ty) } else { magnitude })
             }
-            (Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _), Value::UInt(v)) => {
-                Ok(self.literal(HirLiteral::Int(*v), ty))
-            }
+            (
+                Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _),
+                Value::UInt(v),
+            ) => Ok(self.literal(HirLiteral::Int(*v), ty)),
             // Preserve arbitrary-precision magnitudes instead of truncating to a machine carrier.
             (Type::SizedNumeric(Primitive::Int, _), Value::BigInt(v)) => {
                 let magnitude = self.literal(HirLiteral::BigInt(v.abs().to_string().into()), ty);

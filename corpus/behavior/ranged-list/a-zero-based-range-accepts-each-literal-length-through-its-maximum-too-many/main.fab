@@ -6,5 +6,5 @@ diagnostics = ["E0899"]
 +++ faber
 import from "norma:console"
 
-main { let list<int, [0 … 3]> too_many ← [1, 2, 3, 4]
+main { let list<signed, [0 … 3]> too_many ← [1, 2, 3, 4]
  console.out ⇇ "§\n"( too_many) }

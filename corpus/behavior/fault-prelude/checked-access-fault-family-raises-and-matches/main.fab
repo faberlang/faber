@@ -13,19 +13,19 @@ importa ex "norma:console"
 # raise is the exact payload-free variant, so the enclosing `cape` matches it
 # by family and variant in a `discerne`, and the `ceterum` arm takes any other
 # variant of the same family.
-functio per_indicem(lista<numerus> xs, numerus i) → numerus ⇥ IndexFault {
+functio per_indicem(lista<signatus> xs, signatus i) → signatus ⇥ IndexFault {
     redde xs.apud(i)
 }
 
-functio per_clavem(tabula<textus, numerus> m) → numerus ⇥ MapFault {
+functio per_clavem(tabula<textus, signatus> m) → signatus ⇥ MapFault {
     redde m.apud("k")
 }
 
-functio per_fenestram_textus(textus s, numerus initium, numerus finis) → textus ⇥ IndexFault {
+functio per_fenestram_textus(textus s, signatus initium, signatus finis) → textus ⇥ IndexFault {
     redde s.sectio(initium, finis)
 }
 
-functio indicem(lista<numerus> xs, numerus i) → textus {
+functio indicem(lista<signatus> xs, signatus i) → textus {
     fac {
         redde "§"(per_indicem(xs, i))
     } cape culpa {
@@ -43,7 +43,7 @@ functio indicem(lista<numerus> xs, numerus i) → textus {
     }
 }
 
-functio clavem(tabula<textus, numerus> m) → textus {
+functio clavem(tabula<textus, signatus> m) → textus {
     fac {
         redde "§"(per_clavem(m))
     } cape culpa {
@@ -58,7 +58,7 @@ functio clavem(tabula<textus, numerus> m) → textus {
     }
 }
 
-functio fenestra(textus s, numerus initium, numerus finis) → textus {
+functio fenestra(textus s, signatus initium, signatus finis) → textus {
     fac {
         redde per_fenestram_textus(s, initium, finis)
     } cape culpa {

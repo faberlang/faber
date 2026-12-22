@@ -13,10 +13,10 @@ check_only = true
 +++ faber test
 probandum "one part composite key map destructures the key" {
     proba "the part goes back into the key brackets" {
-        varia tabula<iuncta<textus>, numerus> totals ← vacua
+        varia tabula<iuncta<textus>, signatus> totals ← vacua
         totals[["east"]] ← 5
         totals[["west"]] ← 7
-        varia numerus total ← 0
+        varia signatus total ← 0
         itera ex totals apud [regio] sit v {
             adfirma totals[[regio]] ≡ v
             total ← total + v

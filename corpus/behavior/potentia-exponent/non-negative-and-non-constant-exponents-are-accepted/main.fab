@@ -12,8 +12,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus two ← 2
-    sit numerus k ← 2
+    sit signatus two ← 2
+    sit signatus k ← 2
     console.out ⇇ "§\n"(two.power(0))
     console.out ⇇ "§\n"(two.power(3))
     console.out ⇇ "§\n"(two.power(k))

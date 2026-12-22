@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 main {
-    let int rows ← 3
-    let int cols ← 3
+    let signed rows ← 3
+    let signed cols ← 3
     mut tensor<i32, [3, 3]> source ← ti32[3, 3] {}
     mut tensor<i32, [3, 3]> destination ← ti32[3, 3] {}
 
@@ -30,7 +30,7 @@ main {
 
     for range 1 ‥ rows - 1 let r {
         for range 1 ‥ cols - 1 let c {
-            let int value ← source[[r - 1, c]] + source[[r + 1, c]]
+            let signed value ← source[[r - 1, c]] + source[[r + 1, c]]
             let i32 cell ← value / 2 + source[[r + 1, c]]
             destination[[r, c]] ← cell
         }

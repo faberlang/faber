@@ -40,7 +40,7 @@ import from "norma:console"
 # receiver — a clone that shared the flat storage, so `t` was overwritten.
 # The `t` line below is the parity pin.
 
-fn consume(tf32[4] filled, int tag) → void {
+fn consume(tf32[4] filled, signed tag) → void {
     console.out ⇇ "§\n"(filled.flatten())
     console.out ⇇ "§\n"(tag)
 }

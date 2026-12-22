@@ -23,7 +23,7 @@ fn empty_probandum_suite_lowers_without_diagnostics() {
 #[test]
 fn async_test_and_hook_postures_are_per_body() {
     let accepted = r#"
-functio fetch() fiet → numerus { redde 1 }
+functio fetch() fiet → signatus { redde 1 }
 probandum "suite" {
     praeparabit { exspecta fetch() }
     postpara fiet { exspecta fetch() }
@@ -34,12 +34,12 @@ probandum "suite" {
     let found = diagnostic_ids(accepted);
     assert!(found.is_empty(), "async contexts rejected: {found:?}");
     for body in [
-        "praepara { sit numerus x ↢ fetch() } proba \"x\" {}",
-        "postpara { sit numerus x ↢ fetch() } proba \"x\" {}",
-        "proba \"x\" { sit numerus x ↢ fetch() }",
+        "praepara { sit signatus x ↢ fetch() } proba \"x\" {}",
+        "postpara { sit signatus x ↢ fetch() } proba \"x\" {}",
+        "proba \"x\" { sit signatus x ↢ fetch() }",
     ] {
         let source = format!(
-            "functio fetch() fiet → numerus {{ redde 1 }} probandum \"suite\" {{ praeparabit {{}} {body} }}"
+            "functio fetch() fiet → signatus {{ redde 1 }} probandum \"suite\" {{ praeparabit {{}} {body} }}"
         );
         let found = diagnostic_ids(&source);
         assert!(
@@ -52,7 +52,7 @@ probandum "suite" {
 #[test]
 fn inherited_async_hooks_preserve_case_posture() {
     let source = r#"
-functio fetch() fiet → numerus { redde 1 }
+functio fetch() fiet → signatus { redde 1 }
 probandum "inherited" {
     praeparabit omnia { exspecta fetch() }
     probandum "nested" { proba "with hook" { adfirma verum } }
@@ -93,10 +93,10 @@ probandum "not inherited" {
     assert!(metadata.hook_bodies.is_empty());
 
     let rejected = r#"
-functio fetch() fiet → numerus { redde 1 }
+functio fetch() fiet → signatus { redde 1 }
 probandum "outer" {
     praeparabit omnia { exspecta fetch() }
-    probandum "nested" { proba "sync" { sit numerus x ↢ fetch() } }
+    probandum "nested" { proba "sync" { sit signatus x ↢ fetch() } }
 }
 "#;
     let found = diagnostic_ids(rejected);

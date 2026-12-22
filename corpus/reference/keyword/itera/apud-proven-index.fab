@@ -43,7 +43,7 @@ main {
     let list<f32> xs ← [1.0, 2.0, 3.0]
     let tf32[3] a ← xs ↦ tensor<f32, [3]>
     let tf32[3] b ← [10.0, 20.0, 30.0] ↦ tensor<f32, [3]>
-    let trapping<int, 0 ‥ 3> k ← 2
+    let trapping<signed, 0 ‥ 3> k ← 2
     console.out ⇇ "§\n"(sum_pair(a, b) + b[k])
 }
 

@@ -5,7 +5,7 @@ diagnostics = ["E1228"]
 +++ faber
 import from "norma:console"
 
-fn tag<via V ∈ [low, high]>(int x) → int {
+fn tag<via V ∈ [low, high]>(signed x) → signed {
     return x
 }
 

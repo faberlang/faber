@@ -26,7 +26,7 @@ fn sexp_variant_arities_are_checked_before_reading_fields() {
             "{text}"
         );
     }
-    for text in ["(int)", "(float 0 1)"] {
+    for text in ["(signed)", "(float 0 1)"] {
         assert!(
             read_const_value(&parse_text(text).unwrap()).is_err(),
             "{text}"

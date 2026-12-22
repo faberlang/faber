@@ -39,15 +39,15 @@ import from "norma:console"
 
 main {
     let list<string> labels ← ["one", "two", "three"]
-    let list<int> values ← [1, 2, 3]
+    let list<signed> values ← [1, 2, 3]
 
     for from labels with values let label with value {
         console.out ⇇ "§\n"(label)
         console.out ⇇ "§\n"(value)
     }
 
-    let list<int> left ← [10, 20, 30]
-    let list<int> right ← [1, 2, 3]
+    let list<signed> left ← [10, 20, 30]
+    let list<signed> right ← [1, 2, 3]
 
     for from left with right let a with b {
         console.out ⇇ "§\n"(a - b)

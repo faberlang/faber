@@ -9,12 +9,12 @@ import from "norma:console"
 
 # A compositional bound that lands negative still evaluates every operand
 # once at entry and yields the operator's identity: the reduction is empty.
-fn left() → int {
+fn left() → signed {
     console.out ⇇ "§\n"("left")
     return -3
 }
 
-fn right() → int {
+fn right() → signed {
     console.out ⇇ "§\n"("right")
     return 0
 }

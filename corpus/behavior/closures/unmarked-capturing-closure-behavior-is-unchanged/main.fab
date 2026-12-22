@@ -8,6 +8,6 @@ check_only = true
 
 +++ faber
 incipit {
-    sit numerus seed ← 2
-    sit _ closure ← functio (numerus value) ∴ value + seed
+    sit signatus seed ← 2
+    sit _ closure ← functio (signatus value) ∴ value + seed
 }

@@ -99,11 +99,11 @@ fn static_signature_pair_checks_require_an_authored_static_mark() {
 fn collects_authored_function_and_closure_marks() {
     let fixture = analyze_source_la(
         r"
-functio duplica(numerus x) purus generis → numerus { redde x + x }
-functio ordinaria() → numerus { redde 1 }
+functio duplica(signatus x) purus generis → signatus { redde x + x }
+functio ordinaria() → signatus { redde 1 }
 incipit {
-    sit (numerus) generis → numerus f ← functio (numerus n) generis → numerus ∴ n + 1
-    sit (numerus) → numerus g ← functio (numerus n) → numerus ∴ n + 1
+    sit (signatus) generis → signatus f ← functio (signatus n) generis → signatus ∴ n + 1
+    sit (signatus) → signatus g ← functio (signatus n) → signatus ∴ n + 1
 }
 ",
     );
@@ -142,15 +142,15 @@ incipit {
 fn collects_methods_interfaces_and_nested_capture() {
     let fixture = analyze_source_la(
         r"
-implendum Lectum { functio lege() generis → numerus }
+implendum Lectum { functio lege() generis → signatus }
 genus Capsa {
-    functio lege() generis → numerus { redde 1 }
+    functio lege() generis → signatus { redde 1 }
 }
-functio lente() fiet → numerus { redde 1 }
+functio lente() fiet → signatus { redde 1 }
 incipit {
-    sit numerus x ← 2
-    sit () captura → numerus f ← functio () captura → numerus ∴ x
-    sit () → () generis → numerus g ← functio () → () generis → numerus ∴ functio () generis → numerus ∴ 1
+    sit signatus x ← 2
+    sit () captura → signatus f ← functio () captura → signatus ∴ x
+    sit () → () generis → signatus g ← functio () → () generis → signatus ∴ functio () generis → signatus ∴ 1
 }
 ",
     );
@@ -177,8 +177,8 @@ fn static_rejects_capture_and_async_pairs_and_inner_capture_closures() {
     assert_has_only_id_la(
         r"
 incipit {
-    sit numerus x ← 1
-    sit () captura generis → numerus f ← functio () captura generis → numerus ∴ x
+    sit signatus x ← 1
+    sit () captura generis → signatus f ← functio () captura generis → signatus ∴ x
 }
 ",
         DiagnosticId::StaticCaptureForbidden,
@@ -186,8 +186,8 @@ incipit {
 
     assert_has_only_id_la(
         r"
-functio f(numerus x) generis → () captura → numerus {
-    redde functio () captura → numerus ∴ x
+functio f(signatus x) generis → () captura → signatus {
+    redde functio () captura → signatus ∴ x
 }
 ",
         DiagnosticId::StaticCaptureForbidden,
@@ -195,7 +195,7 @@ functio f(numerus x) generis → () captura → numerus {
 
     assert_has_only_id_la(
         r"
-functio pete() generis fiet → numerus { redde 1 }
+functio pete() generis fiet → signatus { redde 1 }
 ",
         DiagnosticId::StaticAsyncForbidden,
     );
@@ -203,7 +203,7 @@ functio pete() generis fiet → numerus { redde 1 }
     assert_has_only_id_la(
         r"
 implendum Servus {
-    functio pete() generis fiet → numerus
+    functio pete() generis fiet → signatus
 }
 ",
         DiagnosticId::StaticAsyncForbidden,
@@ -212,7 +212,7 @@ implendum Servus {
     assert_has_only_id_la(
         r"
 genus Servus {
-    functio pete() generis fiet → numerus { redde 1 }
+    functio pete() generis fiet → signatus { redde 1 }
 }
 ",
         DiagnosticId::StaticAsyncForbidden,
@@ -221,10 +221,10 @@ genus Servus {
     // Non-static async and capturing closures remain accepted.
     assert_accepts_la(
         r"
-functio lente() fiet → numerus { redde 1 }
+functio lente() fiet → signatus { redde 1 }
 incipit {
-    sit numerus x ← 2
-    sit () captura → numerus f ← functio () captura → numerus ∴ x
+    sit signatus x ← 2
+    sit () captura → signatus f ← functio () captura → signatus ∴ x
 }
 ",
     );
@@ -235,17 +235,17 @@ fn static_allows_scalars_bounded_buffers_and_non_allocating_unbounded_reads() {
     assert_accepts_la(
         r#"
 implendum Mensura {
-    functio gradus() generis → numerus
+    functio gradus() generis → signatus
 }
 genus Punctum {
-    sit numerus x
+    sit signatus x
     sit f32 y
 
-    functio summa(numerus a) generis → numerus {
+    functio summa(signatus a) generis → signatus {
         redde ego.x + a
     }
 }
-functio longitudo_textus(textus s) generis → numerus {
+functio longitudo_textus(textus s) generis → signatus {
     redde s.longitudo()
 }
 functio redde_param(textus s) generis → textus {
@@ -254,16 +254,16 @@ functio redde_param(textus s) generis → textus {
 functio comparat_textus(textus a, textus b) generis → bivalens {
     redde a ≡ b
 }
-functio mensura_directa(Mensura m) generis → numerus {
+functio mensura_directa(Mensura m) generis → signatus {
     sit Mensura alias ← m
     redde alias.gradus()
 }
-functio terminata(Punctum p, varia lista<numerus, magnitudo 8> xs) generis → numerus {
+functio terminata(Punctum p, varia lista<signatus, magnitudo 8> xs) generis → signatus {
     sit textus<magnitudo 5> s ← "salve"
     sit textus lit ← "salve"
-    sit ratio<x: numerus, y: f32> r ← ratio<x: numerus, y: f32> { x = 3, y = 1.5 }
+    sit ratio<x: signatus, y: f32> r ← ratio<x: signatus, y: f32> { x = 3, y = 1.5 }
     fac { xs.appende(p.summa(r.x)) } cape err {}
-    sit lista<numerus, magnitudo 8> dup ← exemplum xs
+    sit lista<signatus, magnitudo 8> dup ← exemplum xs
     redde s.longitudo() + lit.longitudo() + dup.longitudo()
 }
 "#,
@@ -297,7 +297,7 @@ functio f() generis → textus {
     // FormatCall ("§")
     let errors = assert_has_only_id_la(
         r#"
-functio f(numerus n) generis → textus {
+functio f(signatus n) generis → textus {
     redde "n=§"(n)
 }
 "#,
@@ -308,7 +308,7 @@ functio f(numerus n) generis → textus {
     // Format operator (¶)
     let errors = assert_has_only_id_la(
         r#"
-functio f(numerus n) generis → textus {
+functio f(signatus n) generis → textus {
     redde n ¶ "d"
 }
 "#,
@@ -319,7 +319,7 @@ functio f(numerus n) generis → textus {
     // Unbounded array literal
     let errors = assert_has_only_id_la(
         r"
-functio f() generis → lista<numerus> {
+functio f() generis → lista<signatus> {
     redde [1, 2, 3]
 }
 ",
@@ -331,9 +331,9 @@ functio f() generis → lista<numerus> {
     let errors = assert_has_only_id_la(
         r"
 genus Arca {
-    sit lista<numerus> res
+    sit lista<signatus> res
 }
-functio f(lista<numerus> xs) generis → Arca {
+functio f(lista<signatus> xs) generis → Arca {
     redde Arca { res ← xs }
 }
 ",
@@ -344,7 +344,7 @@ functio f(lista<numerus> xs) generis → Arca {
     // Tuple containing unbounded element
     let errors = assert_has_only_id_la(
         r"
-functio f(textus s) generis → iuncta<numerus, textus> {
+functio f(textus s) generis → iuncta<signatus, textus> {
     redde [1, s]
 }
 ",
@@ -355,8 +355,8 @@ functio f(textus s) generis → iuncta<numerus, textus> {
     // Copy of unbounded value (binding + assignment)
     let errors = assert_has_only_id_la(
         r"
-functio f(lista<numerus> xs) generis → lista<numerus> {
-    varia lista<numerus> dup ← exemplum xs
+functio f(lista<signatus> xs) generis → lista<signatus> {
+    varia lista<signatus> dup ← exemplum xs
     dup ← exemplum xs
     redde dup
 }
@@ -368,7 +368,7 @@ functio f(lista<numerus> xs) generis → lista<numerus> {
     // Conversion to unbounded integer `inf`
     let errors = assert_has_only_id_la(
         r"
-functio f(numerus n) generis → inf {
+functio f(signatus n) generis → inf {
     redde n ↦ inf
 }
 ",
@@ -379,7 +379,7 @@ functio f(numerus n) generis → inf {
     // Unbounded receiver growth (`.appende`)
     let errors = assert_has_only_id_la(
         r"
-functio f(varia lista<numerus> xs) generis → vacuum {
+functio f(varia lista<signatus> xs) generis → vacuum {
     xs.appende(1)
 }
 ",
@@ -391,7 +391,7 @@ functio f(varia lista<numerus> xs) generis → vacuum {
     let errors = assert_has_only_id_la(
         r#"
 incipit {
-    sit (numerus) generis → textus f ← functio (numerus n) generis → textus ∴ "x=§"(n)
+    sit (signatus) generis → textus f ← functio (signatus n) generis → textus ∴ "x=§"(n)
 }
 "#,
         DiagnosticId::StaticAllocationForbidden,
@@ -404,13 +404,13 @@ fn static_rejects_interface_boxing() {
     let errors = assert_has_only_id_la(
         r"
 implendum Lectum {
-    functio lege() generis → numerus
+    functio lege() generis → signatus
 }
 genus Liber implet Lectum {
-    sit numerus paginae
-    functio lege() generis → numerus { redde ego.paginae }
+    sit signatus paginae
+    functio lege() generis → signatus { redde ego.paginae }
 }
-functio in_capsu(Liber l) generis → numerus {
+functio in_capsu(Liber l) generis → signatus {
     sit Lectum p ← l
     redde p.lege()
 }
@@ -422,11 +422,11 @@ functio in_capsu(Liber l) generis → numerus {
     let errors = assert_has_only_id_la(
         r"
 implendum Lectum {
-    functio lege() generis → numerus
+    functio lege() generis → signatus
 }
 genus Liber implet Lectum {
-    sit numerus paginae
-    functio lege() generis → numerus { redde ego.paginae }
+    sit signatus paginae
+    functio lege() generis → signatus { redde ego.paginae }
 }
 functio redde_pactum(Liber l) generis → Lectum {
     redde l
@@ -442,22 +442,22 @@ fn static_rejects_interface_boxing_in_same_module_method_arguments() {
     let errors = assert_has_only_id_la(
         r"
 implendum Lectum {
-    functio lege() generis → numerus
+    functio lege() generis → signatus
 }
 genus Liber implet Lectum {
-    sit numerus paginae
-    functio lege() generis → numerus { redde ego.paginae }
+    sit signatus paginae
+    functio lege() generis → signatus { redde ego.paginae }
 }
 genus Capsa {
-    functio accipit(Lectum x) generis → numerus { redde x.lege() }
+    functio accipit(Lectum x) generis → signatus { redde x.lege() }
 }
 implendum Portus {
-    functio accipit(Lectum x) generis → numerus
+    functio accipit(Lectum x) generis → signatus
 }
-functio per_genus(Capsa c, Liber l) generis → numerus {
+functio per_genus(Capsa c, Liber l) generis → signatus {
     redde c.accipit(l)
 }
-functio per_implendum(Portus p, Liber l) generis → numerus {
+functio per_implendum(Portus p, Liber l) generis → signatus {
     redde p.accipit(l)
 }
 ",
@@ -469,18 +469,18 @@ functio per_implendum(Portus p, Liber l) generis → numerus {
     assert_accepts_la(
         r"
 implendum Lectum {
-    functio lege() generis → numerus
+    functio lege() generis → signatus
 }
 genus Capsa {
-    functio accipit(Lectum x) generis → numerus { redde x.lege() }
+    functio accipit(Lectum x) generis → signatus { redde x.lege() }
 }
 implendum Portus {
-    functio accipit(Lectum x) generis → numerus
+    functio accipit(Lectum x) generis → signatus
 }
-functio per_genus(Capsa c, Lectum x) generis → numerus {
+functio per_genus(Capsa c, Lectum x) generis → signatus {
     redde c.accipit(x)
 }
-functio per_implendum(Portus p, Lectum x) generis → numerus {
+functio per_implendum(Portus p, Lectum x) generis → signatus {
     redde p.accipit(x)
 }
 ",
@@ -613,9 +613,9 @@ fn static_rejects_interface_boxing_in_imported_method_and_namespace_arguments() 
     let boxing = analyze_source_with_import_contract_la(
         r#"
 importa ex "./lib" sit lib
-functio a(lib.Capsa c, lib.Liber l) generis → numerus { redde c.accipit(l) }
-functio b(lib.Portus p, lib.Liber l) generis → numerus { redde p.accipit(l) }
-functio c(lib.Liber l) generis → numerus { redde lib.accipit_fn(l) }
+functio a(lib.Capsa c, lib.Liber l) generis → signatus { redde c.accipit(l) }
+functio b(lib.Portus p, lib.Liber l) generis → signatus { redde p.accipit(l) }
+functio c(lib.Liber l) generis → signatus { redde lib.accipit_fn(l) }
 "#,
         namespace_exports.clone(),
         file_interfaces.clone(),
@@ -636,9 +636,9 @@ functio c(lib.Liber l) generis → numerus { redde lib.accipit_fn(l) }
     let passthrough = analyze_source_with_import_contract_la(
         r#"
 importa ex "./lib" sit lib
-functio a(lib.Capsa c, lib.Lectum x) generis → numerus { redde c.accipit(x) }
-functio b(lib.Portus p, lib.Lectum x) generis → numerus { redde p.accipit(x) }
-functio c(lib.Lectum x) generis → numerus { redde lib.accipit_fn(x) }
+functio a(lib.Capsa c, lib.Lectum x) generis → signatus { redde c.accipit(x) }
+functio b(lib.Portus p, lib.Lectum x) generis → signatus { redde p.accipit(x) }
+functio c(lib.Lectum x) generis → signatus { redde lib.accipit_fn(x) }
 "#,
         namespace_exports,
         file_interfaces,
@@ -659,16 +659,16 @@ fn static_checks_same_module_callees_methods_and_closure_bindings() {
     // Same-module unlabeled effect-free function settles static and is allowed
     assert_accepts_la(
         r"
-functio ordinaria(numerus x) → numerus { redde x + 1 }
-functio voca(numerus x) generis → numerus { redde ordinaria(x) }
+functio ordinaria(signatus x) → signatus { redde x + 1 }
+functio voca(signatus x) generis → signatus { redde ordinaria(x) }
 ",
     );
 
     // Same-module authored static function allowed
     assert_accepts_la(
         r"
-functio parva(numerus x) generis → numerus { redde x + 1 }
-functio voca(numerus x) generis → numerus { redde parva(x) }
+functio parva(signatus x) generis → signatus { redde x + 1 }
+functio voca(signatus x) generis → signatus { redde parva(x) }
 ",
     );
 
@@ -676,18 +676,18 @@ functio voca(numerus x) generis → numerus { redde parva(x) }
     assert_accepts_la(
         r"
 genus Faber {
-    functio fac(numerus x) → numerus { redde x + 1 }
+    functio fac(signatus x) → signatus { redde x + 1 }
 }
-functio voca(Faber f) generis → numerus { redde f.fac(1) }
+functio voca(Faber f) generis → signatus { redde f.fac(1) }
 ",
     );
 
     assert_has_only_id_la(
         r"
 implendum Opus {
-    functio fac(numerus x) → numerus
+    functio fac(signatus x) → signatus
 }
-functio voca(Opus o) generis → numerus { redde o.fac(1) }
+functio voca(Opus o) generis → signatus { redde o.fac(1) }
 ",
         DiagnosticId::StaticCallForbidden,
     );
@@ -695,7 +695,7 @@ functio voca(Opus o) generis → numerus { redde o.fac(1) }
     // Closure-valued binding: static function-type param allowed; non-static refused
     assert_accepts_la(
         r"
-functio applica((numerus) generis → numerus f, numerus x) generis → numerus {
+functio applica((signatus) generis → signatus f, signatus x) generis → signatus {
     redde f(x)
 }
 ",
@@ -703,7 +703,7 @@ functio applica((numerus) generis → numerus f, numerus x) generis → numerus 
 
     assert_has_only_id_la(
         r"
-functio applica((numerus) → numerus f, numerus x) generis → numerus {
+functio applica((signatus) → signatus f, signatus x) generis → signatus {
     redde f(x)
 }
 ",
@@ -713,7 +713,7 @@ functio applica((numerus) → numerus f, numerus x) generis → numerus {
     // Non-static caller calling a binding stays allowed (mirrors static-modifier-run-and-reemit)
     assert_accepts_la(
         r"
-functio applica((numerus) → numerus f, numerus x) → numerus {
+functio applica((signatus) → signatus f, signatus x) → signatus {
     redde f(x)
 }
 ",
@@ -787,9 +787,9 @@ fn static_checks_imported_namespace_struct_and_interface_contracts() {
         let fixture = analyze_source_with_import_contract_la(
             r#"
 importa ex "./lib" sit lib
-functio a() generis → numerus { redde lib.auxilium() }
-functio b(lib.Machina m) generis → numerus { redde m.lege() }
-functio c(lib.Pactum p) generis → numerus { redde p.lege() }
+functio a() generis → signatus { redde lib.auxilium() }
+functio b(lib.Machina m) generis → signatus { redde m.lege() }
+functio c(lib.Pactum p) generis → signatus { redde p.lege() }
 "#,
             namespace_exports,
             file_interfaces,
@@ -823,12 +823,12 @@ functio c(lib.Pactum p) generis → numerus { redde p.lege() }
 #[test]
 fn unlabeled_allocating_chain_is_silent_but_static_caller_is_refused() {
     let chain = r#"
-functio alloca(numerus n) → textus { redde "n=§"(n) }
-functio media(numerus n) → textus { redde alloca(n) }
+functio alloca(signatus n) → textus { redde "n=§"(n) }
+functio media(signatus n) → textus { redde alloca(n) }
 "#;
     assert_accepts_la(chain);
     let source =
-        format!("{chain}\nfunctio voca(numerus n) generis → textus {{ redde media(n) }}\n");
+        format!("{chain}\nfunctio voca(signatus n) generis → textus {{ redde media(n) }}\n");
     assert_has_only_id_la(&source, DiagnosticId::StaticCallForbidden);
 }
 
@@ -836,13 +836,13 @@ functio media(numerus n) → textus { redde alloca(n) }
 fn unlabeled_method_allocating_chain_is_refused_by_static_caller() {
     let chain = r#"
 genus Faber {
-    functio alloca(numerus n) → textus { redde "n=§"(n) }
-    functio media(Faber other, numerus n) → textus { redde other.alloca(n) }
+    functio alloca(signatus n) → textus { redde "n=§"(n) }
+    functio media(Faber other, signatus n) → textus { redde other.alloca(n) }
 }
 "#;
     assert_accepts_la(chain);
     let source = format!(
-        "{chain}\nfunctio voca(Faber f, numerus n) generis → textus {{ redde f.media(f, n) }}\n"
+        "{chain}\nfunctio voca(Faber f, signatus n) generis → textus {{ redde f.media(f, n) }}\n"
     );
     assert_has_only_id_la(&source, DiagnosticId::StaticCallForbidden);
 }
@@ -851,22 +851,22 @@ genus Faber {
 fn static_accepts_unlabeled_effect_free_chain_methods_and_mutual_recursion() {
     assert_accepts_la(
         r"
-functio folium(numerus x) → numerus { redde x + 1 }
-functio media(numerus x) → numerus { redde folium(x) * 2 }
-functio par(numerus n) → bivalens {
+functio folium(signatus x) → signatus { redde x + 1 }
+functio media(signatus x) → signatus { redde folium(x) * 2 }
+functio par(signatus n) → bivalens {
     si n ≡ 0 ergo redde verum
     redde impar(n - 1)
 }
-functio impar(numerus n) → bivalens {
+functio impar(signatus n) → bivalens {
     si n ≡ 0 ergo redde falsum
     redde par(n - 1)
 }
 genus Computor {
-    sit numerus basis
-    functio adde(numerus x) → numerus { redde ego.basis + folium(x) }
-    functio duplex(Computor other, numerus x) → numerus { redde ego.adde(x) + other.adde(x) }
+    sit signatus basis
+    functio adde(signatus x) → signatus { redde ego.basis + folium(x) }
+    functio duplex(Computor other, signatus x) → signatus { redde ego.adde(x) + other.adde(x) }
 }
-functio summa(Computor c, numerus n) generis → numerus {
+functio summa(Computor c, signatus n) generis → signatus {
     si par(n) {
         redde media(n) + c.duplex(c, n)
     }
@@ -882,58 +882,58 @@ fn static_refuses_unlabeled_chains_with_copy_growth_boxing_capture_or_async() {
         // Copy argument
         (
             r"
-functio dup(copy lista<numerus> xs) → numerus { redde xs.longitudo() }
-functio media(lista<numerus> xs) → numerus { redde dup(copy xs) }
+functio dup(copy lista<signatus> xs) → signatus { redde xs.longitudo() }
+functio media(lista<signatus> xs) → signatus { redde dup(copy xs) }
 ",
-            "functio voca(lista<numerus> xs) generis → numerus { redde media(xs) }",
+            "functio voca(lista<signatus> xs) generis → signatus { redde media(xs) }",
         ),
         // Unbounded receiver growth
         (
             r"
-functio cresce(varia lista<numerus> xs) → vacuum { xs.appende(1) }
-functio media(varia lista<numerus> xs) → vacuum { cresce(in xs) }
+functio cresce(varia lista<signatus> xs) → vacuum { xs.appende(1) }
+functio media(varia lista<signatus> xs) → vacuum { cresce(in xs) }
 ",
-            "functio voca(varia lista<numerus> xs) generis → vacuum { media(in xs) }",
+            "functio voca(varia lista<signatus> xs) generis → vacuum { media(in xs) }",
         ),
         // Interface boxing in argument position
         (
             r"
-implendum Lectum { functio lege() generis → numerus }
+implendum Lectum { functio lege() generis → signatus }
 genus Liber implet Lectum {
-    sit numerus paginae
-    functio lege() generis → numerus { redde ego.paginae }
+    sit signatus paginae
+    functio lege() generis → signatus { redde ego.paginae }
 }
-functio accipit(Lectum p) → numerus { redde p.lege() }
-functio media(Liber l) → numerus { redde accipit(l) }
+functio accipit(Lectum p) → signatus { redde p.lege() }
+functio media(Liber l) → signatus { redde accipit(l) }
 ",
-            "functio voca(Liber l) generis → numerus { redde media(l) }",
+            "functio voca(Liber l) generis → signatus { redde media(l) }",
         ),
         // Capturing closure formation
         (
             r"
-functio crea(numerus x) → () captura → numerus { redde functio () captura → numerus ∴ x }
-functio media(numerus x) → numerus {
-    sit () captura → numerus f ← crea(x)
+functio crea(signatus x) → () captura → signatus { redde functio () captura → signatus ∴ x }
+functio media(signatus x) → signatus {
+    sit () captura → signatus f ← crea(x)
     redde x
 }
 ",
-            "functio voca(numerus x) generis → numerus { redde media(x) }",
+            "functio voca(signatus x) generis → signatus { redde media(x) }",
         ),
         // Unlabeled async callee
         (
             r"
-functio lente() fiet → numerus { redde 1 }
-functio media() → fiet<numerus> { redde lente() }
+functio lente() fiet → signatus { redde 1 }
+functio media() → fiet<signatus> { redde lente() }
 ",
-            "functio voca() generis → fiet<numerus> { redde media() }",
+            "functio voca() generis → fiet<signatus> { redde media() }",
         ),
         // Indirect non-static function-value call
         (
             r"
-functio applica((numerus) → numerus f, numerus x) → numerus { redde f(x) }
-functio media((numerus) → numerus f, numerus x) → numerus { redde applica(f, x) }
+functio applica((signatus) → signatus f, signatus x) → signatus { redde f(x) }
+functio media((signatus) → signatus f, signatus x) → signatus { redde applica(f, x) }
 ",
-            "functio voca((numerus) → numerus f, numerus x) generis → numerus { redde media(f, x) }",
+            "functio voca((signatus) → signatus f, signatus x) generis → signatus { redde media(f, x) }",
         ),
     ];
 
@@ -948,28 +948,28 @@ functio media((numerus) → numerus f, numerus x) → numerus { redde applica(f,
 fn interface_dispatch_stays_signature_only_even_when_implementor_body_is_clean() {
     let base = r"
 implendum Lectum {
-    functio lege() → numerus
+    functio lege() → signatus
 }
 genus Liber implet Lectum {
-    sit numerus paginae
-    functio lege() → numerus { redde ego.paginae }
+    sit signatus paginae
+    functio lege() → signatus { redde ego.paginae }
 }
 ";
     // Direct call on concrete Liber uses settled struct method fact and accepts.
     assert_accepts_la(&format!(
-        "{base}\nfunctio per_genus(Liber l) generis → numerus {{ redde l.lege() }}\n"
+        "{base}\nfunctio per_genus(Liber l) generis → signatus {{ redde l.lege() }}\n"
     ));
     // Dispatch through unlabeled interface stays signature-only and refuses E1810.
     assert_has_only_id_la(
         &format!(
-            "{base}\nfunctio per_implendum(Lectum p) generis → numerus {{ redde p.lege() }}\n"
+            "{base}\nfunctio per_implendum(Lectum p) generis → signatus {{ redde p.lege() }}\n"
         ),
         DiagnosticId::StaticCallForbidden,
     );
     // Unlabeled wrapper calling through unlabeled interface also settles non-static.
     assert_has_only_id_la(
         &format!(
-            "{base}\nfunctio media(Lectum p) → numerus {{ redde p.lege() }}\nfunctio voca(Lectum p) generis → numerus {{ redde media(p) }}\n"
+            "{base}\nfunctio media(Lectum p) → signatus {{ redde p.lege() }}\nfunctio voca(Lectum p) generis → signatus {{ redde media(p) }}\n"
         ),
         DiagnosticId::StaticCallForbidden,
     );
@@ -1008,8 +1008,8 @@ fn unlabeled_wrapper_over_imported_callable_respects_imported_signature_only() {
         let fixture = analyze_source_with_import_contract_la(
             r#"
 importa ex "./lib" sit lib
-functio media() → numerus { redde lib.auxilium() }
-functio voca() generis → numerus { redde media() }
+functio media() → signatus { redde lib.auxilium() }
+functio voca() generis → signatus { redde media() }
 "#,
             namespace_exports,
             file_interfaces,
@@ -1041,8 +1041,8 @@ fn authored_static_mark_is_never_downgraded_during_verification() {
     // while `voca` calling `fracta` directly must not receive a downgraded E1810.
     let errors = assert_has_only_id_la(
         r#"
-functio fracta(numerus n) generis → textus { redde "alloc=§"(n) }
-functio voca(numerus n) generis → textus { redde fracta(n) }
+functio fracta(signatus n) generis → textus { redde "alloc=§"(n) }
+functio voca(signatus n) generis → textus { redde fracta(n) }
 "#,
         DiagnosticId::StaticAllocationForbidden,
     );
@@ -1076,8 +1076,8 @@ fn unlabeled_pure_wrapper_respects_imported_signature_only() {
         let fixture = analyze_source_with_import_contract_la(
             r#"
 importa ex "./lib" sit lib
-functio media() → numerus { redde lib.auxilium() }
-functio voca() purus → numerus { redde media() }
+functio media() → signatus { redde lib.auxilium() }
+functio voca() purus → signatus { redde media() }
 "#,
             BTreeMap::from([(
                 "lib".into(),
@@ -1102,8 +1102,8 @@ fn allocating_intrinsic_methods_and_read_line_are_rejected_in_static() {
     let errors = assert_has_only_id_la(
         r#"
 functio f1(textus s) generis → textus { redde s.recide() }
-functio f2(lista<numerus, magnitudo 4> xs) generis → lista<numerus> { redde xs.ordinata() }
-functio f3(tabula<textus, numerus> m) generis → lista<textus> { redde m.claves() }
+functio f2(lista<signatus, magnitudo 4> xs) generis → lista<signatus> { redde xs.ordinata() }
+functio f3(tabula<textus, signatus> m) generis → lista<textus> { redde m.claves() }
 functio f4() generis → textus ∪ nihil { redde lege }
 "#,
         DiagnosticId::StaticAllocationForbidden,
@@ -1113,11 +1113,11 @@ functio f4() generis → textus ∪ nihil { redde lege }
     // Non-allocating intrinsic methods remain accepted in `generis`.
     assert_accepts_la(
         r#"
-functio ok_reads(textus s, lista<numerus, magnitudo 4> xs, matrix<f64, [2, 2]> m) generis → numerus {
+functio ok_reads(textus s, lista<signatus, magnitudo 4> xs, matrix<f64, [2, 2]> m) generis → signatus {
     sit matrix<f64, [2, 2]> m2 ← m.transpose()
-    redde s.longitudo() + xs.longitudo() + (m2.longitudo() ↦ numerus)
+    redde s.longitudo() + xs.longitudo() + (m2.longitudo() ↦ signatus)
 }
-functio ok_append(varia lista<numerus, magnitudo 4> xs) generis {
+functio ok_append(varia lista<signatus, magnitudo 4> xs) generis {
     fac { xs.appende(1) } cape err {}
 }
 "#,
@@ -1139,11 +1139,11 @@ functio caller(textus s) generis → textus { redde wrapper(s) }
 fn settled_static_closures_tracks_authored_and_inferred_static_closures() {
     let fixture = analyze_source_la(
         r#"
-functio usa() → numerus {
-    sit numerus k ← 3
-    sit (numerus) generis → numerus f_authored ← functio (numerus x) generis → numerus ∴ x * 2
-    sit (numerus) → numerus f_inferred ← functio (numerus x) → numerus ∴ x + 1
-    sit (numerus) captura → numerus f_capturing ← functio (numerus x) captura → numerus ∴ x + k
+functio usa() → signatus {
+    sit signatus k ← 3
+    sit (signatus) generis → signatus f_authored ← functio (signatus x) generis → signatus ∴ x * 2
+    sit (signatus) → signatus f_inferred ← functio (signatus x) → signatus ∴ x + 1
+    sit (signatus) captura → signatus f_capturing ← functio (signatus x) captura → signatus ∴ x + k
     sit (textus) → textus f_allocating ← functio (textus s) → textus ∴ s.recide()
     sit textus ignored ← f_allocating("a")
     redde f_authored(1) + f_inferred(2) + f_capturing(3) + ignored.longitudo()
@@ -1205,7 +1205,7 @@ fn pick_fn(bool flag) → (f32) pure static → f32 {
     return fn (f32 x) → f32 ∴ x + 2.0
 }
 
-fn run_capture(() capture pure → int f) → int {
+fn run_capture(() capture pure → signed f) → signed {
     return f()
 }
 
@@ -1219,8 +1219,8 @@ fn use_all(f32 x) → f32 {
     let BoxedOp h1 ← BoxedOp { op ← inc }
     let BoxedOp h2 ← BoxedOp { op ← fn (f32 y) → f32 ∴ y + 7.0 }
     let PureOp ∪ none maybe ← inc
-    let int bias ← 10
-    let int cap ← run_capture(fn () capture → int ∴ bias + 1)
+    let signed bias ← 10
+    let signed cap ← run_capture(fn () capture → signed ∴ bias + 1)
     let f32 chosen ← pick_fn(true)(x)
     let f32 maybe_val ← maybe ⊨ none ✓ 0.0 ✗ 1.0
     return apply(inc, x)
@@ -1247,13 +1247,13 @@ fn unannotated_mut_binding_keeps_plain_function_type_and_refuses_pure_static_slo
     // Reassigning an unannotated `mut` closure binding to an impure/allocating callable stays valid.
     let ok = analyze_en(
         r#"
-fn noisy(int x) → int {
+fn noisy(signed x) → signed {
     print x
     return x
 }
 
-fn check() → int {
-    mut _ f ← fn (int x) → int ∴ x + 1
+fn check() → signed {
+    mut _ f ← fn (signed x) → signed ∴ x + 1
     f ← noisy
     return f(4)
 }
@@ -1268,15 +1268,15 @@ fn check() → int {
     // Passing that unannotated `mut` binding (or a plain parameter) into a `pure`/`static` slot is rejected.
     for source in [
         r#"
-fn apply_static((int) static → int f, int x) → int { return f(x) }
-fn bad() → int {
-    mut _ f ← fn (int x) → int ∴ x + 1
+fn apply_static((signed) static → signed f, signed x) → signed { return f(x) }
+fn bad() → signed {
+    mut _ f ← fn (signed x) → signed ∴ x + 1
     return apply_static(f, 1)
 }
 "#,
         r#"
-fn apply_pure((int) pure → int f, int x) → int { return f(x) }
-fn bad((int) → int p) → int {
+fn apply_pure((signed) pure → signed f, signed x) → signed { return f(x) }
+fn bad((signed) → signed p) → signed {
     return apply_pure(p, 1)
 }
 "#,
@@ -1318,8 +1318,8 @@ fn bad(string s) → string { return apply_static(fn (string t) → string ∴ t
 "#,
         // `readonly` is explicit-only and never inferred on unlabeled closures.
         r#"
-fn apply_ro(() capture readonly → int f) → int { return f() }
-fn bad(int x) → int { return apply_ro(fn () capture → int ∴ x + 1) }
+fn apply_ro(() capture readonly → signed f) → signed { return f() }
+fn bad(signed x) → signed { return apply_ro(fn () capture → signed ∴ x + 1) }
 "#,
     ] {
         let fixture = analyze_en(source);
@@ -1337,10 +1337,10 @@ fn bad(int x) → int { return apply_ro(fn () capture → int ∴ x + 1) }
     // Unlabeled capturing closure mutating outer binding is rejected when coerced to `capture pure`.
     let capture_mut = analyze_en(
         r#"
-fn run_capture(() capture pure → int f) → int { return f() }
-fn bad() → int {
-    mut int x ← 1
-    return run_capture(fn () capture → int { x ↑ return x })
+fn run_capture(() capture pure → signed f) → signed { return f() }
+fn bad() → signed {
+    mut signed x ← 1
+    return run_capture(fn () capture → signed { x ↑ return x })
 }
 "#,
     );
@@ -1381,8 +1381,8 @@ fn higher_order_coercion_does_not_infer_across_imported_plain_functions() {
     let fixture = analyze_source_with_import_contract_la(
         r#"
 importa ex "./lib" sit { auxilium }
-functio applica(() generis → numerus f) → numerus { redde f() }
-functio mala() → numerus { redde applica(auxilium) }
+functio applica(() generis → signatus f) → signatus { redde f() }
+functio mala() → signatus { redde applica(auxilium) }
 "#,
         BTreeMap::from([(
             "lib".into(),
@@ -1412,7 +1412,7 @@ fn do_block_static_scope() {
     assert_accepts_la("incipit { fac generis { sit textus s ← \"salve\" } }");
     assert_accepts_la("incipit { fac generis { tacet } sit textus s ← \"salve §\"(1) }");
     assert_accepts_la(
-        "incipit { fac generis { sit (numerus) → textus f ← functio (numerus n) → textus ∴ \"salve §\"(n) } }",
+        "incipit { fac generis { sit (signatus) → textus f ← functio (signatus n) → textus ∴ \"salve §\"(n) } }",
     );
 }
 
@@ -1448,10 +1448,10 @@ fn assert_accepts_en(source: &str) {
 fn static_rejects_class_tensor_sparse_and_pages_construction() {
     // Class construction (explicit, default/empty, `from` copy-update, `copy`)
     for source in [
-        "class Box { let int x }\nfn mk(int v) static → Box { return Box { x ← v } }",
-        "class Box { let int x = 1 }\nfn mk() static → Box { return Box {} }",
-        "class Box { let int x }\nfn mk(Box orig) static → Box { return Box { x = 2 } from orig }",
-        "class Box { let int x }\nfn mk(Box orig) static → Box { let Box dup ← copy orig\n return dup }",
+        "class Box { let signed x }\nfn mk(signed v) static → Box { return Box { x ← v } }",
+        "class Box { let signed x = 1 }\nfn mk() static → Box { return Box {} }",
+        "class Box { let signed x }\nfn mk(Box orig) static → Box { return Box { x = 2 } from orig }",
+        "class Box { let signed x }\nfn mk(Box orig) static → Box { let Box dup ← copy orig\n return dup }",
     ] {
         let errors = assert_has_only_id_en(source, DiagnosticId::StaticAllocationForbidden);
         assert_eq!(allocation_families(&errors), vec!["genus"], "{source}");
@@ -1483,7 +1483,7 @@ fn static_rejects_class_tensor_sparse_and_pages_construction() {
             "sparsa",
         ),
         (
-            "fn mk(mut sparse<f32, [4]> s) static { let list<int, size 1> idx ← [0]\n s.set(idx, 1.0) }",
+            "fn mk(mut sparse<f32, [4]> s) static { let list<signed, size 1> idx ← [0]\n s.set(idx, 1.0) }",
             "sparsa",
         ),
         (
@@ -1517,7 +1517,7 @@ fn static_rejects_class_tensor_sparse_and_pages_construction() {
 
     // Unlabeled functions constructing these types settle non-static (static callers get E1810).
     for source in [
-        "class Box { let int x }\nfn mk(int v) → Box { return Box { x ← v } }\nfn caller(int v) static → Box { return mk(v) }",
+        "class Box { let signed x }\nfn mk(signed v) → Box { return Box { x ← v } }\nfn caller(signed v) static → Box { return mk(v) }",
         "fn mk() → tf32[4] { return tf32[4] {} }\nfn caller() static → tf32[4] { return mk() }",
         "fn mk() → sparse<f32, [4]> { return empty }\nfn caller() static → sparse<f32, [4]> { return mk() }",
         "fn mk(list<words[32], [32]> ws) → pages[1] { return ws ↦ pages[1] }\nfn caller(list<words[32], [32]> ws) static → pages[1] { return mk(ws) }",
@@ -1531,7 +1531,7 @@ fn static_allows_bare_string_literals_value_records_and_non_allocating_reads() {
     assert_accepts_en(
         r#"
 class Box {
-    mut int x
+    mut signed x
 }
 
 fn bare_return() static → string {
@@ -1564,12 +1564,12 @@ fn value_types_and_reads(
     sparse<f32, [4]> sp,
     ref pages[1] pg
 ) static → f32 {
-    let record<a: int, b: f32> rec ← record<a: int, b: f32> { a = b.x, b = 1.0 }
+    let record<a: signed, b: f32> rec ← record<a: signed, b: f32> { a = b.x, b = 1.0 }
     let vf32[4] vec ← vf32[4] {}
     let matrix<f32, [2, 2]> mat ← matrix<f32, [2, 2]> {}
     let string[2] bounded_s ← "hi"
-    let list<int, size 4> bounded_l ← [1, 2]
-    let list<int, size 1> idx ← [0]
+    let list<signed, size 4> bounded_l ← [1, 2]
+    let list<signed, size 1> idx ← [0]
     b.x ← rec.a + bounded_s.length() + bounded_l.length() + sp.count_nonzero()
     t[0] ← vec[0] + mat[[0, 0]] + sp.get(idx)
     let b32 word ← pg[0][0]
@@ -1588,7 +1588,7 @@ fn static_admits_borrowed_class_in_stack_aggregates_but_rejects_constructing_it(
     assert_accepts_en(
         r#"
 class Cell {
-    mut int value
+    mut signed value
 }
 
 class Box {
@@ -1603,7 +1603,7 @@ fn wrap_bounded(Cell input) static → list<Cell, size 2> {
     return [input, input]
 }
 
-fn wrap_tuple(Cell input) static → tuple<int, Cell> {
+fn wrap_tuple(Cell input) static → tuple<signed, Cell> {
     return [1, input]
 }
 
@@ -1619,7 +1619,7 @@ fn wrap_optional(Cell input, bool flag) static → Cell ∪ none {
     let errors = assert_has_only_id_en(
         r#"
 class Cell {
-    mut int value
+    mut signed value
 }
 
 fn alloc_inside_record() static → record<item: Cell> {
@@ -1639,11 +1639,11 @@ fn copy_record_with_class(record<item: Cell> r) static → record<item: Cell> {
 #[test]
 fn do_block_static_rejects_call_and_capture() {
     assert_has_only_id_la(
-        "functio voca((numerus) → numerus f) → vacuum { fac generis { sit numerus x ← f(1) } }",
+        "functio voca((signatus) → signatus f) → vacuum { fac generis { sit signatus x ← f(1) } }",
         DiagnosticId::StaticCallForbidden,
     );
     assert_has_only_id_la(
-        "incipit { sit numerus x ← 1 fac generis { sit () captura → numerus f ← functio () captura → numerus ∴ x } }",
+        "incipit { sit signatus x ← 1 fac generis { sit () captura → signatus f ← functio () captura → signatus ∴ x } }",
         DiagnosticId::StaticCaptureForbidden,
     );
 }

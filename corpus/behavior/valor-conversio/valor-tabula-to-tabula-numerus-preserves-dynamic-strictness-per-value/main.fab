@@ -10,9 +10,9 @@ importa ex "norma:console"
 
 incipit {
     sit tabula<textus, valor> raw ← { "count": "5" }
-    sit tabula<textus, numerus> fallback ← { "count": 0 }
-    sit tabula<textus, numerus> parsed ← raw ↦ tabula<textus, numerus> ⊥ fallback
-    sit lista<numerus> values ← parsed ↦ lista<numerus>
+    sit tabula<textus, signatus> fallback ← { "count": 0 }
+    sit tabula<textus, signatus> parsed ← raw ↦ tabula<textus, signatus> ⊥ fallback
+    sit lista<signatus> values ← parsed ↦ lista<signatus>
     console.out ⇇ "§\n"(values)
 }
 

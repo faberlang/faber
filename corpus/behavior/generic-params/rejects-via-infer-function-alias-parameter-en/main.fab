@@ -3,5 +3,5 @@ locale = "en"
 diagnostics = ["E0704"]
 
 +++ faber
-class Box<via V> { mut int value }
-type Handler = (Box<via _>) → int
+class Box<via V> { mut signed value }
+type Handler = (Box<via _>) → signed

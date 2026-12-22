@@ -18,7 +18,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    let list<int> xs ← [1, 2, 3]
-    let int s ← reduce via sum from xs let x while x ≺ 3 { return x }
+    let list<signed> xs ← [1, 2, 3]
+    let signed s ← reduce via sum from xs let x while x ≺ 3 { return x }
     console.out ⇇ "§\n"(s)
 }

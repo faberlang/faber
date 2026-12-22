@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio multiplica(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+functio multiplica(lista<signatus> a, lista<signatus> b) → lista<signatus> {
     redde a ⊙ b
 }
 
-functio divide(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+functio divide(lista<signatus> a, lista<signatus> b) → lista<signatus> {
     redde a ⊘ b
 }

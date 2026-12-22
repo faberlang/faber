@@ -5,7 +5,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    let list<int> li ← [1, 2, 3]
+    let list<signed> li ← [1, 2, 3]
     console.out ⇇ "li_hit=§\n"(2 ∈ li)
     console.out ⇇ "li_miss=§\n"(4 ∈ li)
     console.out ⇇ "li_not_hit=§\n"(4 ∉ li)
@@ -35,7 +35,7 @@ main {
     console.out ⇇ "lb_miss=§\n"(false ∈ lb)
     console.out ⇇ "lb_not=§\n"(false ∉ lb)
 
-    let set<int> si ← [10, 20, 30]
+    let set<signed> si ← [10, 20, 30]
     console.out ⇇ "si_hit=§\n"(20 ∈ si)
     console.out ⇇ "si_miss=§\n"(25 ∈ si)
     console.out ⇇ "si_not_hit=§\n"(25 ∉ si)
@@ -46,13 +46,13 @@ main {
     console.out ⇇ "ss_miss=§\n"("xy" ∈ ss)
     console.out ⇇ "ss_not=§\n"("xy" ∉ ss)
 
-    let map<string, int> ms ← { "alpha": 1, "beta": 2 }
+    let map<string, signed> ms ← { "alpha": 1, "beta": 2 }
     console.out ⇇ "ms_hit=§\n"("alpha" ∈ ms)
     console.out ⇇ "ms_miss=§\n"("gamma" ∈ ms)
     console.out ⇇ "ms_not_hit=§\n"("gamma" ∉ ms)
     console.out ⇇ "ms_not_miss=§\n"("beta" ∉ ms)
 
-    mut map<int, string> mi ← empty
+    mut map<signed, string> mi ← empty
     mi[7] ← "seven"
     mi[14] ← "fourteen"
     console.out ⇇ "mi_hit=§\n"(7 ∈ mi)
@@ -60,15 +60,15 @@ main {
     console.out ⇇ "mi_not_hit=§\n"(9 ∉ mi)
     console.out ⇇ "mi_not_miss=§\n"(14 ∉ mi)
 
-    let list<int> eli ← []
-    let set<int> esi ← []
-    let map<string, int> ems ← empty
+    let list<signed> eli ← []
+    let set<signed> esi ← []
+    let map<string, signed> ems ← empty
     console.out ⇇ "empty_list=§\n"(1 ∈ eli)
     console.out ⇇ "empty_set=§\n"(1 ∈ esi)
     console.out ⇇ "empty_map=§\n"("a" ∈ ems)
 
-    let int lo ← 2
-    let int hi ← 6
+    let signed lo ← 2
+    let signed hi ← 6
     console.out ⇇ "re_below=§\n"(1 ∈ 2 ‥ 6)
     console.out ⇇ "re_lo=§\n"(2 ∈ 2 ‥ 6)
     console.out ⇇ "re_mid=§\n"(4 ∈ 2 ‥ 6)

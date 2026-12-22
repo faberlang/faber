@@ -82,7 +82,7 @@ fn any_infinite(tensor<f32, [2112]> src) → bool {
 }
 
 main {
-    let int count ← 2112
+    let signed count ← 2112
     mut tensor<f32, [2112]> wavy ← tf32[2112] {}
 
     for exclusive count let i {

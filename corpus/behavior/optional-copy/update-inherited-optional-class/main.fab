@@ -6,12 +6,12 @@ diagnostics = ["E1765"]
 
 +++ faber
 class Handle {
-    mut int id
+    mut signed id
 }
 
 class ScalarNode {
     mut bool visible
-    mut int value optional
+    mut signed value optional
 }
 
 class Node {

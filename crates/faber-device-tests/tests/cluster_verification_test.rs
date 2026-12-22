@@ -327,17 +327,17 @@ kind = "bin"
     }
     for exclusive 4 let step {
         for exclusive 256 let i {
-            let int left_i ← (i ≻ 0) ✓ (i - 1) ✗ 0
-            let int right_i ← (i ≺ 255) ✓ (i + 1) ✗ 255
+            let signed left_i ← (i ≻ 0) ✓ (i - 1) ✗ 0
+            let signed right_i ← (i ≺ 255) ✓ (i + 1) ✗ 255
             ref_b[[i]] ← ref_a[[left_i]] + ref_a[[i]] + ref_a[[right_i]]
         }
         for exclusive 256 let i {
-            let int left_i ← (i ≻ 0) ✓ (i - 1) ✗ 255
-            let int right_i ← (i ≺ 255) ✓ (i + 1) ✗ 0
+            let signed left_i ← (i ≻ 0) ✓ (i - 1) ✗ 255
+            let signed right_i ← (i ≺ 255) ✓ (i + 1) ✗ 0
             ref_a[[i]] ← ref_b[[left_i]] + ref_b[[i]] + ref_b[[right_i]]
         }
     }
-    mut int mismatches ← 0
+    mut signed mismatches ← 0
     for exclusive 256 let i {
         if a[[i]] ≢ ref_a[[i]] {
             mismatches ← mismatches + 1
@@ -471,7 +471,7 @@ main {
     let f32 gpu_total ← sum_all(z)
 
     mut f32 ref_total ← 0.0
-    mut int mismatches ← 0
+    mut signed mismatches ← 0
     for exclusive 128 let r {
         mut f32 dot ← 0.0
         for exclusive 64 let c {

@@ -8,9 +8,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int zero ← 0
-    let int negative ← -3
-    let int stride ← 2
+    let signed zero ← 0
+    let signed negative ← -3
+    let signed stride ← 2
 
     console.out ⇇ "§\n"("exclusive zero and negative")
 

@@ -19,15 +19,15 @@ stderr_contains = ["rust_reduction_expression_reached_codegen_not_yet"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> plana ← [-3, 2, -1, 4, 6]
-    sit tensor<numerus, [5]> t ← plana ↦ tensor<numerus, [5]>
+    sit lista<signatus> plana ← [-3, 2, -1, 4, 6]
+    sit tensor<signatus, [5]> t ← plana ↦ tensor<signatus, [5]>
 
-    sit numerus s ← reducta via summa ex t sit x si x ≻ 0 {
+    sit signatus s ← reducta via summa ex t sit x si x ≻ 0 {
         redde 2 * x
     }
     console.out ⇇ "§\n"(s)
 
-    sit numerus p ← reducta via factum ex t sit x si x ≻ 0 si x ≺ 5 {
+    sit signatus p ← reducta via factum ex t sit x si x ≻ 0 si x ≺ 5 {
         redde x
     }
     console.out ⇇ "§\n"(p)
@@ -42,22 +42,22 @@ incipit {
     }
     console.out ⇇ "§\n"(quilibet_decem)
 
-    sit numerus num ← reducta via numeratio ex t sit x si x ≻ 0 {
+    sit signatus num ← reducta via numeratio ex t sit x si x ≻ 0 {
         redde x ≺ 5
     }
     console.out ⇇ "§\n"(num)
 
-    sit numerus m_inventum ← (reducta via maxima ex t sit x si x ≻ 0 {
+    sit signatus m_inventum ← (reducta via maxima ex t sit x si x ≻ 0 {
         redde x
     }) vel -1
     console.out ⇇ "§\n"(m_inventum)
 
-    sit numerus m_vacuum ← (reducta via minima ex t sit x si x ≻ 100 {
+    sit signatus m_vacuum ← (reducta via minima ex t sit x si x ≻ 100 {
         redde x
     }) vel -99
     console.out ⇇ "§\n"(m_vacuum)
 
-    sit numerus r_summa ← reducta via summa ex 1 … 6 sit k si k % 2 ≡ 0 {
+    sit signatus r_summa ← reducta via summa ex 1 … 6 sit k si k % 2 ≡ 0 {
         redde k
     }
     console.out ⇇ "§\n"(r_summa)

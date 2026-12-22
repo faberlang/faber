@@ -123,7 +123,7 @@ main {
 
     let pkg.LoadedPackage loaded ← load_input(args)
     let emit.WasmEmitter em ← emit.new_package_emitter(loaded)
-    let list<int> wasm_bytes ← em.emit_package()
+    let list<signed> wasm_bytes ← em.emit_package()
 
     if em.has_err() {
         let string cat ← when em.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"

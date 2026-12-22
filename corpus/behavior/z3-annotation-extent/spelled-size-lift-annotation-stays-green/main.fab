@@ -11,12 +11,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
 main {
-    let int n ← runtime_extent(2)
+    let signed n ← runtime_extent(2)
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     let tf32[2, size n] a ← flat ↦ tensor<f32, [2, size n]>
     console.out ⇇ "§\n"(a.shape().get(1))

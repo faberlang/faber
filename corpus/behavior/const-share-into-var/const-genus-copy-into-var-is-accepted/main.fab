@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 genus Custos {
-    varia lista<numerus> res
+    varia lista<signatus> res
 }
 
 incipit {

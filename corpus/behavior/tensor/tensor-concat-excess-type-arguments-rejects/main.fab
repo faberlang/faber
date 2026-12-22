@@ -9,7 +9,7 @@ check_only = true
 import from "norma:tensor" let tensor
 
 fn bad(tf32[2] a, tf32[2] b) → tf32[4] {
-    return tensor.concat<int, int>(axis 0, [a, b])
+    return tensor.concat<signed, signed>(axis 0, [a, b])
 }
 
 main { }

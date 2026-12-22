@@ -13,8 +13,8 @@ import from "norma:kir/wire_util" let wu
 import from "norma:kir/body"
 import from "norma:kir/body_meta" let bm
 
-fn decode_named_place(sexp.Tree tree, string kind, string field_name, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_named_place(sexp.Tree tree, string kind, string field_name, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft(kind, "place")
     wu.fields(tree, p, [field_name, "index"])
     d.text ← wu.text(tree, wu.field(tree, p, field_name, 2))
@@ -23,9 +23,9 @@ fn decode_named_place(sexp.Tree tree, string kind, string field_name, int p, bod
 }
 
 @ public
-fn decode_place(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+fn decode_place(sexp.Tree tree, signed id, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Buffer" then return decode_named_place(tree, kind, "param", p, item, mut queue)
@@ -36,10 +36,10 @@ fn decode_place(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending
     }
 }
 
-fn decode_const(sexp.Tree tree, int p) → body.Node ⇥ wire.WireError {
+fn decode_const(sexp.Tree tree, signed p) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft("Const", "expr")
     let string ct ← wu.tag(tree, p)
-    let int cp ← wu.payload(tree, p)
+    let signed cp ← wu.payload(tree, p)
     d.op ← ct
 
     switch ct {
@@ -61,8 +61,8 @@ fn decode_const(sexp.Tree tree, int p) → body.Node ⇥ wire.WireError {
     return body.freeze_node(d)
 }
 
-fn decode_load(sexp.Tree tree, string kind, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_load(sexp.Tree tree, string kind, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
     wu.fields(tree, p, ["from", "width", "align"])
     d.width ← wu.choice(tree, wu.field(tree, p, "width", 3), ["W1", "W2", "W4"])
@@ -72,12 +72,12 @@ fn decode_load(sexp.Tree tree, string kind, int p, body.Pending item, mut list<b
     return body.freeze_node(d)
 }
 
-fn decode_tuple_expr(sexp.Tree tree, string kind, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_tuple_expr(sexp.Tree tree, string kind, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
     wire.expect_tag(tree, p, "array")
     wire.expect_arity(tree, p, 4)
-    mut int start ← 1
+    mut signed start ← 1
 
     if kind ≡ "Arith" {
         d.op ← wu.choice(tree, wire.child(tree, p, 1), ["Add", "Sub", "Mul", "Div", "Rem", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", "And", "Or", "WrapAdd", "WrapSub", "WrapMul", "WrapShl"])
@@ -95,8 +95,8 @@ fn decode_tuple_expr(sexp.Tree tree, string kind, int p, body.Pending item, mut 
     return body.freeze_node(d)
 }
 
-fn decode_convert(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_convert(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("Convert", "expr")
     wu.fields(tree, p, ["value", "to", "policy", "rounding"])
     d.ty ← wu.scalar(tree, wu.field(tree, p, "to", 4))
@@ -110,8 +110,8 @@ fn decode_convert(sexp.Tree tree, int p, body.Pending item, mut list<body.Pendin
     return body.freeze_node(d)
 }
 
-fn decode_float_bits(sexp.Tree tree, string kind, string value_field, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_float_bits(sexp.Tree tree, string kind, string value_field, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
     wu.fields(tree, p, [value_field, "format"])
     d.op ← wu.choice(tree, wu.field(tree, p, "format", 2), ["Half", "Brain"])
@@ -119,16 +119,16 @@ fn decode_float_bits(sexp.Tree tree, string kind, string value_field, int p, bod
     return body.freeze_node(d)
 }
 
-fn push_expr_array(sexp.Tree tree, int arr, body.Pending item, mut list<body.Pending> queue, mut list<int> children) → void ⇥ wire.WireError {
+fn push_expr_array(sexp.Tree tree, signed arr, body.Pending item, mut list<body.Pending> queue, mut list<signed> children) → void ⇥ wire.WireError {
     wire.expect_tag(tree, arr, "array")
-    let int count ← wire.arity(tree, arr)
+    let signed count ← wire.arity(tree, arr)
 
     for range 1 ‥ count let i {
         bm.push(mut queue, mut children, wire.child(tree, arr, i), "expr", item.depth + 1, item.budget, item.max_depth)
     }
 }
 
-fn decode_math(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+fn decode_math(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft("Math", "expr")
     wu.fields(tree, p, ["func", "args"])
     d.op ← wu.choice(tree, wu.field(tree, p, "func", 2), ["PointwiseExtremum", "Abs", "Floor", "Ceil", "Trunc", "Sqrt", "Rsqrt", "Exp", "Exp2", "Log", "Log2", "Sin", "Cos", "Tanh", "Erf", "Pow", "Fmod", "Atan2", "Hypot", "Ldexp", "SinCos"])
@@ -136,8 +136,8 @@ fn decode_math(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> 
     return body.freeze_node(d)
 }
 
-fn decode_int_dot(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_int_dot(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("IntDot", "expr")
     wu.fields(tree, p, ["a", "b", "acc", "a_signed", "b_signed"])
     d.flag_a ← wu.boolean_value(tree, wu.field(tree, p, "a_signed", 5))
@@ -150,8 +150,8 @@ fn decode_int_dot(sexp.Tree tree, int p, body.Pending item, mut list<body.Pendin
     return body.freeze_node(d)
 }
 
-fn decode_word_op(sexp.Tree tree, string kind, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_word_op(sexp.Tree tree, string kind, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
     wu.fields(tree, p, ["op", "carrier", "a", "b"])
     d.op ← wu.choice(tree, wu.field(tree, p, "op", 4), ["Add", "Sub", "Mul", "Shl"])
@@ -161,7 +161,7 @@ fn decode_word_op(sexp.Tree tree, string kind, int p, body.Pending item, mut lis
     return body.freeze_node(d)
 }
 
-fn decode_decimal(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+fn decode_decimal(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft("Decimal", "expr")
     wu.fields(tree, p, ["op", "args"])
     let bm.DecimalOpInfo dec ← bm.decode_decimal_op(tree, wu.field(tree, p, "op", 2))
@@ -173,8 +173,8 @@ fn decode_decimal(sexp.Tree tree, int p, body.Pending item, mut list<body.Pendin
     return body.freeze_node(d)
 }
 
-fn decode_named_fields(sexp.Tree tree, string kind, list<string> names, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_named_fields(sexp.Tree tree, string kind, list<string> names, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
     wu.fields(tree, p, names)
 
@@ -185,20 +185,20 @@ fn decode_named_fields(sexp.Tree tree, string kind, list<string> names, int p, b
     return body.freeze_node(d)
 }
 
-fn decode_axis_expr(sexp.Tree tree, string kind, int p) → body.Node ⇥ wire.WireError {
+fn decode_axis_expr(sexp.Tree tree, string kind, signed p) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
     d.op ← wu.choice(tree, p, ["X", "Y", "Z"])
     return body.freeze_node(d)
 }
 
-fn decode_text_expr(sexp.Tree tree, string kind, int p) → body.Node ⇥ wire.WireError {
+fn decode_text_expr(sexp.Tree tree, string kind, signed p) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
     d.text ← wu.text(tree, p)
     return body.freeze_node(d)
 }
 
-fn decode_simple_expr(sexp.Tree tree, string kind, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_simple_expr(sexp.Tree tree, string kind, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
 
     switch kind {
@@ -253,7 +253,7 @@ fn decode_simple_expr(sexp.Tree tree, string kind, int p, body.Pending item, mut
 }
 
 @ public
-fn decode_expr(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+fn decode_expr(sexp.Tree tree, signed id, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
         switch wu.text(tree, id) {
             case "SubgroupLane" then return body.leaf_node("SubgroupLane", "expr")
@@ -263,7 +263,7 @@ fn decode_expr(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending>
     }
 
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Const" then return decode_const(tree, p)

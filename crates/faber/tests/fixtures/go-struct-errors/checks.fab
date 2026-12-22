@@ -6,12 +6,12 @@ locale = "en"
 @ public
 class Failure {
     let string reason
-    let int code
+    let signed code
     let string nuntius
 }
 
 @ public
-fn check(bool fail) → int ⇥ Failure {
+fn check(bool fail) → signed ⇥ Failure {
     if fail {
         throw Failure { reason = "denied", code = 9, nuntius = "detail" }
     }

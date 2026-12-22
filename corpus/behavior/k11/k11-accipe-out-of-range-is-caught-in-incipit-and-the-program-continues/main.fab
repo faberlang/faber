@@ -10,7 +10,7 @@ importa ex "norma:console"
 
 incipit {
     varia tf32[2] t ← tf32[2] {}
-    varia numerus i ← 1
+    varia signatus i ← 1
     i ← i + 1
 
     fac {

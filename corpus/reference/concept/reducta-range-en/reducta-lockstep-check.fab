@@ -12,6 +12,6 @@ no_expected = "declaration-only"
 check_only = true
 
 +++ faber
-fn total(tensor<int, [4]> a, tensor<int, [4]> b) → int {
+fn total(tensor<signed, [4]> a, tensor<signed, [4]> b) → signed {
     return reduce via sum from a with b let x with y { return x * y }
 }

@@ -5,6 +5,6 @@ diagnostics = ["E1137"]
 
 +++ faber
 functio grow() → vacuum {
-    varia lista<numerus, [8]> xs ← vacua
+    varia lista<signatus, [8]> xs ← vacua
     xs.appende(1)
 }

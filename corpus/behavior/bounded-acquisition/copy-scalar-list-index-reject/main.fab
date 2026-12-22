@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 main {
-    let list<int> nums ← [1]
-    let int first ← copy nums[0]
+    let list<signed> nums ← [1]
+    let signed first ← copy nums[0]
 }

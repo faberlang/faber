@@ -8,7 +8,7 @@ use super::test_support::assert_rejects_with_id_la;
 fn constant_negative_exponent_on_an_integer_receiver_is_a_compile_error() {
     for source in [
         "incipit {\nnota 2.power(-1)\n}\n",
-        "incipit {\nsit numerus two ← 2\nnota two.power(-1)\n}\n",
+        "incipit {\nsit signatus two ← 2\nnota two.power(-1)\n}\n",
         "incipit {\nsit u8 two ← 2\nnota two.power(-3)\n}\n",
         "incipit {\nsit i16 two ← 2\nnota two.power(1 - 2)\n}\n",
     ] {

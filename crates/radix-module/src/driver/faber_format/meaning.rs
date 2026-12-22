@@ -378,7 +378,7 @@ impl IncDecCanonicalizer<'_> {
             ty = self.types.peel_access_marker(ty).1;
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::Primitive(Primitive::Int)
+                Type::Primitive(Primitive::Int | Primitive::Signed)
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::SymbolicSigned { .. }

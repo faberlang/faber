@@ -11,7 +11,7 @@ import from "norma:console"
 # An index store, a put and a delete together leave three live entries, and an
 # index read returns the updated value.
 main {
-    mut ledger<string, int> x ← { "b": 2, "a": 1, "c": 3 }
+    mut ledger<string, signed> x ← { "b": 2, "a": 1, "c": 3 }
     x["a"] ← 10
     x.put("d", 4)
     x.delete("b")

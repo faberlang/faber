@@ -833,7 +833,7 @@ fn resolve_namespace_import_resolves_owning_library_provider_without_library_hom
     .unwrap();
     let sibling = pkg.join("src/base.fab");
     let consumer = pkg.join("src/derived.fab");
-    std::fs::write(&sibling, "@ public\nfn value() → int {\n    return 1\n}\n").unwrap();
+    std::fs::write(&sibling, "@ public\nfn value() → signed {\n    return 1\n}\n").unwrap();
     std::fs::write(&consumer, "import from \"triga:base\" let base\n").unwrap();
 
     // Point the thread library home at an unrelated empty directory so resolution
@@ -905,7 +905,7 @@ fn resolve_namespace_import_ignores_invalid_package_table_provider_key() {
         "[package]\nname = \"triga\"\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
     )
     .unwrap();
-    std::fs::write(pkg.join("src/base.fab"), "@ public\nfn value() → int {\n    return 1\n}\n").unwrap();
+    std::fs::write(pkg.join("src/base.fab"), "@ public\nfn value() → signed {\n    return 1\n}\n").unwrap();
     let consumer = pkg.join("src/derived.fab");
     std::fs::write(&consumer, "import from \"triga:base\" let base\n").unwrap();
 
@@ -988,7 +988,7 @@ fn resolve_namespace_import_excludes_synthetic_input_paths_from_owning_package()
         "[package]\nname = \"triga\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
     )
     .unwrap();
-    std::fs::write(pkg.join("src/base.fab"), "@ public\nfn value() → int {\n    return 1\n}\n").unwrap();
+    std::fs::write(pkg.join("src/base.fab"), "@ public\nfn value() → signed {\n    return 1\n}\n").unwrap();
 
     assert!(is_synthetic_input_path(Path::new("<stdin>")));
     assert!(is_synthetic_input_path(Path::new("<memory>")));
@@ -1042,7 +1042,7 @@ fn resolve_namespace_import_supports_scoped_providers_and_dependency_aliases() {
         "[package]\nname = \"faber-custom-code\"\nversion = \"1.0.0\"\n\n[library]\nprovider = \"custom\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
     )
     .unwrap();
-    std::fs::write(lib_src.join("utils.fab"), "@ public\nfn value() → int { return 7 }\n").unwrap();
+    std::fs::write(lib_src.join("utils.fab"), "@ public\nfn value() → signed { return 7 }\n").unwrap();
 
     let app = dir.path().join("app");
     std::fs::create_dir_all(app.join("src")).unwrap();

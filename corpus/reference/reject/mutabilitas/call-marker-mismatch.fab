@@ -20,11 +20,11 @@ check_only = true
 # =============================================================================
 # This exemplum intentionally fails to compile.
 
-fn bump(mut list<int> xs) → void {
+fn bump(mut list<signed> xs) → void {
     xs.append(1)
 }
 
 main {
-    mut list<int> a ← [1, 2, 3]
+    mut list<signed> a ← [1, 2, 3]
     bump(own a)
 }

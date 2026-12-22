@@ -6,10 +6,10 @@ check_only = true
 
 +++ faber
 main {
-    let list<list<int, [4]>> m ← [[1], [2]]
-    let list<list<int, [4]>> fromCall ← [spread make()]
+    let list<list<signed, [4]>> m ← [[1], [2]]
+    let list<list<signed, [4]>> fromCall ← [spread make()]
 }
 
-fn make() → list<list<int, [4]>> {
+fn make() → list<list<signed, [4]>> {
     return [[1]]
 }

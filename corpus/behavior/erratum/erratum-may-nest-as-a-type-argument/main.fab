@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio lege(lista<erratum<numerus>> es) → numerus {
+functio lege(lista<erratum<signatus>> es) → signatus {
     redde es[0].payload
 }

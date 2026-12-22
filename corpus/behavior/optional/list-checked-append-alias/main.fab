@@ -7,15 +7,15 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn mark(int n) → int {
+fn mark(signed n) → signed {
     console.out ⇇ "§\n"(n)
     return n
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ∪ none view ← xs
-    let list<int> ∪ none peer ← view
+    mut list<signed> xs ← [1]
+    mut list<signed> ∪ none view ← xs
+    let list<signed> ∪ none peer ← view
     view!append(mark(2))
 
     for exclusive 2 let i {

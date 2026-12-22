@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia numerus gradus ← 0
+    varia signatus gradus ← 0
 
     itera usque -1 per gradus sit i {
         console.out ⇇ "§\n"("non")

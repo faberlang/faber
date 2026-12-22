@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Container {
-    mut queue<int, [4]> q
-    mut stack<int, [4]> s
+    mut queue<signed, [4]> q
+    mut stack<signed, [4]> s
 }
 
 main {
     do {
-        mut record<q: queue<int, [4]>, s: stack<int, [4]>> original ← { q = empty, s = empty }
+        mut record<q: queue<signed, [4]>, s: stack<signed, [4]>> original ← { q = empty, s = empty }
         original.q.append(8)
         original.q.append(1)
         original.q.append(7)

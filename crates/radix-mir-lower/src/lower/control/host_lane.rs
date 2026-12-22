@@ -131,7 +131,7 @@ impl FunctionBuilder<'_> {
             .filter(|capture| {
                 matches!(
                     self.normalized_type(capture.ty.semantic_id()),
-                    Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
+                    Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float | Primitive::Bool)
                 )
             })
             .map(|capture| capture.source)

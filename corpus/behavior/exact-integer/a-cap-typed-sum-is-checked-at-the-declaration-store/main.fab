@@ -13,10 +13,10 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia numerus a ← 9223372036854775807
-    varia numerus b ← 9223372036854775807
+    varia signatus a ← 9223372036854775807
+    varia signatus b ← 9223372036854775807
     console.out ⇇ "§\n"("a")
-    sit numerus c ← a + b
+    sit signatus c ← a + b
     console.out ⇇ "§\n"(c)
 }
 

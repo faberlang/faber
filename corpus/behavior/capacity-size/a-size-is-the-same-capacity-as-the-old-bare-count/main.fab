@@ -11,11 +11,11 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn take(queue<int, [4]> q) → int {
+fn take(queue<signed, [4]> q) → signed {
     return q.length()
 }
 
 main {
-    mut queue<int, [4]> q ← empty
+    mut queue<signed, [4]> q ← empty
     console.out ⇇ "§\n"(take(q))
 }

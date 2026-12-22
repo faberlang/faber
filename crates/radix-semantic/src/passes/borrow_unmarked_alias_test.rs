@@ -48,7 +48,7 @@ const V3: &str = "class V3 {\n    mut f64 x = 0.0\n    fn bump() → void {\n   
 
 fn list_fn(mode: &str, body: &str) -> String {
     format!(
-        "fn f({mode}list<int> xs) → void {{\n{body}\n}}\nmain {{\n    mut list<int> a ← [1, 2]\n    f({mode}a)\n}}\n"
+        "fn f({mode}list<signed> xs) → void {{\n{body}\n}}\nmain {{\n    mut list<signed> a ← [1, 2]\n    f({mode}a)\n}}\n"
     )
 }
 
@@ -60,14 +60,14 @@ fn obj_fn(mode: &str, body: &str) -> String {
 
 #[test]
 fn list_alias_index_store_is_rejected() {
-    let body = "    mut list<int> ys ← xs\n    ys[0] ← 9";
+    let body = "    mut list<signed> ys ← xs\n    ys[0] ← 9";
     assert_rejects(&list_fn("", body), SECOND);
     assert_accepts(&list_fn("mut ", body));
 }
 
 #[test]
 fn list_alias_of_alias_index_store_is_rejected() {
-    let body = "    mut list<int> ys ← xs\n    mut list<int> zs ← ys\n    zs[0] ← 9";
+    let body = "    mut list<signed> ys ← xs\n    mut list<signed> zs ← ys\n    zs[0] ← 9";
     assert_rejects(&list_fn("", body), SECOND);
     assert_accepts(&list_fn("mut ", body));
 }
@@ -75,7 +75,7 @@ fn list_alias_of_alias_index_store_is_rejected() {
 #[test]
 fn list_alias_mutating_method_is_rejected() {
     for call in ["append(3)", "reverse()"] {
-        let body = format!("    mut list<int> ys ← xs\n    ys.{call}");
+        let body = format!("    mut list<signed> ys ← xs\n    ys.{call}");
         assert_rejects(&list_fn("", &body), METHOD);
         assert_accepts(&list_fn("mut ", &body));
     }
@@ -83,10 +83,10 @@ fn list_alias_mutating_method_is_rejected() {
 
 #[test]
 fn passing_a_list_alias_to_a_mut_param_is_rejected() {
-    let helper = "fn g(mut list<int> zs) → void {\n    zs[0] ← 9\n}\n";
+    let helper = "fn g(mut list<signed> zs) → void {\n    zs[0] ← 9\n}\n";
     let src = |mode: &str, arg: &str| {
         format!(
-            "{helper}fn f({mode}list<int> xs) → void {{\n    mut list<int> ys ← xs\n    g({arg})\n}}\nmain {{\n    mut list<int> a ← [1, 2]\n    f({mode}a)\n}}\n"
+            "{helper}fn f({mode}list<signed> xs) → void {{\n    mut list<signed> ys ← xs\n    g({arg})\n}}\nmain {{\n    mut list<signed> a ← [1, 2]\n    f({mode}a)\n}}\n"
         )
     };
     assert_rejects(&src("", "mut ys"), SECOND);
@@ -97,7 +97,7 @@ fn passing_a_list_alias_to_a_mut_param_is_rejected() {
 fn passing_an_unmarked_list_param_to_a_mut_param_is_rejected() {
     let src = |mode: &str| {
         format!(
-            "fn g(mut list<int> zs) → void {{\n    zs[0] ← 9\n}}\nfn f({mode}list<int> xs) → void {{\n    g(mut xs)\n}}\nmain {{\n    mut list<int> a ← [1, 2]\n    f({mode}a)\n}}\n"
+            "fn g(mut list<signed> zs) → void {{\n    zs[0] ← 9\n}}\nfn f({mode}list<signed> xs) → void {{\n    g(mut xs)\n}}\nmain {{\n    mut list<signed> a ← [1, 2]\n    f({mode}a)\n}}\n"
         )
     };
     assert_rejects(&src(""), SECOND);
@@ -108,7 +108,7 @@ fn passing_an_unmarked_list_param_to_a_mut_param_is_rejected() {
 fn map_alias_index_store_is_rejected() {
     let src = |mode: &str| {
         format!(
-            "fn f({mode}map<string, int> m) → void {{\n    mut map<string, int> n ← m\n    n[\"a\"] ← 9\n}}\nmain {{\n    mut map<string, int> a ← {{ \"a\": 1 }}\n    f({mode}a)\n}}\n"
+            "fn f({mode}map<string, signed> m) → void {{\n    mut map<string, signed> n ← m\n    n[\"a\"] ← 9\n}}\nmain {{\n    mut map<string, signed> a ← {{ \"a\": 1 }}\n    f({mode}a)\n}}\n"
         )
     };
     assert_rejects(&src(""), SECOND);
@@ -140,7 +140,7 @@ fn object_alias_mutating_method_is_rejected() {
 fn object_field_alias_store_is_rejected() {
     let src = |mode: &str| {
         format!(
-            "class Inner {{\n    mut int n = 0\n}}\nclass Outer {{\n    mut Inner inner = Inner {{}}\n}}\nfn f({mode}Outer o) → void {{\n    mut Inner i ← o.inner\n    i.n ← 3\n}}\nmain {{\n    mut Outer a ← Outer {{}}\n    f({mode}a)\n}}\n"
+            "class Inner {{\n    mut signed n = 0\n}}\nclass Outer {{\n    mut Inner inner = Inner {{}}\n}}\nfn f({mode}Outer o) → void {{\n    mut Inner i ← o.inner\n    i.n ← 3\n}}\nmain {{\n    mut Outer a ← Outer {{}}\n    f({mode}a)\n}}\n"
         )
     };
     assert_rejects(&src(""), SECOND);
@@ -149,20 +149,21 @@ fn object_field_alias_store_is_rejected() {
 
 #[test]
 fn reading_through_an_alias_is_accepted() {
-    let body = "    let list<int> ys ← xs\n    print ys[0]";
+    let body = "    let list<signed> ys ← xs\n    print ys[0]";
     assert_accepts(&list_fn("", body));
 }
 
 #[test]
 fn list_alias_index_store_is_rejected_via_reassignment() {
-    let body = "    mut list<int> ys ← []\n    ys ← xs\n    ys[0] ← 9";
+    let body = "    mut list<signed> ys ← []\n    ys ← xs\n    ys[0] ← 9";
     assert_rejects(&list_fn("", body), SECOND);
     assert_accepts(&list_fn("mut ", body));
 }
 
 #[test]
 fn list_alias_of_alias_index_store_is_rejected_via_reassignment() {
-    let body = "    mut list<int> ys ← []\n    ys ← xs\n    mut list<int> zs ← ys\n    zs[0] ← 9";
+    let body =
+        "    mut list<signed> ys ← []\n    ys ← xs\n    mut list<signed> zs ← ys\n    zs[0] ← 9";
     assert_rejects(&list_fn("", body), SECOND);
     assert_accepts(&list_fn("mut ", body));
 }
@@ -170,7 +171,7 @@ fn list_alias_of_alias_index_store_is_rejected_via_reassignment() {
 #[test]
 fn list_alias_mutating_method_is_rejected_via_reassignment() {
     for call in ["append(3)", "reverse()"] {
-        let body = format!("    mut list<int> ys ← []\n    ys ← xs\n    ys.{call}");
+        let body = format!("    mut list<signed> ys ← []\n    ys ← xs\n    ys.{call}");
         assert_rejects(&list_fn("", &body), METHOD);
         assert_accepts(&list_fn("mut ", &body));
     }
@@ -178,10 +179,10 @@ fn list_alias_mutating_method_is_rejected_via_reassignment() {
 
 #[test]
 fn passing_a_list_alias_to_a_mut_param_is_rejected_via_reassignment() {
-    let helper = "fn g(mut list<int> zs) → void {\n    zs[0] ← 9\n}\n";
+    let helper = "fn g(mut list<signed> zs) → void {\n    zs[0] ← 9\n}\n";
     let src = |mode: &str, arg: &str| {
         format!(
-            "{helper}fn f({mode}list<int> xs) → void {{\n    mut list<int> ys ← []\n    ys ← xs\n    g({arg})\n}}\nmain {{\n    mut list<int> a ← [1, 2]\n    f({mode}a)\n}}\n"
+            "{helper}fn f({mode}list<signed> xs) → void {{\n    mut list<signed> ys ← []\n    ys ← xs\n    g({arg})\n}}\nmain {{\n    mut list<signed> a ← [1, 2]\n    f({mode}a)\n}}\n"
         )
     };
     assert_rejects(&src("", "mut ys"), SECOND);
@@ -192,7 +193,7 @@ fn passing_a_list_alias_to_a_mut_param_is_rejected_via_reassignment() {
 fn map_alias_index_store_is_rejected_via_reassignment() {
     let src = |mode: &str| {
         format!(
-            "fn f({mode}map<string, int> m) → void {{\n    mut map<string, int> n ← {{}}\n    n ← m\n    n[\"a\"] ← 9\n}}\nmain {{\n    mut map<string, int> a ← {{ \"a\": 1 }}\n    f({mode}a)\n}}\n"
+            "fn f({mode}map<string, signed> m) → void {{\n    mut map<string, signed> n ← {{}}\n    n ← m\n    n[\"a\"] ← 9\n}}\nmain {{\n    mut map<string, signed> a ← {{ \"a\": 1 }}\n    f({mode}a)\n}}\n"
         )
     };
     assert_rejects(&src(""), SECOND);
@@ -224,14 +225,14 @@ fn object_alias_mutating_method_is_rejected_via_reassignment() {
 fn object_field_alias_store_is_rejected_via_reassignment() {
     let src = |mode: &str| {
         format!(
-            "class Inner {{\n    mut int n = 0\n}}\nclass Outer {{\n    mut Inner inner = Inner {{}}\n}}\nfn f({mode}Outer o) → void {{\n    mut Inner i ← Inner {{}}\n    i ← o.inner\n    i.n ← 3\n}}\nmain {{\n    mut Outer a ← Outer {{}}\n    f({mode}a)\n}}\n"
+            "class Inner {{\n    mut signed n = 0\n}}\nclass Outer {{\n    mut Inner inner = Inner {{}}\n}}\nfn f({mode}Outer o) → void {{\n    mut Inner i ← Inner {{}}\n    i ← o.inner\n    i.n ← 3\n}}\nmain {{\n    mut Outer a ← Outer {{}}\n    f({mode}a)\n}}\n"
         )
     };
     assert_rejects(&src(""), SECOND);
     assert_accepts(&src("mut "));
 }
 
-const POINT: &str = "class Point {\n    mut int x = 0\n}\n";
+const POINT: &str = "class Point {\n    mut signed x = 0\n}\n";
 
 fn const_binder_src(decl: &str, binder: &str, body: &str) -> String {
     format!("{POINT}main {{\n    {decl}\n    for from xs {binder} {{\n        {body}\n    }}\n}}\n")
@@ -245,7 +246,7 @@ fn const_iteration_binder_field_write_is_rejected() {
 
 #[test]
 fn const_iteration_binder_mutating_method_is_rejected() {
-    let src = const_binder_src("let list<list<int>> xs ← [[1]]", "mut r", "r.append(2)");
+    let src = const_binder_src("let list<list<signed>> xs ← [[1]]", "mut r", "r.append(2)");
     assert_rejects(&src, METHOD);
 }
 
@@ -257,7 +258,7 @@ fn const_iteration_binder_over_var_list_is_accepted() {
 
 #[test]
 fn const_iteration_binder_scalar_rebind_is_accepted() {
-    let src = const_binder_src("let list<int> xs ← [1, 2]", "mut n", "n ← n + 1");
+    let src = const_binder_src("let list<signed> xs ← [1, 2]", "mut n", "n ← n + 1");
     assert_accepts(&src);
 }
 

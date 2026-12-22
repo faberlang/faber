@@ -133,7 +133,7 @@ fn a_call_result_is_widened_from_its_declared_return() {
 
 #[test]
 fn a_method_call_result_is_widened() {
-    let source = "incipit {\nsit lista<numerus> xs ← [1, 2]\n\
+    let source = "incipit {\nsit lista<signatus> xs ← [1, 2]\n\
         sit inf n ← xs.longitudo()\nnota n\n}\n";
     let found = widens_of(source);
     assert_eq!(found.len(), 1, "{found:?}");

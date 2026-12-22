@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn safe_take(list<int> xs, int k) → list<int> {
+fn safe_take(list<signed> xs, signed k) → list<signed> {
     if 0 ≼ k and k ≼ xs.length() {
         return xs.take(k)
     }
@@ -15,7 +15,7 @@ fn safe_take(list<int> xs, int k) → list<int> {
     return [-1]
 }
 
-fn safe_take_last(list<int> xs, int k) → list<int> {
+fn safe_take_last(list<signed> xs, signed k) → list<signed> {
     if 0 ≼ k and k ≼ xs.length() {
         return xs.take_last(k)
     }
@@ -23,7 +23,7 @@ fn safe_take_last(list<int> xs, int k) → list<int> {
     return [-1]
 }
 
-fn safe_drop(list<int> xs, int k) → list<int> {
+fn safe_drop(list<signed> xs, signed k) → list<signed> {
     if 0 ≼ k and k ≼ xs.length() {
         return xs.drop(k)
     }
@@ -31,19 +31,19 @@ fn safe_drop(list<int> xs, int k) → list<int> {
     return [-1]
 }
 
-fn zero_take(list<int> xs) → list<int> {
+fn zero_take(list<signed> xs) → list<signed> {
     return xs.take(0)
 }
 
-fn zero_take_last(list<int> xs) → list<int> {
+fn zero_take_last(list<signed> xs) → list<signed> {
     return xs.take_last(0)
 }
 
-fn zero_drop(list<int> xs) → list<int> {
+fn zero_drop(list<signed> xs) → list<signed> {
     return xs.drop(0)
 }
 
-fn const_two_take(list<int> xs) → list<int> {
+fn const_two_take(list<signed> xs) → list<signed> {
     if xs.length() ≽ 2 {
         return xs.take(2)
     }
@@ -51,7 +51,7 @@ fn const_two_take(list<int> xs) → list<int> {
     return []
 }
 
-fn const_two_take_last(list<int> xs) → list<int> {
+fn const_two_take_last(list<signed> xs) → list<signed> {
     if xs.length() ≽ 2 {
         return xs.take_last(2)
     }
@@ -59,7 +59,7 @@ fn const_two_take_last(list<int> xs) → list<int> {
     return []
 }
 
-fn const_two_drop(list<int> xs) → list<int> {
+fn const_two_drop(list<signed> xs) → list<signed> {
     if xs.length() ≽ 2 {
         return xs.drop(2)
     }
@@ -67,7 +67,7 @@ fn const_two_drop(list<int> xs) → list<int> {
     return []
 }
 
-fn witness_take(list<int> xs, int n) → list<int> {
+fn witness_take(list<signed> xs, signed n) → list<signed> {
     let size k ← n
 
     if k ≼ xs.length() {
@@ -77,7 +77,7 @@ fn witness_take(list<int> xs, int n) → list<int> {
     return []
 }
 
-fn sized_drop<size K>(list<int> xs) → list<int> {
+fn sized_drop<size K>(list<signed> xs) → list<signed> {
     if K ≼ xs.length() {
         return xs.drop(K)
     }
@@ -86,7 +86,7 @@ fn sized_drop<size K>(list<int> xs) → list<int> {
 }
 
 main {
-    let list<int> xs ← [10, 20, 30, 40]
+    let list<signed> xs ← [10, 20, 30, 40]
 
     console.out ⇇ "§\n"(safe_take(xs, 0))
     console.out ⇇ "§\n"(safe_take(xs, 2))

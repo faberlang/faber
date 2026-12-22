@@ -18,6 +18,6 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    sit (numerus) liber → numerus f ← functio (numerus x) liber → numerus ∴ x + 1
+    sit (signatus) liber → signatus f ← functio (signatus x) liber → signatus ∴ x + 1
     console.out ⇇ "§\n"(f(5))
 }

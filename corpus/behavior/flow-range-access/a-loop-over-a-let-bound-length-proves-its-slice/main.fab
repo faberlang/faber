@@ -8,7 +8,7 @@ check_only = true
 +++ faber
 functio f(textus s) → textus {
     varia textus out ← ""
-    sit numerus size ← s.longitudo()
+    sit signatus size ← s.longitudo()
 
     itera ante size sit i {
         out ← out + s.sectio(i, i + 1)

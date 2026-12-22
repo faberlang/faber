@@ -385,67 +385,67 @@ fn build_15_module_fixture() -> (DiffWorkspace, Vec<&'static str>) {
         // Layer 0: 5 leaf modules
         (
             "leaf_a.fab",
-            "@ public\nfn compute_a(int x) → int {\n    return x + 1\n}\n\n@ public\nfn scale_a(int x) → int {\n    return x * 2\n}\n",
+            "@ public\nfn compute_a(signed x) → signed {\n    return x + 1\n}\n\n@ public\nfn scale_a(signed x) → signed {\n    return x * 2\n}\n",
         ),
         (
             "leaf_b.fab",
-            "@ public\nfn compute_b(int x) → int {\n    return x + 2\n}\n\n@ public\nfn mix_b(int x, int y) → int {\n    return x + y\n}\n",
+            "@ public\nfn compute_b(signed x) → signed {\n    return x + 2\n}\n\n@ public\nfn mix_b(signed x, signed y) → signed {\n    return x + y\n}\n",
         ),
         (
             "leaf_c.fab",
-            "@ public\nfn compute_c(int x) → int {\n    return x + 3\n}\n\n@ public\nfn bias_c(int x) → int {\n    return x - 1\n}\n",
+            "@ public\nfn compute_c(signed x) → signed {\n    return x + 3\n}\n\n@ public\nfn bias_c(signed x) → signed {\n    return x - 1\n}\n",
         ),
         (
             "leaf_d.fab",
-            "@ public\nfn compute_d(int x) → int {\n    return x + 4\n}\n\n@ public\nfn double_d(int x) → int {\n    return x * 2\n}\n",
+            "@ public\nfn compute_d(signed x) → signed {\n    return x + 4\n}\n\n@ public\nfn double_d(signed x) → signed {\n    return x * 2\n}\n",
         ),
         (
             "leaf_e.fab",
-            "@ public\nfn compute_e(int x) → int {\n    return x + 5\n}\n\n@ public\nfn shift_e(int x) → int {\n    return x + 10\n}\n",
+            "@ public\nfn compute_e(signed x) → signed {\n    return x + 5\n}\n\n@ public\nfn shift_e(signed x) → signed {\n    return x + 10\n}\n",
         ),
         // Layer 1: 4 mid modules (leaf_b, leaf_c, leaf_d are shared diamonds)
         (
             "mid_1.fab",
-            "import from \"./leaf_a\" let la\nimport from \"./leaf_b\" let lb\n\n@ public\nfn combine_1(int x) → int {\n    return la.compute_a(x) + lb.compute_b(x)\n}\n",
+            "import from \"./leaf_a\" let la\nimport from \"./leaf_b\" let lb\n\n@ public\nfn combine_1(signed x) → signed {\n    return la.compute_a(x) + lb.compute_b(x)\n}\n",
         ),
         (
             "mid_2.fab",
-            "import from \"./leaf_b\" let lb\nimport from \"./leaf_c\" let lc\n\n@ public\nfn combine_2(int x) → int {\n    return lb.mix_b(x, lc.compute_c(x))\n}\n",
+            "import from \"./leaf_b\" let lb\nimport from \"./leaf_c\" let lc\n\n@ public\nfn combine_2(signed x) → signed {\n    return lb.mix_b(x, lc.compute_c(x))\n}\n",
         ),
         (
             "mid_3.fab",
-            "import from \"./leaf_c\" let lc\nimport from \"./leaf_d\" let ld\n\n@ public\nfn combine_3(int x) → int {\n    return lc.bias_c(x) + ld.compute_d(x)\n}\n",
+            "import from \"./leaf_c\" let lc\nimport from \"./leaf_d\" let ld\n\n@ public\nfn combine_3(signed x) → signed {\n    return lc.bias_c(x) + ld.compute_d(x)\n}\n",
         ),
         (
             "mid_4.fab",
-            "import from \"./leaf_d\" let ld\nimport from \"./leaf_e\" let le\n\n@ public\nfn combine_4(int x) → int {\n    return ld.double_d(x) + le.compute_e(x)\n}\n",
+            "import from \"./leaf_d\" let ld\nimport from \"./leaf_e\" let le\n\n@ public\nfn combine_4(signed x) → signed {\n    return ld.double_d(x) + le.compute_e(x)\n}\n",
         ),
         // Layer 2: 2 service modules
         (
             "svc_left.fab",
-            "import from \"./mid_1\" let m1\nimport from \"./mid_2\" let m2\n\n@ public\nfn run_left(int x) → int {\n    return m1.combine_1(x) + m2.combine_2(x)\n}\n",
+            "import from \"./mid_1\" let m1\nimport from \"./mid_2\" let m2\n\n@ public\nfn run_left(signed x) → signed {\n    return m1.combine_1(x) + m2.combine_2(x)\n}\n",
         ),
         (
             "svc_right.fab",
-            "import from \"./mid_3\" let m3\nimport from \"./mid_4\" let m4\n\n@ public\nfn run_right(int x) → int {\n    return m3.combine_3(x) + m4.combine_4(x)\n}\n",
+            "import from \"./mid_3\" let m3\nimport from \"./mid_4\" let m4\n\n@ public\nfn run_right(signed x) → signed {\n    return m3.combine_3(x) + m4.combine_4(x)\n}\n",
         ),
         // Layer 3: entry module
         (
             "main.fab",
-            "import from \"./svc_left\" let sl\nimport from \"./svc_right\" let sr\n\nmain {\n    let int ? ← sl.run_left(3) + sr.run_right(4)\n}\n",
+            "import from \"./svc_left\" let sl\nimport from \"./svc_right\" let sr\n\nmain {\n    let signed ? ← sl.run_left(3) + sr.run_right(4)\n}\n",
         ),
         // Independent 3-module utility island
         (
             "util_1.fab",
-            "@ public\nfn base_util(int x) → int {\n    return x + 100\n}\n",
+            "@ public\nfn base_util(signed x) → signed {\n    return x + 100\n}\n",
         ),
         (
             "util_2.fab",
-            "import from \"./util_1\" let u1\n\n@ public\nfn wrap_util(int x) → int {\n    return u1.base_util(x) + 1\n}\n",
+            "import from \"./util_1\" let u1\n\n@ public\nfn wrap_util(signed x) → signed {\n    return u1.base_util(x) + 1\n}\n",
         ),
         (
             "util_3.fab",
-            "import from \"./util_2\" let u2\n\n@ public\nfn top_util(int x) → int {\n    return u2.wrap_util(x) * 2\n}\n",
+            "import from \"./util_2\" let u2\n\n@ public\nfn top_util(signed x) → signed {\n    return u2.wrap_util(x) * 2\n}\n",
         ),
     ];
 
@@ -509,13 +509,13 @@ fn differential_15_module_edit_revert_warning_syntax_and_repair_sequence() {
 # Body-only rewrite with extra whitespace and comments.
 
 @ public
-fn compute_a(int x) → int {
-    let int tmp ← x
+fn compute_a(signed x) → signed {
+    let signed tmp ← x
     return tmp + 1
 }
 
 @ public
-fn scale_a(int x) → int {
+fn scale_a(signed x) → signed {
     return x + x
 }
 ";
@@ -542,12 +542,12 @@ fn scale_a(int x) → int {
     let leaf_b_body_edit = "\
 # Diamond leaf body-only edit.
 @ public
-fn compute_b(int x) → int {
+fn compute_b(signed x) → signed {
     return x + 1 + 1
 }
 
 @ public
-fn mix_b(int x, int y) → int {
+fn mix_b(signed x, signed y) → signed {
     return y + x
 }
 ";
@@ -568,12 +568,12 @@ fn mix_b(int x, int y) → int {
     // Step 3: provider interface signature change on leaf_a.fab.
     let leaf_a_sig_change = "\
 @ public
-fn compute_a(int x, int delta) → int {
+fn compute_a(signed x, signed delta) → signed {
     return x + delta
 }
 
 @ public
-fn scale_a(int x) → int {
+fn scale_a(signed x) → signed {
     return x * 2
 }
 ";
@@ -624,13 +624,13 @@ fn scale_a(int x) → int {
     let leaf_e_v1 = ws.text("leaf_e.fab").to_owned();
     let leaf_e_warn = "\
 @ public
-fn compute_e(int x) → int {
-    let int unused_w ← 0
+fn compute_e(signed x) → signed {
+    let signed unused_w ← 0
     return x + 5
 }
 
 @ public
-fn shift_e(int x) → int {
+fn shift_e(signed x) → signed {
     return x + 10
 }
 ";
@@ -667,7 +667,7 @@ fn shift_e(int x) → int {
     let util_1_deprecated = "\
 @ faber deprecated { note = \"use base_util_v2\" }
 @ public
-fn base_util(int x) → int {
+fn base_util(signed x) → signed {
     return x + 100
 }
 ";
@@ -690,7 +690,7 @@ fn base_util(int x) → int {
     let leaf_c_v1 = ws.text("leaf_c.fab").to_owned();
     let leaf_c_syntax_err = "\
 @ public
-fn compute_c(int x → int {
+fn compute_c(signed x → signed {
     return x + 3
 }
 ";
@@ -717,7 +717,7 @@ import from \"./leaf_d\" let ld
 import from \"./leaf_e\" let le
 
 @ public
-fn combine_4(int x) → string {
+fn combine_4(signed x) → string {
     return \"changed\"
 }
 ";
@@ -768,10 +768,10 @@ fn combine_4(int x) → string {
 #[test]
 fn differential_file_deletion_close_and_reopen_sequence() {
     let mut ws = DiffWorkspace::new("del-close-reopen");
-    let leaf_v1 = "@ public\nfn value() → int {\n    return 42\n}\n";
-    let mid_src = "import from \"./leaf\" let leaf\n\n@ public\nfn doubled() → int {\n    return leaf.value() * 2\n}\n";
-    let main_src = "import from \"./mid\" let mid\n\nmain {\n    let int ? ← mid.doubled()\n}\n";
-    let util_src = "@ public\nfn idle() → int {\n    return 1\n}\n";
+    let leaf_v1 = "@ public\nfn value() → signed {\n    return 42\n}\n";
+    let mid_src = "import from \"./leaf\" let leaf\n\n@ public\nfn doubled() → signed {\n    return leaf.value() * 2\n}\n";
+    let main_src = "import from \"./mid\" let mid\n\nmain {\n    let signed ? ← mid.doubled()\n}\n";
+    let util_src = "@ public\nfn idle() → signed {\n    return 1\n}\n";
 
     let leaf_uri = ws.write("leaf.fab", leaf_v1);
     let mid_uri = ws.write("mid.fab", mid_src);
@@ -824,7 +824,7 @@ fn differential_file_deletion_close_and_reopen_sequence() {
     );
 
     // Step 2: restore leaf.fab with incompatible signature and re-open it.
-    let leaf_v2 = "@ public\nfn value(int extra) → int {\n    return 42 + extra\n}\n";
+    let leaf_v2 = "@ public\nfn value(signed extra) → signed {\n    return 42 + extra\n}\n";
     ws.write("leaf.fab", leaf_v2);
     send_open(&mut server, &leaf_uri, 2, leaf_v2);
     assert_lsp_parity(
@@ -898,11 +898,11 @@ fn differential_file_deletion_close_and_reopen_sequence() {
     // Step 6: 2-hop transitive didClose where mid.fab exposes a class type from leaf.fab.
     // Closing leaf.fab reverts to a disk version where `Item.count` is replaced with `Item.name`,
     // so main.fab (2 hops away from leaf.fab) MUST report a missing-field error on `.count`.
-    let item_leaf_clean = "@ public\nclass Item {\n    let int count\n}\n\n@ public\nfn make() → Item {\n    return Item { count ← 7 }\n}\n";
+    let item_leaf_clean = "@ public\nclass Item {\n    let signed count\n}\n\n@ public\nfn make() → Item {\n    return Item { count ← 7 }\n}\n";
     let item_leaf_disk_broken = "@ public\nclass Item {\n    let string name\n}\n\n@ public\nfn make() → Item {\n    return Item { name ← \"seven\" }\n}\n";
     let item_mid = "import from \"./leaf\" let leaf\n\n@ public\nfn get_item() → leaf.Item {\n    return leaf.make()\n}\n";
     let item_main =
-        "import from \"./mid\" let mid\n\nmain {\n    let int ? ← mid.get_item().count\n}\n";
+        "import from \"./mid\" let mid\n\nmain {\n    let signed ? ← mid.get_item().count\n}\n";
     let mut r_ws = DiffWorkspace::new("close-transitive-class");
     let r_leaf = r_ws.write("leaf.fab", item_leaf_disk_broken);
     let r_mid = r_ws.write("mid.fab", item_mid);
@@ -932,11 +932,13 @@ fn differential_file_deletion_close_and_reopen_sequence() {
 #[test]
 fn differential_cross_module_purity_and_deprecation_shifts() {
     let mut ws = DiffWorkspace::new("pure-dep-shifts");
-    let leaf_pure = "@ public\nfn helper(int x) pure → int {\n    return x + 1\n}\n";
-    let leaf_impure = "@ public\nfn helper(int x) → int {\n    print x\n    return x + 1\n}\n";
-    let leaf_deprecated = "@ faber deprecated { note = \"use helper_v2\" }\n@ public\nfn helper(int x) pure → int {\n    return x + 1\n}\n";
-    let mid_src = "import from \"./leaf\" let leaf\n\n@ public\nfn call_pure(int x) pure → int {\n    return leaf.helper(x)\n}\n";
-    let main_src = "import from \"./mid\" let mid\n\nmain {\n    let int ? ← mid.call_pure(5)\n}\n";
+    let leaf_pure = "@ public\nfn helper(signed x) pure → signed {\n    return x + 1\n}\n";
+    let leaf_impure =
+        "@ public\nfn helper(signed x) → signed {\n    print x\n    return x + 1\n}\n";
+    let leaf_deprecated = "@ faber deprecated { note = \"use helper_v2\" }\n@ public\nfn helper(signed x) pure → signed {\n    return x + 1\n}\n";
+    let mid_src = "import from \"./leaf\" let leaf\n\n@ public\nfn call_pure(signed x) pure → signed {\n    return leaf.helper(x)\n}\n";
+    let main_src =
+        "import from \"./mid\" let mid\n\nmain {\n    let signed ? ← mid.call_pure(5)\n}\n";
 
     let leaf_uri = ws.write("leaf.fab", leaf_pure);
     let mid_uri = ws.write("mid.fab", mid_src);
@@ -1016,12 +1018,12 @@ fn differential_cross_module_purity_and_deprecation_shifts() {
 
 #[test]
 fn differential_transitive_nominal_type_change_via_did_change() {
-    let item_leaf_v1 = "@ public\nclass Item {\n    let int count\n}\n\n@ public\nfn make() → Item {\n    return Item { count ← 7 }\n}\n";
+    let item_leaf_v1 = "@ public\nclass Item {\n    let signed count\n}\n\n@ public\nfn make() → Item {\n    return Item { count ← 7 }\n}\n";
     let item_leaf_v2 = "@ public\nclass Item {\n    let string name\n}\n\n@ public\nfn make() → Item {\n    return Item { name ← \"seven\" }\n}\n";
     let item_mid = "import from \"./leaf\" let leaf\n\n@ public\nfn get_item() → leaf.Item {\n    return leaf.make()\n}\n";
     let item_main =
-        "import from \"./mid\" let mid\n\nmain {\n    let int ? ← mid.get_item().count\n}\n";
-    let util_src = "@ public\nfn idle() → int {\n    return 1\n}\n";
+        "import from \"./mid\" let mid\n\nmain {\n    let signed ? ← mid.get_item().count\n}\n";
+    let util_src = "@ public\nfn idle() → signed {\n    return 1\n}\n";
 
     let mut ws = DiffWorkspace::new("transitive-nominal-change");
     let leaf_uri = ws.write("leaf.fab", item_leaf_v1);
@@ -1086,9 +1088,9 @@ fn differential_transitive_nominal_type_change_via_did_change() {
 #[test]
 fn differential_unopened_intermediate_module_fails_closed() {
     let mut ws = DiffWorkspace::new("unopened-mid");
-    let leaf_v1 = "@ public\nfn val(int x) → int {\n    return x + 1\n}\n";
-    let mid_src = "import from \"./leaf\" let leaf\n\n@ public\nfn wrap(int x) → int {\n    return leaf.val(x) * 2\n}\n";
-    let main_src = "import from \"./mid\" let mid\n\nmain {\n    let int ? ← mid.wrap(5)\n}\n";
+    let leaf_v1 = "@ public\nfn val(signed x) → signed {\n    return x + 1\n}\n";
+    let mid_src = "import from \"./leaf\" let leaf\n\n@ public\nfn wrap(signed x) → signed {\n    return leaf.val(x) * 2\n}\n";
+    let main_src = "import from \"./mid\" let mid\n\nmain {\n    let signed ? ← mid.wrap(5)\n}\n";
 
     let leaf_uri = ws.write("leaf.fab", leaf_v1);
     ws.write("mid.fab", mid_src);
@@ -1100,7 +1102,7 @@ fn differential_unopened_intermediate_module_fails_closed() {
     send_open(&mut server, &main_uri, 1, main_src);
     assert_lsp_parity("baseline", &mut server, &ws, &["leaf.fab", "main.fab"]);
 
-    let leaf_v2 = "@ public\nfn val(int x, int y) → int {\n    return x + y\n}\n";
+    let leaf_v2 = "@ public\nfn val(signed x, signed y) → signed {\n    return x + y\n}\n";
     ws.write("leaf.fab", leaf_v2);
     send_change(&mut server, &leaf_uri, 2, leaf_v2);
     assert!(
@@ -1132,7 +1134,7 @@ fn incremental_body_edit_latency_probe() {
     let leaf_a_variants: Vec<String> = (0..iterations)
         .map(|i| {
             format!(
-                "# Iteration {i}\n@ public\nfn compute_a(int x) → int {{\n    let int offset ← 1\n    return x + offset\n}}\n\n@ public\nfn scale_a(int x) → int {{\n    return x * 2\n}}\n"
+                "# Iteration {i}\n@ public\nfn compute_a(signed x) → signed {{\n    let signed offset ← 1\n    return x + offset\n}}\n\n@ public\nfn scale_a(signed x) → signed {{\n    return x * 2\n}}\n"
             )
         })
         .collect();

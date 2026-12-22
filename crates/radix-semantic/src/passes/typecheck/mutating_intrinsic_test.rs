@@ -44,34 +44,34 @@ fn warns_unnecessary_mutable(source: &str) -> bool {
 #[test]
 fn constant_list_sort_is_rejected() {
     rejects_with_mutating_receiver_issue(
-        "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.ordina()\n}",
+        "incipit {\n    sit lista<signatus> xs ← [3, 1, 2]\n    xs.ordina()\n}",
     );
 }
 
 #[test]
 fn constant_list_append_is_rejected() {
     rejects_with_mutating_receiver_issue(
-        "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.appende(4)\n}",
+        "incipit {\n    sit lista<signatus> xs ← [3, 1, 2]\n    xs.appende(4)\n}",
     );
 }
 
 #[test]
 fn constant_list_insert_is_rejected() {
     rejects_with_mutating_receiver_issue(
-        "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.insere(1, 9)\n}",
+        "incipit {\n    sit lista<signatus> xs ← [3, 1, 2]\n    xs.insere(1, 9)\n}",
     );
 }
 
 #[test]
 fn constant_list_swap_is_rejected() {
     rejects_with_mutating_receiver_issue(
-        "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.commuta(0, 2)\n}",
+        "incipit {\n    sit lista<signatus> xs ← [3, 1, 2]\n    xs.commuta(0, 2)\n}",
     );
 }
 
 #[test]
 fn mutable_list_insert_and_swap_are_accepted() {
-    let source = "incipit {\n    varia lista<numerus> ys ← [3, 1, 2]\n    ys.insere(1, 9)\n    ys.commuta(0, 2)\n}";
+    let source = "incipit {\n    varia lista<signatus> ys ← [3, 1, 2]\n    ys.insere(1, 9)\n    ys.commuta(0, 2)\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.is_empty(),
@@ -93,7 +93,7 @@ fn list_mutation_argument_types_are_checked() {
         "commuta(\"x\", 0)",
         "commuta(0, \"x\")",
     ] {
-        let source = format!("incipit {{\n    varia lista<numerus> xs ← [1]\n    xs.{call}\n}}");
+        let source = format!("incipit {{\n    varia lista<signatus> xs ← [1]\n    xs.{call}\n}}");
         let result = test_support::analyze_source_la(&source);
         assert!(
             result.diagnostics.iter().any(|diag| diag.diagnostic_id
@@ -107,14 +107,14 @@ fn list_mutation_argument_types_are_checked() {
 #[test]
 fn constant_integer_add_still_rejected() {
     rejects_with_mutating_receiver_issue(
-        "incipit {\n    sit numerus n ← 1\n    n.adde(2)\n    nota n\n}",
+        "incipit {\n    sit signatus n ← 1\n    n.adde(2)\n    nota n\n}",
     );
 }
 
 #[test]
 fn mutable_list_only_sorted_still_needs_mutable() {
     let source =
-        "incipit {\n    varia lista<numerus> ys ← [3, 1, 2]\n    ys.ordina()\n    nota ys\n}";
+        "incipit {\n    varia lista<signatus> ys ← [3, 1, 2]\n    ys.ordina()\n    nota ys\n}";
     let result = test_support::analyze_source_la(source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     assert!(
@@ -127,7 +127,7 @@ fn mutable_list_only_sorted_still_needs_mutable() {
 #[test]
 fn mutable_list_only_appended_still_needs_mutable() {
     let source =
-        "incipit {\n    varia lista<numerus> ys ← [3, 1, 2]\n    ys.appende(4)\n    nota ys\n}";
+        "incipit {\n    varia lista<signatus> ys ← [3, 1, 2]\n    ys.appende(4)\n    nota ys\n}";
     let result = test_support::analyze_source_la(source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     assert!(
@@ -139,7 +139,7 @@ fn mutable_list_only_appended_still_needs_mutable() {
 
 #[test]
 fn mutable_list_never_mutated_still_warns() {
-    let source = "incipit {\n    varia lista<numerus> zs ← [3, 1, 2]\n    nota zs\n}";
+    let source = "incipit {\n    varia lista<signatus> zs ← [3, 1, 2]\n    nota zs\n}";
     assert!(warns_unnecessary_mutable(source));
 }
 
@@ -162,7 +162,7 @@ fn const_object_field_list_append_is_rejected() {
     // `const` is deep: a field of a const object is not
     // reachable for in-place mutation.
     rejects_through_const(
-        "genus Punctum {\n    sit lista<numerus> xs\n}\n\n\
+        "genus Punctum {\n    sit lista<signatus> xs\n}\n\n\
          incipit {\n    sit Punctum p ← Punctum { xs = [] }\n    p.xs.appende(3)\n}",
     );
 }
@@ -170,7 +170,7 @@ fn const_object_field_list_append_is_rejected() {
 #[test]
 fn const_object_nested_field_list_append_is_rejected() {
     rejects_through_const(
-        "genus Punctum {\n    sit lista<numerus> xs\n}\n\n\
+        "genus Punctum {\n    sit lista<signatus> xs\n}\n\n\
          genus Cista {\n    sit Punctum p\n}\n\n\
          incipit {\n    sit Cista c ← Cista { p = Punctum { xs = [] } }\n    c.p.xs.appende(3)\n}",
     );
@@ -179,7 +179,7 @@ fn const_object_nested_field_list_append_is_rejected() {
 #[test]
 fn const_list_direct_append_keeps_its_own_issue() {
     rejects_with_mutating_receiver_issue(
-        "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.appende(4)\n}",
+        "incipit {\n    sit lista<signatus> xs ← [3, 1, 2]\n    xs.appende(4)\n}",
     );
 }
 
@@ -188,7 +188,7 @@ fn ref_parameter_mutating_receiver_reports_only_the_ref_issue() {
     // A-200: the ref-view gate used to fall through to the binding-modifier
     // gate and report one fault twice (SEM056 then SEM020).
     let result = test_support::analyze_source_la(
-        "functio f(de lista<numerus> xs) → vacuum {\n    xs.appende(1)\n}\nincipit { }",
+        "functio f(de lista<signatus> xs) → vacuum {\n    xs.appende(1)\n}\nincipit { }",
     );
     let ids: Vec<radix_diagnostics::DiagnosticId> = result
         .diagnostics

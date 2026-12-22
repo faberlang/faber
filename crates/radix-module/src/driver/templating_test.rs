@@ -115,11 +115,11 @@ fn bytes_literal_rejects_template_application() {
 fn bare_assignment_rejects_value_to_concrete_targets() {
     let session = test_session_la(Target::HirRust);
     for (name, source) in [
-        ("valor-to-numerus.fab", "incipit {\n  sit numerus n ← { \"a\": 1 }\n}"),
+        ("valor-to-numerus.fab", "incipit {\n  sit signatus n ← { \"a\": 1 }\n}"),
         ("valor-to-textus.fab", "incipit {\n  sit textus s ← { \"a\": 1 }\n}"),
         ("valor-to-bivalens.fab", "incipit {\n  sit bivalens b ← { \"a\": 1 }\n}"),
         ("valor-to-fractus.fab", "incipit {\n  sit fractus f ← { \"a\": 1 }\n}"),
-        ("valor-to-lista.fab", "incipit {\n  sit lista<numerus> xs ← { \"a\": 1 }\n}"),
+        ("valor-to-lista.fab", "incipit {\n  sit lista<signatus> xs ← { \"a\": 1 }\n}"),
     ] {
         assert_compile_fails_with_id(&session, name, source, DiagnosticId::ExpressionTypeMismatch);
     }
@@ -131,7 +131,7 @@ fn bare_assignment_rejects_scalar_narrowing() {
     assert_compile_fails_with_id(
         &session,
         "fractus-to-numerus.fab",
-        "incipit {\n  sit numerus n ← 1.5\n}",
+        "incipit {\n  sit signatus n ← 1.5\n}",
         DiagnosticId::ExpressionTypeMismatch,
     );
     assert_compile_fails_with_id(
@@ -163,7 +163,7 @@ fn bare_assignment_rejects_json_map_shape_mismatches() {
         ),
         (
             "f11-wrong-key-type.fab",
-            "incipit {\n  sit tabula<numerus, numerus> x ← { \"a\": 1 }\n}",
+            "incipit {\n  sit tabula<signatus, numerus> x ← { \"a\": 1 }\n}",
             DiagnosticId::JsonMapKeyMustBeString,
         ),
     ] {
@@ -177,7 +177,7 @@ fn explicit_assignment_rejects_numeric_narrowing() {
     assert_compile_fails_with_id(
         &session,
         "explicit-fractus-to-numerus.fab",
-        "incipit {\n  varia numerus n ← 1\n  n ← n + 1.5\n}",
+        "incipit {\n  varia signatus n ← 1\n  n ← n + 1.5\n}",
         DiagnosticId::AssignmentTypeMismatch,
     );
 }

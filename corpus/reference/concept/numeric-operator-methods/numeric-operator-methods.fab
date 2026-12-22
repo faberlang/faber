@@ -42,8 +42,8 @@ main {
     let float chained ← x.added(1.0).multiplied(3.0)
     mut float acc ← 10.0
     acc.add(5.0)
-    let int mask ← 12
-    let int bits ← mask.bit_and(10)
+    let signed mask ← 12
+    let signed bits ← mask.bit_and(10)
     console.out ⇇ "§\n"(chained)
     console.out ⇇ "§\n"(acc)
     console.out ⇇ "§\n"(bits)

@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 fn z() → tf32[3] { return _ {} }
-fn take(tensor<f32, [2, 2]> t) → int { return 0 }
+fn take(tensor<f32, [2, 2]> t) → signed { return 0 }
 main {
     mut tensor<f32, [8]> b ← _ {}
     let vf32[4] v ← _ {}

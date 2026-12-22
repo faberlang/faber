@@ -4,8 +4,8 @@ locale = "la"
 
 +++ faber
 # leading doc comment
-functio summa(lista<numerus> valores) → numerus {
-    varia numerus totalis ← 0
+functio summa(lista<signatus> valores) → signatus {
+    varia signatus totalis ← 0
 
     itera ex valores sit v {
         totalis ← totalis + v

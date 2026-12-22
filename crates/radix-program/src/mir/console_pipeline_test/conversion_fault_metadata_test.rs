@@ -87,7 +87,7 @@ fn legacy(string input) → u8 ⇥ string {
     return input ↦ u8
 }
 
-fn report(string input, int route_id) → u8 {
+fn report(string input, signed route_id) → u8 {
     do {
         if route_id ≡ 1 { return legacy(input) }
         if route_id ≡ 2 { return propagate(input) }

@@ -6,7 +6,7 @@ import from "norma:console"
 
 fn join_parts(list<string> xs, string sep) → string {
     mut string out ← ""
-    mut int i ← 0
+    mut signed i ← 0
 
     for from xs let x {
         if i ≻ 0 {
@@ -20,7 +20,7 @@ fn join_parts(list<string> xs, string sep) → string {
     return out
 }
 
-fn check_at(string s, int i) → string[1] ⇥ string {
+fn check_at(string s, signed i) → string[1] ⇥ string {
     return s.at(i)
 }
 
@@ -87,7 +87,7 @@ main {
 
     console.out ⇇ "iter3: §\n"(join_parts(p3, "|"))
 
-    mut int ec ← 0
+    mut signed ec ← 0
 
     for from empty.iterator() let ch {
         ec ← ec + 1
@@ -112,7 +112,7 @@ main {
 
     console.out ⇇ "for2: §\n"(join_parts(p5, ":"))
 
-    mut int ec2 ← 0
+    mut signed ec2 ← 0
 
     for from empty let ch {
         ec2 ← ec2 + 1

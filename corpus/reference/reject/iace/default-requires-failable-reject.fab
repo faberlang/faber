@@ -25,6 +25,6 @@ import from "norma:console"
 # recover, so the leftover `⊥` is rejected as a parse error.
 
 main {
-    let int x ← 5
+    let signed x ← 5
     console.out ⇇ "§\n"(x ⊥ 0)
 }

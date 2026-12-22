@@ -8,13 +8,13 @@ diagnostics = ["E0894"]
 # the row stays unsatisfied and conformance reports it.
 implendum Mensuratum {
     fixum magnitudo N
-    functio lege() → numerus
+    functio lege() → signatus
 }
 
 genus Tabula implet Mensuratum {
-    fixum numerus N = 3
+    fixum signatus N = 3
 
-    functio lege() → numerus { redde 1 }
+    functio lege() → signatus { redde 1 }
 }
 
 incipit { }

@@ -28,7 +28,7 @@ fn sort_of(program: &radix_syntax::Program) -> &SortExpr {
 #[test]
 fn sort_values_and_keys_parse_with_direction_and_source_mode() {
     let (program, _) = first_sort(
-        "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ascendens ex xs }",
+        "functio t(lista<signatus> xs) → lista<signatus> { ordinata via ascendens ex xs }",
     );
     let sort = sort_of(&program);
     assert!(
@@ -39,7 +39,7 @@ fn sort_values_and_keys_parse_with_direction_and_source_mode() {
     assert!(sort.binding.is_none());
 
     let (program, _) = first_sort(
-        "functio t(tabula<textus, numerus> m) → lista<textus> { ordinata via descendens de m }",
+        "functio t(tabula<textus, signatus> m) → lista<textus> { ordinata via descendens de m }",
     );
     let sort = sort_of(&program);
     assert!(
@@ -51,7 +51,7 @@ fn sort_values_and_keys_parse_with_direction_and_source_mode() {
 #[test]
 fn sort_body_binds_the_element_and_returns_the_key() {
     let (program, interner) = first_sort(
-        "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ascendens ex xs sit p { redde p } }",
+        "functio t(lista<signatus> xs) → lista<signatus> { ordinata via ascendens ex xs sit p { redde p } }",
     );
     let sort = sort_of(&program);
     assert_eq!(interner.resolve(sort.binding.as_ref().unwrap().name), "p");
@@ -62,11 +62,11 @@ fn sort_body_binds_the_element_and_returns_the_key() {
 fn sort_head_requires_via_source_and_parses_unknown_word_as_param() {
     for (source, id) in [
         (
-            "functio t(lista<numerus> xs) → lista<numerus> { ordinata ex xs }",
+            "functio t(lista<signatus> xs) → lista<signatus> { ordinata ex xs }",
             radix_diagnostics::DiagnosticId::SortRequiresVia,
         ),
         (
-            "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ascendens xs }",
+            "functio t(lista<signatus> xs) → lista<signatus> { ordinata via ascendens xs }",
             radix_diagnostics::DiagnosticId::SortRequiresSource,
         ),
     ] {
@@ -74,7 +74,7 @@ fn sort_head_requires_via_source_and_parses_unknown_word_as_param() {
     }
 
     let (program, interner) = first_sort(
-        "functio t(lista<numerus> xs) → lista<numerus> { ordinata via incognitum ex xs }",
+        "functio t(lista<signatus> xs) → lista<signatus> { ordinata via incognitum ex xs }",
     );
     let sort = sort_of(&program);
     assert!(matches!(
@@ -85,7 +85,7 @@ fn sort_head_requires_via_source_and_parses_unknown_word_as_param() {
 
 #[test]
 fn sort_via_rejects_claimed_non_direction_keyword() {
-    let source = "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ex ex xs }";
+    let source = "functio t(lista<signatus> xs) → lista<signatus> { ordinata via ex ex xs }";
     crate::test_support::assert_parse_error_id_la(
         source,
         radix_diagnostics::DiagnosticId::ParseSortUnknownDirection,
@@ -104,7 +104,7 @@ fn itera_binder_is_not_claimed_as_a_sort_body() {
     // The bare sort source is refused (`itera_source_sort_reduce_unbound`,
     // prior work); the loop still parses, and the binder stays the loop's.
     let result = parse_program_la(
-        "functio t(tabula<textus, numerus> m) → vacuum { itera ex ordinata via ascendens de m sit k { scribe k } }",
+        "functio t(tabula<textus, signatus> m) → vacuum { itera ex ordinata via ascendens de m sit k { scribe k } }",
     );
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
     assert!(
@@ -128,11 +128,11 @@ fn itera_binder_is_not_claimed_as_a_sort_body() {
 #[test]
 fn sort_words_and_list_method_remain_contextual_identifiers() {
     for source in [
-        "functio t(numerus ordinata) → numerus { redde ordinata }",
-        "functio t(numerus ascendens) → numerus { redde ascendens }",
-        "functio t(numerus descendens) → numerus { redde descendens }",
-        "functio t(lista<numerus> xs) → vacuum { xs.ordina() }",
-        "functio t(lista<numerus> xs) → lista<numerus> { redde xs.ordinata() }",
+        "functio t(signatus ordinata) → signatus { redde ordinata }",
+        "functio t(signatus ascendens) → signatus { redde ascendens }",
+        "functio t(signatus descendens) → signatus { redde descendens }",
+        "functio t(lista<signatus> xs) → vacuum { xs.ordina() }",
+        "functio t(lista<signatus> xs) → lista<signatus> { redde xs.ordinata() }",
     ] {
         assert!(
             parse_program_la(source).success(),
@@ -144,7 +144,7 @@ fn sort_words_and_list_method_remain_contextual_identifiers() {
 #[test]
 fn sort_via_rejects_operator_glyph() {
     assert_parse_error_id_la(
-        "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ∑ ex xs }",
+        "functio t(lista<signatus> xs) → lista<signatus> { ordinata via ∑ ex xs }",
         radix_diagnostics::DiagnosticId::ParseSortUnknownDirection,
     );
 }

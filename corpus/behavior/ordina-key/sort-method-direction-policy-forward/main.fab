@@ -9,22 +9,22 @@ import from "norma:console"
 
 class Item {
     mut string name
-    mut int key
+    mut signed key
 }
 
 fn names(list<Item> items) → list<string> {
     return items.map(fn (Item item) ∴ item.name)
 }
 
-fn order_in_place<via Dir ∈ [asc, desc]>(mut list<int> xs) {
+fn order_in_place<via Dir ∈ [asc, desc]>(mut list<signed> xs) {
     xs.sort<via Dir>()
 }
 
-fn order_copy<via Dir ∈ [asc, desc]>(list<int> xs) → list<int> {
+fn order_copy<via Dir ∈ [asc, desc]>(list<signed> xs) → list<signed> {
     return xs.sorted<via Dir>()
 }
 
-fn order_default<via Dir ∈ [asc, desc] = desc>(list<int> xs) → list<int> {
+fn order_default<via Dir ∈ [asc, desc] = desc>(list<signed> xs) → list<signed> {
     return xs.sorted<via Dir>()
 }
 
@@ -33,14 +33,14 @@ fn order_by_key<via Dir ∈ [asc, desc]>(mut list<Item> items) {
 }
 
 main {
-    mut list<int> a ← [3, 1, 2]
-    mut list<int> b ← [3, 1, 2]
+    mut list<signed> a ← [3, 1, 2]
+    mut list<signed> b ← [3, 1, 2]
     order_in_place<via asc>(mut a)
     order_in_place<via desc>(mut b)
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)
 
-    let list<int> src ← [3, 1, 2]
+    let list<signed> src ← [3, 1, 2]
     console.out ⇇ "§\n"(order_copy<via asc>(src))
     console.out ⇇ "§\n"(order_copy<via desc>(src))
     console.out ⇇ "§\n"(order_default(src))

@@ -53,7 +53,7 @@ fn call_occurrences(code: &str, def_prefix: &str, name: &str) -> usize {
 #[cfg(feature = "hir-faber")]
 #[test]
 fn faber_emits_conversion_assign_verbatim() {
-    let code = emit_faber("incipit {\n  varia numerus count ← 0\n  count ↤ \"42\"\n  nota count\n}");
+    let code = emit_faber("incipit {\n  varia signatus count ← 0\n  count ↤ \"42\"\n  nota count\n}");
     assert!(
         code.contains("count ↤ \"42\""),
         "faber re-emits ↤ verbatim through the ↦ route:\n{code}"
@@ -67,7 +67,7 @@ fn faber_emits_conversion_assign_verbatim() {
 #[test]
 fn effectful_source_referenced_once_on_each_backend() {
     let source = "functio src() → textus {\n  nota \"src\"\n  redde \"42\"\n}\n\
-                  incipit {\n  varia numerus count ← 0\n  count ↤ src()\n  nota count\n}";
+                  incipit {\n  varia signatus count ← 0\n  count ↤ src()\n  nota count\n}";
     let code = emit_faber(source);
     assert_eq!(
         call_occurrences(&code, "functio ", "src"),
@@ -79,8 +79,8 @@ fn effectful_source_referenced_once_on_each_backend() {
 #[cfg(feature = "hir-faber")]
 #[test]
 fn effectful_destination_index_referenced_once_on_each_backend() {
-    let source = "functio idx() → numerus {\n  nota \"idx\"\n  redde 0\n}\n\
-                  incipit {\n  varia lista<numerus> xs ← [0, 0]\n  xs[idx()] ↤ \"7\"\n  nota xs[0]\n}";
+    let source = "functio idx() → signatus {\n  nota \"idx\"\n  redde 0\n}\n\
+                  incipit {\n  varia lista<signatus> xs ← [0, 0]\n  xs[idx()] ↤ \"7\"\n  nota xs[0]\n}";
     let code = emit_faber(source);
     assert_eq!(
         call_occurrences(&code, "functio ", "idx"),
@@ -94,7 +94,7 @@ fn effectful_destination_index_referenced_once_on_each_backend() {
 #[cfg(feature = "hir-faber")]
 #[test]
 fn recovery_rides_conversion_on_each_backend() {
-    let source = "incipit {\n  varia numerus count ← 0\n  count ↤ \"x\" ⊥ 0\n  nota count\n}";
+    let source = "incipit {\n  varia signatus count ← 0\n  count ↤ \"x\" ⊥ 0\n  nota count\n}";
     let code = emit_faber(source);
     assert!(code.contains('0'), "faber must carry the ⊥ recovery value:\n{code}");
     assert!(
@@ -108,8 +108,9 @@ fn recovery_rides_conversion_on_each_backend() {
 #[cfg(feature = "hir-faber")]
 #[test]
 fn chain_emits_inner_conversion_feeding_outer_store_on_faber() {
-    let code =
-        emit_faber("incipit {\n  varia numerus a ← 0\n  varia numerus b ← 0\n  a ↤ b ↤ \"42\"\n  nota a\n  nota b\n}");
+    let code = emit_faber(
+        "incipit {\n  varia signatus a ← 0\n  varia signatus b ← 0\n  a ↤ b ↤ \"42\"\n  nota a\n  nota b\n}",
+    );
     assert!(
         code.contains("a ↤ (b ↤ \"42\")"),
         "faber must re-emit the chain with the inner assignment parenthesized:\n{code}"

@@ -170,17 +170,17 @@ fn template_private_helper_mutation_invalidates_only_template_consumer_different
     write_wasm_plugin(&plugin_dir);
 
     let provider_v1 = r"@ privata
-functio leaf_bias(numerus n) → numerus {
+functio leaf_bias(signatus n) → signatus {
     redde n + 1
 }
 
 @ privata
-functio scale_impl(numerus n) → numerus {
+functio scale_impl(signatus n) → signatus {
     redde leaf_bias(n) * 2
 }
 
 @ publica
-functio apply_template<T>(T item, numerus n) → T {
+functio apply_template<T>(T item, signatus n) → T {
     si scale_impl(n) ≻ 0 {
         redde item
     }
@@ -188,7 +188,7 @@ functio apply_template<T>(T item, numerus n) → T {
 }
 
 @ publica
-functio ordinary_add(numerus a, numerus b) → numerus {
+functio ordinary_add(signatus a, signatus b) → signatus {
     redde a + b
 }
 ";
@@ -199,15 +199,15 @@ functio ordinary_add(numerus a, numerus b) → numerus {
             ("provider.fab", provider_v1),
             (
                 "template_consumer.fab",
-                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run_template() → numerus {\n    redde prov.apply_template(42, 3)\n}\n",
+                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run_template() → signatus {\n    redde prov.apply_template(42, 3)\n}\n",
             ),
             (
                 "ordinary_consumer.fab",
-                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run_ordinary() → numerus {\n    redde prov.ordinary_add(2, 5)\n}\n",
+                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run_ordinary() → signatus {\n    redde prov.ordinary_add(2, 5)\n}\n",
             ),
             (
                 "main.fab",
-                "importa ex \"./template_consumer\" sit tc\nimporta ex \"./ordinary_consumer\" sit oc\n@ publica\nfunctio main_val() → numerus {\n    redde tc.run_template() + oc.run_ordinary()\n}\n",
+                "importa ex \"./template_consumer\" sit tc\nimporta ex \"./ordinary_consumer\" sit oc\n@ publica\nfunctio main_val() → signatus {\n    redde tc.run_template() + oc.run_ordinary()\n}\n",
             ),
         ],
     );
@@ -310,17 +310,17 @@ fn struct_and_param_default_mutations_invalidate_only_omitting_callers_different
 
     let provider_v1 = r#"@ publica
 genus Settings {
-    varia numerus retries = 3
+    varia signatus retries = 3
     varia textus tag = "alpha"
 }
 
 @ publica
-functio bump(numerus x, numerus step vel 1) → numerus {
+functio bump(signatus x, signatus step vel 1) → signatus {
     redde x + step
 }
 
 @ publica
-functio ordinary_count() → numerus {
+functio ordinary_count() → signatus {
     redde 7
 }
 "#;
@@ -331,19 +331,19 @@ functio ordinary_count() → numerus {
             ("provider.fab", provider_v1),
             (
                 "omit_param.fab",
-                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run() → numerus {\n    redde prov.bump(10)\n}\n",
+                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run() → signatus {\n    redde prov.bump(10)\n}\n",
             ),
             (
                 "explicit_param.fab",
-                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run() → numerus {\n    redde prov.bump(10, 5)\n}\n",
+                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run() → signatus {\n    redde prov.bump(10, 5)\n}\n",
             ),
             (
                 "ordinary_consumer.fab",
-                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run() → numerus {\n    redde prov.ordinary_count()\n}\n",
+                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run() → signatus {\n    redde prov.ordinary_count()\n}\n",
             ),
             (
                 "main.fab",
-                "importa ex \"./omit_param\" sit op\nimporta ex \"./explicit_param\" sit ep\nimporta ex \"./ordinary_consumer\" sit oc\n@ publica\nfunctio main_val() → numerus {\n    redde op.run() + ep.run() + oc.run()\n}\n",
+                "importa ex \"./omit_param\" sit op\nimporta ex \"./explicit_param\" sit ep\nimporta ex \"./ordinary_consumer\" sit oc\n@ publica\nfunctio main_val() → signatus {\n    redde op.run() + ep.run() + oc.run()\n}\n",
             ),
         ],
     );
@@ -357,7 +357,7 @@ functio ordinary_count() → numerus {
     );
 
     // Edit parameter default: omit_param MUST re-analyze; explicit_param + ordinary_consumer skip!
-    let provider_v2 = provider_v1.replace("numerus step vel 1", "numerus step vel 100");
+    let provider_v2 = provider_v1.replace("signatus step vel 1", "signatus step vel 100");
     fs::write(
         pkg.join("src/provider.fab"),
         format!("+++\nlocale = \"la\"\n+++\n\n{provider_v2}"),
@@ -420,15 +420,15 @@ fn computed_struct_key_and_conservative_miss_force_cold_path_with_zero_false_hit
         &[
             (
                 "provider.fab",
-                "@ publica\ngenus Settings {\n    varia numerus retries = 3\n    varia textus tag = \"alpha\"\n}\n",
+                "@ publica\ngenus Settings {\n    varia signatus retries = 3\n    varia textus tag = \"alpha\"\n}\n",
             ),
             (
                 "consumer.fab",
-                "importa ex \"./provider\" sit prov\n@ publica\nfunctio make_retries() → numerus {\n    sit prov.Settings s ← prov.Settings { tag = \"beta\" }\n    redde s.retries\n}\n",
+                "importa ex \"./provider\" sit prov\n@ publica\nfunctio make_retries() → signatus {\n    sit prov.Settings s ← prov.Settings { tag = \"beta\" }\n    redde s.retries\n}\n",
             ),
             (
                 "main.fab",
-                "importa ex \"./consumer\" sit c\nimporta ex \"norma:console\" sit console\nincipit {\n    sit numerus n ← c.make_retries()\n    console.print(\"§\"(n))\n}\n",
+                "importa ex \"./consumer\" sit c\nimporta ex \"norma:console\" sit console\nincipit {\n    sit signatus n ← c.make_retries()\n    console.print(\"§\"(n))\n}\n",
             ),
         ],
     );
@@ -513,12 +513,12 @@ fn struct_field_default_mutation_invalidates_only_omitting_consumer_differential
 
     let provider_v1 = r#"@ publica
 genus Settings {
-    varia numerus retries = 3
+    varia signatus retries = 3
     varia textus tag = "alpha"
 }
 
 @ publica
-functio ordinary_count() → numerus {
+functio ordinary_count() → signatus {
     redde 7
 }
 "#;
@@ -529,19 +529,19 @@ functio ordinary_count() → numerus {
             ("provider.fab", provider_v1),
             (
                 "default_consumer.fab",
-                "importa ex \"./provider\" sit prov\n@ publica\nfunctio make_defaulted() → numerus {\n    sit prov.Settings s ← prov.Settings { tag = \"custom\" }\n    redde s.retries\n}\n",
+                "importa ex \"./provider\" sit prov\n@ publica\nfunctio make_defaulted() → signatus {\n    sit prov.Settings s ← prov.Settings { tag = \"custom\" }\n    redde s.retries\n}\n",
             ),
             (
                 "override_consumer.fab",
-                "importa ex \"./provider\" sit prov\n@ publica\nfunctio make_explicit() → numerus {\n    sit prov.Settings s ← prov.Settings { retries = 99, tag = \"custom\" }\n    redde s.retries\n}\n",
+                "importa ex \"./provider\" sit prov\n@ publica\nfunctio make_explicit() → signatus {\n    sit prov.Settings s ← prov.Settings { retries = 99, tag = \"custom\" }\n    redde s.retries\n}\n",
             ),
             (
                 "ordinary_consumer.fab",
-                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run() → numerus {\n    redde prov.ordinary_count()\n}\n",
+                "importa ex \"./provider\" sit prov\n@ publica\nfunctio run() → signatus {\n    redde prov.ordinary_count()\n}\n",
             ),
             (
                 "main.fab",
-                "importa ex \"./default_consumer\" sit dc\nimporta ex \"./override_consumer\" sit oc\nimporta ex \"./ordinary_consumer\" sit rc\n@ publica\nfunctio main_val() → numerus {\n    redde dc.make_defaulted() + oc.make_explicit() + rc.run()\n}\n",
+                "importa ex \"./default_consumer\" sit dc\nimporta ex \"./override_consumer\" sit oc\nimporta ex \"./ordinary_consumer\" sit rc\n@ publica\nfunctio main_val() → signatus {\n    redde dc.make_defaulted() + oc.make_explicit() + rc.run()\n}\n",
             ),
         ],
     );

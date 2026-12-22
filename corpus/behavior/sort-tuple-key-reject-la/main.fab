@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus Persona {
-    varia numerus aetas
+    varia signatus aetas
 }
 functio invalida(lista<Persona> ps) {
     sit lista<Persona> exitus ← ordinata via ascendens ex ps sit p { redde [p.aetas, [p]] }

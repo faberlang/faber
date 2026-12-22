@@ -59,7 +59,7 @@ main {
         console.out ⇇ "§ §\n"("Caught:", err)
     }
 
-    let int code ← 404
+    let signed code ← 404
 
     do {
         throw "Error code: §"(code)
@@ -68,7 +68,7 @@ main {
         console.out ⇇ "§ §\n"("Caught:", err)
     }
 
-    let int value ← -5
+    let signed value ← -5
 
     do {
         if value ≺ 0 {

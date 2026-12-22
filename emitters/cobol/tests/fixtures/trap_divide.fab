@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn split(int a, int b) → int {
+fn split(signed a, signed b) → signed {
     return a / b
 }
 

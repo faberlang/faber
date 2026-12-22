@@ -9,9 +9,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> values ← [1, 2]
-    let int i ← 2
-    let int missing ← values.get(i) coalesce 99
+    let list<signed> values ← [1, 2]
+    let signed i ← 2
+    let signed missing ← values.get(i) coalesce 99
     console.out ⇇ "§\n"(missing)
 }
 

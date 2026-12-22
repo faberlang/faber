@@ -166,7 +166,7 @@ fn host_u8_plus_i32_result_type_is_unchanged() {
     assert_eq!(
         types,
         &[Type::Primitive(Primitive::Int)][..],
-        "host typing is unchanged: u8 + i32 still types at the program's int carrier"
+        "host typing is unchanged: u8 + i32 still types at the program's signed carrier"
     );
 }
 

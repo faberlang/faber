@@ -64,9 +64,9 @@ main {
     console.out ⇇ "§\n"(level)
     level ← level - 255
     console.out ⇇ "§\n"(level)
-    let int n ← 200
+    let signed n ← 200
     let saturating<u8> fromInt ← n ↦ saturating<u8>
-    let int back ← high ↦ int
+    let signed back ← high ↦ signed
     console.out ⇇ "§\n"(fromInt)
     console.out ⇇ "§\n"(back)
     console.out ⇇ "§\n"(high ≻ low)
@@ -86,8 +86,8 @@ main {
     acc ← acc + 100 - 50
     console.out ⇇ "§\n"(acc)
     # `↦` into saturating clamps the exact value; into wrapping it reduces mod 2^W.
-    let int over ← 300
-    let int under ← -5
+    let signed over ← 300
+    let signed under ← -5
     let saturating<u8> clampedHigh ← over ↦ saturating<u8>
     let saturating<u8> clampedLow ← under ↦ saturating<u8>
     let wrapping<u8> wrapped ← over ↦ wrapping<u8>

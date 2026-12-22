@@ -4,4 +4,4 @@ diagnostics = ["E1926"]
 
 +++ faber
 @ unstable { target = bogus, ratio = "later" }
-fn later() → int
+fn later() → signed

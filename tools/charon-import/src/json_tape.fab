@@ -8,40 +8,40 @@ locale = "en"
 # `list<value>`, and `ScanResult` heap allocations on CLIF's bump arena.
 
 @ public
-const int K_NULL = 0
+const signed K_NULL = 0
 
 @ public
-const int K_FALSE = 1
+const signed K_FALSE = 1
 
 @ public
-const int K_TRUE = 2
+const signed K_TRUE = 2
 
 @ public
-const int K_NUM = 3
+const signed K_NUM = 3
 
 @ public
-const int K_STR = 4
+const signed K_STR = 4
 
 @ public
-const int K_ARR = 5
+const signed K_ARR = 5
 
 @ public
-const int K_OBJ = 6
+const signed K_OBJ = 6
 
 @ public
 class JsonTape {
     mut string src
-    mut int byte_len
+    mut signed byte_len
     mut bool is_ascii
     mut bool skip_unused
-    mut int pos
+    mut signed pos
     mut bool ok
-    mut list<int> kind
-    mut list<int> a
-    mut list<int> b
-    mut list<int> next
-    mut int len
-    mut list<int> cont_bytes = []
+    mut list<signed> kind
+    mut list<signed> a
+    mut list<signed> b
+    mut list<signed> next
+    mut signed len
+    mut list<signed> cont_bytes = []
 }
 
 @ public
@@ -49,8 +49,8 @@ fn new_tape() → JsonTape {
     return JsonTape { src ← "", byte_len ← 0, is_ascii ← true, skip_unused ← true, pos ← 0, ok ← true, kind ← [], a ← [], b ← [], next ← [], len ← 0 }
 }
 
-fn push_node(mut JsonTape t, int k, int a, int b) → int {
-    let int id ← t.len
+fn push_node(mut JsonTape t, signed k, signed a, signed b) → signed {
+    let signed id ← t.len
 
     if id ≺ t.kind.length() {
         t.kind[id] ← k
@@ -69,15 +69,15 @@ fn push_node(mut JsonTape t, int k, int a, int b) → int {
     return id
 }
 
-fn byte_at(ref list<b8> bv, int idx) → int {
-    return (bv[idx] ↦ u8) ↦ int
+fn byte_at(ref list<b8> bv, signed idx) → signed {
+    return (bv[idx] ↦ u8) ↦ signed
 }
 
-fn is_ws(int ch) → bool {
+fn is_ws(signed ch) → bool {
     return ch ≡ 32 or ch ≡ 10 or ch ≡ 13 or ch ≡ 9
 }
 
-fn is_digit(int ch) → bool {
+fn is_digit(signed ch) → bool {
     return ch ≽ 48 and ch ≼ 57
 }
 
@@ -92,13 +92,13 @@ fn skip_ws(ref list<b8> bv, mut JsonTape t) → void {
     }
 }
 
-fn key_bytes_eq(ref list<b8> bv, int s, int e, string target) → bool {
+fn key_bytes_eq(ref list<b8> bv, signed s, signed e, string target) → bool {
     ref list<b8> tb ← target.bytes()
-    let int tlen ← tb.length()
+    let signed tlen ← tb.length()
 
     if e - s ≢ tlen then return false
 
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ tlen {
         if byte_at(bv, s + i) ≢ byte_at(tb, i) then return false
@@ -109,10 +109,10 @@ fn key_bytes_eq(ref list<b8> bv, int s, int e, string target) → bool {
     return true
 }
 
-fn is_skippable_key_bytes(ref list<b8> bv, int s, int e, bool skip_unused) → bool {
+fn is_skippable_key_bytes(ref list<b8> bv, signed s, signed e, bool skip_unused) → bool {
     if ¬ skip_unused then return false
 
-    let int n ← e - s
+    let signed n ← e - s
 
     if n ≡ 4 then return key_bytes_eq(bv, s, e, "span")
 
@@ -136,7 +136,7 @@ fn skip_string_bytes(ref list<b8> bv, mut JsonTape t) → void {
     t.pos ↑
 
     for ∞ while t.pos ≺ t.byte_len {
-        let int ch ← byte_at(bv, t.pos)
+        let signed ch ← byte_at(bv, t.pos)
 
         if ch ≡ 34 {
             t.pos ↑
@@ -162,7 +162,7 @@ fn skip_value_bytes(ref list<b8> bv, mut JsonTape t) → void {
         return
     }
 
-    let int ch ← byte_at(bv, t.pos)
+    let signed ch ← byte_at(bv, t.pos)
 
     if ch ≡ 34 {
         skip_string_bytes(bv, mut t)
@@ -170,10 +170,10 @@ fn skip_value_bytes(ref list<b8> bv, mut JsonTape t) → void {
     }
 
     if ch ≡ 123 or ch ≡ 91 {
-        mut int depth ← 0
+        mut signed depth ← 0
 
         for ∞ while t.pos ≺ t.byte_len {
-            let int b ← byte_at(bv, t.pos)
+            let signed b ← byte_at(bv, t.pos)
 
             if b ≡ 34 {
                 skip_string_bytes(bv, mut t)
@@ -198,7 +198,7 @@ fn skip_value_bytes(ref list<b8> bv, mut JsonTape t) → void {
     }
 
     for ∞ while t.pos ≺ t.byte_len {
-        let int b ← byte_at(bv, t.pos)
+        let signed b ← byte_at(bv, t.pos)
 
         if is_ws(b) or b ≡ 44 or b ≡ 125 or b ≡ 93 then return
 
@@ -206,17 +206,17 @@ fn skip_value_bytes(ref list<b8> bv, mut JsonTape t) → void {
     }
 }
 
-fn parse_str_node(ref list<b8> bv, mut JsonTape t) → int {
+fn parse_str_node(ref list<b8> bv, mut JsonTape t) → signed {
     if t.pos ≽ t.byte_len or byte_at(bv, t.pos) ≢ 34 {
         t.ok ← false
         return -1
     }
 
-    let int start ← t.pos + 1
-    mut int i ← start
+    let signed start ← t.pos + 1
+    mut signed i ← start
 
     for ∞ while i ≺ t.byte_len {
-        let int ch ← byte_at(bv, i)
+        let signed ch ← byte_at(bv, i)
 
         if ch ≡ 34 {
             t.pos ← i + 1
@@ -235,11 +235,11 @@ fn parse_str_node(ref list<b8> bv, mut JsonTape t) → int {
     return -1
 }
 
-fn parse_num_node(ref list<b8> bv, mut JsonTape t) → int {
-    let int start ← t.pos
+fn parse_num_node(ref list<b8> bv, mut JsonTape t) → signed {
+    let signed start ← t.pos
 
     for ∞ while t.pos ≺ t.byte_len {
-        let int ch ← byte_at(bv, t.pos)
+        let signed ch ← byte_at(bv, t.pos)
 
         if is_digit(ch) or ch ≡ 45 or ch ≡ 43 or ch ≡ 46 or ch ≡ 101 or ch ≡ 69 {
             t.pos ↑
@@ -254,20 +254,20 @@ fn parse_num_node(ref list<b8> bv, mut JsonTape t) → int {
         return -1
     }
 
-    let int end_pos ← t.pos
+    let signed end_pos ← t.pos
     return push_node(mut t, K_NUM, start, end_pos)
 }
 
-fn parse_kw_node(ref list<b8> bv, mut JsonTape t, string kw, int node_kind) → int {
+fn parse_kw_node(ref list<b8> bv, mut JsonTape t, string kw, signed node_kind) → signed {
     ref list<b8> kb ← kw.bytes()
-    let int klen ← kb.length()
+    let signed klen ← kb.length()
 
     if t.pos + klen ≻ t.byte_len {
         t.ok ← false
         return -1
     }
 
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ klen {
         if byte_at(bv, t.pos + i) ≢ byte_at(kb, i) {
@@ -282,8 +282,8 @@ fn parse_kw_node(ref list<b8> bv, mut JsonTape t, string kw, int node_kind) → 
     return push_node(mut t, node_kind, 0, 0)
 }
 
-fn parse_arr_node(ref list<b8> bv, mut JsonTape t) → int {
-    let int arr_id ← push_node(mut t, K_ARR, -1, 0)
+fn parse_arr_node(ref list<b8> bv, mut JsonTape t) → signed {
+    let signed arr_id ← push_node(mut t, K_ARR, -1, 0)
     t.pos ↑
     skip_ws(bv, mut t)
 
@@ -292,12 +292,12 @@ fn parse_arr_node(ref list<b8> bv, mut JsonTape t) → int {
         return arr_id
     }
 
-    mut int first ← -1
-    mut int prev ← -1
-    mut int count ← 0
+    mut signed first ← -1
+    mut signed prev ← -1
+    mut signed count ← 0
 
     for ∞ while t.ok and t.pos ≺ t.byte_len {
-        let int elem ← parse_val_node(bv, mut t)
+        let signed elem ← parse_val_node(bv, mut t)
 
         if ¬ t.ok or elem ≺ 0 then return -1
 
@@ -317,7 +317,7 @@ fn parse_arr_node(ref list<b8> bv, mut JsonTape t) → int {
             return -1
         }
 
-        let int delim ← byte_at(bv, t.pos)
+        let signed delim ← byte_at(bv, t.pos)
 
         if delim ≡ 93 {
             t.pos ↑
@@ -339,8 +339,8 @@ fn parse_arr_node(ref list<b8> bv, mut JsonTape t) → int {
     return -1
 }
 
-fn parse_obj_node(ref list<b8> bv, mut JsonTape t) → int {
-    let int obj_id ← push_node(mut t, K_OBJ, -1, 0)
+fn parse_obj_node(ref list<b8> bv, mut JsonTape t) → signed {
+    let signed obj_id ← push_node(mut t, K_OBJ, -1, 0)
     t.pos ↑
     skip_ws(bv, mut t)
 
@@ -349,9 +349,9 @@ fn parse_obj_node(ref list<b8> bv, mut JsonTape t) → int {
         return obj_id
     }
 
-    mut int first ← -1
-    mut int prev ← -1
-    mut int count ← 0
+    mut signed first ← -1
+    mut signed prev ← -1
+    mut signed count ← 0
 
     for ∞ while t.ok and t.pos ≺ t.byte_len {
         if t.pos ≽ t.byte_len or byte_at(bv, t.pos) ≢ 34 {
@@ -359,11 +359,11 @@ fn parse_obj_node(ref list<b8> bv, mut JsonTape t) → int {
             return -1
         }
 
-        let int kstart ← t.pos + 1
-        mut int ki ← kstart
+        let signed kstart ← t.pos + 1
+        mut signed ki ← kstart
 
         for ∞ while ki ≺ t.byte_len {
-            let int ch ← byte_at(bv, ki)
+            let signed ch ← byte_at(bv, ki)
 
             if ch ≡ 34 {
                 break
@@ -382,7 +382,7 @@ fn parse_obj_node(ref list<b8> bv, mut JsonTape t) → int {
             return -1
         }
 
-        let int kend ← ki
+        let signed kend ← ki
         t.pos ← ki + 1
         skip_ws(bv, mut t)
 
@@ -397,8 +397,8 @@ fn parse_obj_node(ref list<b8> bv, mut JsonTape t) → int {
             skip_value_bytes(bv, mut t)
         }
         else {
-            let int key_id ← push_node(mut t, K_STR, kstart, kend)
-            let int val_id ← parse_val_node(bv, mut t)
+            let signed key_id ← push_node(mut t, K_STR, kstart, kend)
+            let signed val_id ← parse_val_node(bv, mut t)
 
             if ¬ t.ok or val_id ≺ 0 then return -1
 
@@ -424,7 +424,7 @@ fn parse_obj_node(ref list<b8> bv, mut JsonTape t) → int {
             return -1
         }
 
-        let int delim ← byte_at(bv, t.pos)
+        let signed delim ← byte_at(bv, t.pos)
 
         if delim ≡ 125 {
             t.pos ↑
@@ -446,7 +446,7 @@ fn parse_obj_node(ref list<b8> bv, mut JsonTape t) → int {
     return -1
 }
 
-fn parse_val_node(ref list<b8> bv, mut JsonTape t) → int {
+fn parse_val_node(ref list<b8> bv, mut JsonTape t) → signed {
     skip_ws(bv, mut t)
 
     if t.pos ≽ t.byte_len {
@@ -454,7 +454,7 @@ fn parse_val_node(ref list<b8> bv, mut JsonTape t) → int {
         return -1
     }
 
-    let int ch ← byte_at(bv, t.pos)
+    let signed ch ← byte_at(bv, t.pos)
 
     if ch ≡ 123 then return parse_obj_node(bv, mut t)
 
@@ -475,9 +475,9 @@ fn parse_val_node(ref list<b8> bv, mut JsonTape t) → int {
 }
 
 @ public
-fn parse_range_into_ascii(mut JsonTape t, string text, int byte_start, int byte_len, bool skip_unused, bool is_ascii) → int {
+fn parse_range_into_ascii(mut JsonTape t, string text, signed byte_start, signed byte_len, bool skip_unused, bool is_ascii) → signed {
     ref list<b8> bv ← text.bytes()
-    let int end_pos ← byte_start + byte_len
+    let signed end_pos ← byte_start + byte_len
 
     if byte_start ≺ 0 or byte_len ≼ 0 or end_pos ≻ bv.length() then return -1
 
@@ -488,7 +488,7 @@ fn parse_range_into_ascii(mut JsonTape t, string text, int byte_start, int byte_
     t.pos ← byte_start
     t.ok ← true
     t.len ← 0
-    let int root ← parse_val_node(bv, mut t)
+    let signed root ← parse_val_node(bv, mut t)
     skip_ws(bv, mut t)
 
     if ¬ t.ok or t.pos ≢ end_pos then return -1
@@ -497,58 +497,58 @@ fn parse_range_into_ascii(mut JsonTape t, string text, int byte_start, int byte_
 }
 
 @ public
-fn parse_range_into(mut JsonTape t, string text, int byte_start, int byte_len, bool skip_unused) → int {
+fn parse_range_into(mut JsonTape t, string text, signed byte_start, signed byte_len, bool skip_unused) → signed {
     ref list<b8> bv ← text.bytes()
     return parse_range_into_ascii(mut t, text, byte_start, byte_len, skip_unused, bv.length() ≡ text.length())
 }
 
 @ public
-fn parse_into(mut JsonTape t, string text, bool skip_unused) → int {
+fn parse_into(mut JsonTape t, string text, bool skip_unused) → signed {
     ref list<b8> bv ← text.bytes()
     return parse_range_into(mut t, text, 0, bv.length(), skip_unused)
 }
 
 @ public
-fn node_kind(JsonTape t, int id) → int {
+fn node_kind(JsonTape t, signed id) → signed {
     if id ≺ 0 or id ≽ t.len then return K_NULL
 
     return t.kind[id]
 }
 
 @ public
-fn is_null(JsonTape t, int id) → bool {
+fn is_null(JsonTape t, signed id) → bool {
     return id ≺ 0 or node_kind(t, id) ≡ K_NULL
 }
 
 @ public
-fn is_obj(JsonTape t, int id) → bool {
+fn is_obj(JsonTape t, signed id) → bool {
     return node_kind(t, id) ≡ K_OBJ
 }
 
 @ public
-fn is_arr(JsonTape t, int id) → bool {
+fn is_arr(JsonTape t, signed id) → bool {
     return node_kind(t, id) ≡ K_ARR
 }
 
 @ public
-fn is_str(JsonTape t, int id) → bool {
+fn is_str(JsonTape t, signed id) → bool {
     return node_kind(t, id) ≡ K_STR
 }
 
 @ public
-fn is_num(JsonTape t, int id) → bool {
+fn is_num(JsonTape t, signed id) → bool {
     return node_kind(t, id) ≡ K_NUM
 }
 
 @ public
-fn is_bool(JsonTape t, int id) → bool {
-    let int k ← node_kind(t, id)
+fn is_bool(JsonTape t, signed id) → bool {
+    let signed k ← node_kind(t, id)
     return k ≡ K_FALSE or k ≡ K_TRUE
 }
 
 @ public
-fn as_bool(JsonTape t, int id, bool fallback) → bool {
-    let int k ← node_kind(t, id)
+fn as_bool(JsonTape t, signed id, bool fallback) → bool {
+    let signed k ← node_kind(t, id)
 
     if k ≡ K_TRUE then return true
 
@@ -557,7 +557,7 @@ fn as_bool(JsonTape t, int id, bool fallback) → bool {
     return fallback
 }
 
-fn hex_val(int b) → int {
+fn hex_val(signed b) → signed {
     if b ≽ 48 and b ≼ 57 then return b - 48
 
     if b ≽ 97 and b ≼ 102 then return b - 87
@@ -567,7 +567,7 @@ fn hex_val(int b) → int {
     return -1
 }
 
-fn append_utf8(mut list<b8> out, int cp) → void {
+fn append_utf8(mut list<b8> out, signed cp) → void {
     if cp ≼ 127 {
         out.append((cp ↦ u8 ⊥ 0) ↦ b8)
     }
@@ -589,17 +589,17 @@ fn append_utf8(mut list<b8> out, int cp) → void {
 }
 
 @ public
-fn set_cont_bytes(mut JsonTape t, list<int> cb) → void {
+fn set_cont_bytes(mut JsonTape t, list<signed> cb) → void {
     t.cont_bytes ← cb
 }
 
-fn byte_to_char_offset(JsonTape t, int byte_pos) → int {
-    let int n ← t.cont_bytes.length()
+fn byte_to_char_offset(JsonTape t, signed byte_pos) → signed {
+    let signed n ← t.cont_bytes.length()
 
     if n ≡ 0 then return byte_pos
 
-    mut int delta ← 0
-    mut int i ← 0
+    mut signed delta ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
         if t.cont_bytes[i] ≺ byte_pos {
@@ -615,11 +615,11 @@ fn byte_to_char_offset(JsonTape t, int byte_pos) → int {
     return byte_pos - delta
 }
 
-fn match_common_str(ref list<b8> bv, int s, int e) → string {
-    let int n ← e - s
+fn match_common_str(ref list<b8> bv, signed s, signed e) → string {
+    let signed n ← e - s
 
     if n ≡ 1 {
-        let int b ← byte_at(bv, s)
+        let signed b ← byte_at(bv, s)
 
         if b ≡ 48 then return "0"
 
@@ -899,7 +899,7 @@ fn match_common_str(ref list<b8> bv, int s, int e) → string {
     return ""
 }
 
-fn decode_raw_slice(JsonTape t, int s, int e, bool allow_escape) → string {
+fn decode_raw_slice(JsonTape t, signed s, signed e, bool allow_escape) → string {
     if e ≼ s then return ""
 
     ref list<b8> bv ← t.src.bytes()
@@ -910,7 +910,7 @@ fn decode_raw_slice(JsonTape t, int s, int e, bool allow_escape) → string {
     mut bool has_esc ← false
 
     if allow_escape {
-        mut int i ← s
+        mut signed i ← s
 
         for ∞ while i ≺ e {
             if byte_at(bv, i) ≡ 92 {
@@ -923,7 +923,7 @@ fn decode_raw_slice(JsonTape t, int s, int e, bool allow_escape) → string {
     }
 
     mut list<b8> out ← []
-    mut int pos ← s
+    mut signed pos ← s
 
     if ¬ has_esc {
         for ∞ while pos ≺ e {
@@ -935,10 +935,10 @@ fn decode_raw_slice(JsonTape t, int s, int e, bool allow_escape) → string {
     }
 
     for ∞ while pos ≺ e {
-        let int b ← byte_at(bv, pos)
+        let signed b ← byte_at(bv, pos)
 
         if allow_escape and b ≡ 92 and pos + 1 ≺ e {
-            let int esc ← byte_at(bv, pos + 1)
+            let signed esc ← byte_at(bv, pos + 1)
             pos ← pos + 2
 
             if esc ≡ 34 or esc ≡ 92 or esc ≡ 47 {
@@ -960,24 +960,24 @@ fn decode_raw_slice(JsonTape t, int s, int e, bool allow_escape) → string {
                 out.append((12 ↦ u8 ⊥ 0) ↦ b8)
             }
             elif esc ≡ 117 and pos + 4 ≼ e {
-                let int d0 ← hex_val(byte_at(bv, pos))
-                let int d1 ← hex_val(byte_at(bv, pos + 1))
-                let int d2 ← hex_val(byte_at(bv, pos + 2))
-                let int d3 ← hex_val(byte_at(bv, pos + 3))
+                let signed d0 ← hex_val(byte_at(bv, pos))
+                let signed d1 ← hex_val(byte_at(bv, pos + 1))
+                let signed d2 ← hex_val(byte_at(bv, pos + 2))
+                let signed d3 ← hex_val(byte_at(bv, pos + 3))
                 pos ← pos + 4
 
                 if d0 ≽ 0 and d1 ≽ 0 and d2 ≽ 0 and d3 ≽ 0 {
-                    let int hi ← d0 * 4096 + d1 * 256 + d2 * 16 + d3
+                    let signed hi ← d0 * 4096 + d1 * 256 + d2 * 16 + d3
 
                     if hi ≽ 55296 and hi ≼ 56319 and pos + 6 ≼ e and byte_at(bv, pos) ≡ 92 and byte_at(bv, pos + 1) ≡ 117 {
-                        let int l0 ← hex_val(byte_at(bv, pos + 2))
-                        let int l1 ← hex_val(byte_at(bv, pos + 3))
-                        let int l2 ← hex_val(byte_at(bv, pos + 4))
-                        let int l3 ← hex_val(byte_at(bv, pos + 5))
+                        let signed l0 ← hex_val(byte_at(bv, pos + 2))
+                        let signed l1 ← hex_val(byte_at(bv, pos + 3))
+                        let signed l2 ← hex_val(byte_at(bv, pos + 4))
+                        let signed l3 ← hex_val(byte_at(bv, pos + 5))
                         pos ← pos + 6
 
                         if l0 ≽ 0 and l1 ≽ 0 and l2 ≽ 0 and l3 ≽ 0 {
-                            let int lo ← l0 * 4096 + l1 * 256 + l2 * 16 + l3
+                            let signed lo ← l0 * 4096 + l1 * 256 + l2 * 16 + l3
                             append_utf8(mut out, 65536 + (hi - 55296) * 1024 + (lo - 56320))
                         }
                     }
@@ -997,8 +997,8 @@ fn decode_raw_slice(JsonTape t, int s, int e, bool allow_escape) → string {
 }
 
 @ public
-fn as_str(JsonTape t, int id, string fallback) → string {
-    let int k ← node_kind(t, id)
+fn as_str(JsonTape t, signed id, string fallback) → string {
+    let signed k ← node_kind(t, id)
 
     if k ≡ K_STR then return decode_raw_slice(t, t.a[id], t.b[id], true)
 
@@ -1012,17 +1012,17 @@ fn as_str(JsonTape t, int id, string fallback) → string {
 }
 
 @ public
-fn as_int(JsonTape t, int id, int fallback) → int {
-    let int k ← node_kind(t, id)
+fn as_int(JsonTape t, signed id, signed fallback) → signed {
+    let signed k ← node_kind(t, id)
 
     if k ≡ K_NUM {
         ref list<b8> bv ← t.src.bytes()
-        let int s ← t.a[id]
-        let int e ← t.b[id]
+        let signed s ← t.a[id]
+        let signed e ← t.b[id]
 
         if e ≼ s then return fallback
 
-        mut int pos ← s
+        mut signed pos ← s
         mut bool neg ← false
 
         if byte_at(bv, pos) ≡ 45 {
@@ -1032,10 +1032,10 @@ fn as_int(JsonTape t, int id, int fallback) → int {
 
         if pos ≽ e then return fallback
 
-        mut int acc ← 0
+        mut signed acc ← 0
 
         for ∞ while pos ≺ e {
-            let int d ← byte_at(bv, pos) - 48
+            let signed d ← byte_at(bv, pos) - 48
 
             if d ≺ 0 or d ≻ 9 then return fallback
 
@@ -1048,21 +1048,21 @@ fn as_int(JsonTape t, int id, int fallback) → int {
 
     if k ≡ K_STR {
         let string s ← as_str(t, id, "")
-        return s ↦ int ⊥ fallback
+        return s ↦ signed ⊥ fallback
     }
 
     return fallback
 }
 
 @ public
-fn obj_get(JsonTape t, int obj_id, string key) → int {
+fn obj_get(JsonTape t, signed obj_id, string key) → signed {
     if ¬ is_obj(t, obj_id) then return -1
 
     ref list<b8> bv ← t.src.bytes()
-    mut int cur ← t.a[obj_id]
+    mut signed cur ← t.a[obj_id]
 
     for ∞ while cur ≽ 0 {
-        let int val_id ← t.next[cur]
+        let signed val_id ← t.next[cur]
 
         if key_bytes_eq(bv, t.a[cur], t.b[cur], key) then return val_id
 
@@ -1073,10 +1073,10 @@ fn obj_get(JsonTape t, int obj_id, string key) → int {
 }
 
 @ public
-fn obj_first_key(JsonTape t, int obj_id) → string {
+fn obj_first_key(JsonTape t, signed obj_id) → string {
     if ¬ is_obj(t, obj_id) then return ""
 
-    let int cur ← t.a[obj_id]
+    let signed cur ← t.a[obj_id]
 
     if cur ≺ 0 then return ""
 
@@ -1084,10 +1084,10 @@ fn obj_first_key(JsonTape t, int obj_id) → string {
 }
 
 @ public
-fn obj_first_val(JsonTape t, int obj_id) → int {
+fn obj_first_val(JsonTape t, signed obj_id) → signed {
     if ¬ is_obj(t, obj_id) then return -1
 
-    let int cur ← t.a[obj_id]
+    let signed cur ← t.a[obj_id]
 
     if cur ≺ 0 then return -1
 
@@ -1095,32 +1095,32 @@ fn obj_first_val(JsonTape t, int obj_id) → int {
 }
 
 @ public
-fn obj_len(JsonTape t, int obj_id) → int {
+fn obj_len(JsonTape t, signed obj_id) → signed {
     if ¬ is_obj(t, obj_id) then return 0
 
     return t.b[obj_id]
 }
 
 @ public
-fn arr_len(JsonTape t, int arr_id) → int {
+fn arr_len(JsonTape t, signed arr_id) → signed {
     if ¬ is_arr(t, arr_id) then return 0
 
     return t.b[arr_id]
 }
 
 @ public
-fn arr_first(JsonTape t, int arr_id) → int {
+fn arr_first(JsonTape t, signed arr_id) → signed {
     if ¬ is_arr(t, arr_id) then return -1
 
     return t.a[arr_id]
 }
 
 @ public
-fn arr_get(JsonTape t, int arr_id, int idx) → int {
+fn arr_get(JsonTape t, signed arr_id, signed idx) → signed {
     if ¬ is_arr(t, arr_id) or idx ≺ 0 or idx ≽ t.b[arr_id] then return -1
 
-    mut int cur ← t.a[arr_id]
-    mut int i ← 0
+    mut signed cur ← t.a[arr_id]
+    mut signed i ← 0
 
     for ∞ while cur ≽ 0 and i ≺ idx {
         cur ← t.next[cur]
@@ -1131,7 +1131,7 @@ fn arr_get(JsonTape t, int arr_id, int idx) → int {
 }
 
 @ public
-fn key_is(JsonTape t, int key_id, string target) → bool {
+fn key_is(JsonTape t, signed key_id, string target) → bool {
     if key_id ≺ 0 or key_id ≽ t.len or t.kind[key_id] ≢ K_STR then return false
 
     ref list<b8> bv ← t.src.bytes()
@@ -1139,29 +1139,29 @@ fn key_is(JsonTape t, int key_id, string target) → bool {
 }
 
 @ public
-fn key_len(JsonTape t, int key_id) → int {
+fn key_len(JsonTape t, signed key_id) → signed {
     if key_id ≺ 0 or key_id ≽ t.len or t.kind[key_id] ≢ K_STR then return -1
 
     return t.b[key_id] - t.a[key_id]
 }
 
 @ public
-fn obj_first_key_id(JsonTape t, int obj_id) → int {
+fn obj_first_key_id(JsonTape t, signed obj_id) → signed {
     if ¬ is_obj(t, obj_id) then return -1
 
     return t.a[obj_id]
 }
 
 @ public
-fn obj_pair_val(JsonTape t, int key_id) → int {
+fn obj_pair_val(JsonTape t, signed key_id) → signed {
     if key_id ≺ 0 or key_id ≽ t.len then return -1
 
     return t.next[key_id]
 }
 
 @ public
-fn obj_pair_next(JsonTape t, int key_id) → int {
-    let int val_id ← obj_pair_val(t, key_id)
+fn obj_pair_next(JsonTape t, signed key_id) → signed {
+    let signed val_id ← obj_pair_val(t, key_id)
 
     if val_id ≺ 0 or val_id ≽ t.len then return -1
 
@@ -1169,7 +1169,7 @@ fn obj_pair_next(JsonTape t, int key_id) → int {
 }
 
 @ public
-fn elem_next(JsonTape t, int id) → int {
+fn elem_next(JsonTape t, signed id) → signed {
     if id ≺ 0 or id ≽ t.len then return -1
 
     return t.next[id]

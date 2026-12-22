@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(tabulae<textus, numerus> l) → tabulae<textus, numerus> {
+functio f(tabulae<textus, signatus> l) → tabulae<textus, signatus> {
     redde l
 }

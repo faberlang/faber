@@ -31,7 +31,7 @@ import from "norma:console"
 # See also: textus, slice-window, ascii-methods
 # =============================================================================
 
-fn take_bounded(string[4] s) → int {
+fn take_bounded(string[4] s) → signed {
     return s.length()
 }
 
@@ -45,7 +45,7 @@ main {
     let string[2] pair ← "🚀✨"
     mut string[4] cell ← "okay"
     cell ← "héll"
-    let int taken ← take_bounded("héll")
+    let signed taken ← take_bounded("héll")
     let string[4] made ← make_bounded()
 
     let string[1] c0 ← accented[1]

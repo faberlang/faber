@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-typus Stepped = intervallum<numerus, 2>
+typus Stepped = intervallum<signatus, 2>
 
 functio probe(Stepped fines) → vacuum {
 }

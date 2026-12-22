@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int, [0 … 3]> pair ← [1, 2]
+    let list<signed, [0 … 3]> pair ← [1, 2]
     console.out ⇇ "§\n"(pair)
 }
 

@@ -6,7 +6,7 @@ locale = "en"
 check_only = true
 
 +++ faber
-fn f(tf32[2, 3] x) → int {
+fn f(tf32[2, 3] x) → signed {
     return 1
 }
 

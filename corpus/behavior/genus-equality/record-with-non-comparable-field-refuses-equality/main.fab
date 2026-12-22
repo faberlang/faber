@@ -4,7 +4,7 @@ diagnostics = ["E0873"]
 
 +++ faber
 class Envelope {
-    let record<items: set<int>> contents
+    let record<items: set<signed>> contents
 }
 
 fn equal(Envelope a, Envelope b) → bool {

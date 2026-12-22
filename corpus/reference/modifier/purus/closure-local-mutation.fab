@@ -40,9 +40,9 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    mut int factor ← 10
-    let () capture pure → int inc ← fn () capture pure → int {
-        mut int total ← 0
+    mut signed factor ← 10
+    let () capture pure → signed inc ← fn () capture pure → signed {
+        mut signed total ← 0
         total ↑
         total ← total + factor
         return total

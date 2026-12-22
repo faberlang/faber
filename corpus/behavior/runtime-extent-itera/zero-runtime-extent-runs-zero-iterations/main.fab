@@ -9,24 +9,24 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # A zero run-time extent runs zero loop iterations, whole-rank or inner.
-fn rt(int v) → int {
+fn rt(signed v) → signed {
     return v
 }
 
 main {
-    let int n ← rt(0)
-    let int m ← rt(2)
+    let signed n ← rt(0)
+    let signed m ← rt(2)
     let list<f32> none ← []
     let tf32[2, size n] a ← none ↦ tensor<f32, [2, size n]>
     let tf32[size n] b ← none ↦ tensor<f32, [size n]>
     let tf32[size m, 0] e ← none ↦ tensor<f32, [size m, 0]>
-    mut int rank2 ← 0
+    mut signed rank2 ← 0
 
     for from a at [i, j] let c {
         rank2 ← rank2 + 1
     }
 
-    mut int rank1 ← 0
+    mut signed rank1 ← 0
 
     for from b let c {
         rank1 ← rank1 + 1
@@ -36,7 +36,7 @@ main {
         rank1 ← rank1 + 1
     }
 
-    mut int empty_inner ← 0
+    mut signed empty_inner ← 0
 
     for from e at [i, j] let c {
         empty_inner ← empty_inner + 1

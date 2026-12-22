@@ -31,7 +31,7 @@ import from "./stage_report"
 
 const string PARITY_USAGE = "usage: charon-diff emitter-parity [--emitter-name <name>] [--emitter-dir <dir>] [--reference <bin>] [--candidate <bin>] [--edge-probe <json>] [--probe-ir <path>] [--case <path>...] [--refusal-case <path>...] [--emit-arg <arg>...] [--mode <text|binary>] [--exec-cmd <cmd>] [--exec-skip-reason <reason>] [--timeout-ms <ms>] [--work-dir <dir>] [--report <path>] [--format <json|markdown>] [--keep-artifacts]"
 
-const int MAX_PREVIEW_LEN = 160
+const signed MAX_PREVIEW_LEN = 160
 
 @ public
 class ParityConfig {
@@ -47,7 +47,7 @@ class ParityConfig {
     let string mode
     let string exec_cmd
     let string exec_skip_reason
-    let int timeout_ms
+    let signed timeout_ms
     let string work_dir
     let string report_path
     let string format
@@ -56,21 +56,21 @@ class ParityConfig {
 
 @ public
 class ParitySideResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
     let list<b8> stdout_bytes
     let bool timed_out
-    let int elapsed_ms
+    let signed elapsed_ms
     let string invocation_error
 }
 
 @ public
 class ParityTextDiff {
     let bool matched
-    let int line
-    let int expected_lines
-    let int actual_lines
+    let signed line
+    let signed expected_lines
+    let signed actual_lines
     let string expected_line
     let string actual_line
     let string summary
@@ -79,9 +79,9 @@ class ParityTextDiff {
 @ public
 class ParityByteDiff {
     let bool matched
-    let int offset
-    let int expected_len
-    let int actual_len
+    let signed offset
+    let signed expected_len
+    let signed actual_len
     let string expected_hex
     let string actual_hex
     let string summary
@@ -99,8 +99,8 @@ class ParityJsonDiff {
 @ public
 class ParityRefusalCheck {
     let bool matched
-    let int ref_status
-    let int cand_status
+    let signed ref_status
+    let signed cand_status
     let string ref_category
     let string cand_category
     let string summary
@@ -114,8 +114,8 @@ class ParityCheckEntry {
     let string outcome
     let string summary
     let string detail
-    let int diff_line
-    let int diff_offset
+    let signed diff_line
+    let signed diff_offset
     let string diff_path
 }
 
@@ -150,7 +150,7 @@ class ParityMutableConfig {
     mut string mode
     mut string exec_cmd
     mut string exec_skip_reason
-    mut int timeout_ms
+    mut signed timeout_ms
     mut string work_dir
     mut string report_path
     mut string format
@@ -168,7 +168,7 @@ fn preview_text(string raw) → string {
     return out
 }
 
-fn hex_digit(int nibble) → string {
+fn hex_digit(signed nibble) → string {
     switch nibble {
         case 0 {
             return "0"
@@ -222,7 +222,7 @@ fn hex_digit(int nibble) → string {
 }
 
 fn byte_to_hex(b8 raw) → string {
-    let int b ↤ raw ↦ u8
+    let signed b ↤ raw ↦ u8
     return "0x§§"(hex_digit(b / 16), hex_digit(b % 16))
 }
 
@@ -233,11 +233,11 @@ fn sort_strings(list<string> items) → list<string> {
         out.append(item)
     }
 
-    let int n ← out.length()
+    let signed n ← out.length()
 
     for range 1 ‥ n let i {
         let string key ← out[i]
-        mut int j ← i - 1
+        mut signed j ← i - 1
 
         for ∞ while j ≽ 0 {
             if out[j] ≼ key then break
@@ -269,7 +269,7 @@ fn value_kind_name(value v) → string {
 
     if v ⊨ bool then return "bool"
 
-    if v ⊨ int then return "int"
+    if v ⊨ signed then return "int"
 
     if v ⊨ float then return "float"
 
@@ -290,8 +290,8 @@ fn value_preview(value v) → string {
         return when b then "true" else "false"
     }
 
-    if v ⊨ int {
-        let int n ↤ v ⊥ 0
+    if v ⊨ signed {
+        let signed n ↤ v ⊥ 0
         return "§"(n)
     }
 
@@ -346,13 +346,13 @@ fn dirname_of(string path) → string {
 fn compare_text_lines(string expected, string actual) → ParityTextDiff {
     let list<string> exp_lines ← expected.split("\n")
     let list<string> act_lines ← actual.split("\n")
-    let int exp_len ← exp_lines.length()
-    let int act_len ← act_lines.length()
-    let int shared ← when exp_len ≺ act_len then exp_len else act_len
+    let signed exp_len ← exp_lines.length()
+    let signed act_len ← act_lines.length()
+    let signed shared ← when exp_len ≺ act_len then exp_len else act_len
 
     for exclusive shared let idx {
         if exp_lines[idx] ≢ act_lines[idx] {
-            let int line_no ← idx + 1
+            let signed line_no ← idx + 1
             let string exp_p ← preview_text(exp_lines[idx])
             let string act_p ← preview_text(act_lines[idx])
             return ParityTextDiff { matched ← false, line ← line_no, expected_lines ← exp_len, actual_lines ← act_len, expected_line ← exp_p, actual_line ← act_p, summary ← "text mismatch at line §: expected «§», actual «§»"(line_no, exp_p, act_p) }
@@ -360,7 +360,7 @@ fn compare_text_lines(string expected, string actual) → ParityTextDiff {
     }
 
     if exp_len ≢ act_len {
-        let int line_no ← shared + 1
+        let signed line_no ← shared + 1
         let string exp_p ← when shared ≺ exp_len then preview_text(exp_lines[shared]) else "<EOF>"
         let string act_p ← when shared ≺ act_len then preview_text(act_lines[shared]) else "<EOF>"
         return ParityTextDiff { matched ← false, line ← line_no, expected_lines ← exp_len, actual_lines ← act_len, expected_line ← exp_p, actual_line ← act_p, summary ← "text line-count mismatch at line § (expected § lines, actual § lines): expected «§», actual «§»"(line_no, exp_len, act_len, exp_p, act_p) }
@@ -371,13 +371,13 @@ fn compare_text_lines(string expected, string actual) → ParityTextDiff {
 
 @ public
 fn compare_bytes(list<b8> expected, list<b8> actual) → ParityByteDiff {
-    let int exp_len ← expected.length()
-    let int act_len ← actual.length()
-    let int shared ← when exp_len ≺ act_len then exp_len else act_len
+    let signed exp_len ← expected.length()
+    let signed act_len ← actual.length()
+    let signed shared ← when exp_len ≺ act_len then exp_len else act_len
 
     for exclusive shared let idx {
-        let int eb ↤ expected[idx] ↦ u8
-        let int ab ↤ actual[idx] ↦ u8
+        let signed eb ↤ expected[idx] ↦ u8
+        let signed ab ↤ actual[idx] ↦ u8
 
         if eb ≢ ab {
             let string exp_h ← byte_to_hex(expected[idx])
@@ -424,8 +424,8 @@ fn compare_json_values(value expected, value actual, string path) → ParityJson
     }
 
     if ek ≡ "int" {
-        let int en ↤ expected ⊥ 0
-        let int an ↤ actual ⊥ 0
+        let signed en ↤ expected ⊥ 0
+        let signed an ↤ actual ⊥ 0
 
         if en ≢ an {
             return ParityJsonDiff { matched ← false, path ← path, expected ← "§"(en), actual ← "§"(an), summary ← "json mismatch at §: expected §, actual §"(path, en, an) }
@@ -523,11 +523,11 @@ fn validate_capabilities_shape(string raw_json) → ParityJsonDiff {
 
     let value proto_v ← value.get(parsed, "protocol_version")
 
-    if proto_v ⊭ int {
+    if proto_v ⊭ signed {
         return ParityJsonDiff { matched ← false, path ← "$.protocol_version", expected ← "int", actual ← value_kind_name(proto_v), summary ← "capabilities missing integer protocol_version" }
     }
 
-    let int proto_n ↤ proto_v ⊥ -1
+    let signed proto_n ↤ proto_v ⊥ -1
 
     if proto_n ≢ 1 {
         return ParityJsonDiff { matched ← false, path ← "$.protocol_version", expected ← "1", actual ← "§"(proto_n), summary ← "capabilities protocol_version must be 1, got §"(proto_n) }
@@ -780,31 +780,31 @@ fn compare_refusal_outputs(ParitySideResult ref_res, ParitySideResult cand_res, 
 # =============================================================================
 # SUBPROCESS & BUILD HELPERS
 # =============================================================================
-fn capture_text_cmd(list<string> argv, string stdin_text, int timeout_ms) → ParitySideResult {
-    let int start_ns ← time.monotonic()
+fn capture_text_cmd(list<string> argv, string stdin_text, signed timeout_ms) → ParitySideResult {
+    let signed start_ns ← time.monotonic()
 
     do {
         let value raw ← process.capture_with(argv, process.CaptureOptions { stdin ← stdin_text, timeout_ms ← timeout_ms, raw ← false })
-        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
-        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let signed elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let signed status ← value.get(raw, "status") ↦ signed ⊥ -1
         let string stdout_text ← value.get(raw, "stdout") ↦ string ⊥ ""
         let string stderr_text ← value.get(raw, "stderr") ↦ string ⊥ ""
         let bool timed_out ← timeout_ms ≽ 0 and status ≡ -1 and elapsed_ms ≽ timeout_ms
         return ParitySideResult { status ← status, stdout ← stdout_text, stderr ← stderr_text, stdout_bytes ← [], timed_out ← timed_out, elapsed_ms ← elapsed_ms, invocation_error ← "" }
     }
     catch err {
-        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let signed elapsed_ms ← (time.monotonic() - start_ns) / 1000000
         return ParitySideResult { status ← -1, stdout ← "", stderr ← "", stdout_bytes ← [], timed_out ← false, elapsed_ms ← elapsed_ms, invocation_error ← "§"(err) }
     }
 }
 
-fn capture_raw_cmd(list<string> argv, string stdin_text, int timeout_ms) → ParitySideResult {
-    let int start_ns ← time.monotonic()
+fn capture_raw_cmd(list<string> argv, string stdin_text, signed timeout_ms) → ParitySideResult {
+    let signed start_ns ← time.monotonic()
 
     do {
         let value raw ← process.capture_with(argv, process.CaptureOptions { stdin ← stdin_text, timeout_ms ← timeout_ms, raw ← true })
-        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
-        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let signed elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let signed status ← value.get(raw, "status") ↦ signed ⊥ -1
         let list<b8> stdout_raw ← value.get(raw, "stdout") ↦ list<b8> ⊥ []
         let list<b8> stderr_raw ← value.get(raw, "stderr") ↦ list<b8> ⊥ []
         let string stderr_text ← stderr_raw ↦ string ⊥ ""
@@ -812,7 +812,7 @@ fn capture_raw_cmd(list<string> argv, string stdin_text, int timeout_ms) → Par
         return ParitySideResult { status ← status, stdout ← "", stderr ← stderr_text, stdout_bytes ← stdout_raw, timed_out ← timed_out, elapsed_ms ← elapsed_ms, invocation_error ← "" }
     }
     catch err {
-        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let signed elapsed_ms ← (time.monotonic() - start_ns) / 1000000
         return ParitySideResult { status ← -1, stdout ← "", stderr ← "", stdout_bytes ← [], timed_out ← false, elapsed_ms ← elapsed_ms, invocation_error ← "§"(err) }
     }
 }
@@ -832,7 +832,7 @@ fn find_built_binary(string out_dir) → string ⇥ string {
 }
 
 @ public
-fn build_emitter_binary(string emitter_dir, string work_dir, int timeout_ms) → ParityBuildResult {
+fn build_emitter_binary(string emitter_dir, string work_dir, signed timeout_ms) → ParityBuildResult {
     if ¬ fs.exists(emitter_dir) {
         return ParityBuildResult { ok ← false, binary ← "", reason ← "emitter directory does not exist: `§`"(emitter_dir) }
     }
@@ -871,15 +871,15 @@ fn build_emitter_binary(string emitter_dir, string work_dir, int timeout_ms) →
 
 fn make_default_work_dir() → string {
     let string base ← fs.temp_dir()
-    let int stamp ← time.monotonic()
-    let int pid ← process.pid()
+    let signed stamp ← time.monotonic()
+    let signed pid ← process.pid()
     return fs.join([base, "charon-emitter-parity-§-§"(pid, stamp)])
 }
 
 # =============================================================================
 # RUNNER
 # =============================================================================
-fn run_emit_invocation(string bin_path, string case_path, list<string> emit_args, bool binary_mode, int timeout_ms) → ParitySideResult {
+fn run_emit_invocation(string bin_path, string case_path, list<string> emit_args, bool binary_mode, signed timeout_ms) → ParitySideResult {
     mut list<string> argv ← [bin_path, "emit"]
 
     for from emit_args let arg {
@@ -895,7 +895,7 @@ fn run_emit_invocation(string bin_path, string case_path, list<string> emit_args
     return capture_text_cmd(argv, "", timeout_ms)
 }
 
-fn run_capabilities_check(string ref_bin, string cand_bin, int timeout_ms, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> par_records) → string {
+fn run_capabilities_check(string ref_bin, string cand_bin, signed timeout_ms, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> par_records) → string {
     let ParitySideResult cand_res ← capture_text_cmd([cand_bin, "capabilities"], "", timeout_ms)
 
     if cand_res.invocation_error ≢ "" or cand_res.timed_out or cand_res.status ≢ 0 {
@@ -1025,7 +1025,7 @@ fn run_edge_probe_check(ParityConfig cfg, string cand_bin, string caps_json, mut
     par_records.append(stage_report.EmitterStageRecord { item_id ← res.check_id, outcome ← res.outcome, reason ← res.summary })
 }
 
-fn run_exec_pair(ParityConfig cfg, string case_id, ParitySideResult ref_res, ParitySideResult cand_res, string work_dir, int case_idx, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> exec_records) → void {
+fn run_exec_pair(ParityConfig cfg, string case_id, ParitySideResult ref_res, ParitySideResult cand_res, string work_dir, signed case_idx, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> exec_records) → void {
     if cfg.exec_skip_reason ≢ "" {
         checks.append(ParityCheckEntry { stage ← "execution", check_id ← "exec:§"(case_id), kind ← "execution", outcome ← "skipped", summary ← cfg.exec_skip_reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
         exec_records.append(stage_report.EmitterStageRecord { item_id ← "exec:§"(case_id), outcome ← "skipped", reason ← cfg.exec_skip_reason })
@@ -1081,7 +1081,7 @@ fn run_exec_pair(ParityConfig cfg, string case_id, ParitySideResult ref_res, Par
     exec_records.append(stage_report.EmitterStageRecord { item_id ← "exec:§"(case_id), outcome ← "passed", reason ← "" })
 }
 
-fn run_emit_case(ParityConfig cfg, string ref_bin, string cand_bin, string case_path, int case_idx, string work_dir, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> ext_records, mut list<stage_report.EmitterStageRecord> trn_records, mut list<stage_report.EmitterStageRecord> par_records, mut list<stage_report.EmitterStageRecord> exec_records) → void {
+fn run_emit_case(ParityConfig cfg, string ref_bin, string cand_bin, string case_path, signed case_idx, string work_dir, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> ext_records, mut list<stage_report.EmitterStageRecord> trn_records, mut list<stage_report.EmitterStageRecord> par_records, mut list<stage_report.EmitterStageRecord> exec_records) → void {
     let string case_id ← basename_of(case_path)
 
     if ¬ fs.exists(case_path) {
@@ -1349,15 +1349,15 @@ fn render_report_markdown(ParityReport report) → string {
 # =============================================================================
 # CLI
 # =============================================================================
-fn require_flag_value(list<string> args, int next_idx, string flag) → string ⇥ string {
+fn require_flag_value(list<string> args, signed next_idx, string flag) → string ⇥ string {
     if next_idx ≽ args.length() then throw "`§` requires a value"(flag)
 
     return args[next_idx]
 }
 
-fn parse_timeout(string raw) → int ⇥ string {
+fn parse_timeout(string raw) → signed ⇥ string {
     do {
-        let int parsed ↤ raw
+        let signed parsed ↤ raw
 
         if parsed ≺ 0 then throw "`--timeout-ms` must be non-negative"
 
@@ -1372,7 +1372,7 @@ fn parse_timeout(string raw) → int ⇥ string {
 @ public
 fn parse_cli_args(list<string> args) → ParityConfig ⇥ string {
     mut ParityMutableConfig mc ← ParityMutableConfig { emitter_name ← "", emitter_dir ← "", reference_bin ← "", candidate_bin ← "", edge_probe_path ← "", probe_ir_path ← "", cases ← [], refusal_cases ← [], emit_args ← [], mode ← "text", exec_cmd ← "", exec_skip_reason ← "", timeout_ms ← 30000, work_dir ← "", report_path ← "", format ← "json", keep_artifacts ← false }
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]
@@ -1539,7 +1539,7 @@ fn parse_cli_args(list<string> args) → ParityConfig ⇥ string {
 }
 
 @ public
-fn run_cli(list<string> args) → int {
+fn run_cli(list<string> args) → signed {
     for from args let a {
         if a ≡ "--help" or a ≡ "-h" {
             let void ? ← console.write_line(PARITY_USAGE) ⊥ pass

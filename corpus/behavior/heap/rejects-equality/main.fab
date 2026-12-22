@@ -9,8 +9,8 @@ check_only = true
 import from "norma:console"
 
 main {
-    mut heap<int> low ← heap<int> {}
-    mut heap<int, via desc> high ← empty
+    mut heap<signed> low ← heap<signed> {}
+    mut heap<signed, via desc> high ← empty
     console.out ⇇ "§\n"(low ≡ low)
     console.out ⇇ "§\n"(high ≢ high)
 }

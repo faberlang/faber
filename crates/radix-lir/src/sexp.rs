@@ -748,9 +748,9 @@ fn parse_op(sexp: &Sexp) -> Result<Op, CodecError> {
     match expect_sym(&items[0], "op")? {
         "const" if items.len() == 2 => Ok(Op::Const(parse_constant(&items[1])?)),
         "int" if items.len() == 4 => {
-            let name = expect_sym(&items[1], "int op")?;
+            let name = expect_sym(&items[1], "signed op")?;
             let op = IntBinOp::from_name(name)
-                .ok_or_else(|| CodecError::Malformed(format!("unknown int op `{name}`")))?;
+                .ok_or_else(|| CodecError::Malformed(format!("unknown signed op `{name}`")))?;
             Ok(Op::IntBin {
                 op,
                 lhs: ValId(parse_prefixed_id(&items[2], "v")?),

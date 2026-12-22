@@ -70,7 +70,7 @@ fn rust_emit_routes_single_file_imports_through_package_discovery() {
     let sibling = dir.path().join("sibling.fab");
     let sibling_consumer = dir.path().join("sibling-consumer.fab");
     let norma_consumer = dir.path().join("norma-consumer.fab");
-    fs::write(&sibling, "@ public\nconst int BASE = 5\n").expect("write sibling module");
+    fs::write(&sibling, "@ public\nconst signed BASE = 5\n").expect("write sibling module");
     fs::write(
         &sibling_consumer,
         "import from \"./sibling\" const BASE\nmain { print BASE }\n",

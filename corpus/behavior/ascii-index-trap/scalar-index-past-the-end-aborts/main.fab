@@ -15,7 +15,7 @@ import from "norma:console"
 # aborts the run.
 main {
     let ascii a ← 'abc'
-    mut int i ← 1
+    mut signed i ← 1
     console.out ⇇ "§\n"(a[i])
     i ← i + 6
     console.out ⇇ "§\n"(a[i])

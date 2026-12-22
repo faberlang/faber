@@ -23,17 +23,17 @@ fn flag() → bool ∪ none {
 }
 
 main {
-    let int negative ← -2
+    let signed negative ← -2
     console.out ⇇ "§\n"(reduce via max exclusive negative let k {
-        let int x ← 1 / (k - k)
+        let signed x ← 1 / (k - k)
         return x
     })
     console.out ⇇ "§\n"(reduce via max inclusive 3 let k if k ≻ 5 {
-        let int x ← 1 / (k - k)
+        let signed x ← 1 / (k - k)
         return x
     })
     console.out ⇇ "§\n"(reduce via min reverse 0 … 3 step 2 let k {
-        mut int x ← k
+        mut signed x ← k
         x ← x * 2
 
         if k ≻ 2 {
@@ -43,7 +43,7 @@ main {
         return x
     })
     console.out ⇇ "§\n"(reduce via max reverse 0 … 3 step 2 let k {
-        mut int x ← k
+        mut signed x ← k
         x ← x * 2
 
         if k ≻ 2 {
@@ -71,7 +71,7 @@ main {
         return k
     })
     console.out ⇇ "§\n"(reduce via first inclusive 3 let k {
-        let int x ← k + 1
+        let signed x ← k + 1
         return x ≻ 2
     })
 

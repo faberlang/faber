@@ -3,5 +3,5 @@ locale = "la"
 diagnostics = ["E0706"]
 
 +++ faber
-functio nota<via V>(numerus x) → numerus { redde x }
-incipit { sit numerus y ← nota<via _>(7) }
+functio nota<via V>(signatus x) → signatus { redde x }
+incipit { sit signatus y ← nota<via _>(7) }

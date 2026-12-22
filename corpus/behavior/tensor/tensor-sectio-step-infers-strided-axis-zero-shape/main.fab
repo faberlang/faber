@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit tensor<numerus, [8, 2]> grid ← vacua
-    sit tensor<numerus, [4, 2]> every_other ← grid.sectio(0, 8, 2)
+    sit tensor<signatus, [8, 2]> grid ← vacua
+    sit tensor<signatus, [4, 2]> every_other ← grid.sectio(0, 8, 2)
     console.out ⇇ "§\n"(every_other.longitudo())
 }

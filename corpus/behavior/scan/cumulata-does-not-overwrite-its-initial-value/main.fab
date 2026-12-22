@@ -12,8 +12,8 @@ importa ex "norma:console"
 # The scan rewrites its accumulator at each step; its initial value is a
 # caller binding and must read the same after the call.
 functio main2() → vacuum {
-    sit lista<numerus> base ← [1]
-    sit lista<lista<numerus>> scanned ← [3, 4].cumulata(functio (lista<numerus> acc, numerus x) ∴ acc.addita(x), base)
+    sit lista<signatus> base ← [1]
+    sit lista<lista<signatus>> scanned ← [3, 4].cumulata(functio (lista<signatus> acc, signatus x) ∴ acc.addita(x), base)
     console.out ⇇ "§\n"(scanned.longitudo())
     console.out ⇇ "§\n"(base.longitudo())
 }

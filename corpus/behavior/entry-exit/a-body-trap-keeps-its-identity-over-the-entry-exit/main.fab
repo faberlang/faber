@@ -15,7 +15,7 @@ import from "norma:console"
 # A trap in the entry body surfaces as a runner error with its own identity;
 # the entry `exit 3` clause never runs.
 main exit 3 {
-    let int x ← 0
+    let signed x ← 0
     console.out ⇇ "§\n"(100 / x)
 }
 

@@ -17,7 +17,7 @@ main {
     console.out ⇇ "§\n"(xs.bisect<via upper>(0.0))
     console.out ⇇ "§\n"(xs.bisect(nan))
     console.out ⇇ "§\n"(xs.bisect<via upper>(nan))
-    let list<int> ys ← [-1, 0, 0, 1]
+    let list<signed> ys ← [-1, 0, 0, 1]
     console.out ⇇ "§\n"(ys.bisect(0))
     console.out ⇇ "§\n"(ys.bisect<via upper>(0))
 }

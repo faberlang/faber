@@ -10,13 +10,13 @@ check_only = true
 # binder validate and execute: `tail` is the tail after `head`.
 @ publica
 genus Point {
-    varia numerus x = 0
-    varia numerus y = 0
+    varia signatus x = 0
+    varia signatus y = 0
 }
 
 @ publica
-functio sum_rest(lista<lista<numerus>> rows) → numerus {
-    varia numerus total ← 0
+functio sum_rest(lista<lista<signatus>> rows) → signatus {
+    varia signatus total ← 0
 
     itera ex rows sit [head, ceteri tail] {
         total ← total + head
@@ -27,8 +27,8 @@ functio sum_rest(lista<lista<numerus>> rows) → numerus {
 }
 
 @ publica
-functio sum_pairs(lista<iuncta<numerus, numerus>> pairs) → numerus {
-    varia numerus total ← 0
+functio sum_pairs(lista<iuncta<signatus, signatus>> pairs) → signatus {
+    varia signatus total ← 0
 
     itera ex pairs sit [left, right] {
         total ← total + left + right
@@ -38,8 +38,8 @@ functio sum_pairs(lista<iuncta<numerus, numerus>> pairs) → numerus {
 }
 
 @ publica
-functio sum_points(lista<Point> points) → numerus {
-    varia numerus total ← 0
+functio sum_points(lista<Point> points) → signatus {
+    varia signatus total ← 0
 
     itera ex points sit {x, y} {
         total ← total + x + y
@@ -58,8 +58,8 @@ probandum "list iteration with rest over nested lists runs" {
 probandum "list iteration over tuples runs" {
     proba "each pair sums" {
         adfirma sum_pairs([
-            iuncta<numerus, numerus> [1, 2],
-            iuncta<numerus, numerus> [3, 4]
+            iuncta<signatus, signatus> [1, 2],
+            iuncta<signatus, signatus> [3, 4]
         ]) ≡ 10
     }
 }

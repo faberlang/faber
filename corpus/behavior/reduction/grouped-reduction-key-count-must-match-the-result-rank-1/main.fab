@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1011"]
 
 +++ faber
-functio too_few(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2, 4]> {
+functio too_few(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) → tensor<signatus, [2, 4]> {
     redde reducta via summa ex xs apud [i] pro [keys[i]]
 }

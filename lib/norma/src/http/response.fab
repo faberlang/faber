@@ -14,7 +14,7 @@ import from "norma:http/headers"
 
 @ public
 class Response {
-    mut int status = 0
+    mut signed status = 0
     mut headers.Headers headers = headers.Headers {}
     mut string body = ""
 
@@ -44,6 +44,6 @@ class Response {
 }
 
 @ public
-fn of(int status, headers.Headers headers, string body) → Response {
+fn of(signed status, headers.Headers headers, string body) → Response {
     return Response { status ← status, headers ← headers, body ← body }
 }

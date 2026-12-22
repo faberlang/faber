@@ -20,51 +20,51 @@ diagnostics = ["E0734"]
 +++ faber
 import from "norma:console"
 
-fn first_source() → tensor<int, [3]> {
+fn first_source() → tensor<signed, [3]> {
     console.out ⇇ "§\n"("first")
-    return [2, 4, 6] ↦ tensor<int, [3]>
+    return [2, 4, 6] ↦ tensor<signed, [3]>
 }
 
-fn second_source() → tensor<int, [3]> {
+fn second_source() → tensor<signed, [3]> {
     console.out ⇇ "§\n"("second")
-    return [1, 3, 5] ↦ tensor<int, [3]>
+    return [1, 3, 5] ↦ tensor<signed, [3]>
 }
 
-fn third_source() → tensor<int, [3]> {
+fn third_source() → tensor<signed, [3]> {
     console.out ⇇ "§\n"("third")
-    return [7, 8, 9] ↦ tensor<int, [3]>
+    return [7, 8, 9] ↦ tensor<signed, [3]>
 }
 
 main {
-    let tensor<int, [4]> a ↤ [1, 2, 3, 4]
-    let tensor<int, [4]> b ↤ [10, 20, 30, 40]
+    let tensor<signed, [4]> a ↤ [1, 2, 3, 4]
+    let tensor<signed, [4]> b ↤ [10, 20, 30, 40]
 
-    let int dot ← ∑ from a with b let x with y ∴ x * y
+    let signed dot ← ∑ from a with b let x with y ∴ x * y
     console.out ⇇ "§\n"(dot)
 
-    let tensor<int, [4]> left ↤ [2, 5, 1, 8]
-    let tensor<int, [4]> right ↤ [3, 4, 6, 8]
+    let tensor<signed, [4]> left ↤ [2, 5, 1, 8]
+    let tensor<signed, [4]> right ↤ [3, 4, 6, 8]
 
-    let int three ← ∑ from a with b with left let x with y with z ∴ x + y + z
+    let signed three ← ∑ from a with b with left let x with y with z ∴ x + y + z
     console.out ⇇ "§\n"(three)
 
-    let int matched ← reduce via count from left with right let x with y ∴ x ≺ y and x + y ≻ 4
+    let signed matched ← reduce via count from left with right let x with y ∴ x ≺ y and x + y ≻ 4
     console.out ⇇ "§\n"(matched)
 
-    let int weighted ← ∑ from a with b at [i] let x with y ∴ i * (x + y)
+    let signed weighted ← ∑ from a with b at [i] let x with y ∴ i * (x + y)
     console.out ⇇ "§\n"(weighted)
 
-    let list<int> m1_flat ← [1, 2, 3, 4, 5, 6]
-    let list<int> m2_flat ← [10, 20, 30, 40, 50, 60]
-    let tensor<int, [2, 3]> m1 ↤ m1_flat
-    let tensor<int, [2, 3]> m2 ↤ m2_flat
+    let list<signed> m1_flat ← [1, 2, 3, 4, 5, 6]
+    let list<signed> m2_flat ← [10, 20, 30, 40, 50, 60]
+    let tensor<signed, [2, 3]> m1 ↤ m1_flat
+    let tensor<signed, [2, 3]> m2 ↤ m2_flat
 
-    let int grid ← ∑ from m1 with m2 at [i, j] let x with y ∴ (i + 1) * x + (j + 1) * y
+    let signed grid ← ∑ from m1 with m2 at [i, j] let x with y ∴ (i + 1) * x + (j + 1) * y
     console.out ⇇ "§\n"(grid)
 
-    let int ordered ← ∑ from first_source() with second_source() let x with y ∴ x * y
+    let signed ordered ← ∑ from first_source() with second_source() let x with y ∴ x * y
     console.out ⇇ "§\n"(ordered)
-    let int ordered_three ← ∑ from first_source() with second_source() with third_source() let x with y with z ∴ x * y + z
+    let signed ordered_three ← ∑ from first_source() with second_source() with third_source() let x with y with z ∴ x * y + z
     console.out ⇇ "§\n"(ordered_three)
 }
 

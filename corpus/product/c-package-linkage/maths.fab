@@ -6,15 +6,15 @@ locale = "en"
 module maths
 
 @ public
-fn double_it(int x) → int {
+fn double_it(signed x) → signed {
     return x * 2
 }
 
 @ public
-fn describe(int x) → string {
+fn describe(signed x) → string {
     return "n:§"(double_it(x))
 }
 
-fn hidden(int x) → int {
+fn hidden(signed x) → signed {
     return x
 }

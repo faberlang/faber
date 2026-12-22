@@ -6,6 +6,6 @@ importe de "norma:console"
 
 # Fault: text literal bound to a number-typed binding (SEM010).
 principal {
-  seja inteiro tipo_errado ← "olá"
+  seja sinalizado tipo_errado ← "olá"
   console.out ⇇ "§\n"( tipo_errado)
 }

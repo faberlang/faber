@@ -25,8 +25,8 @@ import from "norma:console"
 # arithmetic must call the exact helper rather than apply a native JS operator.
 
 main {
-    let list<int> above_precision ← [9007199254740993]
-    let list<int> one ← [1]
+    let list<signed> above_precision ← [9007199254740993]
+    let list<signed> one ← [1]
     console.out ⇇ "§\n"(above_precision + one)
 }
 

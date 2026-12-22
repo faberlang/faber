@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus P {
-    varia numerus x = 0
+    varia signatus x = 0
 }
 
 functio f(lista<P> ps) → vacuum {

@@ -3,4 +3,4 @@ locale = "en"
 
 +++ faber
 @ public
-fn value() → int { return 1 }
+fn value() → signed { return 1 }

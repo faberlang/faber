@@ -21,7 +21,7 @@ fn stringify(json document) → string {
 # only the whitespace between nodes changes. A non-positive indent falls back
 # to the compact output byte for byte.
 @ public
-fn stringify_pretty(json document, int indent) → string {
+fn stringify_pretty(json document, signed indent) → string {
     if indent ≼ 0 then return stringify(document)
 
     mut string unit ← ""
@@ -82,7 +82,7 @@ fn encode_scalar(mut list<u8> parts, value node) → bool {
         return true
     }
 
-    if node ⊨ int {
+    if node ⊨ signed {
         append_text(mut parts, as_integer(node) ↦ string)
         return true
     }
@@ -253,8 +253,8 @@ fn quote(mut list<u8> parts, string raw) → void {
     parts.append(34 ↦ u8 ⊥ 0)
 
     for exclusive bytes.length() let index {
-        let int c ↤ bytes[index] ↦ u8
-        let int ∪ none letter ← lexer.escape_letter(c)
+        let signed c ↤ bytes[index] ↦ u8
+        let signed ∪ none letter ← lexer.escape_letter(c)
 
         if letter ⊭ none {
             parts.append(92 ↦ u8 ⊥ 0)

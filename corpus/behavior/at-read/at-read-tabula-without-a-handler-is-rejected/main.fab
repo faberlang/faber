@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1137"]
 
 +++ faber
-functio f(tabula<textus, numerus> m) → numerus {
+functio f(tabula<textus, signatus> m) → signatus {
     redde m.apud("k")
 }

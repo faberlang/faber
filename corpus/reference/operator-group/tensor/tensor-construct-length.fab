@@ -33,9 +33,9 @@ import from "norma:console"
 import from "norma:tensor"
 
 # The shape comes from the store.
-fn caughtStore(list<int> ys) → int {
+fn caughtStore(list<signed> ys) → signed {
     do {
-        let tensor<int, [4]> t ← tensor.construct(ys)
+        let tensor<signed, [4]> t ← tensor.construct(ys)
         return t.sum()
     }
     catch err {
@@ -44,9 +44,9 @@ fn caughtStore(list<int> ys) → int {
 }
 
 # The element type is named.
-fn caughtNamed(list<int> ys) → int {
+fn caughtNamed(list<signed> ys) → signed {
     do {
-        let tensor<int, [4]> t ← tensor.construct<int>(ys)
+        let tensor<signed, [4]> t ← tensor.construct<signed>(ys)
         return t.sum()
     }
     catch err {
@@ -55,16 +55,16 @@ fn caughtNamed(list<int> ys) → int {
 }
 
 # `⊥` on the failable call.
-fn coalescedConstruct(list<int> ys) → int {
-    let tensor<int, [4]> fallback ← [8, 8, 8, 8] ↦ tensor<int, [4]>
-    let tensor<int, [4]> t ← tensor.construct(ys) ⊥ fallback
+fn coalescedConstruct(list<signed> ys) → signed {
+    let tensor<signed, [4]> fallback ← [8, 8, 8, 8] ↦ tensor<signed, [4]>
+    let tensor<signed, [4]> t ← tensor.construct(ys) ⊥ fallback
     return t.sum()
 }
 
 main {
-    let list<int> exact ← [1, 2, 3, 4]
-    let list<int> short ← [1]
-    let list<int> long ← [1, 2, 3, 4, 5]
+    let list<signed> exact ← [1, 2, 3, 4]
+    let list<signed> short ← [1]
+    let list<signed> long ← [1, 2, 3, 4, 5]
     console.out ⇇ "§\n"(caughtStore(exact))
     console.out ⇇ "§\n"(caughtStore(short))
     console.out ⇇ "§\n"(caughtStore(long))

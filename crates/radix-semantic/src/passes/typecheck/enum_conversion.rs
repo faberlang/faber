@@ -113,7 +113,7 @@ impl TypeChecker<'_> {
     fn is_plain_number(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
         )
     }
 

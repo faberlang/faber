@@ -38,22 +38,22 @@ fn io_fault_from(value raw) → fault.IoFault {
 # Maps to: stat(), lstat()
 @ public
 class FileStatus {
-    mut int mode
+    mut signed mode
 
     # permission bits (e.g., 0o755)
-    mut int link_count
+    mut signed link_count
 
     # hard link count
-    mut int owner
+    mut signed owner
 
     # owner uid
-    mut int group
+    mut signed group
 
     # group gid
-    mut int byte_length
+    mut signed byte_length
 
     # size in bytes
-    mut int modified
+    mut signed modified
 
     # mtime (ms since epoch)
     mut bool is_directory
@@ -63,11 +63,11 @@ class FileStatus {
 # An owned streaming reader. EOF releases the native handle; close is idempotent.
 @ public
 class Reader {
-    mut int handle = 0
+    mut signed handle = 0
     mut bool ended = false
     mut bool closed = false
 
-    fn next(int max_bytes) → list<b8> ∪ none ⇥ fault.IoFault {
+    fn next(signed max_bytes) → list<b8> ∪ none ⇥ fault.IoFault {
         if self.ended and ¬ self.closed {
             if max_bytes ≺ 1 then throw variant InvalidArgument { path ← "" }
 
@@ -93,7 +93,7 @@ class Reader {
 
 @ public
 fn reader(string path) → Reader ⇥ fault.IoFault {
-    let int handle ↤ call 'file_reader:open' (path)
+    let signed handle ↤ call 'file_reader:open' (path)
     return Reader { handle ← handle }
 }
 
@@ -135,16 +135,16 @@ fn read_bytes_async(string path) async → list<b8> ⇥ fault.IoFault {
 
 # Draw a bounded byte range from a file.
 @ public
-fn read_range(string path, int offset, int length) → list<b8> ⇥ fault.IoFault {
+fn read_range(string path, signed offset, signed length) → list<b8> ⇥ fault.IoFault {
     let list<value> args ← [path ↦ value, offset ↦ value, length ↦ value]
     return call 'solum:partem' (args) ↦ list<b8>
 }
 
 # Find a text byte pattern within a bounded file range, or -1 when absent.
 @ public
-fn find(string path, string pattern, int offset, int length) → int ⇥ fault.IoFault {
+fn find(string path, string pattern, signed offset, signed length) → signed ⇥ fault.IoFault {
     let list<value> args ← [path ↦ value, pattern ↦ value, offset ↦ value, length ↦ value]
-    return call 'solum:inveni' (args) ↦ int
+    return call 'solum:inveni' (args) ↦ signed
 }
 
 # =========================================================================
@@ -287,22 +287,22 @@ fn is_symlink(string path) → bool {
 
 # File size in bytes.
 @ public
-fn byte_length(string path) → int ⇥ fault.IoFault {
-    return call 'solum:mensura' (path) ↦ int
+fn byte_length(string path) → signed ⇥ fault.IoFault {
+    return call 'solum:mensura' (path) ↦ signed
 }
 
 # Permission/mode bits as a numeric value.
 @ public
-fn mode(string path) → int ⇥ fault.IoFault {
-    return call 'solum:modus' (path) ↦ int
+fn mode(string path) → signed ⇥ fault.IoFault {
+    return call 'solum:modus' (path) ↦ signed
 }
 
 # =========================================================================
 # FILE INFO - Details
 # =========================================================================
 # Maps to: fs.statSync(path) / fs.stat(path) - uses lstat to not follow symlinks
-fn status_int(value raw, string key) → int {
-    return value.get(raw, key) ↦ int ⊥ 0
+fn status_int(value raw, string key) → signed {
+    return value.get(raw, key) ↦ signed ⊥ 0
 }
 
 fn status_bool(value raw, string key) → bool {
@@ -419,7 +419,7 @@ fn touch_async(string path) async → void ⇥ fault.IoFault {
 
 # Set permission/mode bits.
 @ public
-fn set_mode(string path, int mode) → void ⇥ fault.IoFault {
+fn set_mode(string path, signed mode) → void ⇥ fault.IoFault {
     let list<value> args ← [path ↦ value, mode ↦ value]
     return call 'solum:modum' (args) ↦ void
 }

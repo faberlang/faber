@@ -29,13 +29,13 @@ fn show<size H, size W>(tensor<f32, [H, W]> t) → void {
 }
 
 @ cli { name = "c4-shift-view" }
-@ operand { type = int, binding = rows }
-@ operand { type = int, binding = cols }
-@ operand { type = int, binding = length }
+@ operand { type = signed, binding = rows }
+@ operand { type = signed, binding = cols }
+@ operand { type = signed, binding = length }
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
-    let int length ← args.length
+    let signed rows ← args.rows
+    let signed cols ← args.cols
+    let signed length ← args.length
     let size H ← rows
     let size W ← cols
     let size N ← length

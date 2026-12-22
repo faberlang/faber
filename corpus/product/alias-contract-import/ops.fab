@@ -11,7 +11,7 @@ interface Utterable {
 
 @ public
 class Machine implements Utterable {
-    mut int wheels = 4
+    mut signed wheels = 4
 
     fn speak() → string {
         return "machine §"(self.wheels)

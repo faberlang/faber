@@ -46,7 +46,7 @@ main {
     let ref list<b8> v3 ← btext.bytes()
     let ref list<b8> v4 ← bplain.bytes()
     let u8 b ← v1[1] ↦ u8
-    let int total ← v1.length() + v2.length() + v3.length() + v4.length() + (b ↦ int)
+    let signed total ← v1.length() + v2.length() + v3.length() + v4.length() + (b ↦ signed)
     if total ≡ 0 { }
 }
 "#;
@@ -67,8 +67,8 @@ incipit {
     de lista<b8> a ← lege(de text)
     de lista<b8> b ← planum.octeti()
     sit u8 x ← a[1] ↦ u8
-    sit numerus n ← b.longitudo()
-    sit numerus m ← (x ↦ numerus) + n
+    sit signatus n ← b.longitudo()
+    sit signatus m ← (x ↦ signatus) + n
     si m ≡ 0 { }
 }
 "#;
@@ -114,7 +114,7 @@ fn text_bytes_view_gates_unsupported_targets_and_admits_clif_and_rust() {
 main {
     let string text ← "abc"
     let ref list<b8> view ← text.bytes()
-    let int n ← view.length()
+    let signed n ← view.length()
     if n ≡ 0 { }
 }
 "#;
@@ -140,7 +140,7 @@ main {
     mut string text ← "abc"
     let ref list<b8> view ← text.bytes()
     text[0] ← 'x'
-    let int n ← view.length()
+    let signed n ← view.length()
     if n ≡ 0 { }
 }
 "#;
@@ -157,7 +157,7 @@ main {
     mut string text ← "abc"
     let ref list<b8> view ← text.bytes()
     text ← "xyz"
-    let int n ← view.length()
+    let signed n ← view.length()
     if n ≡ 0 { }
 }
 "#;
@@ -177,7 +177,7 @@ main {
     mut string text ← "abc"
     let ref list<b8> view ← text.bytes()
     touch(mut text)
-    let int n ← view.length()
+    let signed n ← view.length()
     if n ≡ 0 { }
 }
 "#;
@@ -197,7 +197,7 @@ main {
     mut string text ← "abc"
     let ref list<b8> view ← text.bytes()
     consume(own text)
-    let int n ← view.length()
+    let signed n ← view.length()
     if n ≡ 0 { }
 }
 "#;
@@ -231,8 +231,8 @@ main {
 main {
     let string text ← "abc"
     let ref list<b8> view ← text.bytes()
-    let _ f ← fn () → int { return view.length() }
-    let int n ← f()
+    let _ f ← fn () → signed { return view.length() }
+    let signed n ← f()
     if n ≡ 0 { }
 }
 "#;
@@ -251,7 +251,7 @@ fn text_bytes_view_allows_source_mutation_after_last_view_use() {
 main {
     mut string text ← "abc"
     let ref list<b8> view ← text.bytes()
-    let int n ← view.length()
+    let signed n ← view.length()
     text[0] ← 'x'
     if n + text.length() ≡ 0 { }
 }
@@ -268,7 +268,7 @@ main {
     let ref string alias ← text
     let ref list<b8> view ← alias.bytes()
     text[0] ← 'x'
-    let int n ← view.length()
+    let signed n ← view.length()
     if n ≡ 0 { }
 }
 "#;
@@ -288,7 +288,7 @@ main {
     mut string text ← "abc"
     let ref list<b8> bytes ← view(ref text)
     text[0] ← 'x'
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
     if n ≡ 0 { }
 }
 "#;
@@ -429,7 +429,7 @@ main {}
     let temp_store = r#"
 main {
     ref list<b8> view ← ("é" ↦ string).bytes()
-    let int n ← view.length()
+    let signed n ← view.length()
     if n ≡ 0 { }
 }
 "#;
@@ -458,7 +458,7 @@ incipit {
     varia textus text ← "abc"
     de lista<b8> view ← text.octeti()
     text[0] ← 'x'
-    sit numerus n ← view.longitudo()
+    sit signatus n ← view.longitudo()
     si n ≡ 0 { }
 }
 "#;

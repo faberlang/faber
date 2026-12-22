@@ -19,10 +19,10 @@ check_only = true
 importa ex "norma:console"
 
 genus Capsa {
-    varia lista<numerus, [4]> valores
+    varia lista<signatus, [4]> valores
 }
 
-functio sumere(bivalens b, Capsa capsa) → lista<numerus, [4]> {
+functio sumere(bivalens b, Capsa capsa) → lista<signatus, [4]> {
     redde ubi b ergo [1] secus capsa.valores
 }
 

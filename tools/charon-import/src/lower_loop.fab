@@ -32,14 +32,14 @@ import from "./naming"
 @ public
 const string STAGE_LOWER = "lower"
 
-const int MAX_LOOP_FIXPOINT_ITERS = 32
+const signed MAX_LOOP_FIXPOINT_ITERS = 32
 
 @ public
 class LoopExpr {
     let string kind
     let lower_scalar.ScalarType ty
     let string ∪ none literal
-    let int ∪ none source_local_id
+    let signed ∪ none source_local_id
     let string ∪ none source_name
     let string ∪ none op
     let string ∪ none wrap_ty
@@ -51,7 +51,7 @@ class LoopExpr {
 @ public
 class LoopStmt {
     let string kind
-    let int ∪ none target_local_id
+    let signed ∪ none target_local_id
     let string ∪ none target_name
     let LoopExpr ∪ none rhs
     let lower_scalar.ScalarType ∪ none return_ty
@@ -64,7 +64,7 @@ class LoopStmt {
 
 @ public
 class LoopLocal {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string role
     let lower_scalar.ScalarType ty
@@ -95,7 +95,7 @@ class LoopLowerResult {
 }
 
 class LoopLocalState {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string role
     let lower_scalar.ScalarType ty
@@ -106,14 +106,14 @@ class LoopLocalState {
 
 class LoopContext {
     let string typed_id
-    let int arg_count
+    let signed arg_count
     let lower_scalar.ScalarType return_ty
     let naming.BodyNameTable body_names
     let map<string, string> files
     let diagnostic.SourceLocation ∪ none fn_source
-    let int loop_depth
+    let signed loop_depth
     mut map<string, LoopLocalState> states
-    mut list<int> local_order
+    mut list<signed> local_order
     mut list<LoopStmt> stmts
     mut bool returned
     mut bool exited
@@ -129,7 +129,7 @@ class LoopExprResult {
 }
 
 class LoopPlaceResult {
-    let int ∪ none local_id
+    let signed ∪ none local_id
     let lower_scalar.ScalarType ∪ none ty
     let diagnostic.Diagnostic ∪ none error
 }
@@ -152,8 +152,8 @@ class LoopSwitchDecodeResult {
 }
 
 class LoopBoolTargetPair {
-    let int ∪ none true_idx
-    let int ∪ none false_idx
+    let signed ∪ none true_idx
+    let signed ∪ none false_idx
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -300,10 +300,10 @@ fn is_simple_atom(string expr) → bool {
     if expr.length() ≡ 0 then return false
 
     let list<b8> bs ↤ expr
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ bs.length() {
-        let int b ← (bs[i] ↦ u8) ↦ int
+        let signed b ← (bs[i] ↦ u8) ↦ signed
         let bool is_alpha ← (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
         let bool is_digit ← b ≽ 48 and b ≼ 57
         let bool is_ok ← is_alpha or is_digit or b ≡ 95
@@ -347,12 +347,12 @@ fn build_file_name_map(value translated) → map<string, string> {
     if files_val ⊭ list<value> then return files
 
     let list<value> items ↤ files_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -385,12 +385,12 @@ fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none 
 
     let value def_id_val ← value.get(ok_val, "def_id")
 
-    if def_id_val ⊨ int and def_id_val ↦ int ⊥ -1 ≢ entry.id then return null
+    if def_id_val ⊨ signed and def_id_val ↦ signed ⊥ -1 ≢ entry.id then return null
 
     return ok_val
 }
 
-fn lookup_local_state(LoopContext ctx, int lid) → LoopLocalState ∪ none {
+fn lookup_local_state(LoopContext ctx, signed lid) → LoopLocalState ∪ none {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return null
@@ -398,7 +398,7 @@ fn lookup_local_state(LoopContext ctx, int lid) → LoopLocalState ∪ none {
     return ctx.states[key]
 }
 
-fn set_local_state(mut LoopContext ctx, int lid, string life, bool assigned, bool read) → void {
+fn set_local_state(mut LoopContext ctx, signed lid, string life, bool assigned, bool read) → void {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return
@@ -407,7 +407,7 @@ fn set_local_state(mut LoopContext ctx, int lid, string life, bool assigned, boo
     ctx.states[key] ← LoopLocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read }
 }
 
-fn clone_states(map<string, LoopLocalState> src, list<int> order) → map<string, LoopLocalState> {
+fn clone_states(map<string, LoopLocalState> src, list<signed> order) → map<string, LoopLocalState> {
     mut map<string, LoopLocalState> out ← empty
 
     for from order let lid {
@@ -422,7 +422,7 @@ fn clone_states(map<string, LoopLocalState> src, list<int> order) → map<string
     return out
 }
 
-fn clone_context_with(LoopContext src, map<string, LoopLocalState> states, int loop_depth) → LoopContext {
+fn clone_context_with(LoopContext src, map<string, LoopLocalState> states, signed loop_depth) → LoopContext {
     return LoopContext { typed_id ← src.typed_id, arg_count ← src.arg_count, return_ty ← src.return_ty, body_names ← src.body_names, files ← src.files, fn_source ← src.fn_source, loop_depth ← loop_depth, states ← clone_states(states, src.local_order), local_order ← src.local_order, stmts ← [], returned ← false, exited ← false, exit_kind ← "", saw_return ← false, break_states ← [], continue_states ← [] }
 }
 
@@ -438,7 +438,7 @@ fn merge_life_join(string a, string b) → string {
     return "uninit"
 }
 
-fn states_life_equal(map<string, LoopLocalState> a, map<string, LoopLocalState> b, list<int> order) → bool {
+fn states_life_equal(map<string, LoopLocalState> a, map<string, LoopLocalState> b, list<signed> order) → bool {
     for from order let lid {
         let string key ← "§"(lid)
 
@@ -448,7 +448,7 @@ fn states_life_equal(map<string, LoopLocalState> a, map<string, LoopLocalState> 
     return true
 }
 
-fn merge_two_state_maps(map<string, LoopLocalState> a, map<string, LoopLocalState> b, list<int> order) → map<string, LoopLocalState> {
+fn merge_two_state_maps(map<string, LoopLocalState> a, map<string, LoopLocalState> b, list<signed> order) → map<string, LoopLocalState> {
     mut map<string, LoopLocalState> merged ← empty
 
     for from order let lid {
@@ -461,7 +461,7 @@ fn merge_two_state_maps(map<string, LoopLocalState> a, map<string, LoopLocalStat
     return merged
 }
 
-fn merge_flags(map<string, LoopLocalState> target, map<string, LoopLocalState> other, list<int> order) → map<string, LoopLocalState> {
+fn merge_flags(map<string, LoopLocalState> target, map<string, LoopLocalState> other, list<signed> order) → map<string, LoopLocalState> {
     mut map<string, LoopLocalState> out ← empty
 
     for from order let lid {
@@ -474,9 +474,9 @@ fn merge_flags(map<string, LoopLocalState> target, map<string, LoopLocalState> o
     return out
 }
 
-fn merge_all_state_maps(list<map<string, LoopLocalState>> snaps, list<int> order) → map<string, LoopLocalState> {
+fn merge_all_state_maps(list<map<string, LoopLocalState>> snaps, list<signed> order) → map<string, LoopLocalState> {
     mut map<string, LoopLocalState> acc ← clone_states(snaps[0], order)
-    mut int i ← 1
+    mut signed i ← 1
 
     for ∞ while i ≺ snaps.length() {
         acc ← merge_two_state_maps(acc, snaps[i], order)
@@ -566,12 +566,12 @@ fn decode_place_local(value place_val, string item, diagnostic.SourceLocation �
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊭ int {
+    if local_val ⊭ signed {
         let string ∪ none pkey ← first_map_key(kind_val)
         return LoopPlaceResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place kind `§` (only direct local slots are supported)"(pkey ⁇ "unknown")) }
     }
 
-    let int lid ← local_val ↦ int ⊥ -1
+    let signed lid ← local_val ↦ signed ⊥ -1
     let value ty_val ← value.get(raw, "ty")
 
     if ty_val ⊭ none {
@@ -592,7 +592,7 @@ fn verify_read_local(mut LoopContext ctx, value place_val, string op_kind, diagn
 
     if pl.error ≢ null then return expr_err(pl.error)
 
-    let int ∪ none lid ← pl.local_id
+    let signed ∪ none lid ← pl.local_id
 
     if lid ≡ null {
         return expr_err(lower_diag("bad_local_slot", ctx.typed_id, source, "missing local slot id"))
@@ -989,7 +989,7 @@ fn decode_bool_selector_const(value sel_val, string typed_id, diagnostic.SourceL
     return LoopBoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "unsupported switch branch selector encoding") }
 }
 
-fn update_bool_index(bool is_true, int target, int ∪ none cur_true, int ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
+fn update_bool_index(bool is_true, signed target, signed ∪ none cur_true, signed ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
     if is_true {
         if cur_true ≢ null {
             return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `true` branch in bool switch") }
@@ -1005,18 +1005,18 @@ fn update_bool_index(bool is_true, int target, int ∪ none cur_true, int ∪ no
     return LoopBoolTargetPair { true_idx ← cur_true, false_idx ← target, error ← null }
 }
 
-fn apply_bool_index_entry(value entry, int branch_count, int ∪ none cur_true, int ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
+fn apply_bool_index_entry(value entry, signed branch_count, signed ∪ none cur_true, signed ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
     if entry ⊭ list<value> {
         return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target entry must be a [bool_const, int_index] pair") }
     }
 
     let list<value> pair ↤ entry ⊥ []
 
-    if pair.length() ≢ 2 or pair[1] ⊭ int {
+    if pair.length() ≢ 2 or pair[1] ⊭ signed {
         return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target entry must be a [bool_const, int_index] pair") }
     }
 
-    let int target ← pair[1] ↦ int ⊥ -1
+    let signed target ← pair[1] ↦ signed ⊥ -1
 
     if target ≺ 0 or target ≽ branch_count {
         return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target branch index `§` is out of range"(target)) }
@@ -1032,12 +1032,12 @@ fn apply_bool_index_entry(value entry, int branch_count, int ∪ none cur_true, 
     return update_bool_index(sval, target, cur_true, cur_false, typed_id, source)
 }
 
-fn fill_bool_fallback_index(int ∪ none cur_true, int ∪ none cur_false, value fallback_val, int branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
-    mut int ∪ none true_idx ← cur_true
-    mut int ∪ none false_idx ← cur_false
+fn fill_bool_fallback_index(signed ∪ none cur_true, signed ∪ none cur_false, value fallback_val, signed branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
+    mut signed ∪ none true_idx ← cur_true
+    mut signed ∪ none false_idx ← cur_false
 
-    if fallback_val ⊨ int {
-        let int fb ← fallback_val ↦ int ⊥ -1
+    if fallback_val ⊨ signed {
+        let signed fb ← fallback_val ↦ signed ⊥ -1
 
         if fb ≺ 0 or fb ≽ branch_count {
             return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch fallback index `§` is out of range"(fb)) }
@@ -1054,9 +1054,9 @@ fn fill_bool_fallback_index(int ∪ none cur_true, int ∪ none cur_false, value
     return LoopBoolTargetPair { true_idx ← true_idx, false_idx ← false_idx, error ← null }
 }
 
-fn resolve_bool_index_pair(list<value> entries, value fallback_val, int branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
-    mut int ∪ none true_idx ← null
-    mut int ∪ none false_idx ← null
+fn resolve_bool_index_pair(list<value> entries, value fallback_val, signed branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
+    mut signed ∪ none true_idx ← null
+    mut signed ∪ none false_idx ← null
 
     for from entries let entry {
         let LoopBoolTargetPair step ← apply_bool_index_entry(entry, branch_count, true_idx, false_idx, typed_id, source)
@@ -1088,8 +1088,8 @@ fn extract_charon_scrutinee_op(value data_val, string typed_id, diagnostic.Sourc
 }
 
 fn finish_charon_switch(LoopExpr cond_expr, list<value> branch_blocks, LoopBoolTargetPair idxs, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopSwitchDecodeResult {
-    let int ∪ none t_idx ← idxs.true_idx
-    let int ∪ none f_idx ← idxs.false_idx
+    let signed ∪ none t_idx ← idxs.true_idx
+    let signed ∪ none f_idx ← idxs.false_idx
 
     if t_idx ≡ null or f_idx ≡ null {
         return switch_err(lower_diag("unsupported_switch_selector", typed_id, source, "failed to resolve bool switch branch indices"))
@@ -1316,7 +1316,7 @@ fn resolve_assign_target(LoopContext ctx, value place_val, diagnostic.SourceLoca
 
     if lhs_pl.error ≢ null then return LoopLhsResult { state ← null, error ← lhs_pl.error }
 
-    let int ∪ none lhs_id ← lhs_pl.local_id
+    let signed ∪ none lhs_id ← lhs_pl.local_id
 
     if lhs_id ≡ null {
         return LoopLhsResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id") }
@@ -1382,11 +1382,11 @@ fn lower_assign_stmt(mut LoopContext ctx, value assign_val, diagnostic.SourceLoc
 }
 
 fn lower_storage_marker(mut LoopContext ctx, value local_id_val, string next_life, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
-    if local_id_val ⊭ int {
+    if local_id_val ⊭ signed {
         return lower_diag("bad_local_slot", ctx.typed_id, source, "storage marker local id must be an integer")
     }
 
-    let int lid ← local_id_val ↦ int ⊥ -1
+    let signed lid ← local_id_val ↦ signed ⊥ -1
     let LoopLocalState ∪ none st ← lookup_local_state(ctx, lid)
 
     if st ≡ null {
@@ -1432,11 +1432,11 @@ fn lower_return_stmt(mut LoopContext ctx, diagnostic.SourceLocation ∪ none sou
 }
 
 fn lower_loop_exit(mut LoopContext ctx, string kind, value depth_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
-    if depth_val ⊭ int {
+    if depth_val ⊭ signed {
         return lower_diag("unsupported_statement", ctx.typed_id, source, "§ depth must be an integer"(kind))
     }
 
-    let int depth ← depth_val ↦ int ⊥ -1
+    let signed depth ← depth_val ↦ signed ⊥ -1
 
     if depth ≺ 0 {
         return lower_diag("unsupported_statement", ctx.typed_id, source, "§ depth must be non-negative, got `§`"(kind, depth))
@@ -1480,7 +1480,7 @@ fn run_loop_body_pass(LoopContext outer_ctx, list<value> raw_stmts, map<string, 
     return LoopBodyResult { stmts ← body_ctx.stmts, states ← body_ctx.states, exited ← body_ctx.exited, saw_return ← body_ctx.saw_return, break_states ← body_ctx.break_states, continue_states ← body_ctx.continue_states, error ← null }
 }
 
-fn collect_loop_flags(LoopBodyResult pass_res, list<int> order) → map<string, LoopLocalState> {
+fn collect_loop_flags(LoopBodyResult pass_res, list<signed> order) → map<string, LoopLocalState> {
     mut map<string, LoopLocalState> flags ← clone_states(pass_res.states, order)
 
     for from pass_res.break_states let snap {
@@ -1504,7 +1504,7 @@ fn lower_loop_stmt(mut LoopContext ctx, value loop_val, diagnostic.SourceLocatio
     let map<string, LoopLocalState> entry_states ← clone_states(ctx.states, ctx.local_order)
     mut map<string, LoopLocalState> head_states ← clone_states(entry_states, ctx.local_order)
     mut LoopBodyResult last_res ← LoopBodyResult { stmts ← [], states ← empty, exited ← false, saw_return ← false, break_states ← [], continue_states ← [], error ← null }
-    mut int iter ← 0
+    mut signed iter ← 0
 
     for ∞ while iter ≺ MAX_LOOP_FIXPOINT_ITERS {
         let LoopBodyResult pass_res ← run_loop_body_pass(ctx, raw_stmts, head_states)
@@ -1725,7 +1725,7 @@ fn decode_sig_inputs(value sig_val, string typed_id, diagnostic.SourceLocation �
     return out
 }
 
-fn pad_sort_id(int n) → string {
+fn pad_sort_id(signed n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
     mut string zeros ← ""
 
@@ -1736,7 +1736,7 @@ fn pad_sort_id(int n) → string {
     return "§§"(zeros, digits)
 }
 
-fn local_role_for(int lid, int arg_count) → string {
+fn local_role_for(signed lid, signed arg_count) → string {
     if lid ≡ 0 then return naming.ROLE_RETURN
 
     if lid ≽ 1 and lid ≼ arg_count then return naming.ROLE_PARAM
@@ -1744,7 +1744,7 @@ fn local_role_for(int lid, int arg_count) → string {
     return naming.ROLE_LOCAL
 }
 
-fn check_local_sig_type(int lid, lower_scalar.ScalarType ty, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+fn check_local_sig_type(signed lid, lower_scalar.ScalarType ty, signed arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
     if lid ≡ 0 and ty.name ≢ sig_output.name {
         return lower_diag("incompatible_type", typed_id, fn_source, "return slot 0 type `§` does not match signature output `§`"(ty.name, sig_output.name))
     }
@@ -1756,7 +1756,7 @@ fn check_local_sig_type(int lid, lower_scalar.ScalarType ty, int arg_count, list
     return null
 }
 
-fn register_local_entry(int lid, lower_scalar.ScalarType ty, int arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LoopLocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+fn register_local_entry(signed lid, lower_scalar.ScalarType ty, signed arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LoopLocalState> states, mut list<signed> ids) → diagnostic.Diagnostic ∪ none {
     let string ∪ none fname ← naming.lookup_local_name(body_names, lid)
 
     if fname ≡ null {
@@ -1769,13 +1769,13 @@ fn register_local_entry(int lid, lower_scalar.ScalarType ty, int arg_count, nami
     return null
 }
 
-fn validate_and_register_local(value item, int pos, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LoopLocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+fn validate_and_register_local(value item, signed pos, signed arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LoopLocalState> states, mut list<signed> ids) → diagnostic.Diagnostic ∪ none {
     if item ⊭ map<string, value> {
         return lower_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
     }
 
     let value idx_val ← value.get(item, "index")
-    let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+    let signed lid ← when idx_val ⊨ signed then idx_val ↦ signed ⊥ pos else pos
 
     if lid ≺ 0 or states.has("§"(lid)) {
         return lower_diag("bad_local_slot", typed_id, fn_source, "invalid or duplicate local slot id `§`"(lid))
@@ -1799,12 +1799,12 @@ fn validate_and_register_local(value item, int pos, int arg_count, list<lower_sc
     return register_local_entry(lid, ty, arg_count, body_names, typed_id, fn_source, mut states, mut ids)
 }
 
-fn verify_required_slots(map<string, LoopLocalState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+fn verify_required_slots(map<string, LoopLocalState> states, signed arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
     if ¬ states.has("0") {
         return lower_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0")
     }
 
-    mut int p ← 1
+    mut signed p ← 1
 
     for ∞ while p ≼ arg_count {
         if ¬ states.has("§"(p)) {
@@ -1830,7 +1830,7 @@ fn init_context_from_body(value ok_val, string typed_id, naming.ItemNameTable it
         return LoopBodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
     }
 
-    let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
+    let signed arg_count ← value.get(locals_val, "arg_count") ↦ signed ⊥ -1
 
     if arg_count ≢ sig_inputs.length() {
         return LoopBodyInitResult { ctx ← null, error ← lower_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig_inputs.length())) }
@@ -1845,8 +1845,8 @@ fn init_context_from_body(value ok_val, string typed_id, naming.ItemNameTable it
     let list<value> raw_locals ↤ list_val ⊥ []
     let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, "en")
     mut map<string, LoopLocalState> states ← empty
-    mut list<int> raw_ids ← []
-    mut int pos ← 0
+    mut list<signed> raw_ids ← []
+    mut signed pos ← 0
 
     for from raw_locals let item {
         let diagnostic.Diagnostic ∪ none err ← validate_and_register_local(item, pos, arg_count, sig_inputs, sig_output, body_names, typed_id, fn_source, mut states, mut raw_ids)
@@ -1860,7 +1860,7 @@ fn init_context_from_body(value ok_val, string typed_id, naming.ItemNameTable it
 
     if slot_err ≢ null then return LoopBodyInitResult { ctx ← null, error ← slot_err }
 
-    let list<int> sorted_ids ← sort via asc from raw_ids let id {
+    let list<signed> sorted_ids ← sort via asc from raw_ids let id {
         return pad_sort_id(id)
     }
     return LoopBodyInitResult { ctx ← LoopContext { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig_output, body_names ← body_names, files ← files, fn_source ← fn_source, loop_depth ← 0, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false, exited ← false, exit_kind ← "", saw_return ← false, break_states ← [], continue_states ← [] }, error ← null }
@@ -1902,7 +1902,7 @@ fn remap_name(string raw_name, map<string, string> name_remap) → string {
 
 fn pick_mut_shadow_name(string base_name, mut map<string, bool> used) → string {
     mut string cand ← "mut_" + base_name
-    mut int attempt ← 1
+    mut signed attempt ← 1
 
     for ∞ while used.has(cand) {
         cand ← "mut_§_§"(base_name, attempt)
@@ -1913,7 +1913,7 @@ fn pick_mut_shadow_name(string base_name, mut map<string, bool> used) → string
     return cand
 }
 
-fn collect_mutated_params_in_stmts(list<LoopStmt> stmts, map<string, int> param_ids, mut map<string, bool> mutated) → void {
+fn collect_mutated_params_in_stmts(list<LoopStmt> stmts, map<string, signed> param_ids, mut map<string, bool> mutated) → void {
     for from stmts let st {
         if st.kind ≡ "assign" and st.target_local_id ≢ null {
             let string key ← "§"(st.target_local_id)
@@ -1933,7 +1933,7 @@ fn collect_mutated_params_in_stmts(list<LoopStmt> stmts, map<string, int> param_
 }
 
 fn collect_mutated_params(LoopFn func) → map<string, bool> {
-    mut map<string, int> param_ids ← empty
+    mut map<string, signed> param_ids ← empty
 
     for from func.params let p {
         param_ids["§"(p.local_id)] ← 1

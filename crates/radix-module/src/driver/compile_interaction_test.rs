@@ -38,7 +38,7 @@ fn compile_rejects_en_require_in_arrowless_function() {
         .with_target(Target::HirRust)
         .with_locale_pack(pack);
     let session = Session::new(config);
-    let source = "fn f() → int {\n  require true throw \"bad\"\n  return 1\n}";
+    let source = "fn f() → signed {\n  require true throw \"bad\"\n  return 1\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(
@@ -67,7 +67,7 @@ fn compile_en_empty_marker_rejected() {
         .with_target(Target::HirRust)
         .with_locale_pack(pack);
     let session = Session::new(config);
-    let source = "fn f() → int {\n  mut list<int> xs ← vacua\n  return 0\n}";
+    let source = "fn f() → signed {\n  mut list<signed> xs ← vacua\n  return 0\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
     assert!(
         !result.success(),
@@ -134,7 +134,7 @@ fn compile_rejects_undeclared_tokenless_latin_keyword_in_grammar_slot() {
         .with_target(Target::HirRust)
         .with_locale_pack(super::zh_locale_pack());
     let session = Session::new(config);
-    let source = "functio salve() → numerus {\n  sit _ t ← iuncta<numerus> [1]\n  redde 0\n}\n";
+    let source = "functio salve() → signatus {\n  sit _ t ← iuncta<signatus> [1]\n  redde 0\n}\n";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(
@@ -164,7 +164,7 @@ fn deny_warnings_does_not_escalate_undeclared_latin_keyword_failure() {
         .with_locale_pack(super::zh_locale_pack())
         .with_diagnostic_policy(DiagnosticPolicy::deny_warnings());
     let session = Session::new(config);
-    let source = "functio salve() → numerus {\n  sit _ t ← iuncta<numerus> [1]\n  redde 0\n}\n";
+    let source = "functio salve() → signatus {\n  sit _ t ← iuncta<signatus> [1]\n  redde 0\n}\n";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(
@@ -351,7 +351,7 @@ fn compile_rejects_per_iteration_mode() {
 fn compile_reports_semantic_errors() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
-  sit numerus n ← 1
+  sit signatus n ← 1
   sit textus t ← n
 }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -435,7 +435,7 @@ fn main_args_compiles_for_faber_target() {
 #[test]
 #[cfg(feature = "hir-faber")]
 fn structured_catch_throw_do_guard_compile_for_faber_target() {
-    let source = r#"functio probe(numerus n) → vacuum ⇥ textus {
+    let source = r#"functio probe(signatus n) → vacuum ⇥ textus {
   fac {
     si n ≡ 0 {
       iace "zero"
@@ -807,12 +807,12 @@ incipit {
 #[test]
 fn spread_array_argument_can_satisfy_multi_parameter_function() {
     let session = test_session_la(Target::HirRust);
-    let source = r"functio add(numerus a, numerus b) → numerus {
+    let source = r"functio add(signatus a, signatus b) → signatus {
   redde a + b
 }
 
 incipit {
-  sit lista<numerus> values ← [3, 7]
+  sit lista<signatus> values ← [3, 7]
   nota add(sparge values)
 }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -887,7 +887,7 @@ fn compile_with_installed_pack(locale: &str, source: &str) -> crate::CompileResu
 fn compile_misspelled_name_at_resolve_error_draws_no_locale002() {
     // `clas` is one edit from the English `class` and rejected by the resolver
     // at its own span; the unknown-name error is the whole report.
-    let result = compile_with_installed_pack("en", "main {\n  let int clamp ← 1\n  let int other ← clas\n}\n");
+    let result = compile_with_installed_pack("en", "main {\n  let signed clamp ← 1\n  let signed other ← clas\n}\n");
 
     assert!(!result.success());
     assert!(
@@ -902,7 +902,7 @@ fn compile_ordinary_english_names_draw_no_locale002() {
     // Each name is undeclared, so an unknown-identifier error sits at its span;
     // short names one edit from short keywords still draw no keyword guess.
     for name in ["status", "suite", "id", "sub", "out", "req", "res", "len", "db", "io"] {
-        let source = format!("main {{\n  let int value ← {name}\n}}\n");
+        let source = format!("main {{\n  let signed value ← {name}\n}}\n");
         let result = compile_with_installed_pack("en", &source);
 
         assert!(!result.success());
@@ -924,7 +924,7 @@ fn compile_ordinary_english_names_draw_no_locale002() {
 
 #[test]
 fn compile_retired_membership_typo_draws_no_locale002() {
-    let result = compile_with_installed_pack("en", "main {\n  let int value ← betwen\n}\n");
+    let result = compile_with_installed_pack("en", "main {\n  let signed value ← betwen\n}\n");
     assert!(!result.success());
     assert!(
         result
@@ -945,7 +945,7 @@ fn compile_retired_membership_typo_draws_no_locale002() {
 fn compile_retired_declaration_word_draws_no_locale002() {
     // `statik` is one edit from the English `static`, whose declaration shape
     // is refused (E0319/E0320).
-    let result = compile_with_installed_pack("en", "main {\n  let int value ← statik\n}\n");
+    let result = compile_with_installed_pack("en", "main {\n  let signed value ← statik\n}\n");
 
     assert!(!result.success());
     assert!(
@@ -1001,7 +1001,7 @@ fn compile_unaccented_keyword_keeps_locale002() {
 // ── undeclared source that reads as another locale (analysis routes) ──
 
 // Latin keyword surface with no locale declared.
-const UNDECLARED_LATIN_SOURCE: &str = "incipit {\n    varia numerus i ← 0\n    itera ∞ dum i ≺ 10 {\n      fac omnia {\n        i ← i + 1\n        nota \"iteratio §\"(i)\n        si i ≽ 3 {\n            iace \"tertia\"\n        }\n    }\n    cape err {\n        nota \"interceptum\"\n        rumpe\n      }\n    }\n    nota \"finis §\"(i)\n}\n";
+const UNDECLARED_LATIN_SOURCE: &str = "incipit {\n    varia signatus i ← 0\n    itera ∞ dum i ≺ 10 {\n      fac omnia {\n        i ← i + 1\n        nota \"iteratio §\"(i)\n        si i ≽ 3 {\n            iace \"tertia\"\n        }\n    }\n    cape err {\n        nota \"interceptum\"\n        rumpe\n      }\n    }\n    nota \"finis §\"(i)\n}\n";
 
 fn session_with_installed_pack(locale: &str) -> Session {
     let pack_path = crate::locale::workspace_locale_pack_path(locale);

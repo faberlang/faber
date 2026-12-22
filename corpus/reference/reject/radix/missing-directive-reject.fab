@@ -24,7 +24,7 @@ import from "norma:console"
 # `SEM018:missing_directive`.
 
 @ radix
-fn f() → int {
+fn f() → signed {
     return 1
 }
 

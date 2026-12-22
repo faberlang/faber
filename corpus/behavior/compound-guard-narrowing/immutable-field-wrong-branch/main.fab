@@ -7,7 +7,7 @@ genus G {
     sit textus ∪ nihil nomen
 }
 
-functio f(G g) → numerus {
+functio f(G g) → signatus {
     si g.nomen ⊨ nihil {
         redde g.nomen.longitudo()
     }

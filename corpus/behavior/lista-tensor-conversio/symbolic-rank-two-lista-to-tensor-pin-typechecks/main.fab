@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio college<magnitudo V, magnitudo D, magnitudo T>(tensor<f32, [V, D]> mensa, lista<numerus> indices) → tensor<f32, [T, D]> ⇥ textus {
+functio college<magnitudo V, magnitudo D, magnitudo T>(tensor<f32, [V, D]> mensa, lista<signatus> indices) → tensor<f32, [T, D]> ⇥ textus {
     redde (mensa ↦ lista<f32>) ↦ tensor<f32, [T, D]>
 }

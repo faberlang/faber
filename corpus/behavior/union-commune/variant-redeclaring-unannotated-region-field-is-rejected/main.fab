@@ -7,7 +7,7 @@ diagnostics = ["E0564"]
 discretio ShapeError {
     @ commune
     textus message
-    numerus code
+    signatus code
 
-    Incompatible { numerus code }
+    Incompatible { signatus code }
 }

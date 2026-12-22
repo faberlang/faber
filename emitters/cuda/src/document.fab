@@ -25,8 +25,8 @@ import from "./cuda_decimal"
 import from "./cuda_fmod"
 import from "./cuda_stmt"
 
-const int MAX_BODY_NODES = 524288
-const int MAX_BODY_DEPTH = 128
+const signed MAX_BODY_NODES = 524288
+const signed MAX_BODY_DEPTH = 128
 
 const string PTX_HEADER = "// Generated from KIR by the PTX printer. Do not edit.\n.version 7.8\n.target sm_80\n.address_size 64\n"
 

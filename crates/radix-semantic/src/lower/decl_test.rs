@@ -24,7 +24,7 @@ class Fahrenheit {
 }
 
 class Reading {
-    mut int value
+    mut signed value
 }
 
 union Condicio {
@@ -241,7 +241,7 @@ fn box_value(value raw) → Boxed {
 
 #[test]
 fn mutable_and_reassignment_conversion_assign_remain_impure() {
-    assert_body_is_impure("    mut int n ↤ c.degrees via trunc ⊥ 0\n    print n");
+    assert_body_is_impure("    mut signed n ↤ c.degrees via trunc ⊥ 0\n    print n");
     assert_body_is_impure("    c.degrees ↤ 1");
 }
 
@@ -300,16 +300,16 @@ fn static_modifier_is_explicit_in_callable_qualifiers() {
 fn arena_modifier_lowers_to_hir_function_flag() {
     let fixture = analyze_en(
         "\
-fn scratch(ref string s) arena → int {
+fn scratch(ref string s) arena → signed {
     return 0
 }
 
-fn combo() pure arena → int {
+fn combo() pure arena → signed {
     return 1
 }
 
 class Worker {
-    fn run() arena → int {
+    fn run() arena → signed {
         return 2
     }
 }

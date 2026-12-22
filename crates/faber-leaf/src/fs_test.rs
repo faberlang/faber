@@ -450,7 +450,7 @@ fn mode_follows_symlink() {
     symlink(&target, &link).expect("symlink");
     let link_text = link.to_string_lossy().into_owned();
     let Reply::Int(mode) = serve_ok("solum:modus", &[Arg::Str(link_text)]) else {
-        panic!("expected int mode");
+        panic!("expected signed mode");
     };
     assert_eq!(mode, 0o640, "mode must follow the symlink");
     let _ = fs::remove_file(&link);

@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1671"]
 
 +++ faber
-schema S { columna numerus id columna textus email }
+schema S { columna signatus id columna textus email }

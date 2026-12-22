@@ -16,6 +16,6 @@ functio pair<T>(T a, T b) → T {
 }
 
 incipit {
-    sit numerus n ← pair(1, 2)
+    sit signatus n ← pair(1, 2)
     console.out ⇇ "§\n"(n)
 }

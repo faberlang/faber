@@ -13,7 +13,7 @@ import from "norma:air/decode" let decoder
 import from "norma:air/validate" let validator
 
 @ public
-const int SCHEMA_VERSION = 1
+const signed SCHEMA_VERSION = 1
 
 @ public
 fn default_limits() → types.AirLimits {

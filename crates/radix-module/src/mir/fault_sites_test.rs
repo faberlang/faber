@@ -70,8 +70,8 @@ fn k<size H, size W>({params}) → void {{
 }}
 
 @ cli "fault-sites"
-@ operand int rows
-@ operand int cols
+@ operand signed rows
+@ operand signed cols
 main args args {{
     let size R ← args.rows
     let size C ← args.cols
@@ -115,8 +115,8 @@ fn k<size H, size W>(tensor<vector<f32, size 4>, [H, W]> state, mut tensor<f32, 
 }
 
 @ cli "fault-sites"
-@ operand int rows
-@ operand int cols
+@ operand signed rows
+@ operand signed cols
 main args args {
     let size R ← args.rows
     let size C ← args.cols

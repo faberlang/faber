@@ -11,7 +11,7 @@ import from "norma:console"
 # A mutating method on a list-typed field of a list element changes the stored
 # field.
 class Q {
-    mut list<int> xs
+    mut list<signed> xs
 }
 
 main {

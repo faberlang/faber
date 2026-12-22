@@ -34,7 +34,7 @@ import from "norma:console"
 
 interface tempus {
     @ unstable { target = rs, ratio = "timer handles are not implemented" }
-    fn siste(int handle) → void
+    fn siste(signed handle) → void
 }
 
 main {

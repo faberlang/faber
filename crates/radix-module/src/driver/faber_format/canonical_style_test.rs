@@ -95,7 +95,7 @@ fn canonical_braces_closures_reductions_and_annotations() {
     let source = r#"@ publica
 discretio Eventus {
     @ commune
-    numerus id
+    signatus id
 
     Initium,
 
@@ -104,19 +104,19 @@ discretio Eventus {
     }
 }
 
-functio summa_quadratorum(tensor<numerus, [4]> xs) → numerus {
-    sit (numerus) → numerus f ← functio (numerus x) → numerus ∴ x * x
-    sit numerus s ← reducta via summa ex xs sit x ∴ x * x
+functio summa_quadratorum(tensor<signatus, [4]> xs) → signatus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus ∴ x * x
+    sit signatus s ← reducta via summa ex xs sit x ∴ x * x
     redde f(s)
 }
 
 @ conversio
-functio to_text(numerus n) → textus ∴ "§"(n)
+functio to_text(signatus n) → textus ∴ "§"(n)
 "#;
     let expected = r#"@ publica {}
 discretio Eventus {
     @ commune {}
-    numerus id
+    signatus id
 
     Initium,
     Finis {
@@ -124,18 +124,18 @@ discretio Eventus {
     }
 }
 
-functio summa_quadratorum(tensor<numerus, [4]> xs) → numerus {
-    sit (numerus) → numerus f ← functio (numerus x) → numerus {
+functio summa_quadratorum(tensor<signatus, [4]> xs) → signatus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus {
         redde x * x
     }
-    sit numerus s ← ∑ ex xs sit x {
+    sit signatus s ← ∑ ex xs sit x {
         redde x * x
     }
     redde f(s)
 }
 
 @ conversio {}
-functio to_text(numerus n) → textus {
+functio to_text(signatus n) → textus {
     redde "§"(n)
 }
 "#;
@@ -160,7 +160,7 @@ fn canonical_glyphs_inclusion_shaped_compare_and_user_method_safety() {
     }
 }
 
-functio opera(copia<numerus> a, copia<numerus> b, tf32[4] t, tf32[4] u, Custos k) → bivalens {
+functio opera(copia<signatus> a, copia<signatus> b, tf32[4] t, tf32[4] u, Custos k) → bivalens {
     sit f32 q ← k.sqrt() + k.transpose() + k.maximus(1.0)
     sit f32 root4 ← (q.sqrt()).sqrt()
     sit f32 cube ← root4.cbrt()
@@ -184,7 +184,7 @@ functio opera(copia<numerus> a, copia<numerus> b, tf32[4] t, tf32[4] u, Custos k
     }
 }
 
-functio opera(copia<numerus> a, copia<numerus> b, tensor<f32, [4]> t, tensor<f32, [4]> u, Custos k) → bivalens {
+functio opera(copia<signatus> a, copia<signatus> b, tensor<f32, [4]> t, tensor<f32, [4]> u, Custos k) → bivalens {
     sit f32 q ← k.sqrt() + k.transpose() + k.maximus(1.0)
     sit f32 root4 ← ∜ q
     sit f32 cube ← ∛ root4
@@ -270,7 +270,7 @@ functio pondera(tf32[4, 2] m, tf32[4] v) → f32 {
 }
 
 @ conversio
-functio to_text(numerus n) → textus ∴ "§"(n)
+functio to_text(signatus n) → textus ∴ "§"(n)
 "#;
     let canonical = format_canonical_idempotent(source, "la");
     // Strip all physical newlines into single spaces; canonical output must still
@@ -285,14 +285,14 @@ functio to_text(numerus n) → textus ∴ "§"(n)
 
 #[test]
 fn canonical_promotes_inline_comment_with_therefore_closure() {
-    let source = r#"functio quadra(numerus n) → numerus {
-    sit (numerus) → numerus f ← functio (numerus x) → numerus ∴ x * x # square helper
+    let source = r#"functio quadra(signatus n) → signatus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus ∴ x * x # square helper
     redde f(n) # apply
 }
 "#;
-    let expected = r#"functio quadra(numerus n) → numerus {
+    let expected = r#"functio quadra(signatus n) → signatus {
     # square helper
-    sit (numerus) → numerus f ← functio (numerus x) → numerus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus {
         redde x * x
     }
 
@@ -324,8 +324,8 @@ fn commented_pass() {
     pass
 }
 
-fn control_blocks(bool a, bool b, int n, list<int> xs) {
-    let int marker ← 1 # inline note
+fn control_blocks(bool a, bool b, signed n, list<signed> xs) {
+    let signed marker ← 1 # inline note
     let _ ? ← marker
     if a {}
     elif b then pass
@@ -379,9 +379,9 @@ fn commented_pass() → void {
     pass
 }
 
-fn control_blocks(bool a, bool b, int n, list<int> xs) → void {
+fn control_blocks(bool a, bool b, signed n, list<signed> xs) → void {
     # inline note
-    let int marker ← 1
+    let signed marker ← 1
     let _ ? ← marker
     if a {
         pass

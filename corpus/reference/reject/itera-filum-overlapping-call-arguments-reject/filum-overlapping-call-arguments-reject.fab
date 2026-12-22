@@ -18,16 +18,16 @@ stderr_contains = "overlapping_call_arguments"
 
 # This intentionally refused thread loop is not independent. The method receiver aliases a mutable argument; pass disjoint storage or separate the operation.
 genus Box {
-    varia tensor<numerus, [4]> data
+    varia tensor<signatus, [4]> data
 
     @ nucleum
-    functio both(varia tensor<numerus, [4]> left, varia tensor<numerus, [4]> right, numerus at) → vacuum {
+    functio both(varia tensor<signatus, [4]> left, varia tensor<signatus, [4]> right, signatus at) → vacuum {
         left[at] ← 1
         right[at] ← 2
     }
 }
 @ nucleum
-functio kernel(in tensor<numerus, [4]> output, de tensor<numerus, [4]> src) → vacuum {
+functio kernel(in tensor<signatus, [4]> output, de tensor<signatus, [4]> src) → vacuum {
     varia Box box ← Box { data = output }
 
     itera ex src apud [i] filum lane sit value { box.both(varia output, varia box.data, i) }

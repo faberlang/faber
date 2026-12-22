@@ -23,7 +23,7 @@ class Key {
 }
 
 main {
-    mut map<Key, int> values ← empty
+    mut map<Key, signed> values ← empty
     values.put(Key { name = "a" }, 1)
     mut set<Key> keys ← empty
     keys.add(Key { name = "a" })

@@ -99,7 +99,7 @@ pub fn run_convert_gate() {
         &session,
         "family-error.fab",
         r"incipit {
-  sit numerus<f32> invalid ← 1.0 ∷ f32
+  sit signatus<f32> invalid ← 1.0 ∷ f32
   nota invalid
 }",
         AnalyzeRequest::default(),

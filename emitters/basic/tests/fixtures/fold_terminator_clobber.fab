@@ -8,8 +8,8 @@ import from "norma:console"
 # A temporary holding a comparison of `x` must not be folded into the block's
 # branch terminator when an intervening statement mutates `x`.
 
-fn check_branch(int start) → int {
-    mut int x ← start
+fn check_branch(signed start) → signed {
+    mut signed x ← start
     let bool was_small ← x ≺ 5
     x ← 100
 

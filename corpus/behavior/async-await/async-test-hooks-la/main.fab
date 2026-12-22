@@ -5,13 +5,13 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio value() fiet → numerus { redde 1 }
+functio value() fiet → signatus { redde 1 }
 
 probandum "async contexts" {
-    praeparabit { sit numerus a ↢ value() }
+    praeparabit { sit signatus a ↢ value() }
     praepara fiet { exspecta value() }
     postparabit { exspecta value() }
     postpara fiet { exspecta value() }
-    proba "async" fiet { sit numerus b ↢ value() }
+    proba "async" fiet { sit signatus b ↢ value() }
     proba "sync" { adfirma verum }
 }

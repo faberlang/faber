@@ -15,8 +15,8 @@ diagnostics = ["E1975"]
 check_only = true
 
 +++ faber
-fn sum_parallel(list<int> xs) arena → int {
-    mut int total ← 0
+fn sum_parallel(list<signed> xs) arena → signed {
+    mut signed total ← 0
 
     for from xs thread lane let x {
         total ← total + x

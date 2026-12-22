@@ -6,7 +6,7 @@ locale = "en"
 check_only = true
 
 +++ faber
-fn width<size H, size W>(tf32[H, W] t) → int {
+fn width<size H, size W>(tf32[H, W] t) → signed {
     return H
 }
 

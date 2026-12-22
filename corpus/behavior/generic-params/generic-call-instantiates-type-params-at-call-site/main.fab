@@ -16,6 +16,6 @@ functio id<T>(T x) → T {
 }
 
 incipit {
-    sit numerus n ← id(42)
+    sit signatus n ← id(42)
     console.out ⇇ "§\n"(n)
 }

@@ -131,7 +131,7 @@ fn exact_tensor_dynamic_read_oob_is_hard_error() {
 incipit {
     sit lista<f32> flat ← [1.0, 2.0, 3.0]
     sit tf32[3] input ← flat ↦ tf32[3]
-    sit numerus i ← 3
+    sit signatus i ← 3
     sit f32 bad ← input[i]
     nota bad
 }
@@ -189,9 +189,9 @@ incipit {
 fn unbounded_list_dynamic_read_oob_remains_nullable() {
     let source = r"
 incipit {
-    sit lista<numerus> values ← [1, 2]
-    sit numerus i ← 2
-    sit numerus missing ← values.accipe(i) vel 99
+    sit lista<signatus> values ← [1, 2]
+    sit signatus i ← 2
+    sit signatus missing ← values.accipe(i) vel 99
     nota missing
 }
 ";

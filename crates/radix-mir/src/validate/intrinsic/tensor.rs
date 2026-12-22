@@ -929,7 +929,7 @@ impl Validator<'_, '_> {
                 }
                 _ => self.error(
                     span,
-                    "tensor indexed axis must be a nonnegative int constant",
+                    "tensor indexed axis must be a nonnegative signed constant",
                 ),
             }
         }
@@ -939,7 +939,7 @@ impl Validator<'_, '_> {
         {
             self.error(
                 span,
-                "tensor indexed scatter policy must be an int constant from 0 to 4",
+                "tensor indexed scatter policy must be an signed constant from 0 to 4",
             );
         }
         self.require_tensor_type(call.return_ty, span, "tensor indexed result is not tensor");

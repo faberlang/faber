@@ -393,20 +393,20 @@ fn nested_same_spelling_fixture() -> (TempDir, CachedPackageFixture) {
     let main_src = concat!(
         "import from \"./a/branch\" branch_a\n",
         "import from \"./b/branch\" branch_b\n",
-        "main { let int total ← branch_a.compute() + branch_b.compute() }\n",
+        "main { let signed total ← branch_a.compute() + branch_b.compute() }\n",
     );
     let branch_a_src = concat!(
         "import from \"./util\" util\n",
         "@ public\n",
-        "fn compute() → int { return util.val() }\n",
+        "fn compute() → signed { return util.val() }\n",
     );
-    let util_a_src = "@ public\nfn val() → int { return 10 }\n";
+    let util_a_src = "@ public\nfn val() → signed { return 10 }\n";
     let branch_b_src = concat!(
         "import from \"./util\" util\n",
         "@ public\n",
-        "fn compute() → int { return util.val() }\n",
+        "fn compute() → signed { return util.val() }\n",
     );
-    let util_b_src = "@ public\nfn val() → int { return 32 }\n";
+    let util_b_src = "@ public\nfn val() → signed { return 32 }\n";
 
     let files = vec![
         ("src/main.fab", main_src, vec!["main".to_owned()]),
@@ -1153,19 +1153,19 @@ fn handles_diamond_dependency_graph_cleanly() {
     let main_src = concat!(
         "import from \"./left\" left\n",
         "import from \"./right\" right\n",
-        "main { let int total ← left.left_val() + right.right_val() }\n",
+        "main { let signed total ← left.left_val() + right.right_val() }\n",
     );
     let left_src = concat!(
         "import from \"./shared\" shared\n",
         "@ public\n",
-        "fn left_val() → int { return shared.base() + 1 }\n",
+        "fn left_val() → signed { return shared.base() + 1 }\n",
     );
     let right_src = concat!(
         "import from \"./shared\" shared\n",
         "@ public\n",
-        "fn right_val() → int { return shared.base() + 2 }\n",
+        "fn right_val() → signed { return shared.base() + 2 }\n",
     );
-    let shared_src = "@ public\nfn base() → int { return 20 }\n";
+    let shared_src = "@ public\nfn base() → signed { return 20 }\n";
 
     let files = vec![
         ("src/main.fab", main_src, vec!["main".to_owned()]),
@@ -1270,8 +1270,8 @@ fn handles_diamond_dependency_graph_cleanly() {
 
 #[test]
 fn rejects_smuggled_carried_providers_in_reduced_input() {
-    let main_src = "import from \"./helper\" helper\nmain { let int x ← helper.val() }\n";
-    let helper_src = "@ public\nfn val() → int { return 7 }\n";
+    let main_src = "import from \"./helper\" helper\nmain { let signed x ← helper.val() }\n";
+    let helper_src = "@ public\nfn val() → signed { return 7 }\n";
     let src_dir = TempDir::new().expect("src");
     let pkg_root = src_dir.path().join("pkg");
     write_file(&pkg_root.join("src/main.fab"), main_src.as_bytes());

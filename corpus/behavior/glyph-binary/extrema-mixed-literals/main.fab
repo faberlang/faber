@@ -33,7 +33,7 @@ main {
     let _ methodmaxright ← (2.5).maximum(1)
     let _ methodminleft ← (1).minimum(2.5)
     let _ methodminright ← (2.5).minimum(1)
-    let int t ← 1
+    let signed t ← 1
     let f64 q ← (t ↦ f64) ⊔ x
 
     if a ≡ 2.5 and b ≡ 2.5 and c ≡ 1.0 and d ≡ 1.0 and e ≡ 2.5 and f ≡ 2.5 and g ≡ 1.0 and h ≡ 1.0 and i ≡ 2.5 and j ≡ 2.5 and k ≡ 1.0 and l ≡ 1.0 and m ≡ 2.5 and n ≡ 2.5 and o ≡ 1.0 and p ≡ 1.0 and q ≡ 2.5 and u ≡ 2.5 and v ≡ 2.5 and w ≡ 1.0 and z ≡ 1.0 and methodmaxleft ≡ 2.5 and methodmaxright ≡ 2.5 and methodminleft ≡ 1.0 and methodminright ≡ 1.0 {

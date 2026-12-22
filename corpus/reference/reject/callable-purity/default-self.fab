@@ -17,10 +17,10 @@ check_only = true
 
 +++ faber
 class Holder {
-    let int value
+    let signed value
 
-    fn make() → () → int {
-        return fn () → int ∴ self.value
+    fn make() → () → signed {
+        return fn () → signed ∴ self.value
     }
 }
 main {}

@@ -13,8 +13,8 @@ main {
     console.out ⇇ "§\n"(grid.slice(2, 2).flatten())
     console.out ⇇ "§\n"(grid.slice(0, 2).flatten())
     console.out ⇇ "§\n"(grid.slice(0, 2, 2).flatten())
-    let int start ← 1
-    let int end ← 2
+    let signed start ← 1
+    let signed end ← 2
 
     do {
         console.out ⇇ "§\n"(grid.slice(start, end).flatten())

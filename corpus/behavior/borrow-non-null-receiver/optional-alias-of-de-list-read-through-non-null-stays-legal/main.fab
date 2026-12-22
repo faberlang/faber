@@ -6,8 +6,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(de lista<numerus> xs) → numerus {
-    sit lista<numerus> ∪ nihil ys ← xs
+functio f(de lista<signatus> xs) → signatus {
+    sit lista<signatus> ∪ nihil ys ← xs
     redde ys!longitudo()
 }
 

@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus count ← 54
+    sit signatus count ← 54
     varia saturatus<i8> big_positive ← 1
     big_positive.sinistra(count)
     console.out ⇇ "§\n"(big_positive)

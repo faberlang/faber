@@ -10,7 +10,7 @@ genus G {
     varia textus ∪ nihil nomen
 }
 
-functio f(G g, bivalens a) → numerus {
+functio f(G g, bivalens a) → signatus {
     si a et g.nomen ⊭ nihil ergo redde g.nomen.longitudo()
 
     redde 0

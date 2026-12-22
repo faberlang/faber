@@ -8,14 +8,14 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Holder {
-    mut list<int, [4]> values
-    mut int tag
+    mut list<signed, [4]> values
+    mut signed tag
 }
 
 main {
-    mut record<values: list<int, [4]>, tag: int> original ← { values = [1, 2], tag = 1 }
+    mut record<values: list<signed, [4]>, tag: signed> original ← { values = [1, 2], tag = 1 }
     mut Holder converted ← original ↦ Holder
-    mut record<values: list<int, [4]>, tag: int> back ← converted ↦ record<values: list<int, [4]>, tag: int>
+    mut record<values: list<signed, [4]>, tag: signed> back ← converted ↦ record<values: list<signed, [4]>, tag: signed>
     converted.values[0] ← 3
     converted.values[1] ← 4
     console.out ⇇ "§\n"(original.values[0])

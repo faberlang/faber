@@ -61,15 +61,15 @@ fn shifted(list<f32> xs) → list<f32> {
     return 0.5 - xs
 }
 
-fn products(list<int> xs, list<int> ys) → list<int> {
+fn products(list<signed> xs, list<signed> ys) → list<signed> {
     return xs ⊙ ys
 }
 
-fn quotients(list<int> xs, list<int> ys) → list<int> {
+fn quotients(list<signed> xs, list<signed> ys) → list<signed> {
     return xs ⊘ ys
 }
 
-fn total(list<f32, [4]> x, list<f32, [4]> y) → int {
+fn total(list<f32, [4]> x, list<f32, [4]> y) → signed {
     let list<f32, [4]> sum ← x + y
     return sum.length()
 }
@@ -90,8 +90,8 @@ main {
     console.out ⇇ "§\n"(a ÷ b)
     console.out ⇇ "§\n"(3.0 ÷ b)
     console.out ⇇ "§\n"(-a)
-    let list<int> n ← [7, 8, -9]
-    let list<int> m ← [2, 3, 4]
+    let list<signed> n ← [7, 8, -9]
+    let list<signed> m ← [2, 3, 4]
     console.out ⇇ "§\n"(products(n, m))
     console.out ⇇ "§\n"(quotients(n, m))
     console.out ⇇ "§\n"(n % 4)

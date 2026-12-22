@@ -20,7 +20,7 @@ fn forward<size T, size D>(tensor<f32, [T, D]> x) → tensor<f32, [T, D]> {
 main {
     let tensor<f32, [3, 5]> t ← empty
     let tensor<f32, [3, 5]> r ← forward<size 3, size 5>(t)
-    let list<int, size _> s ← r.shape()
+    let list<signed, size _> s ← r.shape()
     print s.length()
 }
 ";
@@ -167,7 +167,7 @@ locale = "en"
 
 @ public
 fn dispatch<size Out, size Blocks, size RowBytes, size In>(tensor<f32, [Out, In]> x) → tensor<f32, [Out, In]> {
-    let int stride ← Blocks * RowBytes
+    let signed stride ← Blocks * RowBytes
     if stride ≻ 0 {
         return x
     }
@@ -204,7 +204,7 @@ import from "./a_stage" a
 main {
     let tensor<f32, [3, 5]> t ← empty
     let tensor<f32, [3, 5]> r ← a.stage<size 3, size 4, size 16, size 5>(t)
-    let list<int, size _> s ← r.shape()
+    let list<signed, size _> s ← r.shape()
     print s.length()
 }
 "#,
@@ -257,7 +257,7 @@ import from "./a_stage" a
 main {
     let tensor<f32, [3, 5]> t ← empty
     let tensor<f32, [3, 5]> r ← a.run(t)
-    let list<int, size _> s ← r.shape()
+    let list<signed, size _> s ← r.shape()
     print s.length()
 }
 "#,

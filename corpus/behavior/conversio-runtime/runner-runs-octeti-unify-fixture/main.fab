@@ -45,7 +45,7 @@ import from "norma:console"
 # Cross-ref: octeti/octeti.fab (literal syntax), lista/lista.fab (list methods),
 # bits/ (b8), typi/sized-numerus.fab (u8).
 
-fn describe(list<b8> buf) → int {
+fn describe(list<b8> buf) → signed {
     return buf.length()
 }
 
@@ -73,7 +73,7 @@ main {
     mut list<b8> sig ← |de ad be ef|
 
     # lista methods on a list<b8> receiver
-    let int n ← describe(sig)
+    let signed n ← describe(sig)
     console.out ⇇ "§\n"(n)
     let u8 first ← firstByte(sig)
     console.out ⇇ "§\n"(first)

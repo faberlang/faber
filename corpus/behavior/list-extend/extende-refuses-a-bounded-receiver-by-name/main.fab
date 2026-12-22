@@ -4,8 +4,8 @@ locale = "la"
 diagnostics = ["E1135"]
 
 +++ faber
-functio bad(lista<numerus, [4]> xs, lista<numerus> ys) → lista<numerus, [4]> {
+functio bad(lista<signatus, [4]> xs, lista<signatus> ys) → lista<signatus, [4]> {
     xs.extende(ys)
-    sit lista<numerus, [4]> result ← exemplum xs
+    sit lista<signatus, [4]> result ← exemplum xs
     redde result
 }

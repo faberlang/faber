@@ -6,7 +6,7 @@ use crate::test_support;
 use crate::{Type, TypeTable};
 use radix_hir::{HirExpression, HirExpressionKind, HirStatementKind};
 
-const GENUS: &str = "genus P { varia numerus x = 0 varia numerus y = 0 }";
+const GENUS: &str = "genus P { varia signatus x = 0 varia signatus y = 0 }";
 
 fn entry_init(unit: &test_support::AnalyzedFixture) -> &HirExpression {
     let hir = unit.hir.as_ref().expect("hir");
@@ -66,7 +66,7 @@ fn unknown_field_literal_ascribed_to_record_is_named_error() {
 
 #[test]
 fn missing_required_field_literal_ascribed_to_record_is_named_error() {
-    const REQUIRED: &str = "genus Q { varia numerus x varia numerus y = 0 }";
+    const REQUIRED: &str = "genus Q { varia signatus x varia signatus y = 0 }";
     test_support::assert_rejects_with_id_la(
         &format!("{REQUIRED} incipit {{ sit Q q ← {{ y = 1 }} ∷ Q nota q.y }}"),
         radix_diagnostics::DiagnosticId::MissingRequiredStructField,

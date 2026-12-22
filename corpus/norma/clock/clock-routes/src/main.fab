@@ -11,13 +11,13 @@ import from "norma:console"
 # through the same leaf boundary used by generated Go programs.
 
 main {
-    let int earlier ← call 'tempus:nunc' ↦ int
-    let int later ← call 'tempus:nunc' ↦ int
+    let signed earlier ← call 'tempus:nunc' ↦ signed
+    let signed later ← call 'tempus:nunc' ↦ signed
     assert later ≽ earlier
-    let int first ← call 'tempus:monotonicum' ↦ int
-    let int second ← call 'tempus:monotonicum' ↦ int
+    let signed first ← call 'tempus:monotonicum' ↦ signed
+    let signed second ← call 'tempus:monotonicum' ↦ signed
     assert second ≽ first
-    let int cpu ← call 'tempus:activum' ↦ int
+    let signed cpu ← call 'tempus:activum' ↦ signed
     assert cpu ≽ 0
     let void ? ← call 'tempus:dormiet' (5) ↦ void
     console.out ⇇ "§\n"( "norma/clock/clock-routes ok")

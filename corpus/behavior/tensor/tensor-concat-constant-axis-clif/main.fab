@@ -11,8 +11,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 import from "norma:tensor" let tensor
 
-const int AXIS_ZERO = 0
-const int AXIS_ONE = 1
+const signed AXIS_ZERO = 0
+const signed AXIS_ONE = 1
 
 main {
     let tf32[2] a ↤ [1.0, 2.0]

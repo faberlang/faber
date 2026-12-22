@@ -12,6 +12,6 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit tabula<textus, numerus> m ← { "a": 1 } ∷ tabula<textus, numerus>
+    sit tabula<textus, signatus> m ← { "a": 1 } ∷ tabula<textus, signatus>
     console.out ⇇ "§\n"(m)
 }

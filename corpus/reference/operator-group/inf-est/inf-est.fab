@@ -53,12 +53,12 @@ import from "norma:console"
 
 # One line: the three tests, then the extraction both ways.
 fn probe(value v) → string {
-    return "int=§ inf=§ u64=§ not-inf=§"(v ⊨ int, v ⊨ inf, v ⊨ u64, v ⊭ inf)
+    return "int=§ inf=§ u64=§ not-inf=§"(v ⊨ signed, v ⊨ inf, v ⊨ u64, v ⊭ inf)
 }
 
 # `is int` guards the narrowing, so the fallback never triggers for an integer.
-fn narrow(value v) → int {
-    if v ⊨ int then return v ↦ int ⊥ (-2)
+fn narrow(value v) → signed {
+    if v ⊨ signed then return v ↦ signed ⊥ (-2)
 
     return -1
 }
@@ -70,7 +70,7 @@ fn widen(value v) → inf {
     return 0
 }
 
-fn risky(int n) → int ⇥ string {
+fn risky(signed n) → signed ⇥ string {
     if n ≻ 5 {
         throw "too big"
     }
@@ -79,9 +79,9 @@ fn risky(int n) → int ⇥ string {
 }
 
 # A guarded `return` inside a failable function, with an empty handler.
-fn attempt(int n) → string ⇥ string {
+fn attempt(signed n) → string ⇥ string {
     do {
-        let int v ← risky(n)
+        let signed v ← risky(n)
         return "ok §"(v)
     }
     catch err {

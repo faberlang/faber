@@ -12,7 +12,7 @@ enum Layout {
     half
 }
 
-fn offset<via L ∈ Layout = interleaved>(int x) → int {
+fn offset<via L ∈ Layout = interleaved>(signed x) → signed {
     match L {
         case interleaved {
             return x * 2
@@ -23,7 +23,7 @@ fn offset<via L ∈ Layout = interleaved>(int x) → int {
     }
 }
 
-fn fallback_tag<via L ∈ Layout = interleaved>(int x) → int {
+fn fallback_tag<via L ∈ Layout = interleaved>(signed x) → signed {
     match L {
         case half {
             return x + 100

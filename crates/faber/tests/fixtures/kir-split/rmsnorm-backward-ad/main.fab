@@ -68,20 +68,20 @@ kernel fill_dy(mut tensor<f32, [256, 960]> g) → void {
     }
 }
 
-fn xval(int t, int j) → f64 {
+fn xval(signed t, signed j) → f64 {
     return ((t * 7 + j * 3 + 1) % 13 ↦ f64) * 0.25 - 1.5
 }
 
-fn gval(int j) → f64 {
+fn gval(signed j) → f64 {
     return 1.0 + (((j * 5 + 2) % 7 ↦ f64) - 3.0) * 0.0625
 }
 
-fn dyval(int t, int j) → f64 {
+fn dyval(signed t, signed j) → f64 {
     return ((t * 5 + j * 11 + 3) % 9 ↦ f64) * 0.125 - 0.5
 }
 
 @ public
-fn outside(f64 got, f64 want, f64 floor, f64 rel) → int {
+fn outside(f64 got, f64 want, f64 floor, f64 rel) → signed {
     let _ got_bits ← (got ↦ b64) ↦ u64
     let _ got_exponent ← got_bits ⇒ 52 ∧ 2047 ∷ u64
     let _ want_bits ← (want ↦ b64) ↦ u64
@@ -95,9 +95,9 @@ fn outside(f64 got, f64 want, f64 floor, f64 rel) → int {
 }
 
 @ cli { name = "rmsnorm-backward-ad" }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     mut tensor<f32, [256, 960]> x ← empty
     mut tensor<f32, [960]> g ← empty
     mut tensor<f32, [256, 960]> dy ← empty
@@ -115,8 +115,8 @@ main args args {
 
     let list<f32> grad ← dx.flatten()
     let list<f32> ggrad ← dg.flatten()
-    mut int bad_x ← 0
-    mut int bad_g ← 0
+    mut signed bad_x ← 0
+    mut signed bad_g ← 0
     mut list<f64> want_g ← []
 
     for exclusive 960 let j {

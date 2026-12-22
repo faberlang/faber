@@ -33,7 +33,7 @@ These look natural and are refused. Treat each as a finding with a definite code
 | `a == b` | `a ≡ b` | `E0381` |
 | `c ? a : b` | `when c then a else b` | `E0383` |
 | `T?` | `T ∪ none` | `E0428` |
-| Latin type name (`numerus`) in an English file | `int`; one locale pack per file | `E0438` |
+| Latin type name (`signatus`) in an English file | `signed`; one locale pack per file | `E0438` |
 
 ```fab reject=E0288
 import from "norma:console" let console
@@ -48,7 +48,7 @@ main {
 import from "norma:console" let console
 
 main {
-    mut int x ← 1
+    mut signed x ← 1
     x = 6
     console.print("§"(x))
 }
@@ -77,9 +77,9 @@ A fold over a list is `xs.reduce(fn, init)`, and over a tensor is a `reduce via`
 ```fab
 import from "norma:console" let console
 
-fn total_manual(list<int> xs) → int {
-    mut int i ← 0
-    mut int acc ← 0
+fn total_manual(list<signed> xs) → signed {
+    mut signed i ← 0
+    mut signed acc ← 0
     for ∞ while i ≺ xs.length() {
         acc ← acc + xs[i]
         i ← i + 1
@@ -87,8 +87,8 @@ fn total_manual(list<int> xs) → int {
     return acc
 }
 
-fn total_direct(list<int> xs) → int {
-    return xs.reduce(fn (int acc, int x) → int ∴ acc + x, 0)
+fn total_direct(list<signed> xs) → signed {
+    return xs.reduce(fn (signed acc, signed x) → signed ∴ acc + x, 0)
 }
 
 fn dot(tensor<f32, [3]> a, tensor<f32, [3]> b) → f32 {
@@ -96,7 +96,7 @@ fn dot(tensor<f32, [3]> a, tensor<f32, [3]> b) → f32 {
 }
 
 main {
-    let list<int> xs ← [3, 1, 4, 1, 5]
+    let list<signed> xs ← [3, 1, 4, 1, 5]
     console.print("§ §"(total_manual(xs), total_direct(xs)))
 
     let tensor<f32, [3]> u ↤ [1.0, 2.0, 3.0]
@@ -109,8 +109,8 @@ main {
     }
     console.print("§"(rows))
 
-    mut int k ← 0
-    mut list<int> squares ← empty
+    mut signed k ← 0
+    mut list<signed> squares ← empty
     for ∞ while k ≺ 4 {
         squares.append(k * k)
         k ← k + 1
@@ -133,7 +133,7 @@ A branch whose only job is to pick a value is an expression, and a fallback for 
 ```fab
 import from "norma:console" let console
 
-fn label_before(int n) → string {
+fn label_before(signed n) → string {
     mut string out ← ""
     if n ≻ 0 {
         out ← "positive"
@@ -144,18 +144,18 @@ fn label_before(int n) → string {
     return out
 }
 
-fn label_after(int n) → string {
+fn label_after(signed n) → string {
     return when n ≻ 0 then "positive" else "non-positive"
 }
 
-fn port_before(int ∪ none configured) → int {
+fn port_before(signed ∪ none configured) → signed {
     if configured ≢ null {
         return configured
     }
     return 8080
 }
 
-fn port_after(int ∪ none configured) → int {
+fn port_after(signed ∪ none configured) → signed {
     return configured coalesce 8080
 }
 
@@ -164,13 +164,13 @@ main {
     console.print("§ §"(port_before(null), port_after(9000)))
 
     let string text ← "42"
-    let int before ← text ↦ int ⊥ 0
-    let int after ↤ text ⊥ 0
+    let signed before ← text ↦ signed ⊥ 0
+    let signed after ↤ text ⊥ 0
     console.print("§ §"(before, after))
 }
 ```
 
-The pairs differ only in directness. The last two lines show the conversion idiom: when a typed destination exists, `let int after ↤ text ⊥ 0` states the target type once, where `text ↦ int` repeats it. Keep `↦` where there is no typed destination to convert into (an argument, a sub-expression, or a `let _`).
+The pairs differ only in directness. The last two lines show the conversion idiom: when a typed destination exists, `let signed after ↤ text ⊥ 0` states the target type once, where `text ↦ signed` repeats it. Keep `↦` where there is no typed destination to convert into (an argument, a sub-expression, or a `let _`).
 
 Do not substitute `coalesce` for error handling. It replaces *absence*; a failing conversion or a failable call is handled on the error channel (`⊥`, `do ... catch`, or a declared `⇥ E`), and swapping one for the other changes which failures are silently absorbed.
 
@@ -181,7 +181,7 @@ Do not substitute `coalesce` for error handling. It replaces *absence*; a failin
 | Names | `snake_case` functions, fields, and locals; `PascalCase` types, unions, and variants (convention, not compiler-enforced) |
 | Layout | four spaces, opening brace on the same line, one statement per line |
 | Comments | a `#` on its own line or after a complete statement or `{`; a `#` inside an unfinished expression is `E0085` |
-| Constants | `const int N = 5` with `=`; run-time names are `let` or `mut` |
+| Constants | `const signed N = 5` with `=`; run-time names are `let` or `mut` |
 | Types | long names (`list<f32>`) in general code; width sugar (`tf32[2, 2]`) in numeric and tensor code |
 | Ranges | `‥` half-open and `…` closed, never ASCII `..` |
 | Holes | `_` for an inferred type, `?` for a discarded name |

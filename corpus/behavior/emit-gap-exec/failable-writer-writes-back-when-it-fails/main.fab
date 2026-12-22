@@ -10,13 +10,13 @@ import from "norma:console"
 
 # A failable function that writes its `mut` argument and then fails still
 # leaves the write in place for the caller's handler to see.
-fn clobber(mut list<int> xs) → void ⇥ string {
+fn clobber(mut list<signed> xs) → void ⇥ string {
     xs[0] ← 7
     throw "failed"
 }
 
 main {
-    mut list<int> xs ← [1, 2, 3]
+    mut list<signed> xs ← [1, 2, 3]
 
     do {
         clobber(mut xs)

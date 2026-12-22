@@ -45,7 +45,7 @@ import from "norma:console"
 
 # Groups 0..n of the first match, each as `|text`, `none` for a group that did not take part;
 # `nomatch` for no match.
-fn groups(string pat, string text, int n) → string {
+fn groups(string pat, string text, signed n) → string {
     do {
         let regex r ← pat ↦ regex
         let _ h ← r.find(text)

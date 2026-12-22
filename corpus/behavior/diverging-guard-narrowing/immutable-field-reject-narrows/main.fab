@@ -9,7 +9,7 @@ genus G {
     sit textus ∪ nihil nomen
 }
 
-functio f(G g) → numerus ⇥ textus {
+functio f(G g) → signatus ⇥ textus {
     reice g.nomen ⊨ nihil iace "nihil"
 
     redde g.nomen.longitudo()

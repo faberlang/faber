@@ -19,7 +19,7 @@ main {
     let signed[13] neg_s13 ← -1
     let u64 zero_u64 ← 0
     let i32 one_i32 ← 1
-    let int dyn_k ← 9
+    let signed dyn_k ← 9
 
     let u8 r_ones ← neg_one.ones()
     let u8 r_clz ← min_i8.clz()

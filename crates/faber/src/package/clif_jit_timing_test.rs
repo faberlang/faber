@@ -202,11 +202,11 @@ fn stored_promise_mir_refusal_stays_e1765_exit_65_across_run_and_clif_check() {
 locale = "en"
 
 +++ faber
-fn fetch() async → int ⇥ string {
+fn fetch() async → signed ⇥ string {
     throw "bad"
 }
 
-fn store() async → int ⇥ string {
+fn store() async → signed ⇥ string {
     let async<int ⇥ string> pending ← fetch()
     let _ value ↢ pending
     return value

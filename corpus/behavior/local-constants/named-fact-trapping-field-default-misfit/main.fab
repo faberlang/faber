@@ -3,7 +3,7 @@ locale = "la"
 diagnostics = ["E1069"]
 
 +++ faber
-fixum numerus k = 300
+fixum signatus k = 300
 genus G {
     sit u8 b = k
 }

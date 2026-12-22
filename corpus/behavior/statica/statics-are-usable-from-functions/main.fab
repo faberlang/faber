@@ -6,8 +6,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-fixum numerus LIMES = 4 * 1024
+fixum signatus LIMES = 4 * 1024
 
-functio f() → numerus {
+functio f() → signatus {
     redde LIMES + 1
 }

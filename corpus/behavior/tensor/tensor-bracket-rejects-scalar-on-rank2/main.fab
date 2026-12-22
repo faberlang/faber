@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-functio bad(tf32[4, 4] grid, numerus id) → f32 {
+functio bad(tf32[4, 4] grid, signatus id) → f32 {
     redde grid[id]
 }

@@ -22,7 +22,7 @@ check_only = true
 # map bracket stores are refused as well, while updating the loop's own key
 # (`m[k] ← v`) stays allowed.
 main {
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     m["a"] ← 1
 
     for ref m let k {

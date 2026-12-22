@@ -9,7 +9,7 @@ use radix_diagnostics::DiagnosticId;
 
 const NOT_WRITABLE: DiagnosticId = DiagnosticId::MutArgumentNotWritable;
 
-const DECLS: &str = "class Counter {\n    mut int n = 0\n}\nclass Holder {\n    mut Counter c = Counter {}\n    mut list<int> xs = []\n}\nfn bl(mut list<int> xs) → void {\n    xs[0] ← 9\n}\nfn bt(mut tf32[2] t) → void {\n    t[0] ← 9.0\n}\nfn bc(mut Counter c) → void {\n    c.n ← 9\n}\nfn bi(mut int x) → void {\n    x ← 9\n}\n";
+const DECLS: &str = "class Counter {\n    mut signed n = 0\n}\nclass Holder {\n    mut Counter c = Counter {}\n    mut list<signed> xs = []\n}\nfn bl(mut list<signed> xs) → void {\n    xs[0] ← 9\n}\nfn bt(mut tf32[2] t) → void {\n    t[0] ← 9.0\n}\nfn bc(mut Counter c) → void {\n    c.n ← 9\n}\nfn bi(mut signed x) → void {\n    x ← 9\n}\n";
 
 fn analyze_en(source: &str) -> AnalyzedFixture {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -51,11 +51,11 @@ fn assert_rejects(source: &str) {
 fn const_list_into_mut_param_is_rejected() {
     assert_rejects(&program(
         "",
-        "    let list<int> a ← [1, 2]\n    bl(mut a)\n    print a",
+        "    let list<signed> a ← [1, 2]\n    bl(mut a)\n    print a",
     ));
     assert_accepts_la(&program(
         "",
-        "    mut list<int> a ← [1, 2]\n    bl(mut a)\n    print a",
+        "    mut list<signed> a ← [1, 2]\n    bl(mut a)\n    print a",
     ));
 }
 
@@ -87,11 +87,11 @@ fn const_object_into_mut_param_is_rejected() {
 fn const_scalar_into_mut_param_is_rejected() {
     assert_rejects(&program(
         "",
-        "    let int a ← 1\n    bi(mut a)\n    print a",
+        "    let signed a ← 1\n    bi(mut a)\n    print a",
     ));
     assert_accepts_la(&program(
         "",
-        "    mut int a ← 1\n    bi(mut a)\n    print a",
+        "    mut signed a ← 1\n    bi(mut a)\n    print a",
     ));
 }
 
@@ -105,9 +105,9 @@ fn field_of_const_object_into_mut_param_is_rejected() {
 
 #[test]
 fn element_of_const_list_into_mut_param_is_rejected() {
-    let main = "    let list<int> a ← [1, 2]\n    bi(mut a[0])";
+    let main = "    let list<signed> a ← [1, 2]\n    bi(mut a[0])";
     assert_rejects(&program("", main));
-    let main = "    mut list<int> a ← [1, 2]\n    bi(mut a[0])";
+    let main = "    mut list<signed> a ← [1, 2]\n    bi(mut a[0])";
     assert_accepts_la(&program("", main));
 }
 
@@ -118,7 +118,7 @@ fn unmarked_param_forwarded_to_mut_param_is_rejected() {
     // gets `mut_argument_not_writable`.
     for (ty, callee, value, kind, expected) in [
         (
-            "list<int>",
+            "list<signed>",
             "bl",
             "[1, 2]",
             SemanticErrorKind::ImmutableAssignment,
@@ -139,7 +139,7 @@ fn unmarked_param_forwarded_to_mut_param_is_rejected() {
             DiagnosticId::ImmutableSecondAssignment,
         ),
         (
-            "int",
+            "signed",
             "bi",
             "1",
             SemanticErrorKind::ImmutableAssignment,

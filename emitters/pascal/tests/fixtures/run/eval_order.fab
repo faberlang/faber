@@ -2,35 +2,35 @@
 locale = "en"
 
 +++ faber
-fn loud(int n) → int {
+fn loud(signed n) → signed {
     print "loud"
     return n
 }
 
-fn quiet(int n) → int {
+fn quiet(signed n) → signed {
     return n * 2
 }
 
-fn fib(int n) → int {
+fn fib(signed n) → signed {
     if n ≺ 2 then return n
 
     return fib(n - 1) + fib(n - 2)
 }
 
-fn two(int x, int y) → int {
+fn two(signed x, signed y) → signed {
     return x * 10 + y
 }
 
-fn bump(mut int n) → void {
+fn bump(mut signed n) → void {
     n ← n + 1
 }
 
-fn yes(int n) → bool {
+fn yes(signed n) → bool {
     print "yes"
     return n ≻ 0
 }
 
-fn no(int n) → bool {
+fn no(signed n) → bool {
     print "no"
     return n ≺ 0
 }
@@ -44,11 +44,11 @@ main {
     print loud(1) + 2 * 3 + 4
     print fib(10) - fib(7)
     print two(fib(4), fib(5)) % quiet(3)
-    mut int x ← 1
+    mut signed x ← 1
     bump(mut x)
     print x + quiet(x)
-    let int first ← loud(5)
-    let int second ← loud(6)
+    let signed first ← loud(5)
+    let signed second ← loud(6)
     print first, second
     print loud(8), 1
 

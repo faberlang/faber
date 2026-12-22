@@ -13,13 +13,13 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio per_alveum(tf32[6] altitudo, tensor<numerus, [6]> alveus) → tf32[3] {
+functio per_alveum(tf32[6] altitudo, tensor<signatus, [6]> alveus) → tf32[3] {
     redde reducta via summa ex altitudo apud [i] pro alveus[i] sit s {
         redde s
     }
 }
 
-functio numera_alveum(tf32[6] altitudo, tensor<numerus, [6]> alveus) → tensor<numerus, [3]> {
+functio numera_alveum(tf32[6] altitudo, tensor<signatus, [6]> alveus) → tensor<signatus, [3]> {
     redde reducta via numeratio ex altitudo apud [i] pro alveus[i] sit s {
         redde s ≻ 2.5
     }
@@ -28,8 +28,8 @@ functio numera_alveum(tf32[6] altitudo, tensor<numerus, [6]> alveus) → tensor<
 incipit {
     sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     sit tf32[6] altitudo ← flat ↦ tensor<f32, [6]>
-    sit tensor<numerus, [6]> aequalis ← [0, 1, 2, 0, 1, 2] ↦ tensor<numerus, [6]>
-    sit tensor<numerus, [6]> inaequalis ← [0, 0, 1, 1, 0, 1] ↦ tensor<numerus, [6]>
+    sit tensor<signatus, [6]> aequalis ← [0, 1, 2, 0, 1, 2] ↦ tensor<signatus, [6]>
+    sit tensor<signatus, [6]> inaequalis ← [0, 0, 1, 1, 0, 1] ↦ tensor<signatus, [6]>
     console.out ⇇ "§\n"(per_alveum(altitudo, aequalis))
     console.out ⇇ "§\n"(per_alveum(altitudo, inaequalis))
     console.out ⇇ "§\n"(numera_alveum(altitudo, aequalis))

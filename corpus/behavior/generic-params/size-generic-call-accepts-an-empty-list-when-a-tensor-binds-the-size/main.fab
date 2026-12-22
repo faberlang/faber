@@ -25,7 +25,7 @@ fn fill_swapped<size C>(tensor<f32, [2, C]> sc, mut list<tensor<f32, [C, 4]>> ka
     }
 }
 
-fn run(int capacity) → void {
+fn run(signed capacity) → void {
     let size C ← capacity
     let tensor<f32, [2, size C]> sc ← tf32[2, size C] {}
     mut list<tensor<f32, [size C, 4]>> ka ← empty

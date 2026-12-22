@@ -57,7 +57,7 @@ the two as \texttt{yield await f()} (Latin \texttt{cede exspecta f()}).
 +++ faber
 import from "norma:console"
 
-fn stream() generator → int {
+fn stream() generator → signed {
     yield 1
     yield 2
 }

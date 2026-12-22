@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0421"]
 
 +++ faber
-genus Point { sit numerus x : 0 }
+genus Point { sit signatus x : 0 }

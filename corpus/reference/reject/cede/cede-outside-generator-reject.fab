@@ -24,7 +24,7 @@ import from "norma:console"
 # An ordinary function has no caller consuming a sequence, so the statement is
 # refused before any code is emitted.
 
-fn f() → int {
+fn f() → signed {
     yield 1
     return 2
 }

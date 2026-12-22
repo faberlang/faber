@@ -15,7 +15,7 @@ import from "norma:console"
 
 # `from` sorts a map's values; `ref` sorts a map's keys.
 main {
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     m["gamma"] ← 30
     m["alpha"] ← 20
     m["beta"] ← 10

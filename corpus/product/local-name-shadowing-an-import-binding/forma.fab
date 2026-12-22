@@ -3,11 +3,11 @@ locale = "en"
 
 +++ faber
 @ public
-fn quantitas(list<int> forma) → int {
+fn quantitas(list<signed> forma) → signed {
     return forma.length()
 }
 
 @ public
-fn causa(int n) → int {
+fn causa(signed n) → signed {
     return n + 1
 }

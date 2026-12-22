@@ -12,11 +12,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int total ← 7
-    let int count ← 2
-    let int page_size ← 3
+    let signed total ← 7
+    let signed count ← 2
+    let signed page_size ← 3
     let f64 avg ← total ÷ count
-    let int pages ← total / page_size
+    let signed pages ← total / page_size
     console.out ⇇ "§\n"(avg)
     console.out ⇇ "§\n"(pages)
 }

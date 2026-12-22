@@ -4,8 +4,8 @@ locale = "en"
 diagnostics = ["E0739"]
 
 +++ faber
-fn f(int ∪ none maybe) → int {
-    ref int ∪ none cur ← maybe
+fn f(signed ∪ none maybe) → signed {
+    ref signed ∪ none cur ← maybe
     return 5
 }
 main {}

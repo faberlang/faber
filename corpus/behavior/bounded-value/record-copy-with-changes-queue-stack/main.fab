@@ -8,17 +8,17 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Container {
-    mut int n
-    mut queue<int, [4]> q
-    mut stack<int, [4]> s
+    mut signed n
+    mut queue<signed, [4]> q
+    mut stack<signed, [4]> s
 }
 
 main {
     do {
-        mut record<n: int, q: queue<int, [4]>, s: stack<int, [4]>> original ← { n = 1, q = empty, s = empty }
+        mut record<n: signed, q: queue<signed, [4]>, s: stack<signed, [4]>> original ← { n = 1, q = empty, s = empty }
         original.q.append(1)
         original.s.append(4)
-        let record<n: int, q: queue<int, [4]>, s: stack<int, [4]>> updated ← record<n: int, q: queue<int, [4]>, s: stack<int, [4]>> { n = 2 } from original
+        let record<n: signed, q: queue<signed, [4]>, s: stack<signed, [4]>> updated ← record<n: signed, q: queue<signed, [4]>, s: stack<signed, [4]>> { n = 2 } from original
         mut Container source ← original ↦ Container
         mut Container copied ← updated ↦ Container
         source.q.append(2)

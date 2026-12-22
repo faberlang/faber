@@ -6,6 +6,6 @@ importer de "norma:console"
 
 # Fault: fullwidth digit in a numeric literal (LEX004 unexpected_character).
 principal {
-  soit entier compteur ← ７
+  soit signé compteur ← ７
   console.out ⇇ "§\n"( compteur)
 }

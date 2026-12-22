@@ -7,12 +7,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn convert(record<n: int, flag: bool> a) → record<n: string, flag: string> {
+fn convert(record<n: signed, flag: bool> a) → record<n: string, flag: string> {
     return map from a let x → string { return "ok" }
 }
 
 main {
-    let record<n: int, flag: bool> a ← record<n: int, flag: bool> { n = 1, flag = true }
+    let record<n: signed, flag: bool> a ← record<n: signed, flag: bool> { n = 1, flag = true }
     console.out ⇇ "§\n"(convert(a))
 }
 

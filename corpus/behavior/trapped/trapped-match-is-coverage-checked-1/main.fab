@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1517"]
 
 +++ faber
-functio f(trapped<numerus, textus> t) → numerus {
+functio f(trapped<signatus, textus> t) → signatus {
     discerne t {
         casu returned sit value { redde 0 }
     }

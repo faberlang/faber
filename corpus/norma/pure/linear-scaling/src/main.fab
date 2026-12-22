@@ -123,8 +123,8 @@ main {
 
     let string adv_a_run ← adv_pat_chunks.join("")
     let string adv_miss ← "§b"(adv_a_run)
-    let int adv_zero ← text.count(adv_haystack, adv_miss)
-    let int adv_hits ← text.count(adv_haystack, adv_a_run)
+    let signed adv_zero ← text.count(adv_haystack, adv_miss)
+    let signed adv_hits ← text.count(adv_haystack, adv_a_run)
     let string adv_split_input ← "§b§"(adv_haystack, adv_a_run)
     let list<string> adv_split_miss ← text.split_n(adv_haystack, adv_miss, 5)
     let list<string> adv_split_hit ← text.split_n(adv_split_input, adv_miss, 5)

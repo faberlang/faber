@@ -38,17 +38,17 @@ locale = \"en\"
 # Compute area.
 @ public
 class Box {
-    let int width
+    let signed width
 }
 
 @ public
-fn double(int input) → int {
+fn double(signed input) → signed {
     return input * 2
 }
 
 +++ faber test
 test \"checks double\" {
-    let int n ← double(21)
+    let signed n ← double(21)
     assert n ≡ 42
 }
 
@@ -117,7 +117,7 @@ test \"checks double\" {
     assert_eq!(param_ref.modifiers, SemanticTokenModifiers::NONE);
 
     // Built-in type `int` carries defaultLibrary modifier.
-    let int_tok = token_at(source, &tokens, "int", 0).expect("int type");
+    let int_tok = token_at(source, &tokens, "int", 0).expect("signed type");
     assert_eq!(int_tok.token_type, SemanticTokenType::Type);
     assert_eq!(int_tok.modifiers, SemanticTokenModifiers::DEFAULT_LIBRARY);
 
@@ -160,7 +160,7 @@ fn highlights_latin_locale_and_broken_code_without_flickering() {
 locale = \"la\"
 
 +++ faber
-functio summa(numerus a, numerus b) → numerus {
+functio summa(signatus a, signatus b) → signatus {
     redde a + b
 }
 ";
@@ -180,7 +180,8 @@ functio summa(numerus a, numerus b) → numerus {
     );
 
     // Broken / mid-keystroke code (no DocumentIndex) still highlights keywords, strings, numbers.
-    let broken = "fn unfinished(int x) → int {\n    let string s ← \"hello\n    return 42 +\n";
+    let broken =
+        "fn unfinished(signed x) → signed {\n    let string s ← \"hello\n    return 42 +\n";
     let broken_tokens = semantic_tokens_for_document("broken.fab", broken, None, &config);
     assert_eq!(
         token_at(broken, &broken_tokens, "fn", 0).map(|t| t.token_type),

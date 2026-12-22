@@ -10,7 +10,7 @@ enum Strategy {
     second
 }
 
-fn tag<via V ∈ Strategy = other>(int x) → int {
+fn tag<via V ∈ Strategy = other>(signed x) → signed {
     return x
 }
 

@@ -33,7 +33,7 @@ import from "norma:console"
 #   3 when run standalone.
 
 @ public
-const list<list<int>> GRID = [[1, 2], [3, 4]]
+const list<list<signed>> GRID = [[1, 2], [3, 4]]
 
 main {
     console.out ⇇ "§\n"(GRID[1][0])

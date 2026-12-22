@@ -8,4 +8,4 @@ x = "@demo/x"
 
 +++ faber
 @ ad 'x:y'
-functio f(numerus a, numerus b) → numerus { redde a }
+functio f(signatus a, signatus b) → signatus { redde a }

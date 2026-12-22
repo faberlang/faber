@@ -43,8 +43,8 @@ fn construct<T, size Shape>(list<T> data) → tensor<T, Shape> ⇥ string {
 
 # Why: Product of dimension sizes; empty shape → 1 (scalar degenerate).
 @ public
-fn product(list<int> shape) → int {
-    mut int product ← 1
+fn product(list<signed> shape) → signed {
+    mut signed product ← 1
 
     for from shape let dim {
         product ← product * dim
@@ -85,7 +85,7 @@ fn apply<T, size Shape>(tensor<T, Shape> grid, (T) → T f) → tensor<T, Shape>
 
 # Why: Total sum of integer tensor elements — delegates to grid.summa().
 @ public
-fn sum<size Shape>(tensor<int, Shape> grid) → int {
+fn sum<size Shape>(tensor<signed, Shape> grid) → signed {
     return grid.sum()
 }
 

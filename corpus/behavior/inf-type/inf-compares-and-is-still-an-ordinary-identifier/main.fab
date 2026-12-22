@@ -16,6 +16,6 @@ functio minor(inf a, inf b) → bivalens {
 }
 
 incipit {
-    sit numerus inf ← 3
+    sit signatus inf ← 3
     console.out ⇇ "§\n"(inf)
 }

@@ -42,10 +42,10 @@ import from "norma:console"
 
 main {
     let string good ← "42"
-    console.out ⇇ "§\n"(good ↦ int)
+    console.out ⇇ "§\n"(good ↦ signed)
     let string bad ← "4x2"
     console.out ⇇ "§\n"("before")
-    console.out ⇇ "§\n"(bad ↦ int)
+    console.out ⇇ "§\n"(bad ↦ signed)
     console.out ⇇ "§\n"("after")
 }
 

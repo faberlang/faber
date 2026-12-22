@@ -54,13 +54,13 @@ why the exemplum checks but does not pin its output.
 import from "norma:console"
 
 main {
-    let map<string, int> persona ← { "nomen": 1, "aetas": 30 }
+    let map<string, signed> persona ← { "nomen": 1, "aetas": 30 }
 
     for ref persona let clavis {
         console.out ⇇ "§\n"(clavis)
     }
 
-    let list<int, [3]> numeri ← [10, 20, 30]
+    let list<signed, [3]> numeri ← [10, 20, 30]
 
     for ref numeri let index {
         console.out ⇇ "§\n"(index)

@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn borrow_read(ref pages[1] x, int blk, int lane) → b32 {
+fn borrow_read(ref pages[1] x, signed blk, signed lane) → b32 {
     return x[blk][lane]
 }
 

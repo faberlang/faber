@@ -33,14 +33,14 @@ import from "norma:console"
 
 # The conversion lowered inside a `⇥ string` function: the mismatch leaves as
 # the function's error.
-fn viaChannel(list<int> ys) → tensor<int, [4]> ⇥ string {
-    return ys ↦ tensor<int, [4]>
+fn viaChannel(list<signed> ys) → tensor<signed, [4]> ⇥ string {
+    return ys ↦ tensor<signed, [4]>
 }
 
 # The conversion written directly inside `fac … cape`.
-fn caughtDirect(list<int> ys) → int {
+fn caughtDirect(list<signed> ys) → signed {
     do {
-        let tensor<int, [4]> t ← ys ↦ tensor<int, [4]>
+        let tensor<signed, [4]> t ← ys ↦ tensor<signed, [4]>
         return t.sum()
     }
     catch err {
@@ -49,9 +49,9 @@ fn caughtDirect(list<int> ys) → int {
 }
 
 # The failure crosses a `⇥ string` call before the handler sees it.
-fn caughtChannel(list<int> ys) → int {
+fn caughtChannel(list<signed> ys) → signed {
     do {
-        let tensor<int, [4]> t ← viaChannel(ys)
+        let tensor<signed, [4]> t ← viaChannel(ys)
         return t.sum()
     }
     catch err {
@@ -60,16 +60,16 @@ fn caughtChannel(list<int> ys) → int {
 }
 
 # `⊥` at the conversion site.
-fn coalescedConversion(list<int> ys) → int {
-    let tensor<int, [4]> fallback ← [9, 9, 9, 9] ↦ tensor<int, [4]>
-    let tensor<int, [4]> t ← ys ↦ tensor<int, [4]> ⊥ fallback
+fn coalescedConversion(list<signed> ys) → signed {
+    let tensor<signed, [4]> fallback ← [9, 9, 9, 9] ↦ tensor<signed, [4]>
+    let tensor<signed, [4]> t ← ys ↦ tensor<signed, [4]> ⊥ fallback
     return t.sum()
 }
 
 main {
-    let list<int> exact ← [1, 2, 3, 4]
-    let list<int> short ← [1]
-    let list<int> long ← [1, 2, 3, 4, 5]
+    let list<signed> exact ← [1, 2, 3, 4]
+    let list<signed> short ← [1]
+    let list<signed> long ← [1, 2, 3, 4, 5]
     console.out ⇇ "§\n"(caughtDirect(exact))
     console.out ⇇ "§\n"(caughtDirect(short))
     console.out ⇇ "§\n"(caughtDirect(long))

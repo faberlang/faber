@@ -47,7 +47,7 @@ fn char_classification_methods_are_boolean_receiver_methods() {
 fn char_classification_rejects_wrong_receivers_and_arguments() {
     for (call, code, id) in [
         (
-            "sit numerus n ← 1\n    nota n.digit()",
+            "sit signatus n ← 1\n    nota n.digit()",
             "SEM004",
             DiagnosticId::UnknownMethod,
         ),
@@ -89,27 +89,27 @@ fn list_unknown_methods_are_rejected() {
         "frobnicate()",
     ] {
         rejects_unknown_method(&format!(
-            "incipit {{\n    varia lista<numerus> xs ← [1, 2, 3]\n    xs.{call}\n    nota xs\n}}"
+            "incipit {{\n    varia lista<signatus> xs ← [1, 2, 3]\n    xs.{call}\n    nota xs\n}}"
         ));
     }
     accepts(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2, 3]\n    xs.appende(4)\n    nota xs.longitudo()\n}",
+        "incipit {\n    varia lista<signatus> xs ← [1, 2, 3]\n    xs.appende(4)\n    nota xs.longitudo()\n}",
     );
 }
 
 #[test]
 fn map_unknown_method_is_rejected() {
     rejects_unknown_method(
-        "incipit {\n    varia tabula<textus, numerus> m ← {\"a\": 1}\n    m.frobnicate(\"a\")\n    nota m\n}",
+        "incipit {\n    varia tabula<textus, signatus> m ← {\"a\": 1}\n    m.frobnicate(\"a\")\n    nota m\n}",
     );
 }
 
 #[test]
 fn set_unknown_method_is_rejected() {
     rejects_unknown_method(
-        "incipit {\n    varia copia<numerus> s ← vacua\n    s.frobnicate(1)\n    nota s\n}",
+        "incipit {\n    varia copia<signatus> s ← vacua\n    s.frobnicate(1)\n    nota s\n}",
     );
-    accepts("incipit {\n    varia copia<numerus> s ← vacua\n    s.adde(1)\n    nota s\n}");
+    accepts("incipit {\n    varia copia<signatus> s ← vacua\n    s.adde(1)\n    nota s\n}");
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn text_unknown_method_is_rejected() {
 
 #[test]
 fn number_unknown_method_is_rejected() {
-    rejects_unknown_method("incipit {\n    sit numerus n ← 1\n    nota n.frobnicate()\n}");
+    rejects_unknown_method("incipit {\n    sit signatus n ← 1\n    nota n.frobnicate()\n}");
 }
 
 /// Analyze English source on the clif-jit route with the installed `en` pack.

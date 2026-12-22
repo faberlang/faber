@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio count(tensor<bivalens, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+functio count(tensor<bivalens, [3]> values, tensor<signatus, [3]> keys) → tensor<signatus, [2]> {
     redde reducta via numeratio ex values apud [i] pro [keys[i]] sit v {
         redde v
     }
@@ -17,8 +17,8 @@ functio count(tensor<bivalens, [3]> values, tensor<numerus, [3]> keys) → tenso
 incipit {
     sit lista<bivalens> values_data ← [verum, falsum, verum]
     sit tensor<bivalens, [3]> values ← values_data ↦ tensor<bivalens, [3]>
-    sit lista<numerus> keys_data ← [0, 1, 0]
-    sit tensor<numerus, [3]> keys ← keys_data ↦ tensor<numerus, [3]>
+    sit lista<signatus> keys_data ← [0, 1, 0]
+    sit tensor<signatus, [3]> keys ← keys_data ↦ tensor<signatus, [3]>
     console.out ⇇ "§\n"(count(values, keys))
     console.out ⇇ "§\n"(values[0])
     console.out ⇇ "§\n"(keys[0])

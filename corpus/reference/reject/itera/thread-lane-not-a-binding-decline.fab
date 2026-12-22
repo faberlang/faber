@@ -16,8 +16,8 @@ check_only = true
 
 +++ faber
 
-fn no_lane_name_in_the_body(list<int> xs) → void {
+fn no_lane_name_in_the_body(list<signed> xs) → void {
     for from xs thread lane let v {
-        let int w ← lane
+        let signed w ← lane
     }
 }

@@ -5,5 +5,5 @@ diagnostics = ["E0547"]
 
 +++ faber
 # Float classification methods accept float scalars only; an integer receiver is refused.
-functio malus(numerus valor) → bivalens { redde valor.finite() }
+functio malus(signatus valor) → bivalens { redde valor.finite() }
 incipit { tacet }

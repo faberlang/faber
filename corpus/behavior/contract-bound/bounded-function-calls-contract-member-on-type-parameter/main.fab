@@ -7,27 +7,27 @@ check_only = true
 
 +++ faber
 implendum Comparabile<T> {
-    functio confer(T alius) → numerus
+    functio confer(T alius) → signatus
 }
 
 genus Arca implet Comparabile<Arca> {
-    varia numerus pondus
+    varia signatus pondus
 
-    functio confer(Arca alius) → numerus {
+    functio confer(Arca alius) → signatus {
         redde ego.pondus - alius.pondus
     }
 }
 
 genus Saccus implet Comparabile<Saccus> {
-    varia numerus massa
+    varia signatus massa
 
-    functio confer(Saccus alius) → numerus {
+    functio confer(Saccus alius) → signatus {
         redde ego.massa - alius.massa
     }
 }
 
 genus Lapis {
-    varia numerus massa
+    varia signatus massa
 }
 
 functio maior<T implet Comparabile<T>>(T a, T b) → T {

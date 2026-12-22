@@ -43,7 +43,7 @@ main {
     grid.set([1, 2], 0.0)
     let f32 stored ← grid.get([0, 1])
     let f32 absent ← grid.get([1, 2])
-    let int count ← grid.count_nonzero()
+    let signed count ← grid.count_nonzero()
     console.out ⇇ "§ § §\n"(stored, absent, count)
 }
 

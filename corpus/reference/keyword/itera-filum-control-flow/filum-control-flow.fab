@@ -64,7 +64,7 @@ main {
                 continue
             }
 
-            mut int k ← 0
+            mut signed k ← 0
 
             for exclusive 5 let n {
                 if n ≡ 2 {

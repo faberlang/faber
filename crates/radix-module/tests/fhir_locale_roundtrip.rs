@@ -38,8 +38,8 @@ fn pack_for(locale: &str) -> LocalePack {
 /// Latin-authored source exercising the packet's round-trip constructs
 /// (tuple types/literals, tensor long form) plus entry trivia.
 const SOURCE: &str = r#"# Entry comment.
-functio pair() → iuncta<numerus, textus> {
-  redde iuncta<numerus, textus> [1, "salve"]
+functio pair() → iuncta<signatus, textus> {
+  redde iuncta<signatus, textus> [1, "salve"]
 }
 
 functio forward(tensor<f32, [2, 2]> input) → tensor<f32, [2, 2]> {
@@ -109,11 +109,11 @@ fn fhir_core_renders_localized_surfaces_and_reparses_idempotently() {
 
     // Latin surface: the semantic core keeps its authored spellings.
     assert!(
-        la.contains("functio pair() → iuncta<numerus, textus>"),
+        la.contains("functio pair() → iuncta<signatus, textus>"),
         "la tuple fn must keep Latin spelling:\n{la}"
     );
     assert!(
-        la.contains("redde iuncta<numerus, textus> [1, \"salve\"]"),
+        la.contains("redde iuncta<signatus, textus> [1, \"salve\"]"),
         "la typed tuple literal must survive:\n{la}"
     );
     assert!(
@@ -124,11 +124,11 @@ fn fhir_core_renders_localized_surfaces_and_reparses_idempotently() {
     // English surface: keywords/types render through the en pack; the
     // structure (names, values, tensor long form) is unchanged.
     assert!(
-        en.contains("fn pair() → tuple<int, string>"),
+        en.contains("fn pair() → tuple<signed, string>"),
         "en tuple fn must localize keyword + type:\n{en}"
     );
     assert!(
-        en.contains("return tuple<int, string> [1, \"salve\"]"),
+        en.contains("return tuple<signed, string> [1, \"salve\"]"),
         "en typed tuple literal must survive:\n{en}"
     );
     assert!(en.contains("tensor<f32, [2, 2]>"), "en tensor long form:\n{en}");

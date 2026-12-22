@@ -192,9 +192,9 @@ fn gather(tensor<Block, [{count}]> blocks, tensor<i32, [{count}]> pick, mut tens
 }}
 
 @ cli "q02-record-gather"
-@ operand int shift
+@ operand signed shift
 main args args {{
-    let int shift ← args.shift
+    let signed shift ← args.shift
     let list<b8> raw ← |{bytes}|
     let tensor<Block, [{count}]> blocks ← raw ↦ tensor<Block, [{count}]> via le
     mut tensor<i32, [{count}]> pick ← tensor<i32, [{count}]> {{}}

@@ -4,9 +4,9 @@ locale = "la"
 diagnostics = ["E0580"]
 
 +++ faber
-functio lege_a() → numerus {
+functio lege_a() → signatus {
     redde A
 }
-fixum numerus A = praefixum {
+fixum signatus A = praefixum {
     redde lege_a() + 1
 }

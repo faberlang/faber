@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut set<int> ys ← []
+    mut set<signed> ys ← []
     ys.sink(3)
     console.out ⇇ "§\n"(ys.length())
 }

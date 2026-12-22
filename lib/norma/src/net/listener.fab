@@ -19,7 +19,7 @@ fn fault_from(value raw) → fault.IoFault {
 
 @ public
 class Listener {
-    mut int id = 0
+    mut signed id = 0
 
     fn accept() → connection.Socket ⇥ fault.IoFault {
         return listener_accept(self)
@@ -33,13 +33,13 @@ class Listener {
         return listener_close(self)
     }
 
-    fn port() → int {
+    fn port() → signed {
         return listener_port(self)
     }
 }
 
 fn listener_accept(Listener listener) → connection.Socket ⇥ fault.IoFault {
-    let int child ↤ call 'caelum:accipe' (listener.id)
+    let signed child ↤ call 'caelum:accipe' (listener.id)
     return connection.Socket { id ← child }
 }
 
@@ -47,6 +47,6 @@ fn listener_close(Listener listener) → void {
     return call 'caelum:claude' (listener.id) ↦ void
 }
 
-fn listener_port(Listener listener) → int {
-    return call 'caelum:portus' (listener.id) ↦ int
+fn listener_port(Listener listener) → signed {
+    return call 'caelum:portus' (listener.id) ↦ signed
 }

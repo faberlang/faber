@@ -7,8 +7,8 @@ check_only = true
 
 +++ faber
 incipit {
-    varia lista<numerus> xs ← vacua
-    sit lista<numerus> ys ← vacua
+    varia lista<signatus> xs ← vacua
+    sit lista<signatus> ys ← vacua
     xs.extende(ys)
     xs.extende([1, 2])
     xs.extende(xs)

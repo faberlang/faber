@@ -16,7 +16,7 @@ check_only = true
 
 +++ faber
 class Counter {
-    mut int n
+    mut signed n
 
     fn bump() arena → void {
         self.n ← self.n + 1

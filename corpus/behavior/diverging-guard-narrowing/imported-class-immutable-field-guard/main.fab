@@ -7,19 +7,19 @@ check_only = true
 +++ faber
 import from "./helpers" let { Box }
 
-fn guarded(Box b) → int {
+fn guarded(Box b) → signed {
     if b.name ⊨ none then return 0
 
     return b.name.length()
 }
 
-fn require_form(Box b) → int ⇥ string {
+fn require_form(Box b) → signed ⇥ string {
     require b.name ⊭ none throw "none"
 
     return b.name.length()
 }
 
-fn reject_form(Box b) → int ⇥ string {
+fn reject_form(Box b) → signed ⇥ string {
     reject b.name ⊨ none throw "none"
 
     return b.name.length()

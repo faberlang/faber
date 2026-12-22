@@ -33,13 +33,13 @@ import from "norma:console"
 # =============================================================================
 
 @ answer 'm:fail'
-fn fail(int n) → int ⇥ string {
+fn fail(signed n) → signed ⇥ string {
     throw "bad §"(n)
 }
 
 main {
     do {
-        let int b ← call 'm:fail' (4) ↦ int
+        let signed b ← call 'm:fail' (4) ↦ signed
         console.out ⇇ "§\n"(b)
     }
     catch e {

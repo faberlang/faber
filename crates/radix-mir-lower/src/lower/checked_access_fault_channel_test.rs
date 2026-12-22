@@ -69,7 +69,7 @@ fn family_raise_variant_names(lowered: &LoweredMirUnit<'_>) -> Vec<String> {
 }
 
 const SOURCE: &str = "
-functio per_indicem(lista<numerus> xs) → numerus ⇥ IndexFault {
+functio per_indicem(lista<signatus> xs) → signatus ⇥ IndexFault {
     redde xs.apud(1)
 }
 
@@ -77,15 +77,15 @@ functio from_text(textus s) → textus ⇥ IndexFault {
     redde s.apud(0)
 }
 
-functio per_clavem(tabula<textus, numerus> m) → numerus ⇥ MapFault {
+functio per_clavem(tabula<textus, numerus> m) → signatus ⇥ MapFault {
     redde m.apud(\"k\")
 }
 
-functio per_textum(lista<numerus> xs) → numerus ⇥ textus {
+functio per_textum(lista<signatus> xs) → signatus ⇥ textus {
     redde xs.apud(1)
 }
 
-functio per_fenestram(lista<numerus> xs) → lista<numerus> ⇥ IndexFault {
+functio per_fenestram(lista<signatus> xs) → lista<signatus> ⇥ IndexFault {
     redde xs.sectio(0, 1)
 }
 
@@ -187,7 +187,7 @@ functio fenestra_ascii16() → textus ⇥ IndexFault {
 #[test]
 fn local_text_handler_in_family_function_keeps_text_channel() {
     let source = "
-functio f(lista<numerus> xs) → numerus ⇥ IndexFault {
+functio f(lista<signatus> xs) → signatus ⇥ IndexFault {
     fac {
         redde xs.apud(1)
     } cape err {

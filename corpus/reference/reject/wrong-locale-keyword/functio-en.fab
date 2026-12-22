@@ -12,6 +12,6 @@ diagnostics = ["E0411"]
 check_only = true
 
 +++ faber
-functio f() → int {
+functio f() → signed {
     return 1
 }

@@ -30,10 +30,10 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let int a ← -7
-    let int b ← 2
-    let int c ← -2
-    let int d ← 7
+    let signed a ← -7
+    let signed b ← 2
+    let signed c ← -2
+    let signed d ← 7
     console.out ⇇ "§\n"(a / b)
     console.out ⇇ "§\n"(a % b)
     console.out ⇇ "§\n"(d / c)

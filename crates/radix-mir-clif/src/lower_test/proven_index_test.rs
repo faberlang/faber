@@ -313,7 +313,7 @@ fn proven_known_layout_list_reads_and_writes_elide_bounds_checks_in_clif_ir() {
             f32_ty,
         ),
         (
-            "list<int>",
+            "list<signed>",
             MirType::semantic(types.array(int_ty.semantic_id())),
             int_ty,
         ),
@@ -338,7 +338,7 @@ fn proven_known_layout_list_reads_and_writes_elide_bounds_checks_in_clif_ir() {
             bool_ty,
         ),
         (
-            "bounded_array<int>",
+            "bounded_array<signed>",
             MirType::semantic(types.bounded_array(int_ty.semantic_id(), extent)),
             int_ty,
         ),
@@ -352,7 +352,7 @@ fn proven_known_layout_list_reads_and_writes_elide_bounds_checks_in_clif_ir() {
             MirType::semantic(types.intern(Type::Vector(f64_ty.semantic_id(), extent))),
             f64_ty,
         ),
-        ("ref mut list<int>", mut_ref_ints, int_ty),
+        ("ref mut list<signed>", mut_ref_ints, int_ty),
     ];
 
     let idx = MirOperand::Constant(MirConstant::Int(1));

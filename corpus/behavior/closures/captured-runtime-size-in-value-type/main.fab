@@ -12,19 +12,19 @@ class Weights<size D> {
 }
 
 class Model {
-    let (int) capture → string run
-    let (int) capture → int count
+    let (signed) capture → string run
+    let (signed) capture → signed count
 }
 
-fn use_weights<size D>(Weights<size D> w, int k) → string {
+fn use_weights<size D>(Weights<size D> w, signed k) → string {
     return "k=§"(k)
 }
 
-fn build(int d) → Model {
+fn build(signed d) → Model {
     let size D ← d
     let tensor<f32, [size D]> n ← tf32[size D] {}
     let Weights<size D> w ← Weights<size D> { out_norm = n }
-    return Model { run = fn (int k) capture → string ∴ use_weights(w, k), count = fn (int ignored) capture → int ∴ w.out_norm.length() }
+    return Model { run = fn (signed k) capture → string ∴ use_weights(w, k), count = fn (signed ignored) capture → signed ∴ w.out_norm.length() }
 }
 
 main {

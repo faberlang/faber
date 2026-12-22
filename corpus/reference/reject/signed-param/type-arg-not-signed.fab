@@ -22,6 +22,6 @@ fn id<signed I>(I value) → I {
 }
 
 main {
-    let int x ← 1
-    console.out ⇇ "§\n"(id<int>(x))
+    let signed x ← 1
+    console.out ⇇ "§\n"(id<signed>(x))
 }

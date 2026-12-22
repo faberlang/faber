@@ -12,7 +12,7 @@ locale = "en"
 @ public
 class Bits {
     mut list<u8> data = []
-    mut int used = 0
+    mut signed used = 0
 }
 
 @ public
@@ -21,23 +21,23 @@ fn bits_new() → Bits {
 }
 
 @ public
-fn bits_put_bit(mut Bits out, int value) → void {
-    let int bit ← value ∧ 1
+fn bits_put_bit(mut Bits out, signed value) → void {
+    let signed bit ← value ∧ 1
 
     if out.used % 8 ≡ 0 {
         out.data.append(0 ↦ u8 ⊥ 0)
     }
 
-    let int index ← out.data.length() - 1
-    let int shift ← 7 - out.used % 8
-    let int old ← out.data[index] ↦ int
-    let int next ← old ∨ bit ⇐ shift
+    let signed index ← out.data.length() - 1
+    let signed shift ← 7 - out.used % 8
+    let signed old ← out.data[index] ↦ signed
+    let signed next ← old ∨ bit ⇐ shift
     out.data[index] ← next ↦ u8 ⊥ 0
     out.used ← out.used + 1
 }
 
 @ public
-fn bits_put_bits(mut Bits out, int value, int width) → void {
+fn bits_put_bits(mut Bits out, signed value, signed width) → void {
     if width ≼ 0 {
         return
     }
@@ -48,11 +48,11 @@ fn bits_put_bits(mut Bits out, int value, int width) → void {
 }
 
 @ public
-fn bits_put_ue(mut Bits out, int value) → void {
+fn bits_put_ue(mut Bits out, signed value) → void {
     # codeNum = value + 1; ue(v) is leading zeroes, then codeNum in binary.
-    let int code ← value + 1
-    mut int width ← 0
-    mut int probe ← code
+    let signed code ← value + 1
+    mut signed width ← 0
+    mut signed probe ← code
 
     for ∞ while probe ≻ 1 {
         width ← width + 1
@@ -67,8 +67,8 @@ fn bits_put_ue(mut Bits out, int value) → void {
 }
 
 @ public
-fn bits_put_se(mut Bits out, int value) → void {
-    mut int code ← 0
+fn bits_put_se(mut Bits out, signed value) → void {
+    mut signed code ← 0
 
     if value ≻ 0 {
         code ← value * 2 - 1
@@ -99,10 +99,10 @@ fn rbsp_escape(list<u8> source) → list<u8> {
     # H.264 NAL/RBSP syntax (7.3.1): after two 00 bytes, insert 03 before a
     # following 00, 01, 02 or 03. The inserted byte is outside the RBSP.
     mut list<u8> result ← []
-    mut int zeros ← 0
+    mut signed zeros ← 0
 
     for from source let byte {
-        let int value ← byte ↦ int
+        let signed value ← byte ↦ signed
 
         if zeros ≽ 2 and value ≼ 3 {
             result.append(3 ↦ u8 ⊥ 0)

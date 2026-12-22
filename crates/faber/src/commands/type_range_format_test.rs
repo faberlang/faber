@@ -12,8 +12,8 @@ main {
     let trapping<i32, -2‥3> signed ← 2
     let saturating<u8, 0…255> whole ← 255
     let wrapping<u32, 0‥5> ring ← 4
-    let list<int, size 1…8> items ← [1, 2]
-    let list<int, size 2‥5> window ← [3, 4]
+    let list<signed, size 1…8> items ← [1, 2]
+    let list<signed, size 2‥5> window ← [3, 4]
 }
 "#;
 
@@ -24,8 +24,8 @@ incipit {
     sit exactus<i32, -2‥3> signatus ← 2
     sit saturatus<u8, 0…255> integer ← 255
     sit modulus<u32, 0‥5> circulus ← 4
-    sit lista<numerus, magnitudo 1…8> res ← [1, 2]
-    sit lista<numerus, magnitudo 2‥5> fenestra ← [3, 4]
+    sit lista<signatus, magnitudo 1…8> res ← [1, 2]
+    sit lista<signatus, magnitudo 2‥5> fenestra ← [3, 4]
 }
 "#;
 
@@ -65,8 +65,8 @@ fn format_pads_policy_and_list_ranges_in_english() {
             "trapping<i32, -2 ‥ 3>",
             "saturating<u8, 0 … 255>",
             "wrapping<u32, 0 ‥ 5>",
-            "list<int, size 1 … 8>",
-            "list<int, size 2 ‥ 5>",
+            "list<signed, size 1 … 8>",
+            "list<signed, size 2 ‥ 5>",
         ],
     );
 }
@@ -81,8 +81,8 @@ fn format_pads_policy_and_list_ranges_in_latin() {
             "exactus<i32, -2 ‥ 3>",
             "saturatus<u8, 0 … 255>",
             "modulus<u32, 0 ‥ 5>",
-            "lista<numerus, magnitudo 1 … 8>",
-            "lista<numerus, magnitudo 2 ‥ 5>",
+            "lista<signatus, magnitudo 1 … 8>",
+            "lista<signatus, magnitudo 2 ‥ 5>",
         ],
     );
 }

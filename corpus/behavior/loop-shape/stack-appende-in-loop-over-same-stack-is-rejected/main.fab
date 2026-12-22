@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1192"]
 
 +++ faber
-functio f(varia stack<numerus> s) → vacuum {
+functio f(varia stack<signatus> s) → vacuum {
     itera ex s sit x {
         s.appende(x)
     }

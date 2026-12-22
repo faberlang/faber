@@ -54,7 +54,7 @@ function annotation; that spelling is retired and the posture replaces it.
 +++ faber
 import from "norma:console"
 
-fn stream() generator → int {
+fn stream() generator → signed {
     yield 1
     yield 2
 }

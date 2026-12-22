@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 import from "norma:console"
-fn cycle(int n) → int {
+fn cycle(signed n) → signed {
     if n ≼ 0 then return 0
 
     return cycle(n)

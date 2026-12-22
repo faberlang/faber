@@ -220,15 +220,15 @@ fn swiglu_rows<size T, size F>(tensor<f32, [T, F]> swg, tensor<f32, [T, F]> swu,
 # ---------------------------------------------------------------------------
 # Host reference, in f64, from the same closed forms.
 
-fn weight(int r, int c, int seed) → f64 {
+fn weight(signed r, signed c, signed seed) → f64 {
     return (((r * 7 + c * 3 + seed) % 11 ↦ f64) - 5.0) * 0.02
 }
 
-fn norm_weight(int j, int seed) → f64 {
+fn norm_weight(signed j, signed seed) → f64 {
     return 1.0 + (((j * 5 + seed) % 7 ↦ f64) - 3.0) * 0.01
 }
 
-fn input_row(int t) → list<f64> {
+fn input_row(signed t) → list<f64> {
     mut list<f64> x ← []
 
     for exclusive 960 let j {
@@ -238,7 +238,7 @@ fn input_row(int t) → list<f64> {
     return x
 }
 
-fn ref_rmsnorm(list<f64> x, int seed) → list<f64> {
+fn ref_rmsnorm(list<f64> x, signed seed) → list<f64> {
     mut f64 ss ← 0.0
 
     for from x let v {
@@ -255,7 +255,7 @@ fn ref_rmsnorm(list<f64> x, int seed) → list<f64> {
     return out
 }
 
-fn ref_gemv(list<f64> x, int rows, int cols, int seed) → list<f64> {
+fn ref_gemv(list<f64> x, signed rows, signed cols, signed seed) → list<f64> {
     mut list<f64> out ← []
 
     for exclusive rows let r {
@@ -271,13 +271,13 @@ fn ref_gemv(list<f64> x, int rows, int cols, int seed) → list<f64> {
     return out
 }
 
-fn ref_rope(list<f64> x, int pos) → list<f64> {
+fn ref_rope(list<f64> x, signed pos) → list<f64> {
     mut list<f64> out ← []
 
     for from x at [j] let v {
-        let int jj ← j % 64
-        let int base ← j - jj
-        let int p ← jj % 32
+        let signed jj ← j % 64
+        let signed base ← j - jj
+        let signed p ← jj % 32
         let f64 freq ← (-(p ↦ f64) / 32.0 * 11.512925).exp()
         let f64 ang ← (pos ↦ f64) * freq
 
@@ -298,7 +298,7 @@ class RefCache {
     let list<list<f64>> values
 }
 
-fn ref_cache(int rows) → RefCache {
+fn ref_cache(signed rows) → RefCache {
     mut list<list<f64>> keys ← []
     mut list<list<f64>> values ← []
 
@@ -312,14 +312,14 @@ fn ref_cache(int rows) → RefCache {
 }
 
 # Output row t of the layer, attending over the prompt's rows 0 .. t.
-fn ref_row(int t, RefCache cache) → list<f64> {
+fn ref_row(signed t, RefCache cache) → list<f64> {
     let list<f64> h ← input_row(t)
     let list<f64> xn ← ref_rmsnorm(h, 7)
     let list<f64> q ← ref_rope(ref_gemv(xn, 960, 960, 0), t)
     mut list<f64> ctx ← []
 
     for exclusive 15 let head {
-        let int base ← head / 3 * 64
+        let signed base ← head / 3 * 64
         mut list<f64> sc ← []
         mut f64 top ← -1.0e300
 
@@ -403,15 +403,15 @@ fn outside(f64 got, f64 want, f64 scale) → bool {
 }
 
 @ cli { name = "prefill-layer" }
-@ operand { type = int, binding = n }
-@ operand { type = int, binding = prompt }
-@ operand { type = int, binding = form }
+@ operand { type = signed, binding = n }
+@ operand { type = signed, binding = prompt }
+@ operand { type = signed, binding = form }
 main args args {
-    let int n ← args.n
-    let int prompt ← args.prompt
-    let int form ← args.form
+    let signed n ← args.n
+    let signed prompt ← args.prompt
+    let signed form ← args.form
     let size T ← prompt
-    let int heads_rows ← 15 * prompt
+    let signed heads_rows ← 15 * prompt
     let size HT ← heads_rows
     let i32 rows ← prompt ↦ i32
 
@@ -529,7 +529,7 @@ main args args {
     }
 
     let RefCache cache ← ref_cache(prompt)
-    mut int bad_cache ← 0
+    mut signed bad_cache ← 0
 
     for exclusive prompt let t {
         let list<f64> wk_row ← cache.keys[t]
@@ -548,7 +548,7 @@ main args args {
         }
     }
 
-    mut int bad_rows ← 0
+    mut signed bad_rows ← 0
 
     for from [0, prompt / 2, prompt - 1] let t {
         let list<f64> want ← ref_row(t, cache)

@@ -1057,7 +1057,7 @@ fn explicit_range_shift_bounds_roundtrip_through_pipeline() {
             self.0.intrinsic_surface(key).map(str::to_owned)
         }
     }
-    let source = "fn walk(int a, int b, int s) { for range (a ⇐ 1) ‥ (b ⇐ 1) step (s ⇐ 1) let i { print i } for range (a ⇐ 1) ‥ (b ⇐ 1) with exclusive (b ⇐ 1) let i with j { print i, j } }\nmain { walk(1, 2, 1) }";
+    let source = "fn walk(signed a, signed b, signed s) { for range (a ⇐ 1) ‥ (b ⇐ 1) step (s ⇐ 1) let i { print i } for range (a ⇐ 1) ‥ (b ⇐ 1) with exclusive (b ⇐ 1) let i with j { print i, j } }\nmain { walk(1, 2, 1) }";
     let pack = radix_semantic::locale::LocalePack::from_toml_path(
         radix_semantic::locale::workspace_locale_pack_path("en"),
     )
@@ -1126,7 +1126,7 @@ fn dynamic_mixed_lockstep_heads_roundtrip_through_the_pipeline() {
             "x with i"
         };
         let source = format!(
-            "fn walk(list<int> xs, int n, int m) {{ for {head} let {binders} {{ print x, i }} }}\nmain {{ walk([1, 2], 2, 1) }}"
+            "fn walk(list<signed> xs, signed n, signed m) {{ for {head} let {binders} {{ print x, i }} }}\nmain {{ walk([1, 2], 2, 1) }}"
         );
         let pack = radix_semantic::locale::LocalePack::from_toml_path(
             radix_semantic::locale::workspace_locale_pack_path("en"),
@@ -1207,7 +1207,7 @@ fn implied_range_emit_countdown_in_both_locales() {
             }
         }
         fn type_surface(&self, _: TypeBindingKind) -> &str {
-            "numerus"
+            "signatus"
         }
     }
     let types = TypeTable::new();
@@ -1237,12 +1237,12 @@ fn implied_range_emit_countdown_named_bound_roundtrips() {
     for (locale, source, head) in [
         (
             "en",
-            "main { let int reverse ← 5 for reverse 0 ‥ reverse let i { } let int x ← (reduce via sum reverse 0 ‥ reverse) }",
+            "main { let signed reverse ← 5 for reverse 0 ‥ reverse let i { } let signed x ← (reduce via sum reverse 0 ‥ reverse) }",
             "reverse 0 ‥ reverse",
         ),
         (
             "la",
-            "incipit { sit numerus retro ← 5 itera retro 0 ‥ retro sit i { } sit numerus x ← (reducta via summa retro 0 ‥ retro) }",
+            "incipit { sit signatus retro ← 5 itera retro 0 ‥ retro sit i { } sit signatus x ← (reducta via summa retro 0 ‥ retro) }",
             "retro 0 ‥ retro",
         ),
     ] {

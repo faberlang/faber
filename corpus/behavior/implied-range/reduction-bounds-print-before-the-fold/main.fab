@@ -10,7 +10,7 @@ import from "norma:console"
 # A bound that prints runs once, before the fold, in head order: the start
 # and end are materialized once at entry, so their output precedes the
 # reduction's own value.
-fn end_bound() → int {
+fn end_bound() → signed {
     console.out ⇇ "§\n"("bound")
     return 2
 }

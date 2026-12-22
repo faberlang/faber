@@ -340,7 +340,7 @@ impl ScanCombine {
                     0.0
                 })
             }
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
+            Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _) => {
                 let width = radix_types::numeric_width::numerus_integer_width(builder.types, ty.semantic_id())?;
                 let (min, max) = width.integer_range()?;
                 let value = match op {

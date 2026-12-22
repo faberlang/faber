@@ -12,8 +12,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← vacua
-    sit numerus ∪ nihil hit ← xs.reperta(functio (numerus d) ∴ d ≻ 10)
+    sit lista<signatus> xs ← vacua
+    sit signatus ∪ nihil hit ← xs.reperta(functio (signatus d) ∴ d ≻ 10)
     sit regex re ← "[0-9]+" ↦ regex
     sit _ found ← re.inventa("ab 42")
     console.out ⇇ "§\n"(hit)

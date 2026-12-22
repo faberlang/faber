@@ -15,6 +15,6 @@ check_only = true
 
 +++ faber
 
-functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b, tensor<numerus, [5]> c) → numerus {
+functio total(tensor<signatus, [4]> a, tensor<signatus, [4]> b, tensor<signatus, [5]> c) → signatus {
     redde reducta via summa ex a cum b cum c sit x cum y cum z { redde x * y * z }
 }

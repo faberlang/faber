@@ -11,7 +11,7 @@ import from "norma:console"
 # A copy or own class parameter is the callee's own value: writing it is seen
 # by the callee and never by the caller's original.
 class C {
-    mut int n = 1
+    mut signed n = 1
 }
 
 fn by_copy(copy C c) → void {

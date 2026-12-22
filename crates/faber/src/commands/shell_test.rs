@@ -339,11 +339,11 @@ fn wrap_inline_statements_hoists_top_level_imports_above_entry_block() {
     // Statements before and after an import all land in the entry body, in order.
     assert_eq!(
         wrap_inline_statements(
-            "let int n ← 1\nimport from \"norma:console\"\nprint n",
+            "let signed n ← 1\nimport from \"norma:console\"\nprint n",
             None,
         )
         .expect("import between statements"),
-        "import from \"norma:console\"\nmain {\nlet int n ← 1\nprint n\n}\n"
+        "import from \"norma:console\"\nmain {\nlet signed n ← 1\nprint n\n}\n"
     );
     // Guillemet blocks span lines: an interior line that starts with the import keyword is
     // string payload, not a declaration, and stays in the entry body.

@@ -11,7 +11,7 @@ diagnostics = ["E0194"]
 check_only = true
 
 +++ faber
-fn f(list<int> a, list<int> b) → int {
+fn f(list<signed> a, list<signed> b) → signed {
     return reduce via sum from a and b let x and y {
         return x * y
     }

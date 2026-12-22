@@ -116,7 +116,7 @@ locale = \"en\"\n\
 \n\
 +++ faber\n\
 @ radix lane \"mir\"\n\
-fn neq(int a, int b) → bool {\n\
+fn neq(signed a, signed b) → bool {\n\
     return a ≠ b\n\
 }\n\
 \n\

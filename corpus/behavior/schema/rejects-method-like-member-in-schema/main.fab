@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0312"]
 
 +++ faber
-schema S { columna numerus id functio currere() {} }
+schema S { columna signatus id functio currere() {} }

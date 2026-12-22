@@ -7,10 +7,10 @@ locale = "en"
 import from "./diagnostic"
 
 @ public
-const int DEFAULT_MAX_BYTES = 67108864
+const signed DEFAULT_MAX_BYTES = 67108864
 
 @ public
-const int DEFAULT_MAX_DEPTH = 256
+const signed DEFAULT_MAX_DEPTH = 256
 
 @ public
 class CliOptions {
@@ -35,8 +35,8 @@ class CliOptions {
     let bool iter_borrow
     let bool allow_update
     let bool write_inventory
-    let int max_bytes
-    let int max_depth
+    let signed max_bytes
+    let signed max_depth
 }
 
 @ public
@@ -81,9 +81,9 @@ class ArgBuilder {
     mut bool iter_borrow = false
     mut bool allow_update = false
     mut bool write_inventory = false
-    mut int max_bytes = DEFAULT_MAX_BYTES
+    mut signed max_bytes = DEFAULT_MAX_BYTES
     mut bool has_max_bytes = false
-    mut int max_depth = DEFAULT_MAX_DEPTH
+    mut signed max_depth = DEFAULT_MAX_DEPTH
     mut bool has_max_depth = false
     mut bool wants_help = false
     mut diagnostic.Diagnostic ∪ none error = null
@@ -112,7 +112,7 @@ fn set_error(mut ArgBuilder b, string reason, string ∪ none item, string messa
     b.error ← diagnostic.make_diagnostic("cli", reason, item, null, message)
 }
 
-fn take_next_value(mut ArgBuilder b, list<string> args, int next_idx, string flag) → string ∪ none {
+fn take_next_value(mut ArgBuilder b, list<string> args, signed next_idx, string flag) → string ∪ none {
     if next_idx ≽ args.length() {
         set_error(mut b, "invalid_arguments", null, "`§` requires a value"(flag))
         return null
@@ -339,7 +339,7 @@ fn apply_format(mut ArgBuilder b, string value_text) → void {
     b.has_format ← true
 }
 
-fn parse_positive_int(string text) → int ∪ none {
+fn parse_positive_int(string text) → signed ∪ none {
     if text.length() ≡ 0 then return null
 
     for from text let ch {
@@ -347,7 +347,7 @@ fn parse_positive_int(string text) → int ∪ none {
     }
 
     do {
-        let int parsed ↤ text
+        let signed parsed ↤ text
 
         if parsed ≺ 1 then return null
 
@@ -365,7 +365,7 @@ fn apply_max_bytes(mut ArgBuilder b, string value_text) → void {
         return
     }
 
-    let int ∪ none parsed ← parse_positive_int(value_text)
+    let signed ∪ none parsed ← parse_positive_int(value_text)
 
     if parsed ≡ null {
         set_error(mut b, "invalid_arguments", value_text, "`--max-bytes` must be a positive integer")
@@ -382,7 +382,7 @@ fn apply_max_depth(mut ArgBuilder b, string value_text) → void {
         return
     }
 
-    let int ∪ none parsed ← parse_positive_int(value_text)
+    let signed ∪ none parsed ← parse_positive_int(value_text)
 
     if parsed ≡ null {
         set_error(mut b, "invalid_arguments", value_text, "`--max-depth` must be a positive integer")
@@ -500,7 +500,7 @@ fn split_inline_flag(string arg) → list<string> ∪ none {
     return null
 }
 
-fn step_arg(mut ArgBuilder b, list<string> args, int idx) → int {
+fn step_arg(mut ArgBuilder b, list<string> args, signed idx) → signed {
     let string arg ← args[idx]
 
     if arg ≡ "--help" or arg ≡ "-h" {
@@ -619,7 +619,7 @@ fn parse_args(list<string> args) → ParseResult {
     }
 
     mut ArgBuilder b ← ArgBuilder { command ← cmd }
-    mut int i ← 1
+    mut signed i ← 1
 
     for ∞ while i ≺ args.length() and b.error ⊨ none and ¬ b.wants_help {
         i ← step_arg(mut b, args, i)

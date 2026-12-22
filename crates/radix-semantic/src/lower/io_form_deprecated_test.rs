@@ -529,7 +529,7 @@ fn io_form_deprecated_replacements_in_each_locale() {
 #[test]
 fn io_form_deprecated_warning_with_local_console_binding() {
     let diagnostics = analyze_and_get_diagnostics_la(
-        "incipit { sit numerus console ← 7\n nota console\n sit _ x ← lege lineam }",
+        "incipit { sit signatus console ← 7\n nota console\n sit _ x ← lege lineam }",
     );
     // A local `console` binding hides the rewrite target: the line read reports
     // an undefined name, and the warning still names the replacement.

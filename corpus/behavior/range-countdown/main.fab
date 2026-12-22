@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn walk(int n, int stride) → void {
+fn walk(signed n, signed stride) → void {
     for exclusive n let i { console.out ⇇ "a§\n"(i) }
 
     for inclusive n let i { console.out ⇇ "b§\n"(i) }
@@ -27,7 +27,7 @@ main {
     walk(3, 2)
     walk(0, 1)
     walk(-1, 1)
-    let int zero ← 0
+    let signed zero ← 0
 
     for reverse 0 ‥ zero step zero let i { console.out ⇇ "unexpected\n" }
 }

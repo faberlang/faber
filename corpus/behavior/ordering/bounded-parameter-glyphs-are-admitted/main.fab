@@ -8,19 +8,19 @@ check_only = true
 +++ faber
 @ radix contract "ordering"
 implendum Orderable<T> {
-    functio compare(T other) → numerus
+    functio compare(T other) → signatus
 }
 
 genus Persona implet Orderable<Persona> {
-    varia numerus anni
+    varia signatus anni
 
-    functio compare(Persona other) → numerus {
+    functio compare(Persona other) → signatus {
         redde ego.anni - other.anni
     }
 }
 
 genus Lapis {
-    varia numerus massa
+    varia signatus massa
 }
 
 functio maior<T implet Orderable<T>>(T a, T b) → T {

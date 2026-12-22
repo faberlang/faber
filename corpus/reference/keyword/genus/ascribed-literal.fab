@@ -30,7 +30,7 @@ import from "norma:console"
 
 class Calc {
     mut bool flag = false
-    mut int ∪ none bonus = null
+    mut signed ∪ none bonus = null
 }
 
 main {

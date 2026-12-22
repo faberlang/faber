@@ -312,7 +312,7 @@ impl<'a> MirNames<'a> {
     /// rather than admitting every sized or integer-like representation.
     fn is_number_ty(&self, ty: MirType) -> bool {
         match self.types.get(ty.semantic_id()) {
-            Type::Primitive(Primitive::Int) => true,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => true,
             Type::Alias(_, target) => self.is_number_ty(MirType::semantic(*target)),
             _ => false,
         }

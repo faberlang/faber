@@ -10,7 +10,7 @@ import from "norma:console"
 
 # A `none` key prints as the none word.
 main {
-    mut map<int ∪ none, bool> m ← empty
+    mut map<signed ∪ none, bool> m ← empty
     m.put(null, false)
     console.out ⇇ "§\n"(m)
 }

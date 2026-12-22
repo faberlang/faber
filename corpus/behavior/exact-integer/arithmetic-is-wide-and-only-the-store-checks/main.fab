@@ -14,7 +14,7 @@ probandum "arithmetic is wide and only the final store is checked" {
     }
     proba "a wide sum widens the slot (p03)" {
         varia u8 x ← 250
-        sit numerus w ← x + 10
+        sit signatus w ← x + 10
         adfirma w ≡ 260
     }
     proba "a product over a quotient reduces at the store (p12)" {
@@ -24,7 +24,7 @@ probandum "arithmetic is wide and only the final store is checked" {
     }
     proba "negating i8::MIN is exact (p18)" {
         varia i8 x ← -128
-        sit numerus y ← (- x)
+        sit signatus y ← (- x)
         adfirma y ≡ 128
     }
 }

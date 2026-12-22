@@ -33,6 +33,6 @@ import from "norma:console"
 #   • Reading `list<int, 1 … 8>` as a length range; the range is the value bound of a number type.
 
 main {
-    let list<int, 1 … 8> xs ← [1]
+    let list<signed, 1 … 8> xs ← [1]
     console.out ⇇ "§\n"(xs)
 }

@@ -89,13 +89,13 @@ fn wrap_value(value raw) → Wrapper {
 fn module_with_only_conversion_assign_fields_and_locals_registers_conversion_fault() {
     let source = r#"class Sample {
     let bool stale
-    let int age_ms
+    let signed age_ms
 }
 
 fn decode(value raw) → Sample {
     do {
         let map<string, value> fields ↤ raw
-        return Sample { stale ← fields["stale"] ↦ bool, age_ms ← fields["age_ms"] ↦ int }
+        return Sample { stale ← fields["stale"] ↦ bool, age_ms ← fields["age_ms"] ↦ signed }
     }
     catch err {
         panic "malformed: §"(err)
@@ -126,15 +126,15 @@ fn canonical_class_member_marker_annotations_preserve_hir_meaning() {
     let source = r#"@ public
 class Handle {
     @ private
-    let int id
+    let signed id
 
     @ internal
-    fn native_id() → int {
+    fn native_id() → signed {
         return self.id
     }
 
     @ private
-    fn helper() → int {
+    fn helper() → signed {
         return self.native_id()
     }
 }

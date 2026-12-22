@@ -14,7 +14,7 @@ importa ex "norma:console"
 # A failed handler sends an `error` terminal: materialization recovers with
 # `⊥` and yields the fallback.
 @ ad 'numeri:divide'
-functio divide(numerus x) → numerus ⇥ textus {
+functio divide(signatus x) → signatus ⇥ textus {
     si x ≡ 0 {
         iace "nulla"
     }
@@ -23,8 +23,8 @@ functio divide(numerus x) → numerus ⇥ textus {
 }
 
 incipit {
-    console.out ⇇ "§\n"(ad 'numeri:divide' (2) ↦ numerus)
-    console.out ⇇ "§\n"(ad 'numeri:divide' (0) ↦ numerus ⊥ (-1))
+    console.out ⇇ "§\n"(ad 'numeri:divide' (2) ↦ signatus)
+    console.out ⇇ "§\n"(ad 'numeri:divide' (0) ↦ signatus ⊥ (-1))
 }
 
 +++ text stdout

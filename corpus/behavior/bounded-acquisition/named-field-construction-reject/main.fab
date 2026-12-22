@@ -6,11 +6,11 @@ diagnostics = ["E1665"]
 import from "norma:console"
 
 class Holder {
-    mut list<int, [4]> values
+    mut list<signed, [4]> values
 }
 
 main {
-    let list<int, [4]> source ← [1, 2]
+    let list<signed, [4]> source ← [1, 2]
     let Holder holder ← Holder { values = source }
     console.out ⇇ "§\n"(holder.values[0])
 }

@@ -9,7 +9,7 @@ check_only = true
 probandum "a decimal beside a non-constant integer compares exactly (f3, ruling 22)" {
     proba "0.5 against i64::MAX" {
         varia d64 d ← 0.5
-        varia numerus i ← 9223372036854775807
+        varia signatus i ← 9223372036854775807
         adfirma d ≺ i
         adfirma i ≻ d
         adfirma ¬ (d ≅ i)
@@ -17,7 +17,7 @@ probandum "a decimal beside a non-constant integer compares exactly (f3, ruling 
     }
     proba "2.0 against 2" {
         varia d64 d ← 2.0
-        varia numerus i ← 2
+        varia signatus i ← 2
         adfirma d ≅ i
         adfirma d ≼ i
         adfirma ¬ (d ≺ i)

@@ -50,7 +50,7 @@ failure of all conditions before it.
 import from "norma:console"
 
 main {
-    let int score ← 85
+    let signed score ← 85
 
     if score ≽ 90 {
         console.out ⇇ "§\n"("excellent")

@@ -43,7 +43,10 @@ pub(crate) fn extend_wide_exact_slots(
 ) {
     let is_exact_int = |ty_id: TypeId| {
         let resolved = peel_aliases(mir_ctx, ty_id).unwrap_or(ty_id);
-        matches!(mir_ctx.types.get(resolved), Type::Primitive(Primitive::Int))
+        matches!(
+            mir_ctx.types.get(resolved),
+            Type::Primitive(Primitive::Int | Primitive::Signed)
+        )
     };
     let is_policy_int = |ty_id: TypeId| {
         let resolved = peel_aliases(mir_ctx, ty_id).unwrap_or(ty_id);
@@ -1023,7 +1026,10 @@ impl FnLowerer<'_> {
         }
         if dst_info.ty == Ty::I128
             && dst_info.policy == ScalarPolicy::TrappingSigned
-            && matches!(self.types.get(resolved_ty), Type::Primitive(Primitive::Int))
+            && matches!(
+                self.types.get(resolved_ty),
+                Type::Primitive(Primitive::Int | Primitive::Signed)
+            )
         {
             let (lhs, lhs_info) =
                 self.lower_scalar_operand(lhs_op, cursor, completed, Some(dst_info))?;

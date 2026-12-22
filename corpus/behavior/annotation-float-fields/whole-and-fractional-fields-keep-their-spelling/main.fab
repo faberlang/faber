@@ -17,12 +17,12 @@ class Meta {
 }
 
 @ Meta { weight = 1.5 }
-fn fractional() → int {
+fn fractional() → signed {
     return 1
 }
 
 @ Meta { weight = 7.0 }
-fn whole() → int {
+fn whole() → signed {
     return 2
 }
 

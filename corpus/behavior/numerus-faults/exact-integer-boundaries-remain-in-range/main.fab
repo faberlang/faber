@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus one ← 1
+    sit signatus one ← 1
     console.out ⇇ "§\n"(one ⇐ 63)
     sit lista<modulus<u64>> values ← [18446744073709551614, 1]
     console.out ⇇ "§\n"(values.summa())

@@ -16,7 +16,7 @@ importa ex "norma:console"
 
 @ publica
 @ ad 'x:y'
-functio f(textus n) → numerus {
+functio f(textus n) → signatus {
     redde 1
 }
 

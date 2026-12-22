@@ -1100,7 +1100,7 @@ fn instant_cross_precision_ordering_structural_eq_and_error_channels() {
         lir.data.iter().any(|d| {
             String::from_utf8_lossy(&d.bytes).contains("instant to integer conversion out of range")
         }),
-        "expected OutOfRange instant->int message in data section"
+        "expected OutOfRange instant->signed message in data section"
     );
 }
 

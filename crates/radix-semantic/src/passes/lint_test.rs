@@ -56,7 +56,7 @@ fn expect_structured_error<'a>(
 #[test]
 fn positional_name_holes_are_not_bindings_or_unused_warnings() {
     let result = analyze_source_la(
-        "functio ignore(numerus ?) → numerus { redde 1 }\nfunctio main() → vacuum {\nsit numerus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← functio (numerus ?) ∴ 2\nsit [?, middle, ?] ← [1, 2, 3]\nitera ex [4, 5] sit ? { nota 0 }\nnota ignore(9), closure(1), middle\n}\n",
+        "functio ignore(signatus ?) → signatus { redde 1 }\nfunctio main() → vacuum {\nsit signatus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← functio (signatus ?) ∴ 2\nsit [?, middle, ?] ← [1, 2, 3]\nitera ex [4, 5] sit ? { nota 0 }\nnota ignore(9), closure(1), middle\n}\n",
     );
     assert!(
         result.success(),
@@ -77,8 +77,8 @@ fn positional_name_holes_are_not_bindings_or_unused_warnings() {
 #[test]
 fn awaited_name_hole_is_not_an_unused_binding() {
     let result = analyze_source_la(
-        "functio fetch() fiet → numerus { redde 7 }\n\
-         functio discard() fiet → vacuum { sit numerus ? ↢ fetch() }\n",
+        "functio fetch() fiet → signatus { redde 7 }\n\
+         functio discard() fiet → vacuum { sit signatus ? ↢ fetch() }\n",
     );
     assert!(
         result.success(),
@@ -99,7 +99,7 @@ fn awaited_name_hole_is_not_an_unused_binding() {
 #[test]
 fn variant_payload_name_holes_bind_nothing_and_may_repeat() {
     let result = analyze_source_la(
-        "discretio Forma {\nRectum {\nnumerus w\nnumerus h\n},\nPunctum\n}\nfunctio main() → vacuum {\nsit Forma f ← finge Rectum { w = 3, h = 4 } ∷ Forma\ndiscerne f {\ncasu Rectum sit ?, h { nota h }\ncasu Punctum { tacet }\n}\ndiscerne f {\ncasu Rectum sit ?, ? { tacet }\ncasu Punctum { tacet }\n}\n}\n",
+        "discretio Forma {\nRectum {\nsignatus w\nsignatus h\n},\nPunctum\n}\nfunctio main() → vacuum {\nsit Forma f ← finge Rectum { w = 3, h = 4 } ∷ Forma\ndiscerne f {\ncasu Rectum sit ?, h { nota h }\ncasu Punctum { tacet }\n}\ndiscerne f {\ncasu Rectum sit ?, ? { tacet }\ncasu Punctum { tacet }\n}\n}\n",
     );
     assert!(
         result.success(),
@@ -1028,7 +1028,7 @@ fn conversion_assign_counts_as_mutation_for_unnecessary_mutable() {
     let result = crate::test_support::analyze_source_la(
         r#"
 incipit {
-    varia numerus count ← 0
+    varia signatus count ← 0
     count ↤ "1"
     nota count
 }
@@ -1049,7 +1049,7 @@ fn mutating_method_call_counts_as_mutation_for_unnecessary_mutable() {
     let result = crate::test_support::analyze_source_la(
         r"
 genus Contador {
-    varia numerus n
+    varia signatus n
     functio cresce() → vacuum { ego.n ← ego.n + 1 }
 }
 incipit {
@@ -1069,7 +1069,7 @@ incipit {
 #[test]
 fn public_function_is_not_unused_function() {
     let result = crate::test_support::analyze_source_la(
-        "@ publica\nfunctio servata() → numerus { redde 1 }",
+        "@ publica\nfunctio servata() → signatus { redde 1 }",
     );
     assert!(
         !result
@@ -1084,7 +1084,7 @@ fn public_function_is_not_unused_function() {
 
 #[test]
 fn plain_unused_function_still_warns() {
-    let result = crate::test_support::analyze_source_la("functio servata() → numerus { redde 1 }");
+    let result = crate::test_support::analyze_source_la("functio servata() → signatus { redde 1 }");
     assert!(
         result
             .diagnostics
@@ -1096,7 +1096,7 @@ fn plain_unused_function_still_warns() {
     );
 }
 
-const SORT_PERSONA: &str = "genus Persona {\n    varia textus nomen\n    varia numerus aetas\n}\n";
+const SORT_PERSONA: &str = "genus Persona {\n    varia textus nomen\n    varia signatus aetas\n}\n";
 
 fn unnecessary_mutable_count(source: &str) -> usize {
     crate::test_support::analyze_source_la(source)
@@ -1112,7 +1112,7 @@ fn unnecessary_mutable_count(source: &str) -> usize {
 
 #[test]
 fn plain_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
-    let source = "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    xs.ordina()\n}";
+    let source = "incipit {\n    varia lista<signatus> xs ← [3, 1, 2]\n    xs.ordina()\n}";
     assert_eq!(unnecessary_mutable_count(source), 0);
 }
 
@@ -1120,7 +1120,7 @@ fn plain_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
 fn plain_in_place_sort_of_copy_binding_counts_as_mutation_for_unnecessary_mutable() {
     // `copy` wraps the binding type in an access marker; the receiver lookup
     // must see through it. Only the never-mutated source `xs` is flagged.
-    let source = "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    varia lista<numerus> ys ← copy xs\n    ys.ordina()\n}";
+    let source = "incipit {\n    varia lista<signatus> xs ← [3, 1, 2]\n    varia lista<signatus> ys ← copy xs\n    ys.ordina()\n}";
     assert_eq!(unnecessary_mutable_count(source), 1);
 }
 
@@ -1144,7 +1144,7 @@ fn keyed_in_place_sort_of_copy_keeps_never_mutated_source_flagged() {
 
 #[test]
 fn never_mutated_mutable_stays_flagged_without_in_place_sort() {
-    let source = "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    nota xs.longitudo()\n}";
+    let source = "incipit {\n    varia lista<signatus> xs ← [3, 1, 2]\n    nota xs.longitudo()\n}";
     assert_eq!(unnecessary_mutable_count(source), 1);
 }
 
@@ -1183,21 +1183,21 @@ fn en_unnecessary_mutable_count(source: &str) -> usize {
 
 #[test]
 fn english_plain_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
-    let source = "main {\n    mut list<int> xs ← [3, 1, 2]\n    xs.sort()\n}";
+    let source = "main {\n    mut list<signed> xs ← [3, 1, 2]\n    xs.sort()\n}";
     assert_eq!(en_unnecessary_mutable_count(source), 0);
 }
 
 #[test]
 fn english_plain_in_place_sort_of_copy_binding_counts_as_mutation_for_unnecessary_mutable() {
     // The `copy` access marker must peel for the en `.sort()` surface too.
-    let source = "main {\n    mut list<int> xs ← [3, 1, 2]\n    mut list<int> ys ← copy xs\n    ys.sort()\n}";
+    let source = "main {\n    mut list<signed> xs ← [3, 1, 2]\n    mut list<signed> ys ← copy xs\n    ys.sort()\n}";
     assert_eq!(en_unnecessary_mutable_count(source), 1);
 }
 
 #[test]
 fn english_keyed_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
     // The exemplar shape: a `const` source and a `var` copy sorted in place.
-    let source = "class Persona {\n    mut string nomen\n    mut int aetas\n}\nmain {\n    let list<Persona> ps ← [Persona { nomen = \"b\", aetas = 2 }]\n    mut list<Persona> m ← copy ps\n    m.sort(fn (Persona p) ∴ p.aetas)\n}";
+    let source = "class Persona {\n    mut string nomen\n    mut signed aetas\n}\nmain {\n    let list<Persona> ps ← [Persona { nomen = \"b\", aetas = 2 }]\n    mut list<Persona> m ← copy ps\n    m.sort(fn (Persona p) ∴ p.aetas)\n}";
     assert_eq!(en_unnecessary_mutable_count(source), 0);
 }
 
@@ -1205,7 +1205,7 @@ fn english_keyed_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
 // through the new name is a write to what the source binding names, and the
 // share itself needs the source's `varia`: following a WARN013 `let` advice
 // there would turn the bind into SEM065 (`const_shared_into_var`).
-const ALIAS_BOX: &str = "class Box {\n    mut int v = 0\n}\n";
+const ALIAS_BOX: &str = "class Box {\n    mut signed v = 0\n}\n";
 
 #[test]
 fn write_through_an_alias_counts_as_mutation_for_unnecessary_mutable() {
@@ -1269,7 +1269,7 @@ fn copy_source_of_a_mutable_cell_stays_flagged() {
 fn scalar_source_of_a_mutable_cell_stays_flagged() {
     // Scalars copy by value: `let a` cannot trip SEM065, so the warning
     // stands (negative twin).
-    let source = "main {\n    mut int a ← 1\n    mut int b ← a\n    b ← 2\n    print a\n}";
+    let source = "main {\n    mut signed a ← 1\n    mut signed b ← a\n    b ← 2\n    print a\n}";
     assert_eq!(en_unnecessary_mutable_count(source), 1);
 }
 
@@ -1682,7 +1682,7 @@ fn en_math_builtin_word_bindings_do_not_warn_unconditionally() {
 #[test]
 fn math_builtin_word_operand_use_resolves_without_warning_or_error() {
     let en = crate::test_support::analyze_source_with_config(
-        "main { let int exp ← 0 print exp - 127 }",
+        "main { let signed exp ← 0 print exp - 127 }",
         en_config(),
     );
     assert_no_builtin_word_warning(&en);
@@ -1697,7 +1697,7 @@ fn math_builtin_word_operand_use_resolves_without_warning_or_error() {
     );
 
     let la =
-        crate::test_support::analyze_source_la("incipit { sit numerus sin ← 0 nota sin - 127 }");
+        crate::test_support::analyze_source_la("incipit { sit signatus sin ← 0 nota sin - 127 }");
     assert_no_builtin_word_warning(&la);
     assert!(
         la.diagnostics.iter().all(|diagnostic| {
@@ -1843,7 +1843,7 @@ fn unreachable_count(source: &str) -> usize {
 fn try_while_condition_reached_by_continue_is_not_unreachable() {
     let source = r"
 incipit {
-    varia numerus n ← 0
+    varia signatus n ← 0
     varia bivalens first ← verum
     itera ∞ dum first aut n ≺ 10 {
         first ← falsum
@@ -1864,7 +1864,7 @@ incipit {
 fn try_while_condition_reached_by_continue_through_bare_try_is_not_unreachable() {
     let source = r"
 incipit {
-    varia numerus n ← 0
+    varia signatus n ← 0
     varia bivalens first ← verum
     itera ∞ dum first aut n ≺ 10 {
         first ← falsum
@@ -1887,7 +1887,7 @@ incipit {
 fn guarded_iteration_code_after_break_is_unreachable() {
     let source = r"
 incipit {
-    varia numerus n ← 0
+    varia signatus n ← 0
     itera ∞ dum n ≺ 10 {
         n ← n + 1
         rumpe
@@ -1902,7 +1902,7 @@ incipit {
 fn guarded_iteration_nested_continue_does_not_reach_code_after_outer_break() {
     let source = r"
 incipit {
-    varia numerus n ← 0
+    varia signatus n ← 0
     itera ∞ dum n ≺ 10 {
         n ← n + 1
         itera ∞ dum n ≺ 3 {
@@ -2019,16 +2019,16 @@ importa ex "triga:shader" shader
 
 genus UnlitVertex {
     @ Position
-    varia numerus clip
+    varia signatus clip
 }
 
 @ Vertex
-functio unlit_vertex(numerus x) → UnlitVertex {
+functio unlit_vertex(signatus x) → UnlitVertex {
     redde { clip = x } ∷ UnlitVertex
 }
 
 @ Fragment
-functio unlit_fragment(numerus c) → numerus {
+functio unlit_fragment(signatus c) → signatus {
     redde c
 }
 "#;
@@ -2057,7 +2057,7 @@ importa ex "triga:unused" unused
 
 genus VertexOut {
     @ Position
-    varia numerus clip
+    varia signatus clip
 }
 
 incipit {
@@ -2096,21 +2096,21 @@ genus LocalNote {
 }
 
 @ Vertex
-functio stage_entry(numerus x) → numerus {
+functio stage_entry(signatus x) → signatus {
     redde x
 }
 
 @ Tag
-functio dead_imported_tag() → numerus {
+functio dead_imported_tag() → signatus {
     redde 1
 }
 
 @ LocalNote
-functio dead_local_note() → numerus {
+functio dead_local_note() → signatus {
     redde 2
 }
 
-functio dead_plain() → numerus {
+functio dead_plain() → signatus {
     redde 3
 }
 "#;
@@ -2155,7 +2155,7 @@ genus Vertex {
 }
 
 @ Vertex
-functio fake_stage() → numerus {
+functio fake_stage() → signatus {
     redde 1
 }
 "#;

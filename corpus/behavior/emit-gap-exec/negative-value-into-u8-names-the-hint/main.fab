@@ -13,7 +13,7 @@ import from "norma:console"
 
 # Storing a negative value into an unsigned slot is a store trap whose message
 # adds the negative-value hint to the range text.
-fn shrink(int n) → int {
+fn shrink(signed n) → signed {
     return n - 10
 }
 

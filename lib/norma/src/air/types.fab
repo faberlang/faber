@@ -9,7 +9,7 @@ locale = "en"
 import from "norma:sexp"
 
 @ public
-const int SCHEMA_VERSION = 1
+const signed SCHEMA_VERSION = 1
 
 @ public
 class AirLimits {
@@ -18,38 +18,38 @@ class AirLimits {
 
 @ public
 class Span {
-    let int start
-    let int end
+    let signed start
+    let signed end
 }
 
 @ public
 union OriginRole {
     Primal,
     Unroll {
-        int loop_span_start
-        int iter
+        signed loop_span_start
+        signed iter
     },
     Lifted {
-        int closure_span_start
+        signed closure_span_start
     },
     Vjp {
-        int primal_fn
-        int primal_bind
+        signed primal_fn
+        signed primal_bind
     }
 }
 
 @ public
 class OriginEntry {
-    let int def_id
+    let signed def_id
     let Span span
     let OriginRole role
 }
 
 @ public
 class CompanionLink {
-    let int primal
-    let int backward
-    let list<int> wrt
+    let signed primal
+    let signed backward
+    let list<signed> wrt
     let bool explicit_wrt
     let bool device
 }
@@ -92,14 +92,14 @@ union TypeElement {
     },
     Bool,
     Ref {
-        int id
+        signed id
     }
 }
 
 @ public
 class RecordFieldType {
     let string name
-    let int ty
+    let signed ty
 }
 
 @ public
@@ -131,7 +131,7 @@ union AirType {
         list<string> dims
     },
     Tuple {
-        list<int> members
+        list<signed> members
     },
     Record {
         list<RecordFieldType> fields
@@ -141,14 +141,14 @@ union AirType {
 @ public
 union CodecError {
     Syntax {
-        int line
-        int column
-        int offset
+        signed line
+        signed column
+        signed offset
         string reason
     },
     InvalidEnvelope,
     UnsupportedSchema {
-        int version
+        signed version
     },
     Malformed {
         string reason
@@ -157,7 +157,7 @@ union CodecError {
         string reason
     },
     DuplicateCompanion {
-        int primal
+        signed primal
     },
     Unsupported {
         string reason
@@ -286,7 +286,7 @@ fn hex_to_f64(string hex16) → f64 ⇥ CodecError {
     let list<b8> octets ↤ hex16
 
     for exclusive 16 let i {
-        let int c ↤ octets[i] ↦ u8
+        let signed c ↤ octets[i] ↦ u8
 
         if ¬ ((c ≽ 48 and c ≼ 57) or (c ≽ 65 and c ≼ 70)) then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
     }
@@ -308,22 +308,22 @@ fn hex_to_f64(string hex16) → f64 ⇥ CodecError {
 @ public
 fn is_valid_exact_dec(string text) → bool {
     let list<b8> bytes ↤ text
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if n ≡ 0 then return false
 
-    mut int i ← 0
+    mut signed i ← 0
 
-    if (bytes[i] ↦ u8) ↦ int ≡ 45 {
+    if (bytes[i] ↦ u8) ↦ signed ≡ 45 {
         i ↑
 
         if i ≡ n then return false
     }
 
-    let int start_digits ← i
+    let signed start_digits ← i
 
     for ∞ while i ≺ n {
-        let int c ↤ bytes[i] ↦ u8
+        let signed c ↤ bytes[i] ↦ u8
 
         if c ≺ 48 or c ≻ 57 then break
 
@@ -332,12 +332,12 @@ fn is_valid_exact_dec(string text) → bool {
 
     if i ≡ start_digits then return false
 
-    if i ≺ n and (bytes[i] ↦ u8) ↦ int ≡ 46 {
+    if i ≺ n and (bytes[i] ↦ u8) ↦ signed ≡ 46 {
         i ↑
-        let int frac_start ← i
+        let signed frac_start ← i
 
         for ∞ while i ≺ n {
-            let int c ↤ bytes[i] ↦ u8
+            let signed c ↤ bytes[i] ↦ u8
 
             if c ≺ 48 or c ≻ 57 then break
 
@@ -348,21 +348,21 @@ fn is_valid_exact_dec(string text) → bool {
     }
 
     if i ≺ n {
-        let int e_ch ↤ bytes[i] ↦ u8
+        let signed e_ch ↤ bytes[i] ↦ u8
 
         if e_ch ≡ 101 or e_ch ≡ 69 {
             i ↑
 
             if i ≺ n {
-                let int sign_ch ↤ bytes[i] ↦ u8
+                let signed sign_ch ↤ bytes[i] ↦ u8
 
                 if sign_ch ≡ 43 or sign_ch ≡ 45 then i ↑
             }
 
-            let int exp_start ← i
+            let signed exp_start ← i
 
             for ∞ while i ≺ n {
-                let int c ↤ bytes[i] ↦ u8
+                let signed c ↤ bytes[i] ↦ u8
 
                 if c ≺ 48 or c ≻ 57 then break
 

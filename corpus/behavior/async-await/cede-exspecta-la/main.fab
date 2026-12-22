@@ -7,11 +7,11 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio valor() fiet → numerus {
+functio valor() fiet → signatus {
     redde 9
 }
 
-functio flumen() flumen → numerus {
+functio flumen() flumen → signatus {
     cede exspecta valor()
 }
 

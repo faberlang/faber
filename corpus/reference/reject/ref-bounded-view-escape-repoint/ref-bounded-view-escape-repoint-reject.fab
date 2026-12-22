@@ -15,11 +15,11 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus, [4]> a ← [1]
-    de lista<numerus, [4]> visus ← a
+    sit lista<signatus, [4]> a ← [1]
+    de lista<signatus, [4]> visus ← a
 
     si a[0] ≺ 2 {
-        sit lista<numerus, [4]> internum ← [2]
+        sit lista<signatus, [4]> internum ← [2]
         visus ← internum
     }
 

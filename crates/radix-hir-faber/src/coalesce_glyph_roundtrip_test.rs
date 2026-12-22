@@ -39,7 +39,7 @@ impl KeywordPack for CoalesceLocale {
     fn type_latin_key(&self, text: &str) -> Option<&str> {
         if self.english {
             match text {
-                "int" => Some("numerus"),
+                "signed" => Some("signatus"),
                 "list" => Some("lista"),
                 "tensor" => Some("tensor"),
                 // The null type is a pack type row, never the null value word.
@@ -48,7 +48,7 @@ impl KeywordPack for CoalesceLocale {
             }
         } else {
             match text {
-                "numerus" => Some("numerus"),
+                "signatus" => Some("signatus"),
                 "lista" => Some("lista"),
                 "tensor" => Some("tensor"),
                 "nihil" => Some("nihil"),
@@ -117,9 +117,9 @@ impl KeywordSurface for CoalesceLocale {
         match kind {
             TypeBindingKind::Primitive(Primitive::Int) => {
                 if self.english {
-                    "int"
+                    "signed"
                 } else {
-                    "numerus"
+                    "signatus"
                 }
             }
             // The null type word: `none` (en) / `nihil` (la).
@@ -177,14 +177,14 @@ fn roundtrip(source: &str, english: bool) -> String {
 
 #[test]
 fn roundtrip_canonicalizes_coalesce_word_to_glyph_in_english() {
-    let source = r"fn keep(int ∪ none opt) → int {
-    let int glyph ← opt ⁇ 0
-    let int word ← opt coalesce 0
+    let source = r"fn keep(signed ∪ none opt) → signed {
+    let signed glyph ← opt ⁇ 0
+    let signed word ← opt coalesce 0
     return glyph + word
 }";
     let emitted = roundtrip(source, true);
-    assert!(emitted.contains("let int glyph ← opt ⁇ 0"), "{emitted}");
-    assert!(emitted.contains("let int word ← opt ⁇ 0"), "{emitted}");
+    assert!(emitted.contains("let signed glyph ← opt ⁇ 0"), "{emitted}");
+    assert!(emitted.contains("let signed word ← opt ⁇ 0"), "{emitted}");
     assert!(!emitted.contains("coalesce"), "word form leaked: {emitted}");
     let reemitted = roundtrip(&emitted, true);
     assert_eq!(reemitted, emitted, "roundtrip is not stable");
@@ -192,18 +192,18 @@ fn roundtrip_canonicalizes_coalesce_word_to_glyph_in_english() {
 
 #[test]
 fn roundtrip_canonicalizes_coalesce_each_to_glyph_in_english() {
-    let source = r"fn fill(tensor<int ∪ none, [2]> t) → tensor<int, [2]> {
-    let tensor<int, [2]> glyph_each ← t ⁇ each 0
-    let tensor<int, [2]> word_each ← t coalesce each 0
+    let source = r"fn fill(tensor<signed ∪ none, [2]> t) → tensor<signed, [2]> {
+    let tensor<signed, [2]> glyph_each ← t ⁇ each 0
+    let tensor<signed, [2]> word_each ← t coalesce each 0
     return glyph_each + word_each
 }";
     let emitted = roundtrip(source, true);
     assert!(
-        emitted.contains("let tensor<int, [2]> glyph_each ← t ⁇ each 0"),
+        emitted.contains("let tensor<signed, [2]> glyph_each ← t ⁇ each 0"),
         "{emitted}"
     );
     assert!(
-        emitted.contains("let tensor<int, [2]> word_each ← t ⁇ each 0"),
+        emitted.contains("let tensor<signed, [2]> word_each ← t ⁇ each 0"),
         "{emitted}"
     );
     assert!(!emitted.contains("coalesce"), "word form leaked: {emitted}");
@@ -213,15 +213,18 @@ fn roundtrip_canonicalizes_coalesce_each_to_glyph_in_english() {
 
 #[test]
 fn roundtrip_canonicalizes_vel_word_to_glyph_in_latin() {
-    let source = r"functio custodi(numerus ∪ nihil opt) → numerus {
-    sit numerus glyph ← opt ⁇ 0
-    sit numerus verbum ← opt vel 0
+    let source = r"functio custodi(signatus ∪ nihil opt) → signatus {
+    sit signatus glyph ← opt ⁇ 0
+    sit signatus verbum ← opt vel 0
     redde glyph + verbum
 }";
     let emitted = roundtrip(source, false);
-    assert!(emitted.contains("sit numerus glyph ← opt ⁇ 0"), "{emitted}");
     assert!(
-        emitted.contains("sit numerus verbum ← opt ⁇ 0"),
+        emitted.contains("sit signatus glyph ← opt ⁇ 0"),
+        "{emitted}"
+    );
+    assert!(
+        emitted.contains("sit signatus verbum ← opt ⁇ 0"),
         "{emitted}"
     );
     assert!(!emitted.contains(" vel "), "word form leaked: {emitted}");
@@ -231,18 +234,18 @@ fn roundtrip_canonicalizes_vel_word_to_glyph_in_latin() {
 
 #[test]
 fn roundtrip_canonicalizes_vel_singula_to_glyph_in_latin() {
-    let source = r"functio implet(tensor<numerus ∪ nihil, [2]> t) → tensor<numerus, [2]> {
-    sit tensor<numerus, [2]> glyph ← t ⁇ singula 0
-    sit tensor<numerus, [2]> verbum ← t vel singula 0
+    let source = r"functio implet(tensor<signatus ∪ nihil, [2]> t) → tensor<signatus, [2]> {
+    sit tensor<signatus, [2]> glyph ← t ⁇ singula 0
+    sit tensor<signatus, [2]> verbum ← t vel singula 0
     redde glyph + verbum
 }";
     let emitted = roundtrip(source, false);
     assert!(
-        emitted.contains("sit tensor<numerus, [2]> glyph ← t ⁇ singula 0"),
+        emitted.contains("sit tensor<signatus, [2]> glyph ← t ⁇ singula 0"),
         "{emitted}"
     );
     assert!(
-        emitted.contains("sit tensor<numerus, [2]> verbum ← t ⁇ singula 0"),
+        emitted.contains("sit tensor<signatus, [2]> verbum ← t ⁇ singula 0"),
         "{emitted}"
     );
     assert!(!emitted.contains(" vel "), "word form leaked: {emitted}");

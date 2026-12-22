@@ -58,7 +58,7 @@ conditional may not appear inside the condition or either arm of another.
 +++ faber
 import from "norma:console"
 
-fn gradus(int puncta) → string {
+fn gradus(signed puncta) → string {
     if puncta ≽ 90 then return "A"
 
     if puncta ≽ 80 then return "B"
@@ -69,14 +69,14 @@ fn gradus(int puncta) → string {
 }
 
 main {
-    let int aetas ← 25
+    let signed aetas ← 25
 
     let string gradusaetatis ← when aetas ≽ 18 then "adultus" else "minor"
     console.out ⇇ "§\n"(gradusaetatis)
 
     console.out ⇇ "§\n"(gradus(85))
 
-    let int maximum ← when aetas ≻ 30 then aetas else 30
+    let signed maximum ← when aetas ≻ 30 then aetas else 30
     console.out ⇇ "§\n"("maximum: §"(maximum))
 
     mut string ∪ none forsitan ← null ∷ string ∪ none

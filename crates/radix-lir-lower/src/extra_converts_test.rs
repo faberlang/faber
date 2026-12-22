@@ -1941,7 +1941,7 @@ fn wave7b_valor_list_map_and_genus() {
         }
     ));
     let Outcome::Returned(mr) = run_decoded(&lir_mi, &[Scalar::Ptr(vm_ok)], &mut host) else {
-        panic!("expected valid int map")
+        panic!("expected valid signed map")
     };
     let Scalar::Ptr(mi_out) = mr[0] else { panic!() };
     assert_eq!(host.maps[&mi_out], vec![(0x9000, 10)]);
@@ -2250,7 +2250,7 @@ fn wave_9d_bounded_array_to_valor_and_valor_collection_strictness() {
     host.maps.insert(m_bad, vec![(0x9000, vs5 as i64)]);
     let lir_mv = lower_decode(&types, &interner, cv_fn(map_val_t, map_int_t, vec![], None));
     let Outcome::Returned(mr) = run_decoded(&lir_mv, &[Scalar::Ptr(m_good)], &mut host) else {
-        panic!("expected valid int map")
+        panic!("expected valid signed map")
     };
     let Scalar::Ptr(out_m) = mr[0] else { panic!() };
     assert_eq!(host.maps[&out_m], vec![(0x9000, 5)]);

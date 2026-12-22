@@ -73,13 +73,13 @@ locale = "en"
 +++ faber
 # Return twice the input integer.
 @ public
-fn double(int input) → int {
+fn double(signed input) → signed {
     return input * 2
 }
 
 +++ faber test
 test "doubles positive integers" {
-    let int result ← double(21)
+    let signed result ← double(21)
     assert result ≡ 42
 }
 ```
@@ -124,7 +124,7 @@ using a two-layer pipeline:
 | Token types | Used for |
 | --- | --- |
 | `keyword` | Active-locale keywords and S-expr head forms |
-| `type` | Built-in types (`int`, `string`, `f32`, `tf32`, `numerus`, …) with `defaultLibrary` |
+| `type` | Built-in types (`signed`, `string`, `f32`, `tf32`, `signatus`, …) with `defaultLibrary` |
 | `class`, `enum`, `interface` | User-defined classes, enums/tagged unions, and interfaces |
 | `typeParameter`, `enumMember` | Generic type/size parameters and enum/union variants |
 | `function`, `method` | Functions, kernels, and class/interface methods |

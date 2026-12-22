@@ -23,7 +23,7 @@ const REQUIRED_OPERAND: &str = r#"@ cli "tool"
 @ option name short "n" long "name" type string
 @ option { binding = code, long = "code", type = int, coalesce = 0 }
 @ operand string input
-@ operand rest int counts
+@ operand rest signed counts
 main args args exit args.code {
   print args.input
   print args.name coalesce "none"
@@ -51,7 +51,7 @@ const MANIFEST_ROOT: &str = "main { print \"manifest root\" }\n";
 
 /// A declaration the native entry cannot serve: an integer option with a text default.
 const INVALID_DECLARATION: &str = r#"@ cli "tool"
-@ option count long "count" type int coalesce "bad"
+@ option count long "count" type signed coalesce "bad"
 main args args {
   print args.count
 }

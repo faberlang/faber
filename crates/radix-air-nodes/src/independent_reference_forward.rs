@@ -51,9 +51,8 @@ fn signature(types: &TypeTable, ty: TypeId) -> Result<(Vec<usize>, Kind)> {
         Type::SizedNumeric(Primitive::Int, NumericWidth::I32) => Kind::I32,
         Type::Primitive(Primitive::Float)
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Kind::F64,
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => {
-            Kind::I64
-        }
+        Type::Primitive(Primitive::Int | Primitive::Signed)
+        | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => Kind::I64,
         other => return Err(not_yet(format!("unsupported reference element {other:?}"))),
     };
     Ok((shape, kind))

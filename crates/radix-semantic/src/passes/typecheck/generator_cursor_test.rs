@@ -21,7 +21,7 @@ fn errors(source: &str) -> usize {
         .count()
 }
 
-const GEN: &str = "functio gen() fiunt → numerus {\n    cede 1\n}\n";
+const GEN: &str = "functio gen() fiunt → signatus {\n    cede 1\n}\n";
 
 fn program(body: &str) -> String {
     format!("{GEN}\nincipit {{\n    {body}\n}}\n")
@@ -29,18 +29,18 @@ fn program(body: &str) -> String {
 
 #[test]
 fn generator_call_binds_to_cursor() {
-    assert_eq!(errors(&program("sit cursor<numerus> c ← gen()")), 0);
+    assert_eq!(errors(&program("sit cursor<signatus> c ← gen()")), 0);
 }
 
 #[test]
 fn generator_call_is_not_a_list() {
-    assert!(errors(&program("sit lista<numerus> xs ← gen()")) > 0);
+    assert!(errors(&program("sit lista<signatus> xs ← gen()")) > 0);
 }
 
 #[test]
 fn generator_call_collects_to_list_by_conversion() {
     assert_eq!(
-        errors(&program("sit lista<numerus> xs ← gen() ↦ lista<numerus>")),
+        errors(&program("sit lista<signatus> xs ← gen() ↦ lista<signatus>")),
         0
     );
 }

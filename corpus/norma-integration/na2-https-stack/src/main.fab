@@ -33,13 +33,13 @@ fn is_serve() → bool {
 }
 
 fn trusted_client() → client.Client {
-    let int agent ↤ call 'http:agent' ([60000 ↦ value, "ca.pem" ↦ value])
+    let signed agent ↤ call 'http:agent' ([60000 ↦ value, "ca.pem" ↦ value])
     return client.Client { agent = agent }
 }
 
 fn run_serve() → void ⇥ fault.IoFault {
     let server.Listener listener ← server.bind_tls(0, "cert.pem", "key.pem")
-    let int port ← listener.port()
+    let signed port ← listener.port()
     assert port ≻ 0
     fs.write_file(port_path(), port ↦ string)
     mut bool running ← true
@@ -76,7 +76,7 @@ fn run_serve() → void ⇥ fault.IoFault {
 
 fn wait_port() → string ⇥ fault.IoFault {
     let string path ← port_path()
-    mut int spins ← 0
+    mut signed spins ← 0
 
     for ∞ until fs.exists(path) {
         time.sleep(50)

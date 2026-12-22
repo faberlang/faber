@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn numbers() async → list<int> {
+fn numbers() async → list<signed> {
     return [7, 8]
 }
 

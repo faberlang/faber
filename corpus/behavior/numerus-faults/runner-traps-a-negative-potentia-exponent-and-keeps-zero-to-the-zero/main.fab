@@ -13,10 +13,10 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus zero ← 0
+    sit signatus zero ← 0
     console.out ⇇ "§\n"(zero.power(zero))
     console.out ⇇ "§\n"(2.power(10))
-    sit numerus minus ← -1
+    sit signatus minus ← -1
     console.out ⇇ "§\n"(2.power(minus))
     console.out ⇇ "§\n"(99)
 }

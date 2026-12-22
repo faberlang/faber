@@ -8,10 +8,10 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int ∪ none descending ← reduce via min from 3 … -1 let k { return k * 2 }
-    let int ∪ none empty ← reduce via max from 2 ‥ 2
-    let int ∪ none implied ← reduce via min inclusive -1
-    let int ∪ none filtered ← reduce via max from 3 … -1 let k if false { return k }
+    let signed ∪ none descending ← reduce via min from 3 … -1 let k { return k * 2 }
+    let signed ∪ none empty ← reduce via max from 2 ‥ 2
+    let signed ∪ none implied ← reduce via min inclusive -1
+    let signed ∪ none filtered ← reduce via max from 3 … -1 let k if false { return k }
     console.out ⇇ "§\n"(descending coalesce 6)
     console.out ⇇ "§\n"(empty coalesce 7)
     console.out ⇇ "§\n"(implied coalesce 8)

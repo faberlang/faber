@@ -17,12 +17,12 @@ functio ex_textus(textus err) → Erratum {
     redde finge Indicis ∷ Erratum
 }
 
-functio lege(numerus i) → f32 ⇥ Erratum {
+functio lege(signatus i) → f32 ⇥ Erratum {
     varia tf32[2] t ← tf32[2] {}
     redde t.accipe([i])
 }
 
-functio lege_vel(numerus i) → f32 ⇥ Erratum {
+functio lege_vel(signatus i) → f32 ⇥ Erratum {
     varia tf32[2] t ← tf32[2] {}
     redde t.accipe([i]) ⊥ 7.0
 }

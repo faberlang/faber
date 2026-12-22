@@ -6,7 +6,7 @@ diagnostics = ["E0933"]
 +++ faber
 importa ex "norma:console"
 
-genus Arbor { varia numerus magnitudo }
+genus Arbor { varia signatus magnitudo }
 functio f(Arbor a) → vacuum {
     itera ex a sit n {
         console.out ⇇ "§\n"(n)

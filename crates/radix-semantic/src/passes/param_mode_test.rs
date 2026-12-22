@@ -28,7 +28,7 @@ fn closure_params_derive_modes_from_type_position_markers() {
     let fixture = analyze_ok_la(
         r"
 incipit {
-    sit _ f ← functio (de lista<numerus> a, varia lista<numerus> b, own lista<numerus> c, copy lista<numerus> d) ∴ a
+    sit _ f ← functio (de lista<signatus> a, varia lista<signatus> b, own lista<signatus> c, copy lista<signatus> d) ∴ a
 }
 ",
     );
@@ -64,7 +64,7 @@ fn unmarked_closure_params_stay_owned() {
     let fixture = analyze_ok_la(
         r"
 incipit {
-    sit _ f ← functio (lista<numerus> a, numerus n) ∴ n
+    sit _ f ← functio (lista<signatus> a, signatus n) ∴ n
 }
 ",
     );
@@ -78,7 +78,7 @@ incipit {
 fn fn_type_params_grow_mode_slots() {
     let fixture = analyze_ok_la(
         r"
-typus Handler = (de textus, own lista<numerus>, numerus) → vacuum
+typus Handler = (de textus, own lista<signatus>, signatus) → vacuum
 ",
     );
     // The `Handler` alias resolves to a `Type::Func`; find the func signature
@@ -102,7 +102,7 @@ typus Handler = (de textus, own lista<numerus>, numerus) → vacuum
 fn parameter_prefix_is_a_parse_error() {
     let result = analyze_source_la(
         r"
-functio legacy(ex lista<numerus> values) → vacuum {
+functio legacy(ex lista<signatus> values) → vacuum {
     redde
 }
 ",
@@ -118,7 +118,7 @@ functio legacy(ex lista<numerus> values) → vacuum {
 fn scalar_mut_parameter_marker_is_admitted() {
     let result = analyze_ok_la(
         r"
-functio bump(varia numerus value) → vacuum {
+functio bump(varia signatus value) → vacuum {
     value ← value + 1
 }
 ",
@@ -146,7 +146,7 @@ functio bump(varia numerus value) → vacuum {
 fn scalar_own_and_copy_parameter_markers_remain_rejected() {
     for marker in ["own", "copy"] {
         let result = analyze_source_la(&format!(
-            "functio reject({marker} numerus value) → vacuum {{ redde }}"
+            "functio reject({marker} signatus value) → vacuum {{ redde }}"
         ));
         assert!(
             result
@@ -164,7 +164,7 @@ fn scalar_own_and_copy_parameter_markers_remain_rejected() {
 fn scalar_function_type_mut_marker_is_admitted() {
     let fixture = analyze_ok_la(
         r"
-typus Handler = (varia numerus) → vacuum
+typus Handler = (varia signatus) → vacuum
 ",
     );
     let signature = (0..fixture.types.type_count()).find_map(|index| {
@@ -180,6 +180,6 @@ typus Handler = (varia numerus) → vacuum
     assert!(matches!(
         fixture.types.get(signature.params[0].ty),
         Type::Ref(SemanticMutability::Mutable, inner)
-            if matches!(fixture.types.get(*inner), Type::Primitive(crate::Primitive::Int))
+            if matches!(fixture.types.get(*inner), Type::Primitive(crate::Primitive::Signed))
     ));
 }

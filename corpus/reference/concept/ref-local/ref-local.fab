@@ -17,10 +17,10 @@ import from "norma:console"
 # to another place; a write through the name is refused.
 
 class Cell {
-    mut int value
+    mut signed value
 }
 
-fn pick(ref Cell x, ref Cell y, bool first) → int {
+fn pick(ref Cell x, ref Cell y, bool first) → signed {
     ref Cell cur ← x
 
     if first ≡ false {

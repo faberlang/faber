@@ -16,13 +16,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn count<T>(list<T, [1 … ∞]> xs) → int {
+fn count<T>(list<T, [1 … ∞]> xs) → signed {
     return xs.length()
 }
 
 main {
-    let list<int, [1 … ∞]> xs ← [7]
-    console.out ⇇ "§\n"(count<int>(xs))
+    let list<signed, [1 … ∞]> xs ← [7]
+    console.out ⇇ "§\n"(count<signed>(xs))
 }
 
 +++ text stdout

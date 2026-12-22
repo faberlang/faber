@@ -9,7 +9,7 @@ importa ex "norma:console"
 
 genus Res {
     varia textus nomen
-    varia numerus clavis
+    varia signatus clavis
 }
 
 functio nomina(lista<Res> res) → lista<textus> {
@@ -17,8 +17,8 @@ functio nomina(lista<Res> res) → lista<textus> {
 }
 
 incipit {
-    varia lista<numerus> numeri ← [3, 1, 2]
-    sit lista<numerus> copia_desc ← numeri.ordinata<via descendens>()
+    varia lista<signatus> numeri ← [3, 1, 2]
+    sit lista<signatus> copia_desc ← numeri.ordinata<via descendens>()
     console.out ⇇ "§\n"(copia_desc)
     console.out ⇇ "§\n"(numeri)
     numeri.ordina<via descendens>()

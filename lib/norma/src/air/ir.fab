@@ -21,7 +21,7 @@ enum SymConst {
 @ public
 union AirLiteral {
     Int {
-        int value
+        signed value
     },
     Float {
         string hex
@@ -100,14 +100,14 @@ union FieldKey {
         string name
     },
     Position {
-        int index
+        signed index
     }
 }
 
 @ public
 class StructField {
     let string name
-    let int value
+    let signed value
 }
 
 @ public
@@ -142,14 +142,14 @@ union TensorOp {
     MatMul,
     Transpose,
     Permute {
-        list<int> axes
+        list<signed> axes
     },
     Concat {
-        int axis
+        signed axis
     },
     SliceAxis {
-        int axis
-        int index
+        signed axis
+        signed index
     },
     Fill,
     Expand,
@@ -162,38 +162,38 @@ union TensorOp {
     Tanh,
     Softmax,
     LogSumExp {
-        int axis
+        signed axis
     },
     LogSumExpVjp {
-        int axis
+        signed axis
     },
     LayerNorm {
-        int axis
+        signed axis
         string epsilon_bits
         bool has_gamma
         bool has_beta
     },
     SumAxis {
-        int axis
+        signed axis
     },
     CrossEntropy,
     CrossEntropyInteger,
     CrossEntropyIntegerVjp,
     RmsNorm {
-        int axis
+        signed axis
         string ∪ none epsilon_bits
     },
     Rope {
-        int pos
-        int dim
+        signed pos
+        signed dim
     },
     BatchedAttention {
         AttentionPolicy policy
-        int kv_heads
-        int q_per_kv
-        int seq
-        int head_dim
-        int hidden
+        signed kv_heads
+        signed q_per_kv
+        signed seq
+        signed head_dim
+        signed hidden
     },
     Lt,
     Gt,
@@ -208,14 +208,14 @@ union TensorOp {
     Gather,
     ScatterAdd,
     IndexedGather {
-        int axis
+        signed axis
     },
     IndexedScatter {
-        int axis
+        signed axis
         ScatterPolicy policy
     },
     Scan {
-        int combine
+        signed combine
     },
     Detach
 }
@@ -253,11 +253,11 @@ union GroupWidth {
 @ public
 class ScaledContraction {
     let ScaledOrientation orientation
-    let int peer
-    let int element
-    let int weights
-    let int scales
-    let int ∪ none biases
+    let signed peer
+    let signed element
+    let signed weights
+    let signed scales
+    let signed ∪ none biases
     let AxisSize rows
     let AxisSize contracted
     let string groups
@@ -266,11 +266,11 @@ class ScaledContraction {
 
 @ public
 class RoutedContraction {
-    let int bank
-    let int ids
-    let int gates
-    let int x
-    let int result
+    let signed bank
+    let signed ids
+    let signed gates
+    let signed x
+    let signed result
     let list<AxisSize> extents
 }
 
@@ -278,17 +278,17 @@ class RoutedContraction {
 union AirPattern {
     Wildcard,
     Binding {
-        int def_id
+        signed def_id
         string name
     },
     Alias {
-        int def_id
+        signed def_id
         string name
-        int inner
+        signed inner
     },
     Variant {
-        int def_id
-        list<int> fields
+        signed def_id
+        list<signed> fields
     },
     Literal {
         AirLiteral literal
@@ -298,7 +298,7 @@ union AirPattern {
 @ public
 union AirExpr {
     Copy {
-        int value
+        signed value
     },
     Literal {
         AirLiteral literal
@@ -306,121 +306,121 @@ union AirExpr {
     Unit,
     Unary {
         UnOp op
-        int operand
+        signed operand
     },
     Binary {
         BinOp op
-        int lhs
-        int rhs
+        signed lhs
+        signed rhs
     },
     Field {
-        int object
+        signed object
         FieldKey key
     },
     Index {
-        int object
-        int index
+        signed object
+        signed index
     },
     Range {
-        int start
-        int end
-        int ∪ none step
+        signed start
+        signed end
+        signed ∪ none step
     },
     Array {
-        list<int> values
+        list<signed> values
     },
     Struct {
-        int def_id
+        signed def_id
         list<StructField> fields
     },
     Record {
         list<StructField> fields
     },
     Tuple {
-        list<int> values
+        list<signed> values
     },
     Block {
-        int block
+        signed block
     },
     If {
-        int cond
-        int then_block
-        int ∪ none else_block
+        signed cond
+        signed then_block
+        signed ∪ none else_block
     },
     Match {
-        list<int> scrutinees
-        list<int> arms
+        list<signed> scrutinees
+        list<signed> arms
     },
     Call {
-        int callee
-        list<int> args
+        signed callee
+        list<signed> args
     },
     TensorOp {
         TensorOp op
-        list<int> args
+        list<signed> args
     },
     ScaledContraction {
         ScaledContraction contract
-        list<int> args
+        list<signed> args
     },
     RoutedContraction {
         RoutedContraction contract
-        list<int> args
+        list<signed> args
     },
     ShapeSize {
-        int shape
-        int ∪ none axis
+        signed shape
+        signed ∪ none axis
     },
     Materialize {
         string width
-        int value
+        signed value
     }
 }
 
 @ public
 class AirParam {
-    let int value
-    let int source
+    let signed value
+    let signed source
     let string ∪ none name
-    let int ty
+    let signed ty
     let types.ParamMode mode
     let types.Span span
 }
 
 @ public
 class AirBlock {
-    let list<int> bindings
-    let int ∪ none result
+    let list<signed> bindings
+    let signed ∪ none result
     let types.Span span
 }
 
 @ public
 class AirBinding {
-    let int value
-    let int expr
-    let int ty
+    let signed value
+    let signed expr
+    let signed ty
     let types.Span span
-    let int origin
+    let signed origin
     let types.OriginRole role
 }
 
 @ public
 class AirMatchArm {
-    let list<int> patterns
-    let int body
+    let list<signed> patterns
+    let signed body
     let types.Span span
 }
 
 @ public
 class AirFunction {
-    let int id
-    let int source
+    let signed id
+    let signed source
     let string name
     let list<AirParam> params
-    let int body
-    let int return_ty
+    let signed body
+    let signed return_ty
     let types.Span span
-    let int origin
+    let signed origin
     let types.OriginRole role
     let bool device
     let list<AirBlock> blocks
@@ -591,7 +591,7 @@ fn tensor_op_name(TensorOp op) → string {
 }
 
 @ public
-fn tensor_op_fixed_arity(TensorOp op) → int ∪ none {
+fn tensor_op_fixed_arity(TensorOp op) → signed ∪ none {
     match op {
         case TensorOp.Cast then return 1
         case TensorOp.Neg then return 1
@@ -640,7 +640,7 @@ fn tensor_op_fixed_arity(TensorOp op) → int ∪ none {
         case TensorOp.IndexedScatter let ?, ? then return 3
         case TensorOp.BatchedAttention let ?, ?, ?, ?, ?, ? then return 4
         case TensorOp.LayerNorm let ?, ?, has_gamma, has_beta {
-            mut int count ← 1
+            mut signed count ← 1
 
             if has_gamma then count ↑
 

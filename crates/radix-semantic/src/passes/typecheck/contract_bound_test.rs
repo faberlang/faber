@@ -10,23 +10,23 @@ use crate::test_support;
 
 const CONTRACT: &str = "\
 implendum Comparabile<T> {
-    functio confer(T alius) → numerus
+    functio confer(T alius) → signatus
 }
 
 genus Arca implet Comparabile<Arca> {
-    varia numerus pondus
+    varia signatus pondus
 
-    functio confer(Arca alius) → numerus { redde ego.pondus - alius.pondus }
+    functio confer(Arca alius) → signatus { redde ego.pondus - alius.pondus }
 }
 
 genus Saccus implet Comparabile<Saccus> {
-    varia numerus massa
+    varia signatus massa
 
-    functio confer(Saccus alius) → numerus { redde ego.massa - alius.massa }
+    functio confer(Saccus alius) → signatus { redde ego.massa - alius.massa }
 }
 
 genus Lapis {
-    varia numerus massa
+    varia signatus massa
 }
 
 functio maior<T implet Comparabile<T>>(T a, T b) → T {
@@ -69,8 +69,8 @@ fn non_conforming_type_names_type_and_contract() {
 fn contract_with_other_arguments_does_not_satisfy_the_bound() {
     test_support::assert_rejects_with_id_la(
         &with_contract(
-            "genus Mixtum implet Comparabile<Arca> {\n    varia numerus m\n\n    \
-             functio confer(Arca alius) → numerus { redde 0 }\n}\n\n\
+            "genus Mixtum implet Comparabile<Arca> {\n    varia signatus m\n\n    \
+             functio confer(Arca alius) → signatus { redde 0 }\n}\n\n\
              incipit {\n    sit Mixtum z ← maior(Mixtum { m = 1 }, Mixtum { m = 2 })\n    \
              nota z.m\n}\n",
         ),
@@ -97,9 +97,9 @@ fn unbounded_parameter_does_not_satisfy_a_bound_at_a_nested_call() {
 #[test]
 fn generic_contract_requires_its_type_arguments() {
     test_support::assert_rejects_with_id_and_args_la(
-        "implendum Comparabile<T> {\n    functio confer(T alius) → numerus\n}\n\n\
-         genus Arca implet Comparabile {\n    varia numerus pondus\n\n    \
-         functio confer(Arca alius) → numerus { redde 0 }\n}\n",
+        "implendum Comparabile<T> {\n    functio confer(T alius) → signatus\n}\n\n\
+         genus Arca implet Comparabile {\n    varia signatus pondus\n\n    \
+         functio confer(Arca alius) → signatus { redde 0 }\n}\n",
         radix_diagnostics::DiagnosticId::ImplementsContractArity,
         &[
             DiagnosticArg::new("contract", "Comparabile"),
@@ -128,12 +128,12 @@ fn implements_missing_method_names_record_contract_method() {
 fn interface_assoc_size_rows_and_checked_supplies_are_accepted() {
     test_support::assert_accepts_la("implendum Forma { fixum magnitudo N }");
     test_support::assert_accepts_la(
-        "implendum Forma { fixum magnitudo N functio lege() → numerus } genus P implet Forma { fixum magnitudo N = 1 functio lege() → numerus { redde 1 } }",
+        "implendum Forma { fixum magnitudo N functio lege() → signatus } genus P implet Forma { fixum magnitudo N = 1 functio lege() → signatus { redde 1 } }",
     );
     test_support::assert_accepts_la(
-        "implendum Forma { fixum magnitudo N functio lege() → numerus } genus P<magnitudo D> implet Forma { fixum magnitudo N = D functio lege() → numerus { redde 1 } }",
+        "implendum Forma { fixum magnitudo N functio lege() → signatus } genus P<magnitudo D> implet Forma { fixum magnitudo N = D functio lege() → signatus { redde 1 } }",
     );
-    test_support::assert_accepts_la("implendum Forma { functio lege() → numerus }");
+    test_support::assert_accepts_la("implendum Forma { functio lege() → signatus }");
 }
 
 #[test]
@@ -185,13 +185,13 @@ fn contract_bound_receiver_is_independent_of_contract_type_argument() {
     use radix_types::{Primitive, Type};
 
     let source = "\
-implendum Comparabile<T> { functio confer(T alius) → numerus }
+implendum Comparabile<T> { functio confer(T alius) → signatus }
 \
-genus Arca implet Comparabile<numerus> {
-    functio confer(numerus alius) → numerus { redde alius }
+genus Arca implet Comparabile<signatus> {
+    functio confer(signatus alius) → signatus { redde alius }
 }
 \
-functio f<U implet Comparabile<numerus>>(U a) → numerus { redde a.confer(1) }
+functio f<U implet Comparabile<signatus>>(U a) → signatus { redde a.confer(1) }
 ";
     let fixture = test_support::analyze_ok_la(source);
     let module = fixture.hir.as_ref().expect("analyzed HIR");
@@ -211,7 +211,7 @@ functio f<U implet Comparabile<numerus>>(U a) → numerus { redde a.confer(1) }
     assert_eq!(bounds[0].args.len(), 1);
     assert_eq!(
         types.get(bounds[0].args[0]),
-        &Type::Primitive(Primitive::Int)
+        &Type::Primitive(Primitive::Signed)
     );
     assert_eq!(
         types.get(function.params[0].ty),
@@ -226,11 +226,11 @@ fn contract_bound_receiver_exists_without_contract_type_arguments() {
     use radix_types::Type;
 
     let source = "\
-implendum Nominatum { functio nomen() → numerus }
+implendum Nominatum { functio nomen() → signatus }
 \
-genus Arca implet Nominatum { functio nomen() → numerus { redde 1 } }
+genus Arca implet Nominatum { functio nomen() → signatus { redde 1 } }
 \
-functio f<U implet Nominatum>(U a) → numerus { redde a.nomen() }
+functio f<U implet Nominatum>(U a) → signatus { redde a.nomen() }
 ";
     let fixture = test_support::analyze_ok_la(source);
     let module = fixture.hir.as_ref().expect("analyzed HIR");
@@ -291,7 +291,7 @@ fn interface_assoc_size_missing_conformance_reports_name() {
 #[test]
 fn interface_assoc_size_ordinary_const_is_not_supply() {
     test_support::assert_rejects_with_id_and_args_la(
-        "implendum Forma { fixum magnitudo N } genus P implet Forma { fixum numerus N = 3 }",
+        "implendum Forma { fixum magnitudo N } genus P implet Forma { fixum signatus N = 3 }",
         radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize,
         &[
             DiagnosticArg::new("genus", "P"),
@@ -304,7 +304,7 @@ fn interface_assoc_size_ordinary_const_is_not_supply() {
 #[test]
 fn interface_assoc_size_instance_field_is_not_supply() {
     test_support::assert_rejects_with_id_and_args_la(
-        "implendum Forma { fixum magnitudo N } genus P implet Forma { varia numerus N }",
+        "implendum Forma { fixum magnitudo N } genus P implet Forma { varia signatus N }",
         radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize,
         &[
             DiagnosticArg::new("genus", "P"),
@@ -316,7 +316,7 @@ fn interface_assoc_size_instance_field_is_not_supply() {
 
 #[test]
 fn interface_assoc_size_missing_from_second_contract_reports_its_owner() {
-    let source = "implendum Forma { fixum magnitudo N } implendum Mensura { fixum magnitudo M } genus P implet Forma, Mensura { varia numerus M }";
+    let source = "implendum Forma { fixum magnitudo N } implendum Mensura { fixum magnitudo M } genus P implet Forma, Mensura { varia signatus M }";
     for (contract, size) in [("Forma", "N"), ("Mensura", "M")] {
         test_support::assert_rejects_with_id_and_args_la(
             source,
@@ -351,7 +351,7 @@ fn assoc_size_imported_unavailable_requirements_fail_closed() {
                     mutates_receiver: Some(false),
                     type_params: Vec::new(),
                     params: Vec::new(),
-                    ret: Box::new(InterfaceTypeSnapshot::Primitive(crate::Primitive::Int)),
+                    ret: Box::new(InterfaceTypeSnapshot::Primitive(crate::Primitive::Signed)),
                     err: None,
                     is_async: false,
                     is_generator: false,
@@ -372,7 +372,7 @@ fn assoc_size_imported_unavailable_requirements_fail_closed() {
         }),
     });
     let result = test_support::analyze_source_with_import_contract_la(
-        "importa ex \"./lib\" fixum Forma\n\ngenus P implet Forma { varia numerus x }",
+        "importa ex \"./lib\" fixum Forma\n\ngenus P implet Forma { varia signatus x }",
         BTreeMap::from([(
             "./lib".to_owned(),
             BTreeMap::from([("Forma".to_owned(), VisibilityTier::Public)]),
@@ -405,7 +405,7 @@ fn assoc_size_imported_requirements_check_supply_and_known_empty() {
         (vec!["N"], "fixum magnitudo N = 4", None),
         (
             vec!["N"],
-            "fixum numerus N = 4",
+            "fixum signatus N = 4",
             Some(radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize),
         ),
         (vec![], "", None),

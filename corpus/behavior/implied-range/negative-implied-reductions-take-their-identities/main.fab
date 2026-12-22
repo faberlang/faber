@@ -10,7 +10,7 @@ import from "norma:console"
 # A negative implied bound reduces to the operator's identity: the fold sees
 # no elements, and an extrema reduction yields none.
 main {
-    let int under ← -3
+    let signed under ← -3
 
     console.out ⇇ "§\n"(reduce via sum exclusive under)
     console.out ⇇ "§\n"(reduce via product inclusive -1)

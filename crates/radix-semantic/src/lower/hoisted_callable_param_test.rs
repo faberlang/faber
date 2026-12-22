@@ -4,8 +4,8 @@ use radix_hir::{HirExpression, HirExpressionKind, HirParamMode, visit::HirVisito
 #[test]
 fn callable_parameter_modes_follow_hoisted_union_markers() {
     let source = r#"
-fn test((mut list<int> ∪ none, ref list<int> ∪ none, list<int> ∪ none, mut list<int>) → void callback) → void {
-    let _ closure ← fn (mut list<int> ∪ none a, ref list<int> ∪ none b, list<int> ∪ none c, mut list<int> d) → void {}
+fn test((mut list<signed> ∪ none, ref list<signed> ∪ none, list<signed> ∪ none, mut list<signed>) → void callback) → void {
+    let _ closure ← fn (mut list<signed> ∪ none a, ref list<signed> ∪ none b, list<signed> ∪ none c, mut list<signed> d) → void {}
 }
 "#;
     let pack =

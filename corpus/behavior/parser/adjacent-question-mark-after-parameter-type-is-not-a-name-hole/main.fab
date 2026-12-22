@@ -4,5 +4,5 @@ locale = "la"
 diagnostics = ["E0428"]
 
 +++ faber
-functio find(numerus?) → vacuum {
+functio find(signatus?) → vacuum {
 }

@@ -72,22 +72,24 @@ fn write_diamond_package(root: &Path, base_val: i64) {
     .unwrap();
     fs::write(
         src.join("shared.fab"),
-        format!("+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → int {{ return {base_val} }}\n"),
+        format!(
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → signed {{ return {base_val} }}\n"
+        ),
     )
     .unwrap();
     fs::write(
         src.join("left.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → int { return shared.base() + 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → signed { return shared.base() + 1 }\n",
     )
     .unwrap();
     fs::write(
         src.join("right.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → int { return shared.base() + 3 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → signed { return shared.base() + 3 }\n",
     )
     .unwrap();
     fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let int total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let signed total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n",
     )
     .unwrap();
 }
@@ -1073,7 +1075,7 @@ fn warning_bearing_build_publishes_and_replays_exact_warnings() {
     .unwrap();
     fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nmain { let int unused_val ← 42 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nmain { let signed unused_val ← 42 }\n",
     )
     .unwrap();
     let plugin_dir = dir.path().join("bin");
@@ -1132,10 +1134,10 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
         "[package]\nname = \"w0046pkg\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[check]\ncomplexity-budget = 0\n",
     )
     .unwrap();
-    let shared_src = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(int n) → int {\n  if n ≻ 0 { return n + 1 }\n  if n ≺ 0 { return n - 1 }\n  return 2\n}\n";
-    let left_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → int { return shared.base(2) + 1 }\n";
-    let right_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → int { return shared.base(3) + 3 }\n";
-    let main_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let int total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n";
+    let shared_src = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(signed n) → signed {\n  if n ≻ 0 { return n + 1 }\n  if n ≺ 0 { return n - 1 }\n  return 2\n}\n";
+    let left_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → signed { return shared.base(2) + 1 }\n";
+    let right_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → signed { return shared.base(3) + 3 }\n";
+    let main_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let signed total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n";
     fs::write(src.join("shared.fab"), shared_src).unwrap();
     fs::write(src.join("left.fab"), left_src).unwrap();
     fs::write(src.join("right.fab"), right_src).unwrap();
@@ -1223,7 +1225,7 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
     // unchanged with W0046.
     fs::write(
         src.join("right.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → int { return shared.base(4) + 5 }\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → signed { return shared.base(4) + 5 }\n",
     )
     .unwrap();
     let clean_inc = faber_cmd(&plugin_dir)
@@ -1277,7 +1279,7 @@ fn preflight_error_never_invokes_plugin_and_never_serves_stale_cache() {
     // Introduce a compile error in shared.fab: must miss, fail preflight, and NOT launch plugin.
     fs::write(
         pkg.join("src/shared.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → int { return \"not-an-int\" }\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → signed { return \"not-an-int\" }\n",
     )
     .unwrap();
     let err_counts_path = dir.path().join("err.json");

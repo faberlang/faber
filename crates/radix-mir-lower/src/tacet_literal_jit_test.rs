@@ -17,15 +17,15 @@ use radix_target::Target;
 #[test]
 fn void_pass_literal_executes_inline_fault_recovery_and_conditionals_on_clif_jit() {
     let source = r#"
-fn step_or_fail(bool fail, mut list<int> log, int tag) → void ⇥ string {
+fn step_or_fail(bool fail, mut list<signed> log, signed tag) → void ⇥ string {
     if fail {
         throw "fault"
     }
     log.append(tag)
 }
 
-fn probe() → int {
-    mut list<int> log ← empty
+fn probe() → signed {
+    mut list<signed> log ← empty
     let void unit ← pass
     step_or_fail(false, mut log, 10) ⊥ pass
     step_or_fail(true, mut log, 99) ⊥ pass

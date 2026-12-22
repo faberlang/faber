@@ -53,8 +53,8 @@ Every spliced member must have the literal's element type.
 import from "norma:console"
 
 main {
-    let list<int> media ← [2, 3]
-    let list<int> numeri ← [1, spread media, 4]
+    let list<signed> media ← [2, 3]
+    let list<signed> numeri ← [1, spread media, 4]
 
     for from numeri let n {
         console.out ⇇ "§\n"(n)

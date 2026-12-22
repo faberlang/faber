@@ -39,8 +39,8 @@ fn matmul<size R, size K>(tensor<f32, [R, K]> w, tensor<f32, [K]> x, mut tensor<
 }
 
 main {
-    let int row_count ← 2
-    let int inner_count ← 5
+    let signed row_count ← 2
+    let signed inner_count ← 5
     let size R ← row_count
     let size K ← inner_count
     mut tensor<f32, [R, K]> w ← tensor<f32, [R, K]> {}

@@ -48,7 +48,7 @@ import from "norma:console"
 
 schema Persona {
     column string nomen
-    column int aetas
+    column signed aetas
 }
 
 main {

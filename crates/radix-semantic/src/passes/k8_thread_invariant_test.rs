@@ -36,9 +36,9 @@ fn rejected(source: &str, reason: &str) {
 fn row(statement: &str) -> String {
     format!(
         r"incipit {{
-    varia tensor<numerus, [3]> row ← vacua
-    varia tensor<numerus, [3, 3]> cache ← vacua
-    sit numerus pos ← 1
+    varia tensor<signatus, [3]> row ← vacua
+    varia tensor<signatus, [3, 3]> cache ← vacua
+    sit signatus pos ← 1
     itera ex row apud [j] filum lane sit value {{
         {statement}
     }}
@@ -50,10 +50,10 @@ fn row(statement: &str) -> String {
 fn plane(statement: &str) -> String {
     format!(
         r"incipit {{
-    varia tensor<numerus, [2]> rows ← vacua
-    varia tensor<numerus, [3]> cols ← vacua
-    varia tensor<numerus, [2, 3, 3]> cube ← vacua
-    sit numerus pos ← 1
+    varia tensor<signatus, [2]> rows ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
+    varia tensor<signatus, [2, 3, 3]> cube ← vacua
+    sit signatus pos ← 1
     itera ex rows apud [i] filum lane sit r {{
         itera ex cols apud [j] filum lane sit c {{
             {statement}
@@ -165,9 +165,9 @@ fn injective_offset_writes_accepted_and_racy_variants_rejected() {
     // [N, K] -> [C, K] offset row-write (kv_write_rows pattern).
     accepted(
         r"incipit {
-    varia tensor<numerus, [2, 3]> rows ← vacua
-    varia tensor<numerus, [4, 3]> cache ← vacua
-    sit numerus kwpos ← 1
+    varia tensor<signatus, [2, 3]> rows ← vacua
+    varia tensor<signatus, [4, 3]> cache ← vacua
+    sit signatus kwpos ← 1
     itera ex rows apud [n, j] filum lane sit v {
         cache[[kwpos + n, j]] ← v
     }
@@ -175,9 +175,9 @@ fn injective_offset_writes_accepted_and_racy_variants_rejected() {
     );
     accepted(
         r"incipit {
-    varia tensor<numerus, [2, 3]> rows ← vacua
-    varia tensor<numerus, [4, 3]> cache ← vacua
-    sit numerus kwpos ← 1
+    varia tensor<signatus, [2, 3]> rows ← vacua
+    varia tensor<signatus, [4, 3]> cache ← vacua
+    sit signatus kwpos ← 1
     itera ex rows apud [n, j] filum lane sit v {
         cache[[n - kwpos, j]] ← v
     }
@@ -201,8 +201,8 @@ fn injective_offset_writes_accepted_and_racy_variants_rejected() {
         r"incipit {
     sit tensor<i32, [2]> lanes ← vacua
     varia tensor<i32, [16]> scratch ← vacua
-    sit numerus kwpos ← lanes[0] ↦ numerus
-    sit numerus hi ← 4
+    sit signatus kwpos ← lanes[0] ↦ signatus
+    sit signatus hi ← 4
     itera ex lanes apud [k] filum lane sit v {
         itera ab 0‥hi sit j {
             scratch[[kwpos * 4 + k * 4 + j]] ← v
@@ -213,8 +213,8 @@ fn injective_offset_writes_accepted_and_racy_variants_rejected() {
     // Writing back to the source tensor at an offset is a read/write race.
     rejected(
         r"incipit {
-    varia tensor<numerus, [4, 3]> rows ← vacua
-    sit numerus kwpos ← 1
+    varia tensor<signatus, [4, 3]> rows ← vacua
+    sit signatus kwpos ← 1
     itera ex rows apud [n, j] filum lane sit v {
         rows[[kwpos + n, j]] ← v
     }
@@ -257,7 +257,7 @@ fn non_injective_or_reused_lane_coordinate_rejected() {
         "write_not_own_coordinate",
     );
     rejected(
-        &row("sit numerus q ← value\n cache[[pos, j + q]] ← value"),
+        &row("sit signatus q ← value\n cache[[pos, j + q]] ← value"),
         "write_not_own_coordinate",
     );
 }
@@ -280,7 +280,7 @@ fn every_lane_coordinate_is_required() {
 fn lane_local_components_are_not_invariant() {
     // A local declared inside the lane body differs per lane.
     rejected(
-        &row("sit numerus q ← value\n cache[[q, j]] ← value"),
+        &row("sit signatus q ← value\n cache[[q, j]] ← value"),
         "write_not_own_coordinate",
     );
     // So does a value read from the lane's element.
@@ -291,11 +291,11 @@ fn lane_local_components_are_not_invariant() {
     // The outer lane's local is not shared across the inner nest.
     rejected(
         r"incipit {
-    varia tensor<numerus, [2]> rows ← vacua
-    varia tensor<numerus, [3]> cols ← vacua
-    varia tensor<numerus, [2, 2, 3]> cube ← vacua
+    varia tensor<signatus, [2]> rows ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
+    varia tensor<signatus, [2, 2, 3]> cube ← vacua
     itera ex rows apud [i] filum lane sit r {
-        sit numerus q ← r
+        sit signatus q ← r
         itera ex cols apud [j] filum lane sit c {
             cube[[q, i, j]] ← c
         }
@@ -309,7 +309,7 @@ fn lane_local_components_are_not_invariant() {
 fn outer_local_still_cannot_be_written_in_the_body() {
     rejected(
         &row("pos ← pos + 1\n cache[[pos, j]] ← value")
-            .replace("sit numerus pos", "varia numerus pos"),
+            .replace("sit signatus pos", "varia signatus pos"),
         "outer_local_mutation",
     );
 }

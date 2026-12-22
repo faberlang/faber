@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0925"]
 
 +++ faber
-functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuum {
+functio declined(signatus n, lista<signatus> left, lista<signatus> right) → vacuum {
     itera ante n, ex left cum right filum lane sit i, a cum b { }
 }

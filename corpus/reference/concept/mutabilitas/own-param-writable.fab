@@ -55,34 +55,34 @@ marked \texttt{own}.
 import from "norma:console"
 
 class Cell {
-    mut int n = 0
+    mut signed n = 0
 
     fn bump() → void {
         self.n ← self.n + 1
     }
 }
 
-fn grow(own list<int> xs) → int {
+fn grow(own list<signed> xs) → signed {
     xs.append(9)
     return xs.length()
 }
 
-fn rebuild(own list<int> xs) → int {
+fn rebuild(own list<signed> xs) → signed {
     xs ← [1, 2]
     return xs.length()
 }
 
-fn poke(own list<int> xs) → int {
+fn poke(own list<signed> xs) → signed {
     xs[0] ← 7
     return xs[0]
 }
 
-fn store(own Cell c) → int {
+fn store(own Cell c) → signed {
     c.n ← 5
     return c.n
 }
 
-fn step(own Cell c) → int {
+fn step(own Cell c) → signed {
     c.bump()
     c.bump()
     return c.n

@@ -13,5 +13,5 @@ main {
     console.write_line("§"(z))
     console.write_line("§"(z ⇒ 128))
     console.write_line("§"(x ⊻ (x ⇒ 64)))
-    console.write_line("§"(x ↦ int ⊥ 7))
+    console.write_line("§"(x ↦ signed ⊥ 7))
 }

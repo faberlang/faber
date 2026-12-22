@@ -85,12 +85,12 @@ kernel mean_lin_8x40x64(tf32[8, 40] x, tf32[40, 64] w, tf32[8, 64] b) → f32 {
 }
 
 # Entry (i, j) of a rows × cols matrix: ((i⋅a + j⋅b + c) mod m) - off.
-fn fill(int rows, int cols, int a, int b, int c, int m, int off) → list<f32> {
+fn fill(signed rows, signed cols, signed a, signed b, signed c, signed m, signed off) → list<f32> {
     mut list<f32> out ← empty
 
     for exclusive rows let i {
         for exclusive cols let j {
-            let int v ← (i * a + j * b + c) % m - off
+            let signed v ← (i * a + j * b + c) % m - off
             out.append(v ↦ f32)
         }
     }

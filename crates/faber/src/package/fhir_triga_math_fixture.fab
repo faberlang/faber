@@ -14,7 +14,7 @@
 
 # --- LANE AND SCALAR HELPERS ---
 
-fn basis3(int index) → vector<f32, size 3> {
+fn basis3(signed index) → vector<f32, size 3> {
     if index ≡ 0 then return [1.0, 0.0, 0.0] ↦ vector<f32, size 3>
 
     if index ≡ 1 then return [0.0, 1.0, 0.0] ↦ vector<f32, size 3>
@@ -22,7 +22,7 @@ fn basis3(int index) → vector<f32, size 3> {
     return [0.0, 0.0, 1.0] ↦ vector<f32, size 3>
 }
 
-fn basis4(int index) → vector<f32, size 4> {
+fn basis4(signed index) → vector<f32, size 4> {
     if index ≡ 0 then return [1.0, 0.0, 0.0, 0.0] ↦ vector<f32, size 4>
 
     if index ≡ 1 then return [0.0, 1.0, 0.0, 0.0] ↦ vector<f32, size 4>
@@ -133,12 +133,12 @@ fn matrix_from_columns(vector<f32, size 4> c0, vector<f32, size 4> c1, vector<f3
 }
 
 @ public
-fn matrix_column(matrix<f32, [4, 4]> m, int index) → vector<f32, size 4> {
+fn matrix_column(matrix<f32, [4, 4]> m, signed index) → vector<f32, size 4> {
     return m.apply(basis4(index))
 }
 
 @ public
-fn matrix_element(matrix<f32, [4, 4]> m, int row, int col) → f32 {
+fn matrix_element(matrix<f32, [4, 4]> m, signed row, signed col) → f32 {
     return matrix_column(m, col).dot(basis4(row))
 }
 
@@ -255,19 +255,19 @@ fn affine_inverse(matrix<f32, [4, 4]> m) → matrix<f32, [4, 4]> ∪ none {
 class TransformPayload {
     mut list<f32> values
 
-    fn float_count() → int ∪ none {
+    fn float_count() → signed ∪ none {
         if self.values.length() ≢ 32 then return null
 
         return self.values.length()
     }
 
-    fn byte_count() → int ∪ none {
+    fn byte_count() → signed ∪ none {
         if self.values.length() ≢ 32 then return null
 
         return self.values.length() * 4
     }
 
-    fn model_value(int index) → f32 ∪ none {
+    fn model_value(signed index) → f32 ∪ none {
         if self.values.length() ≢ 32 then return null
 
         if index ≺ 0 or index ≽ 16 then return null
@@ -275,7 +275,7 @@ class TransformPayload {
         return self.values[index]
     }
 
-    fn view_projection_value(int index) → f32 ∪ none {
+    fn view_projection_value(signed index) → f32 ∪ none {
         if self.values.length() ≢ 32 then return null
 
         if index ≺ 0 or index ≽ 16 then return null
@@ -743,7 +743,7 @@ class RayBoxHit {
     mut vector<f32, size 3> point
     mut vector<f32, size 3> normal
 
-    fn hit_face_code() → int ∪ none {
+    fn hit_face_code() → signed ∪ none {
         let f32 nx ← self.normal.dot(basis3(0))
         let f32 ny ← self.normal.dot(basis3(1))
         let f32 nz ← self.normal.dot(basis3(2))
@@ -763,24 +763,24 @@ class RayBoxHit {
         return null
     }
 
-    fn hit_face_offset_x() → int ∪ none {
-        let int ∪ none code_result ← self.hit_face_code()
+    fn hit_face_offset_x() → signed ∪ none {
+        let signed ∪ none code_result ← self.hit_face_code()
 
         if code_result ⊨ none then return null
 
         return face_code_x_offset(code_result)
     }
 
-    fn hit_face_offset_y() → int ∪ none {
-        let int ∪ none code_result ← self.hit_face_code()
+    fn hit_face_offset_y() → signed ∪ none {
+        let signed ∪ none code_result ← self.hit_face_code()
 
         if code_result ⊨ none then return null
 
         return face_code_y_offset(code_result)
     }
 
-    fn hit_face_offset_z() → int ∪ none {
-        let int ∪ none code_result ← self.hit_face_code()
+    fn hit_face_offset_z() → signed ∪ none {
+        let signed ∪ none code_result ← self.hit_face_code()
 
         if code_result ⊨ none then return null
 
@@ -788,7 +788,7 @@ class RayBoxHit {
     }
 
     fn hit_face_facts() → FaceCodeFacts ∪ none {
-        let int ∪ none code_result ← self.hit_face_code()
+        let signed ∪ none code_result ← self.hit_face_code()
 
         if code_result ⊨ none then return null
 
@@ -887,23 +887,23 @@ class Ray {
 
 @ public
 class FaceCodeFacts {
-    mut int code
-    mut int axis_code
-    mut int opposite_code
-    mut int x_offset
-    mut int y_offset
-    mut int z_offset
+    mut signed code
+    mut signed axis_code
+    mut signed opposite_code
+    mut signed x_offset
+    mut signed y_offset
+    mut signed z_offset
     mut vector<f32, size 3> normal
     mut Color color
 }
 
 @ public
-fn face_code_valid(int code) → bool {
+fn face_code_valid(signed code) → bool {
     return code ≽ 1 and code ≼ 6
 }
 
 @ public
-fn face_code_axis_code(int code) → int ∪ none {
+fn face_code_axis_code(signed code) → signed ∪ none {
     if ¬ face_code_valid(code) then return null
 
     if code ≼ 2 then return 1
@@ -914,7 +914,7 @@ fn face_code_axis_code(int code) → int ∪ none {
 }
 
 @ public
-fn face_code_opposite(int code) → int ∪ none {
+fn face_code_opposite(signed code) → signed ∪ none {
     if ¬ face_code_valid(code) then return null
 
     if code % 2 ≡ 1 then return code + 1
@@ -923,10 +923,10 @@ fn face_code_opposite(int code) → int ∪ none {
 }
 
 @ public
-fn face_code_x_offset(int code) → int ∪ none {
+fn face_code_x_offset(signed code) → signed ∪ none {
     if ¬ face_code_valid(code) then return null
 
-    let int negative ← -1
+    let signed negative ← -1
 
     if code ≡ 1 then return negative
 
@@ -936,10 +936,10 @@ fn face_code_x_offset(int code) → int ∪ none {
 }
 
 @ public
-fn face_code_y_offset(int code) → int ∪ none {
+fn face_code_y_offset(signed code) → signed ∪ none {
     if ¬ face_code_valid(code) then return null
 
-    let int negative ← -1
+    let signed negative ← -1
 
     if code ≡ 3 then return negative
 
@@ -949,10 +949,10 @@ fn face_code_y_offset(int code) → int ∪ none {
 }
 
 @ public
-fn face_code_z_offset(int code) → int ∪ none {
+fn face_code_z_offset(signed code) → signed ∪ none {
     if ¬ face_code_valid(code) then return null
 
-    let int negative ← -1
+    let signed negative ← -1
 
     if code ≡ 5 then return negative
 
@@ -962,7 +962,7 @@ fn face_code_z_offset(int code) → int ∪ none {
 }
 
 @ public
-fn face_code_normal(int code) → vector<f32, size 3> ∪ none {
+fn face_code_normal(signed code) → vector<f32, size 3> ∪ none {
     if code ≡ 1 then return [-1.0, 0.0, 0.0] ↦ vector<f32, size 3>
 
     if code ≡ 2 then return [1.0, 0.0, 0.0] ↦ vector<f32, size 3>
@@ -979,7 +979,7 @@ fn face_code_normal(int code) → vector<f32, size 3> ∪ none {
 }
 
 @ public
-fn face_code_color(int code) → Color ∪ none {
+fn face_code_color(signed code) → Color ∪ none {
     if code ≡ 1 then return Color {r = 0.8, g = 0.1, b = 0.1}
 
     if code ≡ 2 then return Color {r = 1.0, g = 0.4, b = 0.4}
@@ -996,26 +996,26 @@ fn face_code_color(int code) → Color ∪ none {
 }
 
 @ public
-fn face_code_facts(int code) → FaceCodeFacts ∪ none {
+fn face_code_facts(signed code) → FaceCodeFacts ∪ none {
     if ¬ face_code_valid(code) then return null
 
-    let int ∪ none axis_result ← face_code_axis_code(code)
+    let signed ∪ none axis_result ← face_code_axis_code(code)
 
     if axis_result ⊨ none then return null
 
-    let int ∪ none opposite_result ← face_code_opposite(code)
+    let signed ∪ none opposite_result ← face_code_opposite(code)
 
     if opposite_result ⊨ none then return null
 
-    let int ∪ none x_offset_result ← face_code_x_offset(code)
+    let signed ∪ none x_offset_result ← face_code_x_offset(code)
 
     if x_offset_result ⊨ none then return null
 
-    let int ∪ none y_offset_result ← face_code_y_offset(code)
+    let signed ∪ none y_offset_result ← face_code_y_offset(code)
 
     if y_offset_result ⊨ none then return null
 
-    let int ∪ none z_offset_result ← face_code_z_offset(code)
+    let signed ∪ none z_offset_result ← face_code_z_offset(code)
 
     if z_offset_result ⊨ none then return null
 

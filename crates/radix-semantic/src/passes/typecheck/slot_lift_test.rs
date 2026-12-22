@@ -1,17 +1,17 @@
 use crate::test_support::analyze_source_la;
 
 fn prefix() -> &'static str {
-    r#"functio make<magnitudo H, magnitudo W>() → numerus { redde 1 }
+    r#"functio make<magnitudo H, magnitudo W>() → signatus { redde 1 }
 
 incipit {
-    sit numerus w ← 4
+    sit signatus w ← 4
 "#
 }
 
 #[test]
 fn slot_lift_runtime_value_is_captured() {
     let result = analyze_source_la(&format!(
-        "{}    sit numerus a ← make<magnitudo 3, magnitudo w>()\n}}",
+        "{}    sit signatus a ← make<magnitudo 3, magnitudo w>()\n}}",
         prefix()
     ));
     assert!(result.is_ok(), "{:?}", result.diagnostics);
@@ -31,7 +31,7 @@ fn slot_lift_runtime_value_is_captured() {
 #[test]
 fn slot_lift_bare_value_name_has_did_you_mean() {
     let result = analyze_source_la(&format!(
-        "{}    sit numerus a ← make<magnitudo 3, w>()\n}}",
+        "{}    sit signatus a ← make<magnitudo 3, w>()\n}}",
         prefix()
     ));
     assert!(

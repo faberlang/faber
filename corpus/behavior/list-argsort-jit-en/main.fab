@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [30, 10, 20, 10]
-    let list<int> indices ← xs.argsort()
+    let list<signed> xs ← [30, 10, 20, 10]
+    let list<signed> indices ← xs.argsort()
     console.out ⇇ "§\n"(indices)
-    let list<int> descending ← xs.argsort<via desc>()
+    let list<signed> descending ← xs.argsort<via desc>()
     console.out ⇇ "§\n"(descending)
     console.out ⇇ "§\n"(xs)
-    let list<int> vacant ← []
+    let list<signed> vacant ← []
     console.out ⇇ "§\n"(vacant.argsort())
     console.out ⇇ "§\n"(vacant.argsort<via desc>())
 }

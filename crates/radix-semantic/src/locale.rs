@@ -1358,10 +1358,17 @@ fn build_keyword_fallbacks(keywords: &BTreeMap<String, KeywordBinding>) -> Vec<&
 /// kind wins here; validation checks key/kind agreement and duplicate spellings,
 /// not uniqueness of family identities.
 fn build_type_surfaces(types: &BTreeMap<String, TypeBinding>) -> HashMap<TypeBindingKind, String> {
-    types
+    let mut surfaces: HashMap<TypeBindingKind, String> = types
         .values()
         .map(|binding| (binding.kind, binding.canonical.clone()))
-        .collect()
+        .collect();
+    // `Primitive::Int` is the numeric-family carrier behind the signed integer
+    // surface, and `numerus` is no longer a reader type row: display, placeholder,
+    // and formatter lookups share the `signatus` row's spelling.
+    if let Some(signed) = surfaces.get(&TypeBindingKind::ParamSigned).cloned() {
+        surfaces.insert(TypeBindingKind::Primitive(Primitive::Int), signed);
+    }
+    surfaces
 }
 
 /// Spelling (canonical + aliases) → Latin keyword registry key.
@@ -1609,10 +1616,15 @@ fn build_type_fallbacks(type_surfaces: &HashMap<TypeBindingKind, String>) -> Vec
 /// returns `ignotum` defensively rather than failing during emission.
 pub(crate) fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
     match kind {
-        TypeBindingKind::Primitive(primitive) => primitive_type_specs()
-            .iter()
-            .find(|spec| spec.canonical && spec.primitive == primitive)
-            .map_or("ignotum", |spec| spec.text),
+        TypeBindingKind::Primitive(primitive) => {
+            if primitive == Primitive::Int {
+                return "signatus";
+            }
+            primitive_type_specs()
+                .iter()
+                .find(|spec| spec.canonical && spec.primitive == primitive)
+                .map_or("ignotum", |spec| spec.text)
+        }
         TypeBindingKind::Collection(collection) => collection_type_specs()
             .iter()
             .find(|spec| spec.canonical && spec.kind == collection)
@@ -2553,6 +2565,11 @@ pub fn latin_locale_pack() -> LocalePack {
 fn latin_spec_type_bindings() -> BTreeMap<String, TypeBinding> {
     let mut types = BTreeMap::new();
     for spec in primitive_type_specs() {
+        // `numerus` is retired as a reader type word: the signed integer surface
+        // is `signatus`, added among the extra family rows below.
+        if spec.text == "numerus" {
+            continue;
+        }
         // Retain the scaffold's `_t` disambiguation for `modulus` so emission
         // and reparsing with this same pack use a registered type spelling.
         // Keyword/type validation is separate and does not itself require

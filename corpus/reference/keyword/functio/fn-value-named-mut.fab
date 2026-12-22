@@ -36,19 +36,19 @@ import from "norma:console"
 #   Runner: a call through a function value passes arguments exactly as a
 #   direct call does, so a `mut` parameter is written through to the caller.
 
-fn grow(mut list<int> xs) → void {
+fn grow(mut list<signed> xs) → void {
     xs.append(9)
 }
 
-fn apply((mut list<int>) → void f, mut list<int> xs) → void {
+fn apply((mut list<signed>) → void f, mut list<signed> xs) → void {
     f(mut xs)
 }
 
 main {
-    mut list<int> a ← [1, 2, 3]
+    mut list<signed> a ← [1, 2, 3]
     apply(grow, mut a)
     console.out ⇇ "§\n"(a)
-    let (mut list<int>) → void g ← grow
+    let (mut list<signed>) → void g ← grow
     g(mut a)
     console.out ⇇ "§\n"(a.length())
 }

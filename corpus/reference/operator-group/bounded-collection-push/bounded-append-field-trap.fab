@@ -21,7 +21,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Box {
-    mut list<int, [1]> values
+    mut list<signed, [1]> values
 }
 
 main {

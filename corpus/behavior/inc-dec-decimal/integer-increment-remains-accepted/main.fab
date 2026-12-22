@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 functio g() → vacuum {
-    varia numerus n ← 1
+    varia signatus n ← 1
     n ↑
 }

@@ -19,7 +19,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    let list<int> a ← [1, 2]
-    let list<int> b ← [1, 2, 3]
+    let list<signed> a ← [1, 2]
+    let list<signed> b ← [1, 2, 3]
     console.out ⇇ "§\n"(a ⊆ b)
 }

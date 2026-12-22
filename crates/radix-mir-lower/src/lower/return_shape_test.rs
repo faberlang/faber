@@ -147,23 +147,23 @@ fn named_type_trailing_defaults_validate_at_returns() {
 fn stored_failable_async_future_carrier_lowers() {
     let source = r#"
 fn flag(bool value) → bool { return value }
-fn fetch(bool fail) async → int ⇥ string {
+fn fetch(bool fail) async → signed ⇥ string {
     if fail { throw "bad" }
     return 42
 }
 fn store(bool fail) → async<int ⇥ string> {
     return fetch(flag(fail))
 }
-fn consume(async<int ⇥ string> pending) async → int ⇥ string {
-    let int value ↢ pending
+fn consume(async<int ⇥ string> pending) async → signed ⇥ string {
+    let signed value ↢ pending
     return value
 }
-fn caller(bool fail) async → int ⇥ string {
-    let int value ↢ consume(store(fail))
+fn caller(bool fail) async → signed ⇥ string {
+    let signed value ↢ consume(store(fail))
     return value
 }
-fn nested(bool fail) async → int ⇥ string {
-    let int value ↢ consume(fetch(fail))
+fn nested(bool fail) async → signed ⇥ string {
+    let signed value ↢ consume(fetch(fail))
     return value
 }
 main async {}
@@ -505,20 +505,20 @@ fn stored_failable_arrow_await_lowers() {
 #[test]
 fn stored_failable_literal_call_across_statement_lowers() {
     let source = r#"
-fn fetch(bool fail) async → int ⇥ string {
+fn fetch(bool fail) async → signed ⇥ string {
     if fail { throw "bad" }
     return 42
 }
-fn caller(bool ignored) async → int ⇥ string {
+fn caller(bool ignored) async → signed ⇥ string {
     let _ pending ← fetch(false)
-    let int marker ← 1
-    let int value ↢ pending
+    let signed marker ← 1
+    let signed value ↢ pending
     return value
 }
-fn failure() async → int ⇥ string {
+fn failure() async → signed ⇥ string {
     let _ pending ← fetch(true)
-    let int marker ← 2
-    let int value ↢ pending
+    let signed marker ← 2
+    let signed value ↢ pending
     return value
 }
 main async {}
@@ -526,50 +526,51 @@ main async {}
     lower_source_in("en", source, &["caller", "failure"]).expect("literal calls should lower");
     let inert_source = source
         .replace("fetch(false)", "fetch(ignored)")
-        .replace("let int marker ← 1", "let bool marker ← true");
+        .replace("let signed marker ← 1", "let bool marker ← true");
     lower_source_in("en", &inert_source, &["caller"]).expect("inert middle binding should lower");
     let captured_source = source.replace("fetch(false)", "fetch(ignored)");
     lower_source_in("en", &captured_source, &["caller"]).expect("boolean arguments should be captured");
     let mutation_source = source.replace(
-        "let _ pending ← fetch(false)\n    let int marker ← 1",
+        "let _ pending ← fetch(false)\n    let signed marker ← 1",
         "mut bool flag ← false\n    let _ pending ← fetch(flag)\n    flag ← true",
     );
     lower_source_in("en", &mutation_source, &["caller"]).expect("captured argument should survive mutation");
     let integers = r#"
-fn fetch(int number) async → int ⇥ string {
+fn fetch(signed number) async → signed ⇥ string {
     if number ≺ 0 { throw "bad" }
     return number
 }
-fn caller(int initial) async → int ⇥ string {
-    mut int number ← initial
+fn caller(signed initial) async → signed ⇥ string {
+    mut signed number ← initial
     let _ pending ← fetch(number)
     number ← 99
-    let int value ↢ pending
+    let signed value ↢ pending
     return value
 }
 main async {}
 "#;
     lower_source_in("en", integers, &["caller"]).expect("integer arguments should be captured");
     let floats = integers
-        .replace("int number", "float number")
-        .replace("int initial", "float initial")
+        .replace("signed number", "float number")
+        .replace("signed initial", "float initial")
         .replace("number ≺ 0", "number ≺ 0.0")
         .replace("number ← 99", "number ← 99.0")
         .replace("return number", "return 42");
     lower_source_in("en", &floats, &["caller"]).expect("float arguments should be captured");
-    let partial_default = integers.replace("fn fetch(int number)", "fn fetch(int number, bool fail coalesce false)");
+    let partial_default =
+        integers.replace("fn fetch(signed number)", "fn fetch(signed number, bool fail coalesce false)");
     lower_source_in("en", &partial_default, &["caller"])
         .expect("explicit arguments with a literal default should be captured");
     let texts = r#"
-fn fetch(string text) async → int ⇥ string {
+fn fetch(string text) async → signed ⇥ string {
     if text ≡ "bad" { throw "bad" }
     return 42
 }
-fn caller(string initial) async → int ⇥ string {
+fn caller(string initial) async → signed ⇥ string {
     mut string text ← initial
     let _ pending ← fetch(text)
     text ← "changed"
-    let int value ↢ pending
+    let signed value ↢ pending
     return value
 }
 main async {}
@@ -583,23 +584,23 @@ main async {}
         .replace("throw 'bad'", "throw \"bad\"");
     lower_source_in("en", &ascii, &["caller"]).expect("ascii arguments should be captured");
     let chars = r#"
-fn fetch(char c) async → int ⇥ string {
+fn fetch(char c) async → signed ⇥ string {
     if c ≡ 'a' { throw "bad" }
     return 42
 }
-fn caller(char initial) async → int ⇥ string {
+fn caller(char initial) async → signed ⇥ string {
     mut char c ← initial
     let _ pending ← fetch(c)
     c ← 'b'
-    let int value ↢ pending
+    let signed value ↢ pending
     return value
 }
 main async {}
 "#;
     lower_source_in("en", chars, &["caller"]).expect("char arguments should be captured");
-    let returned = integers.replace("let int value ↢ pending\n    return value", "return await pending");
+    let returned = integers.replace("let signed value ↢ pending\n    return value", "return await pending");
     lower_source_in("en", &returned, &["caller"]).expect("return-await of stored carrier should lower");
-    let discarded = integers.replace("let int value ↢ pending\n    return value", "await pending\n    return 42");
+    let discarded = integers.replace("let signed value ↢ pending\n    return value", "await pending\n    return 42");
     lower_source_in("en", &discarded, &["caller"]).expect("discarded await of stored carrier should lower");
     let arrow = include_str!("../../../../corpus/behavior/async-await/arrow-exspecta-failable/main.fab");
     lower_source(corpus_body(arrow), &["caller"]).expect("arrow-await stored carrier should lower");
@@ -608,14 +609,14 @@ main async {}
         .replace("fetch(false)", "fetch()");
     lower_source_in("en", &default_source, &["caller"]).expect("literal default can be deferred");
     let list_argument = r#"
-fn fetch(list<int> values, bool fail) async → int ⇥ string {
+fn fetch(list<signed> values, bool fail) async → signed ⇥ string {
     if fail { throw "bad" }
     return 42
 }
-fn caller(bool fail) async → int ⇥ string {
+fn caller(bool fail) async → signed ⇥ string {
     let _ pending ← fetch([1, 2], fail)
-    let int marker ← 1
-    let int value ↢ pending
+    let signed marker ← 1
+    let signed value ↢ pending
     return value
 }
 main async {}
@@ -625,7 +626,7 @@ main async {}
         "fn flag() → bool {{ return false }}\n{}",
         list_argument
             .replace("fetch([1, 2], fail)", "fetch([1, 2], flag())")
-            .replace("let int marker ← 1", "let bool marker ← flag()"),
+            .replace("let signed marker ← 1", "let bool marker ← flag()"),
     );
     with_lowered_in("en", &mixed_list, |lowered| {
         let caller = lowered
@@ -680,7 +681,7 @@ main async {}
     })
     .expect("scalar defaults must be captured after explicit mixed arguments");
     let nonliteral_list = mixed_list.replace("[1, 2]", "[1, iflag()]");
-    let nonliteral_list = format!("fn iflag() → int {{ return 2 }}\n{nonliteral_list}");
+    let nonliteral_list = format!("fn iflag() → signed {{ return 2 }}\n{nonliteral_list}");
     let errors = lower_source_in("en", &nonliteral_list, &[])
         .expect_err("effectful list elements cannot be deferred across effects");
     assert!(
@@ -689,28 +690,28 @@ main async {}
             .any(|error| error.issue == "unsupported_mir_lowering_async_value_carrier_not_yet")
     );
     let nested = integers.replace(
-        "let int value ↢ pending\n    return value",
-        "{\n        let int value ↢ pending\n        return value\n    }",
+        "let signed value ↢ pending\n    return value",
+        "{\n        let signed value ↢ pending\n        return value\n    }",
     );
     lower_source_in("en", &nested, &["caller"]).expect("stored await inside a lexical block should lower");
     let nested_effect = integers.replace(
-        "number ← 99\n    let int value ↢ pending\n    return value",
-        "{\n        number ← 99\n        let int value ↢ pending\n        return value\n    }",
+        "number ← 99\n    let signed value ↢ pending\n    return value",
+        "{\n        number ← 99\n        let signed value ↢ pending\n        return value\n    }",
     );
     lower_source_in("en", &nested_effect, &["caller"]).expect("capture must precede effects inside an adjacent block");
     let adjacent_list_block = list_argument.replace(
-        "let int marker ← 1\n    let int value ↢ pending\n    return value",
-        "{ let int value ↢ pending return value }",
+        "let signed marker ← 1\n    let signed value ↢ pending\n    return value",
+        "{ let signed value ↢ pending return value }",
     );
     lower_source_in("en", &adjacent_list_block, &["caller"])
         .expect("non-scalar arguments may be awaited at the start of an adjacent block");
-    let mutable_inert = list_argument.replace("let int marker ← 1", "mut int marker ← 1");
+    let mutable_inert = list_argument.replace("let signed marker ← 1", "mut signed marker ← 1");
     lower_source_in("en", &mutable_inert, &["caller"]).expect("fresh mutable literal binding is inert");
     let literal_list_effect = format!(
-        "fn middle_effect() → int {{ return 1 }}\n{}",
+        "fn middle_effect() → signed {{ return 1 }}\n{}",
         list_argument
             .replace("fetch([1, 2], fail)", "fetch([1, 2], false)")
-            .replace("let int marker ← 1", "let int marker ← middle_effect()")
+            .replace("let signed marker ← 1", "let signed marker ← middle_effect()")
     );
     lower_source_in("en", &literal_list_effect, &["caller"]).expect("fresh literal list may cross an effect");
     let effectful_list = literal_list_effect.replace("[1, 2]", "[middle_effect(), 2]");
@@ -721,7 +722,8 @@ main async {}
             .iter()
             .any(|e| e.issue == "unsupported_mir_lowering_async_value_carrier_not_yet")
     );
-    let numeric_default = integers.replace("fn fetch(int number)", "fn fetch(int number, int offset coalesce 7)");
+    let numeric_default =
+        integers.replace("fn fetch(signed number)", "fn fetch(signed number, signed offset coalesce 7)");
     lower_source_in("en", &numeric_default, &["caller"])
         .expect("numeric literal default can be deferred across mutation");
     let effectful_default = format!(
@@ -730,7 +732,7 @@ main async {}
     );
     lower_source_in("en", &effectful_default, &["caller"])
         .expect("effectful default may cross an inert integer binding");
-    let effectful_middle = effectful_default.replace("let int marker ← 1", "let bool marker ← default_flag()");
+    let effectful_middle = effectful_default.replace("let signed marker ← 1", "let bool marker ← default_flag()");
     lower_source_in("en", &effectful_middle, &["caller"])
         .expect("scalar defaults should be captured before intervening effects");
     with_lowered_in("en", &effectful_middle, |lowered| {
@@ -821,8 +823,8 @@ fn stored_failable_async_callable_value_refuses_until_carrier() {
 #[test]
 fn awaited_failable_async_callable_value_does_not_refuse_carrier() {
     let source = r#"
-functio fetch() fiet → numerus ⇥ textus { redde 42 }
-functio caller() fiet → numerus ⇥ textus {
+functio fetch() fiet → signatus ⇥ textus { redde 42 }
+functio caller() fiet → signatus ⇥ textus {
     sit _ operation ← fetch
     redde exspecta operation()
 }
@@ -851,12 +853,12 @@ fn nullable_default_forwarding_lowers() {
 #[test]
 fn name_hole_direct_await_of_failable_async_call_lowers() {
     let source = r#"
-fn load(int x) async → int ⇥ string {
+fn load(signed x) async → signed ⇥ string {
     if x ≺ 0 { throw "neg" }
     return x
 }
 
-fn ping() async → int {
+fn ping() async → signed {
     return 1
 }
 
@@ -865,29 +867,29 @@ fn diverge() async → never ⇥ string {
 }
 
 class Loader {
-    fn fetch(int x) async → int ⇥ string {
+    fn fetch(signed x) async → signed ⇥ string {
         if x ≺ 0 { throw "neg" }
         return x
     }
 }
 
-fn relay(int x) async → int ⇥ string {
-    let int ? ↢ load(x)
+fn relay(signed x) async → signed ⇥ string {
+    let signed ? ↢ load(x)
     let _ ? ↢ load(x)
-    let int ? ← await load(x)
+    let signed ? ← await load(x)
     let _ ? ← await load(x)
-    let int ? ↢ ping()
+    let signed ? ↢ ping()
     let Loader loader ← Loader {}
-    let int ? ↢ loader.fetch(x)
+    let signed ? ↢ loader.fetch(x)
     return x
 }
 
 main async {
     do {
-        let int ? ↢ load(5)
-        let int ? ↢ load(-2)
+        let signed ? ↢ load(5)
+        let signed ? ↢ load(-2)
         let _ ? ↢ load(-3)
-        let int ? ← await load(-4)
+        let signed ? ← await load(-4)
         let never ? ↢ diverge()
     }
     catch e {
@@ -905,15 +907,15 @@ fn mixed_family_caught_errors_lower_and_validate() {
     // type lowers through the validated MIR: each failable call writes its own
     // error representation on its error edge before the handler's union slot.
     let source = r#"
-functio cadit_textum() → numerus ⇥ textus {
+functio cadit_textum() → signatus ⇥ textus {
     iace "x"
 }
 
-functio cadit_indicem() → numerus ⇥ IndexFault {
+functio cadit_indicem() → signatus ⇥ IndexFault {
     iace finge IndexFault.NegativeIndex
 }
 
-functio f() → numerus {
+functio f() → signatus {
     fac {
         si verum {
             redde cadit_textum()
@@ -937,10 +939,10 @@ fn failable_runtime_size_tensor_return_validates() {
 #[test]
 fn regex_conversion_in_mixed_error_handler_lowers() {
     let source = r#"
-functio cadit_indicem() → numerus ⇥ IndexFault {
+functio cadit_indicem() → signatus ⇥ IndexFault {
     iace finge IndexFault.NegativeIndex
 }
-functio f(textus pat) → numerus {
+functio f(textus pat) → signatus {
     fac {
         sit regex r ← pat ↦ regex
         redde cadit_indicem()

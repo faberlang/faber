@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int> v ← [1] ∷ list<int>
+    mut list<signed> v ← [1] ∷ list<signed>
     console.out ⇇ "§ §\n"(v.remove_last(), v.length())
 }
 

@@ -7,23 +7,23 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-type Numbers = list<int>
+type Numbers = list<signed>
 type NumbersAgain = Numbers
 type Vec2 = vector<f32, [2]>
-type Unique = set<int>
-type Scores = map<string, int>
+type Unique = set<signed>
+type Scores = map<string, signed>
 
 main {
-    let list<int> xs ← [7, 8]
+    let list<signed> xs ← [7, 8]
     let NumbersAgain ys ← xs ∷ NumbersAgain
     console.out ⇇ "§\n"(ys)
     let vector<f32, [2]> v ← [1.0, 2.0] ↦ vector<f32, [2]>
     let Vec2 w ← v ∷ Vec2
     console.out ⇇ "§\n"(w[1])
-    let set<int> s ← [3, 4, 3]
+    let set<signed> s ← [3, 4, 3]
     let Unique t ← s ∷ Unique
     console.out ⇇ "§ §\n"(t.length(), t.has(4))
-    let map<string, int> m ← { "a": 10 }
+    let map<string, signed> m ← { "a": 10 }
     let Scores n ← m ∷ Scores
     console.out ⇇ "§ §\n"(n.length(), n["a"])
 }

@@ -122,7 +122,7 @@ class CollectionAdapterReport {
     let list<CollectionFamilyMeta> metadata
     let adapter.AdapterResolutionReport ∪ none registry_report
     let string charon_version
-    let int pointer_width_bits
+    let signed pointer_width_bits
     let string emitted_source
 }
 
@@ -267,7 +267,7 @@ fn coll_diag(string reason, string ∪ none item, string message) → diagnostic
 fn coll_extract_name_nodes(value name_val) → list<value> {
     mut list<value> reversed ← []
     mut value current ← coll_unwrap(name_val)
-    mut int guard_count ← 0
+    mut signed guard_count ← 0
 
     for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
         let value elem ← value.get(current, "elem")
@@ -284,7 +284,7 @@ fn coll_extract_name_nodes(value name_val) → list<value> {
     }
 
     mut list<value> ordered ← []
-    mut int i ← reversed.length() - 1
+    mut signed i ← reversed.length() - 1
 
     for ∞ while i ≽ 0 {
         ordered.append(reversed[i])
@@ -333,14 +333,14 @@ fn coll_collect_ok(value translated, string field_name, mut map<string, value> o
     if decls_val ⊭ list<value> then return
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int slot ← 0
+    mut signed slot ← 0
 
     for from items let entry {
         let value ok_val ← value.get(entry, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
-            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ slot else slot
             out["§"(did)] ← ok_val
         }
 
@@ -355,14 +355,14 @@ fn coll_build_plain_names(value translated, string field_name) → map<string, s
     if decls_val ⊭ list<value> then return out
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int slot ← 0
+    mut signed slot ← 0
 
     for from items let entry {
         let value ok_val ← value.get(entry, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
-            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ slot else slot
             let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
             let string plain ← coll_plain_name_path(name_val)
 
@@ -400,7 +400,7 @@ fn coll_ascii_lower(string s) → string {
     mut list<b8> out ← []
 
     for from src let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
@@ -473,8 +473,8 @@ fn coll_fmt_adt(value adt_val, CollDeclTables tables) → string {
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊨ int {
-        let string key ← "§"(id_val ↦ int ⊥ -1)
+    if id_val ⊨ signed {
+        let string key ← "§"(id_val ↦ signed ⊥ -1)
         let string ∪ none tp ← tables.type_paths.get(key)
 
         if tp ≢ null then return tp
@@ -765,7 +765,7 @@ fn coll_find_path_spec(list<CollectionAdapterSpec> catalog, string path) → Col
     return null
 }
 
-fn coll_sig_matches(CollectionAdapterSpec spec, CollParsedCall call, int width_bits) → bool {
+fn coll_sig_matches(CollectionAdapterSpec spec, CollParsedCall call, signed width_bits) → bool {
     if call.inputs.length() ≢ spec.expected_inputs.length() then return false
 
     for exclusive call.inputs.length() let i {
@@ -780,7 +780,7 @@ fn coll_sig_matches(CollectionAdapterSpec spec, CollParsedCall call, int width_b
     return got_out ≡ exp_out
 }
 
-fn coll_build_registry_entry_from_index(CollectionAdapterSpec spec, index.DeclEntry entry, string charon_version, int width_bits) → adapter.AdapterEntry {
+fn coll_build_registry_entry_from_index(CollectionAdapterSpec spec, index.DeclEntry entry, string charon_version, signed width_bits) → adapter.AdapterEntry {
     let index.SignatureSummary ∪ none sig_sum ← entry.signature
     let list<string> raw_in ← when sig_sum ≢ null then sig_sum.inputs else []
     let string raw_out ← when sig_sum ≢ null then sig_sum.output ⁇ "()" else "()"
@@ -790,7 +790,7 @@ fn coll_build_registry_entry_from_index(CollectionAdapterSpec spec, index.DeclEn
     return adapter.AdapterEntry { adapter_id ← spec.adapter_id, version ← COLLECTIONS_ADAPTER_VERSION, rust_path ← entry.path, signature ← sig, preconditions ← spec.preconditions, faber_module ← COLLECTIONS_ADAPTER_MODULE, faber_symbol ← spec.faber_symbol, adapter_file ← COLLECTIONS_ADAPTER_FILE, expected_charon_version ← charon_version, expected_signature_digest ← digest }
 }
 
-fn coll_inspect_call(CollParsedCall call, value name_val, list<CollectionAdapterSpec> catalog, CollectionAdapterOptions opts, int width_bits, mut CollResolveAcc acc) → void {
+fn coll_inspect_call(CollParsedCall call, value name_val, list<CollectionAdapterSpec> catalog, CollectionAdapterOptions opts, signed width_bits, mut CollResolveAcc acc) → void {
     if ¬ call.is_foreign then return
 
     if coll_is_drop_or_promoted(call.plain_path, name_val) then return
@@ -1227,7 +1227,7 @@ fn resolve_collection_adapters(value llbc_tree, CollectionAdapterOptions opts) �
     let list<CollectionFamilyMeta> meta ← collection_family_metadata()
     let generics.TargetWidthResult twr ← generics.resolve_target_width(llbc_tree, null)
     let generics.TargetWidthInfo ∪ none tw_info ← twr.info
-    let int width_bits ← when tw_info ≢ null then tw_info.pointer_width_bits else 64
+    let signed width_bits ← when tw_info ≢ null then tw_info.pointer_width_bits else 64
     mut CollResolveAcc acc ← CollResolveAcc {}
 
     if tw_info ≡ null {

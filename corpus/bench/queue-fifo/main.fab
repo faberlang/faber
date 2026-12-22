@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut queue<int> q ← empty
-    mut int checksum ← 0
+    mut queue<signed> q ← empty
+    mut signed checksum ← 0
 
     for exclusive 100 let round {
         for exclusive 1000 let i {
@@ -17,7 +17,7 @@ main {
         }
 
         for exclusive 1000 let i {
-            let int item ← q.remove_first() coalesce -1
+            let signed item ← q.remove_first() coalesce -1
             checksum ← (checksum * 31 + item) % 1000003
         }
     }

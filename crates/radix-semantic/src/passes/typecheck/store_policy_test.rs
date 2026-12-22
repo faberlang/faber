@@ -189,13 +189,13 @@ fn saturating_source_stores_into_inf() {
 fn word_source_stores_into_plain_int() {
     // `int c ← s` (s: saturating<u8>): the plain destination takes the word
     // through the destination-keyed node, like `s + 0`.
-    let source = "incipit {\nsit saturatus<u8> s ← 200\nsit numerus c ← s\nnota c\n}\n";
+    let source = "incipit {\nsit saturatus<u8> s ← 200\nsit signatus c ← s\nnota c\n}\n";
     assert_one_declaration_store(source, is_plain_numerus);
-    let plus_zero = "incipit {\nsit saturatus<u8> s ← 200\nsit numerus c ← s + 0\nnota c\n}\n";
+    let plus_zero = "incipit {\nsit saturatus<u8> s ← 200\nsit signatus c ← s + 0\nnota c\n}\n";
     let (stores, _) = stores_of(plus_zero);
     assert!(
         stores.is_empty(),
-        "an exact `s + 0` into `numerus` needs no node"
+        "an exact `s + 0` into `signatus` needs no node"
     );
 }
 
@@ -269,7 +269,7 @@ fn cross_policy_bare_and_arithmetic_stores_typecheck() {
 #[test]
 fn inf_ranged_and_word_bare_and_arithmetic_stores_typecheck() {
     let _ = test_support::analyze_ok_la(
-        "incipit {\nvaria inf unbounded ← 300\nsit modulus<u8> wrapped ← unbounded\nsit modulus<u8> wrapped_sum ← unbounded + 0\nvaria saturatus<u8, 0 ‥ 100> ranged ← 80\nsit modulus<u8> ranged_wrapped ← ranged\nsit modulus<u8> ranged_sum ← ranged + 0\nvaria saturatus<u8> source ← 200\nsit numerus plain ← source\nsit numerus plain_sum ← source + 0\n}\n",
+        "incipit {\nvaria inf unbounded ← 300\nsit modulus<u8> wrapped ← unbounded\nsit modulus<u8> wrapped_sum ← unbounded + 0\nvaria saturatus<u8, 0 ‥ 100> ranged ← 80\nsit modulus<u8> ranged_wrapped ← ranged\nsit modulus<u8> ranged_sum ← ranged + 0\nvaria saturatus<u8> source ← 200\nsit signatus plain ← source\nsit signatus plain_sum ← source + 0\n}\n",
     );
 }
 

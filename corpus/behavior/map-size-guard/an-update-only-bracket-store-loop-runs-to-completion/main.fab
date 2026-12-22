@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut map<string, int> m ← { "a": 1, "b": 2 }
+    mut map<string, signed> m ← { "a": 1, "b": 2 }
 
     for from m at [k] let v {
         m[k] ← v * 10

@@ -368,8 +368,8 @@ fn reports_duplicate_local_definition_with_structured_event() {
     let parsed = parse(crate::test_support::lex_latin(
         r"
 incipit {
-  sit numerus value ← 1
-  sit numerus value ← 2
+  sit signatus value ← 1
+  sit signatus value ← 2
 }
 ",
     ));
@@ -412,7 +412,7 @@ fn reports_return_outside_function() {
 
 #[test]
 fn resolves_type_alias_to_builtin() {
-    let mut parsed = parse(crate::test_support::lex_latin("typus Numeri = numerus"));
+    let mut parsed = parse(crate::test_support::lex_latin("typus Numeri = signatus"));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -434,7 +434,7 @@ fn resolves_type_alias_to_builtin() {
 #[test]
 fn resolves_fn_type_param_modes_from_type_position() {
     let mut parsed = parse(crate::test_support::lex_latin(
-        "typus Handler = (de textus, varia lista<numerus>, own lista<numerus>, copy lista<numerus>) → vacuum",
+        "typus Handler = (de textus, varia lista<signatus>, own lista<signatus>, copy lista<signatus>) → vacuum",
     ));
     assert!(
         parsed.errors.is_empty(),
@@ -568,7 +568,7 @@ fn match_carrier_has_no_source_type_name() {
 // `primitive_params` arm; no numeric-wrapper lowering path remains.
 #[test]
 fn numeric_primitive_with_param_reports_primitive_params() {
-    for primitive in ["numerus", "fractus"] {
+    for primitive in ["signatus", "fractus"] {
         let mut interner = Interner::new();
         let head = ident(&mut interner, primitive);
         let width_ident = ident(&mut interner, "i32");
@@ -605,7 +605,7 @@ fn numeric_primitive_with_param_reports_primitive_params() {
 fn reports_incomplete_tensor_type_with_structured_event() {
     let mut interner = Interner::new();
     let tensor = ident(&mut interner, "tensor");
-    let number_ident = ident(&mut interner, "numerus");
+    let number_ident = ident(&mut interner, "signatus");
     let number = named_type(number_ident, &interner);
     let tensor_ty = named_type_with_params(tensor, vec![number], &interner);
     let program = func_with_param_type(&mut interner, tensor_ty);
@@ -650,7 +650,7 @@ fn authored_english_builtin_inside_a_generic_argument_resolves_by_typed_head() {
 #[test]
 fn resolves_local_runtime_value_as_function_extent() {
     let parsed = parse(crate::test_support::lex_latin(
-        "functio f(numerus value) → numerus {\n    sit numerus n ← value\n    sit tf32[n, 2] shaped ← value\n    redde n\n}",
+        "functio f(signatus value) → signatus {\n    sit signatus n ← value\n    sit tf32[n, 2] shaped ← value\n    redde n\n}",
     ));
     assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
     let program = parsed.program.as_ref().expect("program");
@@ -1273,8 +1273,7 @@ retired = "hyginus"
 "#,
     );
     let pack = crate::locale::LocalePack::from_toml_str(&en_source).expect("valid pack");
-    let source =
-        "import from \"./corda\" let corda\nfn run() → int {\n    return corda.old_reverse()\n}\n";
+    let source = "import from \"./corda\" let corda\nfn run() → signed {\n    return corda.old_reverse()\n}\n";
 
     let run_edition = |edition: Edition| {
         let lexed = radix_lexer::lex_with_options(
@@ -1561,7 +1560,7 @@ functio f(terminus.Terminus value) → vacuum {}
 
 #[test]
 fn type_alias_union_deduplicates_structurally_equal_compound_members() {
-    let source = "typus Numerorum = lista<numerus> ∪ lista<numerus>";
+    let source = "typus Numerorum = lista<signatus> ∪ lista<signatus>";
     let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
@@ -1587,7 +1586,7 @@ fn type_alias_union_dedups_alias_with_peeled_target_member() {
     // `typus Id = numerus`: the alias and the type it resolves to are distinct
     // arena entries, so `Id ∪ numerus` must collapse to a single member through
     // the canonical sort key — otherwise the union carries a redundant member.
-    let source = "typus Id = numerus\ntypus Numerorum = Id ∪ numerus";
+    let source = "typus Id = signatus\ntypus Numerorum = Id ∪ signatus";
     let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
@@ -1620,7 +1619,7 @@ fn type_alias_union_dedups_alias_even_when_not_typeid_adjacent() {
     // `TypeId`, both survive unless the sort key clusters equals-true members
     // first. `L`'s alias is interned before `Id`'s, so the raw ordinals are
     // `numerus < L < Id` — the exact defect class.
-    let source = "typus L = textus\ntypus Id = numerus\ntypus Numerorum = L ∪ Id ∪ numerus";
+    let source = "typus L = textus\ntypus Id = signatus\ntypus Numerorum = L ∪ Id ∪ signatus";
     let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
@@ -1657,7 +1656,7 @@ fn type_alias_union_spellings_with_and_without_alias_member_are_equal() {
     // After canonical dedup, the alias spelling `numerus ∪ L ∪ Id` and the
     // direct spelling `numerus ∪ L` resolve to the identical union (the alias
     // member is redundant), so the two resolved types must be equal.
-    let source = "typus L = textus\ntypus Id = numerus\ntypus Numerorum = numerus ∪ L ∪ Id\ntypus NumerorumAliter = numerus ∪ L";
+    let source = "typus L = textus\ntypus Id = signatus\ntypus Numerorum = signatus ∪ L ∪ Id\ntypus NumerorumAliter = signatus ∪ L";
     let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
@@ -1697,7 +1696,7 @@ fn type_alias_union_spellings_with_and_without_alias_member_are_equal() {
 
 #[test]
 fn resolves_qualified_variant_through_parent_despite_local_shadow() {
-    let result = compile_ok("ordo Color { Red }\n incipit { sit numerus Red ← 1 nota Color.Red }");
+    let result = compile_ok("ordo Color { Red }\n incipit { sit signatus Red ← 1 nota Color.Red }");
 
     assert!(
         result.diagnostics.iter().all(|diag| diag.diagnostic_id
@@ -1715,7 +1714,7 @@ fn resolves_qualified_variant_through_parent_despite_local_shadow() {
 #[test]
 fn allows_variant_patterns_from_collected_enum() {
     let result = compile_ok(
-        "ordo Color { Red, Green }\n incipit { sit numerus subject ← 1\n discerne subject { casu Color.Red {} } }",
+        "ordo Color { Red, Green }\n incipit { sit signatus subject ← 1\n discerne subject { casu Color.Red {} } }",
     );
     assert!(
         result.is_ok(),
@@ -1787,7 +1786,7 @@ fn ambiguous_bare_variant_expression_reports_variant_ambiguous() {
 #[test]
 fn ambiguous_bare_variant_construct_reports_variant_ambiguous() {
     compile_and_expect(
-        "discretio A { X { numerus v } }\ndiscretio B { X { numerus v } }\n\
+        "discretio A { X { signatus v } }\ndiscretio B { X { signatus v } }\n\
          functio f() → A { redde finge X { v = 1 } }",
         "SEM001",
         DiagnosticId::VariantAmbiguous,
@@ -1812,7 +1811,7 @@ fn rejects_qualified_construction_with_non_namespace_prefix() {
     // a value/type binding in prefix position is not a namespace, so the
     // path must reject rather than resolve the penultimate local union.
     compile_and_expect(
-        "discretio A { X }\nincipit { sit numerus missing ← 1\n sit _ v ← finge missing.A.X { } ∷ A }",
+        "discretio A { X }\nincipit { sit signatus missing ← 1\n sit _ v ← finge missing.A.X { } ∷ A }",
         "SEM001",
         DiagnosticId::UnknownVariant,
     );
@@ -1861,7 +1860,7 @@ fn reports_continue_in_closure_try_body_with_loop_outside_closure() {
     let source = r"
 incipit {
     itera ab 0‥3 sit i {
-        sit _ f ← functio (numerus a) { fac { perge } }
+        sit _ f ← functio (signatus a) { fac { perge } }
     }
 }
 ";
@@ -1871,7 +1870,7 @@ incipit {
 #[test]
 fn accepts_break_inside_try_body() {
     let source = r"
-functio exemplo() → numerus {
+functio exemplo() → signatus {
     fac {
         rumpe
     } cape err {
@@ -1907,7 +1906,7 @@ functio exemplo() → numerus {
 #[test]
 fn accepts_continue_inside_try_body() {
     let source = r"
-functio exemplo(bivalens condicio) → numerus {
+functio exemplo(bivalens condicio) → signatus {
     varia bivalens first ← verum
     itera ∞ dum first aut condicio {
         first ← falsum
@@ -1948,7 +1947,7 @@ fn reports_continue_inside_try_without_while_and_no_loop() {
     // Ruling R3: a plain `fac` is not a loop, so with no loop in the function
     // `perge` is the ordinary SEM031 error.
     let source = r"
-functio exemplo() → numerus {
+functio exemplo() → signatus {
     fac {
         perge
     }
@@ -2196,12 +2195,12 @@ fn function_named_like_the_marker_does_not_shadow_bare_empty() {
     // SEM010 type mismatch and no WARN021 on the declaration.
     let result = compile_ok(
         r"
-functio vacua() → lista<numerus> {
+functio vacua() → lista<signatus> {
   redde [1]
 }
 incipit {
-  sit lista<numerus> xs ← vacua
-  sit lista<numerus> ys ← vacua()
+  sit lista<signatus> xs ← vacua
+  sit lista<signatus> ys ← vacua()
   nota xs
   nota ys
 }
@@ -2232,12 +2231,12 @@ fn en_function_named_like_the_marker_does_not_shadow_bare_empty() {
     config.locale_pack = Some(pack);
     let result = crate::test_support::analyze_source_with_config(
         r"
-fn empty() → list<int> {
+fn empty() → list<signed> {
     return [1]
 }
-fn probe() → list<int> {
-    let list<int> xs ← empty
-    let list<int> ys ← empty()
+fn probe() → list<signed> {
+    let list<signed> xs ← empty
+    let list<signed> ys ← empty()
     return xs + ys
 }
 ",
@@ -2257,7 +2256,7 @@ fn probe() → list<int> {
 fn param_named_like_the_marker_resolves_without_unconditional_warning() {
     let result = compile_ok(
         r"
-functio f(lista<numerus> vacua) → lista<numerus> {
+functio f(lista<signatus> vacua) → lista<signatus> {
   redde vacua
 }
 ",
@@ -2277,8 +2276,8 @@ functio f(lista<numerus> vacua) → lista<numerus> {
 fn const_named_like_the_marker_resolves_without_unconditional_warning() {
     let result = compile_ok(
         r"
-fixum lista<numerus> vacua = [1]
-functio g() → lista<numerus> { redde vacua }
+fixum lista<signatus> vacua = [1]
+functio g() → lista<signatus> { redde vacua }
 ",
     );
     assert!(
@@ -2336,7 +2335,7 @@ fn unbound_value_literals_stay_literals_without_warning() {
 incipit {
   sit bivalens a ← verum
   sit bivalens b ← falsum
-  sit numerus ∪ nihil c ← nulla
+  sit signatus ∪ nihil c ← nulla
   sit fractus d ← NaN
   nota a
   nota b
@@ -2475,15 +2474,15 @@ fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
 fn bound_self_outside_method_resolves_cleanly_in_en_and_la() {
     let en = analyze_en(
         r"
-fn from_param(int self) → int {
+fn from_param(signed self) → signed {
     return self + 1
 }
-fn from_let_local() → int {
-    let int self ← 10
+fn from_let_local() → signed {
+    let signed self ← 10
     return (self * 2) + 1
 }
-fn from_mut_local() → int {
-    mut int self ← 3
+fn from_mut_local() → signed {
+    mut signed self ← 3
     if true {
         self ← self + 4
     }
@@ -2504,15 +2503,15 @@ fn from_mut_local() → int {
 
     let la = compile_ok(
         r"
-functio de_param(numerus ego) → numerus {
+functio de_param(signatus ego) → signatus {
     redde ego + 1
 }
-functio de_sit_locali() → numerus {
-    sit numerus ego ← 10
+functio de_sit_locali() → signatus {
+    sit signatus ego ← 10
     redde (ego * 2) + 1
 }
-functio de_varia_locali() → numerus {
-    varia numerus ego ← 3
+functio de_varia_locali() → signatus {
+    varia signatus ego ← 3
     si verum {
         ego ← ego + 4
     }
@@ -2536,11 +2535,11 @@ functio de_varia_locali() → numerus {
 fn unbound_self_outside_method_reports_e0615_and_restores_after_scope_exit() {
     let en = analyze_en(
         r"
-fn probe() → int {
+fn probe() → signed {
     if true {
-        let int self ← 1
-        let int y ← self + 1
-        let int ? ← y
+        let signed self ← 1
+        let signed y ← self + 1
+        let signed ? ← y
     }
     return self
 }
@@ -2556,11 +2555,11 @@ fn probe() → int {
 
     let la = crate::test_support::analyze_source_la(
         r"
-functio probe() → numerus {
+functio probe() → signatus {
     si verum {
-        sit numerus ego ← 1
-        sit numerus y ← ego + 1
-        sit numerus ? ← y
+        sit signatus ego ← 1
+        sit signatus y ← ego + 1
+        sit signatus ? ← y
     }
     redde ego
 }
@@ -2580,23 +2579,23 @@ fn method_receiver_shadowing_wins_in_scope_and_warns_w0038() {
     let en = analyze_en(
         r"
 class Boxed {
-    let int value
+    let signed value
 
-    fn unshadowed() → int {
+    fn unshadowed() → signed {
         return self.value
     }
 
-    fn local_shadow() → int {
-        let int before ← self.value
-        mut int acc ← before
+    fn local_shadow() → signed {
+        let signed before ← self.value
+        mut signed acc ← before
         if true {
-            let int self ← 10
+            let signed self ← 10
             acc ← acc + self
         }
         return acc + self.value
     }
 
-    fn param_shadow(int self) → int {
+    fn param_shadow(signed self) → signed {
         return self + 1
     }
 }
@@ -2623,23 +2622,23 @@ class Boxed {
     let la = compile_ok(
         r"
 genus Capsa {
-    sit numerus valor
+    sit signatus valor
 
-    functio pura() → numerus {
+    functio pura() → signatus {
         redde ego.valor
     }
 
-    functio localis() → numerus {
-        sit numerus ante ← ego.valor
-        varia numerus acc ← ante
+    functio localis() → signatus {
+        sit signatus ante ← ego.valor
+        varia signatus acc ← ante
         si verum {
-            sit numerus ego ← 10
+            sit signatus ego ← 10
             acc ← acc + ego
         }
         redde acc + ego.valor
     }
 
-    functio param(numerus ego) → numerus {
+    functio param(signatus ego) → signatus {
         redde ego + 1
     }
 }
@@ -2668,14 +2667,14 @@ genus Capsa {
 fn self_receiver_shadowing_preserves_locale_sealing_and_function_calls() {
     let en = analyze_en(
         r"
-fn self(int x) → int {
+fn self(signed x) → signed {
     return x + 1
 }
 class Boxed {
-    let int value
+    let signed value
 
-    fn with_latin_ident() → int {
-        let int ego ← 5
+    fn with_latin_ident() → signed {
+        let signed ego ← 5
         return self.value + ego + self(1)
     }
 }
@@ -2694,14 +2693,14 @@ class Boxed {
 
     let la = compile_ok(
         r"
-functio ego(numerus x) → numerus {
+functio ego(signatus x) → signatus {
     redde x + 1
 }
 genus Capsa {
-    sit numerus valor
+    sit signatus valor
 
-    functio cum_anglico() → numerus {
-        sit numerus self ← 5
+    functio cum_anglico() → signatus {
+        sit signatus self ← 5
         redde ego.valor + self + ego(1)
     }
 }
@@ -2720,7 +2719,7 @@ genus Capsa {
 
     let en_unbound_ego = analyze_en(
         r"
-fn probe() → int {
+fn probe() → signed {
     return ego
 }
 ",
@@ -2948,7 +2947,7 @@ incipit {
 fn resolve_records_shadowing_for_empty_in_call_position() {
     let (program, resolver, _) = resolve_ok(
         r"
-functio vacua() → numerus { redde 1 }
+functio vacua() → signatus { redde 1 }
 incipit {
   sit _ x ← vacua()
 }
@@ -2974,7 +2973,7 @@ fn resolve_binding_wins_in_every_marker_expression_position() {
     let (program, resolver, _) = resolve_ok(
         r"
 incipit {
-  sit lista<numerus> vacua ← [1, 2, 3]
+  sit lista<signatus> vacua ← [1, 2, 3]
   nota vacua
   nota vacua.longitudo()
   nota vacua[0]
@@ -3005,8 +3004,8 @@ incipit {
 fn initializer_self_reference_falls_back_to_marker_without_outer_binding() {
     let (program, resolver, _) = resolve_ok(
         r"
-functio probe() → lista<numerus> {
-  sit lista<numerus> vacua ← vacua
+functio probe() → lista<signatus> {
+  sit lista<signatus> vacua ← vacua
   redde vacua
 }
 ",
@@ -3032,10 +3031,10 @@ functio probe() → lista<numerus> {
 fn initializer_self_reference_uses_live_outer_binding() {
     let (program, resolver, _) = resolve_ok(
         r"
-functio probe() → lista<numerus> {
-  sit lista<numerus> vacua ← [1, 2, 3]
+functio probe() → lista<signatus> {
+  sit lista<signatus> vacua ← [1, 2, 3]
   {
-    sit lista<numerus> vacua ← vacua
+    sit lista<signatus> vacua ← vacua
     redde vacua
   }
 }
@@ -3064,7 +3063,7 @@ fn marker_resolution_reverts_after_scope_exit() {
         r"
 incipit {
   {
-    sit lista<numerus> vacua ← [1, 2, 3]
+    sit lista<signatus> vacua ← [1, 2, 3]
     nota vacua
   }
   nota vacua
@@ -3300,8 +3299,7 @@ fn arm_arg<'a>(args: &'a [(String, String)], name: &str) -> Option<&'a str> {
 }
 
 const ARM_COLOR: &str = "ordo Color { Rubrum, Viridis }";
-const ARM_FORMA: &str =
-    "discretio Forma {\n    Circulus { numerus r },\n    Quadratum { numerus s },\n    Punctum\n}";
+const ARM_FORMA: &str = "discretio Forma {\n    Circulus { signatus r },\n    Quadratum { signatus s },\n    Punctum\n}";
 
 #[test]
 fn arm_not_member_union_of_types_lists_members() {
@@ -3309,8 +3307,8 @@ fn arm_not_member_union_of_types_lists_members() {
     // silent catch-all that swallowed every remaining member. The set comes
     // from the subject's annotation, so every member is named even when no
     // arm spells one correctly.
-    let source = r"genus Punctum { varia numerus x }
-genus Linea { varia numerus y }
+    let source = r"genus Punctum { varia signatus x }
+genus Linea { varia signatus y }
 functio f(Punctum ∪ Linea u) → vacuum {
     discerne u {
         casu Punctum { nota 1 }
@@ -3322,8 +3320,8 @@ functio f(Punctum ∪ Linea u) → vacuum {
     assert_eq!(arm_arg(&args, "members"), Some("Punctum, Linea"));
     assert_eq!(arm_arg(&args, "suggestion"), None);
 
-    let near_miss = r"genus Punctum { varia numerus x }
-genus Linea { varia numerus y }
+    let near_miss = r"genus Punctum { varia signatus x }
+genus Linea { varia signatus y }
 functio f(Punctum ∪ Linea u) → vacuum {
     discerne u {
         casu Punctum { nota 1 }
@@ -3338,10 +3336,10 @@ functio f(Punctum ∪ Linea u) → vacuum {
 #[test]
 fn arm_not_member_unrelated_local_constant_lists_members() {
     // Repro 2: a value name that exists in scope is still not a member.
-    let source = r"genus Punctum { varia numerus x }
-genus Linea { varia numerus y }
+    let source = r"genus Punctum { varia signatus x }
+genus Linea { varia signatus y }
 functio f(Punctum ∪ Linea u) → vacuum {
-    sit numerus Septem ← 7
+    sit signatus Septem ← 7
     nota Septem
     discerne u {
         casu Punctum { nota 1 }
@@ -3440,10 +3438,10 @@ fn arm_not_member_is_checked_in_each_or_alternative() {
 #[test]
 fn elige_candidate_calls_are_all_resolved() {
     resolve_ok(
-        "functio first() → numerus { redde 1 }\nfunctio second() → numerus { redde 2 }\nfunctio f(numerus n) → vacuum { elige n { casu first(), second() { tacet } } }",
+        "functio first() → signatus { redde 1 }\nfunctio second() → signatus { redde 2 }\nfunctio f(signatus n) → vacuum { elige n { casu first(), second() { tacet } } }",
     );
     let parsed = parse(crate::test_support::lex_latin(
-        "functio first() → numerus { redde 1 }\nfunctio f(numerus n) → vacuum { elige n { casu first(), missing() { tacet } } }",
+        "functio first() → signatus { redde 1 }\nfunctio f(signatus n) → vacuum { elige n { casu first(), missing() { tacet } } }",
     ));
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     let program = parsed.program.expect("program");
@@ -3462,7 +3460,7 @@ fn elige_candidate_calls_are_all_resolved() {
 #[test]
 fn elige_candidate_nested_expressions_resolve_in_each_arm() {
     let parsed = parse(crate::test_support::lex_latin(
-        "functio first(numerus n) → numerus { redde n }\nfunctio f(numerus n) → vacuum { elige n { casu 1, first(n + missing()) { tacet } casu first(other()) { tacet } } }",
+        "functio first(signatus n) → signatus { redde n }\nfunctio f(signatus n) → vacuum { elige n { casu 1, first(n + missing()) { tacet } casu first(other()) { tacet } } }",
     ));
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     let program = parsed.program.expect("program");
@@ -3486,7 +3484,7 @@ fn arm_not_member_match_case_naming_nothing_is_an_error() {
     // `elige` tests values, so an unknown case name is an undefined name
     // rather than a member miss; it must stay a check error.
     compile_and_expect(
-        "functio f(numerus n) → vacuum {\n    elige n {\n        casu Nusquam { nota 1 }\n        ceterum { nota 2 }\n    }\n}",
+        "functio f(signatus n) → vacuum {\n    elige n {\n        casu Nusquam { nota 1 }\n        ceterum { nota 2 }\n    }\n}",
         "SEM001",
         DiagnosticId::UnknownIdentifier,
     );
@@ -3520,8 +3518,8 @@ fn arm_not_member_match_misspelled_enum_case_lists_members_and_suggests() {
 fn arm_not_member_match_misspelled_union_member_lists_members_and_suggests() {
     // An `elige` over a union-of-types subject: the annotation names the set,
     // so a misspelled case name carries the members and nearest spelling.
-    let source = r"genus Punctum { varia numerus x }
-genus Linea { varia numerus y }
+    let source = r"genus Punctum { varia signatus x }
+genus Linea { varia signatus y }
 functio f(Punctum ∪ Linea u) → vacuum {
     elige u {
         casu Punctum { nota 1 }
@@ -3613,7 +3611,7 @@ fn math_word_shadowed_by_binding_refuses_prefix_forms() {
         for operand in [" x", "(x)", " (x)", "(x + 1.0)"] {
             compile_and_expect(
                 &format!(
-                    "incipit {{\n    sit numerus {key} ← 3.0\n    sit fractus x ← 1.0\n    nota {key}{operand}\n}}\n"
+                    "incipit {{\n    sit signatus {key} ← 3.0\n    sit fractus x ← 1.0\n    nota {key}{operand}\n}}\n"
                 ),
                 "SEM001",
                 DiagnosticId::MathWordShadowed,
@@ -3631,7 +3629,7 @@ fn en_converted_value_argument_list_resolves_through_the_parser() {
     config.locale_pack = Some(pack);
     let source = r#"
 import from "norma:value"
-fn read_range(string path, int offset, int length) → int {
+fn read_range(string path, signed offset, signed length) → signed {
     let list<value> args ← [path ↦ value, offset ↦ value, length ↦ value]
     return offset
 }
@@ -3680,8 +3678,8 @@ fn bare_capacity_hole_reports_sem008_capacity_hole_requires_size() {
         crate::locale::LocalePack::from_toml_path(&crate::locale::workspace_locale_pack_path("en"))
             .expect("load English locale pack");
     for source in [
-        "fn f(ascii<_> xs) → int { return 0 }",
-        "fn f(list<int, _> xs) → int { return 0 }",
+        "fn f(ascii<_> xs) → signed { return 0 }",
+        "fn f(list<signed, _> xs) → signed { return 0 }",
     ] {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.locale_pack = Some(pack.clone());
@@ -3983,7 +3981,7 @@ fn user_declared_type_shadows_english_builtin_head_by_authored_name() {
             .unwrap(),
     );
     let mut fixture = crate::test_support::analyze_source_with_config(
-        "class frame {\n    let int code\n}\n\nfn read_code(frame f) → int {\n    return f.code\n}\n",
+        "class frame {\n    let signed code\n}\n\nfn read_code(frame f) → signed {\n    return f.code\n}\n",
         config,
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
@@ -4170,8 +4168,8 @@ fn english_bare_directional_heads_in_generic_arguments_resolve() {
 fn english_conversation_family_analysis_accepts_channel_frames_and_views() {
     let fixture = analyze_english(
         r#"
-fn count_items(channel s) → int {
-    mut int n ← 0
+fn count_items(channel s) → signed {
+    mut signed n ← 0
     for from s.receive<string>().iterator() let item {
         print item.data
         n ← n + 1
@@ -4197,7 +4195,7 @@ main {
 #[test]
 fn user_declared_send_type_shadows_the_directional_view_head() {
     let mut fixture = analyze_english(
-        "class send {\n    let int code\n}\n\nfn read_code(send s) → int {\n    return s.code\n}\n",
+        "class send {\n    let signed code\n}\n\nfn read_code(send s) → signed {\n    return s.code\n}\n",
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     let send_sym = fixture.interner.intern("send");

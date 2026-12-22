@@ -2,8 +2,8 @@
 locale = "en"
 
 +++ faber
-fn sum_to(int n) → int {
-    mut int total ← 0
+fn sum_to(signed n) → signed {
+    mut signed total ← 0
 
     for range 1 ‥ n + 1 let i {
         total ← total + i
@@ -12,13 +12,13 @@ fn sum_to(int n) → int {
     return total
 }
 
-fn factorial(int n) → int {
+fn factorial(signed n) → signed {
     if n ≼ 1 then return 1
 
     return n * factorial(n - 1)
 }
 
-fn half(int n) → int {
+fn half(signed n) → signed {
     return n / 2
 }
 

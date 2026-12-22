@@ -28,7 +28,7 @@ import from "norma:console"
 #     (crates/radix-hir-python/src/reduction.rs).
 # Any other lane posture is the corpus runner's refusal tally, not this file.
 main {
-    let tensor<int, [4]> xs ← [1, 2, 3, 4] ↦ tensor<int, [4]>
+    let tensor<signed, [4]> xs ← [1, 2, 3, 4] ↦ tensor<signed, [4]>
     let f32 total ← ∑ from xs let value ↦ f32 if value ≻ 2.0 ∴ value
     let f32 range_total ← ∑ from 1 … 4 let value ↦ f32 if value ≺ 3.0 ∴ value
     let f32 empty_total ← ∑ from 1 … 4 let value ↦ f32 if value ≻ 4.0 ∴ value

@@ -6,7 +6,7 @@ diagnostics = ["E0734"]
 target = "clif"
 
 +++ faber
-fn fold(tensor<int ∪ none, [2]> a) → int {
+fn fold(tensor<signed ∪ none, [2]> a) → signed {
     return reduce via sum exclusive 2 with a let i with x { return i + (x coalesce 0) }
 }
 main { }

@@ -43,8 +43,8 @@ fn layer_returned<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32
     return x.layer_norm(axis 1, eps, g)
 }
 
-fn check<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32, [R, C]> o) → int {
-    mut int bad ← 0
+fn check<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32, [R, C]> o) → signed {
+    mut signed bad ← 0
 
     for exclusive R let r {
         mut f64 sum ← 0.0

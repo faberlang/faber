@@ -19,11 +19,11 @@ check_only = true
 importa ex "norma:console"
 
 genus Capsa {
-    varia lista<numerus, [4]> valores
+    varia lista<signatus, [4]> valores
 }
 
 incipit {
-    sit lista<numerus, [4]> fons ← [1]
+    sit lista<signatus, [4]> fons ← [1]
     sit Capsa basis ← Capsa { valores = [2] }
     sit Capsa nova ← Capsa { valores = fons } ex basis
     console.out ⇇ "§\n"(nova.valores[0])

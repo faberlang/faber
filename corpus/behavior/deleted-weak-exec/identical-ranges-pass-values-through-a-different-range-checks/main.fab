@@ -15,12 +15,12 @@ import from "norma:console"
 # Moving a value between cells of the identical range needs no check, so every
 # member of the range flows through; moving it into a narrower range checks the
 # destination and aborts on a value outside it.
-fn same(trapping<i32, 1 ‥ 7> a) → int {
+fn same(trapping<i32, 1 ‥ 7> a) → signed {
     let trapping<i32, 1 ‥ 7> b ← a
     return b
 }
 
-fn narrower(trapping<i32, 1 ‥ 9> a) → int {
+fn narrower(trapping<i32, 1 ‥ 9> a) → signed {
     let trapping<i32, 1 ‥ 7> b ← a
     return b
 }

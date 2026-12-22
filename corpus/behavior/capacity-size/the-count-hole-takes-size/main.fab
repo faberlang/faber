@@ -12,6 +12,6 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut queue<int, [_]> q ← empty
+    mut queue<signed, [_]> q ← empty
     console.out ⇇ "§\n"(q.length())
 }

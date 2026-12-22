@@ -22,7 +22,7 @@ class BatchResult {
     let list<b8> reconstruction
 }
 
-fn to_byte(int value) → b8 {
+fn to_byte(signed value) → b8 {
     do {
         return (value ↦ u8) ↦ b8
     }
@@ -32,8 +32,8 @@ fn to_byte(int value) → b8 {
 }
 
 @ answer '@demo/test:work'
-fn work_job(list<int> job) → list<int> {
-    mut list<int> reply ← []
+fn work_job(list<signed> job) → list<signed> {
+    mut list<signed> reply ← []
     for from job let value {
         reply.append((value * 3 + 7) % 251)
     }
@@ -41,27 +41,27 @@ fn work_job(list<int> job) → list<int> {
 }
 
 @ public
-fn run_batch(list<b8> input, int batch_size) → BatchResult ⇥ string {
+fn run_batch(list<b8> input, signed batch_size) → BatchResult ⇥ string {
     mut list<b8> stream ← empty
     mut list<b8> reconstruction ← empty
-    mut int start ← 0
+    mut signed start ← 0
     for ∞ while start ≺ input.length() {
-        let int end ← (start + batch_size).minimum(input.length())
-        mut list<channel<list<int>, list<int>>> pending ← empty
-        mut int i ← start
+        let signed end ← (start + batch_size).minimum(input.length())
+        mut list<channel<list<signed>, list<signed>>> pending ← empty
+        mut signed i ← start
         for ∞ while i ≺ end {
-            let int b0 ← (input[i] ↦ u8) ↦ int
-            let int b1 ← (i + 1) % 251
+            let signed b0 ← (input[i] ↦ u8) ↦ signed
+            let signed b1 ← (i + 1) % 251
             pending.append(call '@demo/test:work' ([b0, b1]))
             i ← i + 1
         }
         for exclusive pending.length() let slot {
-            let channel<list<int>, list<int>> item ← pending[slot]
-            let frame<list<int>> ∪ none result ← item.receive<list<int>>().get()
+            let channel<list<signed>, list<signed>> item ← pending[slot]
+            let frame<list<signed>> ∪ none result ← item.receive<list<signed>>().get()
             if result ⊨ none {
                 panic "worker ended without a reply"
             }
-            let list<int> reply ← result!data
+            let list<signed> reply ← result!data
             stream.append(to_byte(reply[0]))
             reconstruction.append(to_byte(reply[1]))
         }
@@ -85,7 +85,7 @@ class SerialResult {
     let list<b8> reconstruction
 }
 
-fn to_byte(int value) → b8 {
+fn to_byte(signed value) → b8 {
     do {
         return (value ↦ u8) ↦ b8
     }
@@ -99,8 +99,8 @@ fn run_serial(list<b8> input) → SerialResult {
     mut list<b8> stream ← empty
     mut list<b8> reconstruction ← empty
     for exclusive input.length() let i {
-        let int b0 ← (input[i] ↦ u8) ↦ int
-        let int b1 ← (i + 1) % 251
+        let signed b0 ← (input[i] ↦ u8) ↦ signed
+        let signed b1 ← (i + 1) % 251
         stream.append(to_byte((b0 * 3 + 7) % 251))
         reconstruction.append(to_byte((b1 * 3 + 7) % 251))
     }

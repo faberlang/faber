@@ -61,11 +61,11 @@ kernel scale13(tensor<f32, [13]> src, mut tensor<f32, [13]> dst) → void ⇥ st
 }
 
 @ cli { name = "c4-kernel-throw-inline" }
-@ operand { type = int, binding = shape }
-@ operand { type = int, binding = mode }
+@ operand { type = signed, binding = shape }
+@ operand { type = signed, binding = mode }
 main args args {
-    let int shape ← args.shape
-    let int mode ← args.mode
+    let signed shape ← args.shape
+    let signed mode ← args.mode
 
     if shape ≡ 0 {
         mut tensor<f32, [8]> src ← tf32[8] {}

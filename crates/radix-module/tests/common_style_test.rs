@@ -38,7 +38,7 @@ class Metric {
 
     mut f32 y # vertical axis
 
-    fn length(lb8 raw) → int ∴ raw.length()
+    fn length(lb8 raw) → signed ∴ raw.length()
 
     fn reset() → void {
         pass
@@ -76,7 +76,7 @@ fn greet(f32 c) → string {
         "inline comment must stay inline:\n{output}"
     );
     assert!(
-        output.contains("fn length(list<b8> raw) → int {\n        return raw.length()\n    }\n"),
+        output.contains("fn length(list<b8> raw) → signed {\n        return raw.length()\n    }\n"),
         "methods stay braced (even when authored with ∴) and expand lb8:\n{output}"
     );
     assert!(
@@ -106,9 +106,9 @@ fn greet(f32 c) → string {
 #[test]
 fn common_control_flow_guards_chains_void_fns_and_inc_dec() {
     let source = r#"@ public
-fn indent(mut int depth, bool stop) → void then depth ← depth + 1
+fn indent(mut signed depth, bool stop) → void then depth ← depth + 1
 
-fn bump(mut int depth, bool stop, bool skip) → void {
+fn bump(mut signed depth, bool stop, bool skip) → void {
     if stop {
         return
     }
@@ -121,7 +121,7 @@ fn bump(mut int depth, bool stop, bool skip) → void {
     depth ← depth + 1
 }
 
-fn guard_valued(int n) → int ∪ none {
+fn guard_valued(signed n) → signed ∪ none {
     if n ≡ 0 ∴ null
     if n ≺ 0 {
         return -n
@@ -129,14 +129,14 @@ fn guard_valued(int n) → int ∪ none {
     return n
 }
 
-fn classify(int x, int ∪ none fallback) → string {
+fn classify(signed x, signed ∪ none fallback) → string {
     if x ≺ 0 ∴ "neg"
     elif x ≡ 0 then return "zero"
     else ∴ "§"(fallback coalesce x)
 }
 
-fn loop_exits(list<int> xs) → int {
-    mut int total ← 0
+fn loop_exits(list<signed> xs) → signed {
+    mut signed total ← 0
     for from xs let x {
         if x ≺ 0 {
             break
@@ -151,7 +151,7 @@ fn loop_exits(list<int> xs) → int {
 "#;
     let output = format_common_idempotent(source, "en");
     assert!(
-        output.contains("@ public\nfn indent(mut int depth, bool stop) → void {\n    depth ↑\n}\n"),
+        output.contains("@ public\nfn indent(mut signed depth, bool stop) → void {\n    depth ↑\n}\n"),
         "void fn must stay braced and compress depth ← depth + 1 → depth ↑:\n{output}"
     );
     assert!(output.contains("if stop then return\n"), "got:\n{output}");
@@ -184,10 +184,10 @@ fn loop_exits(list<int> xs) → int {
 fn common_match_switch_guard_and_union_shared_annotations() {
     let source = r#"union Token {
     @ shared {}
-    int pos
+    signed pos
     @ faber deprecated "1.0" "old"
     Symbol { string text },
-    Number { int value }
+    Number { signed value }
 }
 
 fn token_text(Token tok) → string {
@@ -199,7 +199,7 @@ fn token_text(Token tok) → string {
     }
 }
 
-fn switch_label(int code) → string {
+fn switch_label(signed code) → string {
     switch code {
         case 0 {
             return "zero"
@@ -211,7 +211,7 @@ fn switch_label(int code) → string {
     }
 }
 
-fn guarded(int n) → int {
+fn guarded(signed n) → signed {
     guard {
         if n ≺ 0 ∴ -1
         if n ≡ 0 {
@@ -250,20 +250,20 @@ fn guarded(int n) → int {
 
 #[test]
 fn common_closures_and_reductions() {
-    let source = r#"fn apply((int) → int f, int x) → int {
+    let source = r#"fn apply((signed) → signed f, signed x) → signed {
     return f(x)
 }
 
-fn run_void((int) capture → void f, int x) → void {
+fn run_void((signed) capture → void f, signed x) → void {
     f(x)
 }
 
-fn work(list<int> xs, tensor<f32, [4]> t) → f32 {
-    let int a ← apply(fn (int x) { return x + 1 }, 3)
-    let int b ← apply(fn (int x) then return x + 2, 3)
-    let int c ← apply(fn (int x) ∴ x + 3, 3)
-    mut int acc ← a + b + c
-    run_void(fn (int x) capture then acc ← acc + x, 1)
+fn work(list<signed> xs, tensor<f32, [4]> t) → f32 {
+    let signed a ← apply(fn (signed x) { return x + 1 }, 3)
+    let signed b ← apply(fn (signed x) then return x + 2, 3)
+    let signed c ← apply(fn (signed x) ∴ x + 3, 3)
+    mut signed acc ← a + b + c
+    run_void(fn (signed x) capture then acc ← acc + x, 1)
     let f32 total ← reduce via sum from t let v {
         return v * v
     }
@@ -273,27 +273,27 @@ fn work(list<int> xs, tensor<f32, [4]> t) → f32 {
 "#;
     let output = format_common_idempotent(source, "en");
     assert!(
-        output.contains("fn apply((int) → int f, int x) → int {\n    return f(x)\n}\n"),
+        output.contains("fn apply((signed) → signed f, signed x) → signed {\n    return f(x)\n}\n"),
         "single-return functions stay braced in --common:\n{output}"
     );
     assert!(
-        output.contains("fn run_void((int) capture → void f, int x) → void {\n    f(x)\n}\n"),
+        output.contains("fn run_void((signed) capture → void f, signed x) → void {\n    f(x)\n}\n"),
         "void fn stays braced:\n{output}"
     );
     assert!(
-        output.contains("apply(fn (int x) ∴ x + 1, 3)"),
+        output.contains("apply(fn (signed x) ∴ x + 1, 3)"),
         "single-return block closure collapses to ∴:\n{output}"
     );
     assert!(
-        output.contains("apply(fn (int x) ∴ x + 2, 3)"),
+        output.contains("apply(fn (signed x) ∴ x + 2, 3)"),
         "then-return closure collapses to ∴:\n{output}"
     );
     assert!(
-        output.contains("apply(fn (int x) ∴ x + 3, 3)"),
+        output.contains("apply(fn (signed x) ∴ x + 3, 3)"),
         "expression closure keeps ∴:\n{output}"
     );
     assert!(
-        output.contains("run_void(fn (int x) capture {\n        acc ← acc + x\n    }, 1)"),
+        output.contains("run_void(fn (signed x) capture {\n        acc ← acc + x\n    }, 1)"),
         "statement closure stays braced:\n{output}"
     );
     assert!(
@@ -304,15 +304,15 @@ fn work(list<int> xs, tensor<f32, [4]> t) → f32 {
 
 #[test]
 fn common_preserves_authored_await_and_math_prefix_spellings() {
-    let source = r#"fn fetch() async → int {
+    let source = r#"fn fetch() async → signed {
     return 7
 }
 
 fn math_and_await(f64 x) async → f64 {
-    let int a ← await fetch()
-    let int b ↢ fetch()
-    let int ? ← await fetch()
-    let int ? ↢ fetch()
+    let signed a ← await fetch()
+    let signed b ↢ fetch()
+    let signed ? ← await fetch()
+    let signed ? ↢ fetch()
     let f64 prefix_bare ← sin x
     let f64 prefix_paren ← cos(x)
     let f64 method_form ← x.sin()
@@ -321,19 +321,19 @@ fn math_and_await(f64 x) async → f64 {
 "#;
     let output = format_common_idempotent(source, "en");
     assert!(
-        output.contains("let int a ← await fetch()\n"),
+        output.contains("let signed a ← await fetch()\n"),
         "explicit ← await must be preserved:\n{output}"
     );
     assert!(
-        output.contains("let int b ↢ fetch()\n"),
+        output.contains("let signed b ↢ fetch()\n"),
         "shorthand ↢ must be preserved:\n{output}"
     );
     assert!(
-        output.contains("let int ? ← await fetch()\n"),
+        output.contains("let signed ? ← await fetch()\n"),
         "discard ← await must be preserved:\n{output}"
     );
     assert!(
-        output.contains("let int ? ↢ fetch()\n"),
+        output.contains("let signed ? ↢ fetch()\n"),
         "discard ↢ must be preserved:\n{output}"
     );
     assert!(
@@ -353,12 +353,12 @@ fn math_and_await(f64 x) async → f64 {
 #[test]
 fn common_latin_surface_is_idempotent() {
     let source = r#"@ publica {}
-functio mensura(lb8 octeti) → numerus {
+functio mensura(lb8 octeti) → signatus {
     si octeti.longitudo() ≡ 0 ∴ 0
     redde octeti.longitudo()
 }
 
-functio incrementa(varia numerus n, bivalens siste) → vacuum {
+functio incrementa(varia signatus n, bivalens siste) → vacuum {
     si siste {
         redde
     }
@@ -366,12 +366,12 @@ functio incrementa(varia numerus n, bivalens siste) → vacuum {
 }
 "#;
     let expected = r#"@ publica
-functio mensura(lista<b8> octeti) → numerus {
+functio mensura(lista<b8> octeti) → signatus {
     si octeti.longitudo() ≡ 0 ergo redde 0
     redde octeti.longitudo()
 }
 
-functio incrementa(varia numerus n, bivalens siste) → vacuum {
+functio incrementa(varia signatus n, bivalens siste) → vacuum {
     si siste ergo redde
     n ↑
 }
@@ -414,29 +414,29 @@ fn identity(string name, string extra) → string {
 
 #[test]
 fn common_restricts_inline_if_then_to_simple_exits() {
-    let source = r#"fn early(int limit, list<int> empty) → list<int> {
+    let source = r#"fn early(signed limit, list<signed> empty) → list<signed> {
     if limit ≼ 0 then return empty
     return empty
 }
 
-fn mutate(mut int meta_start, int doc_len) → void {
+fn mutate(mut signed meta_start, signed doc_len) → void {
     if meta_start ≺ doc_len and meta_start ≢ 0 then meta_start ↑
 }
 
-fn assign_one(mut int depth, bool skip) → void {
+fn assign_one(mut signed depth, bool skip) → void {
     if skip then depth ← depth - 1
 }
 
-fn compound_throw(int pads, int remainder) → void ⇥ string {
+fn compound_throw(signed pads, signed remainder) → void ⇥ string {
     if pads ≻ 0 and (remainder ≡ 0 or pads + remainder ≢ 4) then throw "bad padding"
 }
 
-fn simple_throw(int n) → void ⇥ string {
+fn simple_throw(signed n) → void ⇥ string {
     if n ≺ 0 then throw "neg"
 }
 
-fn loop_exits(list<int> xs) → int {
-    mut int total ← 0
+fn loop_exits(list<signed> xs) → signed {
+    mut signed total ← 0
     for from xs let x {
         if x ≺ 0 then break
         if x ≡ 0 then continue
@@ -474,7 +474,7 @@ fn loop_exits(list<int> xs) → int {
 
 #[test]
 fn common_braces_inline_if_when_wrap_width_is_exceeded() {
-    let source = r#"fn early(int very_long_limit_name, list<int> empty_result_value) → list<int> {
+    let source = r#"fn early(signed very_long_limit_name, list<signed> empty_result_value) → list<signed> {
     if very_long_limit_name ≼ 0 then return empty_result_value
     return empty_result_value
 }

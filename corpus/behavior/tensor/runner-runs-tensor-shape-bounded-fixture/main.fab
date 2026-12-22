@@ -30,21 +30,21 @@ import from "norma:console"
 # See also: tensor, lista, magnitudo
 # =============================================================================
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
 main {
     let list<f32> plana ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, 3] fixed ← plana ↦ tensor<f32, [2, 3]>
-    let int n ← runtime_extent(3)
+    let signed n ← runtime_extent(3)
     let tf32[2, size n] dynamic ← plana ↦ tensor<f32, [2, size n]>
     console.out ⇇ "§\n"(fixed.shape()[1])
     console.out ⇇ "§\n"(dynamic.shape()[1])
-    let list<int, [2]> dims ← fixed.shape()
+    let list<signed, [2]> dims ← fixed.shape()
     console.out ⇇ "§\n"(dims)
     console.out ⇇ "§\n"(fixed.shape().length())
-    mut list<int> wide ← dynamic.shape() ↦ list<int>
+    mut list<signed> wide ← dynamic.shape() ↦ list<signed>
     wide.append(7)
     console.out ⇇ "§\n"(wide)
 }

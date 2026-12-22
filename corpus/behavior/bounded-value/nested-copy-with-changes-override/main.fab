@@ -9,8 +9,8 @@ import from "norma:console"
 
 # An overridden field is fresh while an omitted nested bounded field is copied.
 class Container {
-    mut list<int, [2]> replacement
-    mut list<list<int, [2]>, [2]> inherited
+    mut list<signed, [2]> replacement
+    mut list<list<signed, [2]>, [2]> inherited
 }
 
 main {

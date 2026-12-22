@@ -380,7 +380,7 @@ main {
         assert got_digest ≢ null and got_digest ≡ digest
         let string ∪ none got_enc ← package.hir_encoding(digested)
         assert got_enc ≢ null and got_enc ≡ "bfab"
-        let int ∪ none got_ver ← package.hir_bfab_version(digested)
+        let signed ∪ none got_ver ← package.hir_bfab_version(digested)
         assert got_ver ≢ null and got_ver ≡ 1
 
         let package.Package legacy ← package.decode(prefix + a + suffix, limits)

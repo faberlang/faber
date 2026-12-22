@@ -28,9 +28,9 @@ const MAIN_SOURCE: &str = r#"import from "./policies" let policies
 import from "./mid" let mid
 
 main {
-    let int a ← policies.tag<int, via sum>(1)
-    let int b ← policies.tag<int, via max>(2)
-    let int c ← mid.forward<int, via min>(3)
+    let signed a ← policies.tag<signed, via sum>(1)
+    let signed b ← policies.tag<signed, via max>(2)
+    let signed c ← mid.forward<signed, via min>(3)
     let u32 d ↤ policies.tag<string, via sum>("ff") via hex ⊥ 0
     print a
     print b

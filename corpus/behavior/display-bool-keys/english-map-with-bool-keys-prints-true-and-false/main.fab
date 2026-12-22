@@ -10,13 +10,13 @@ import from "norma:console"
 
 # A bool map key prints through the same word table as a bool value.
 main {
-    mut map<bool, int> m ← empty
+    mut map<bool, signed> m ← empty
     m.put(true, 1)
     console.out ⇇ "§\n"(m)
     mut map<bool, string> both ← empty
     both.put(false, "no")
     console.out ⇇ "§\n"(both)
-    let list<map<bool, int>> rows ← [m]
+    let list<map<bool, signed>> rows ← [m]
     console.out ⇇ "§\n"(rows)
 }
 

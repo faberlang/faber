@@ -150,11 +150,11 @@ functio nomen(i32 n) → textus {
     }
 }
 
-functio summa_quadratorum(tensor<numerus, [4]> xs) → numerus {
-    sit (numerus) → numerus f ← functio (numerus x) → numerus {
+functio summa_quadratorum(tensor<signatus, [4]> xs) → signatus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus {
         redde x * x
     }
-    sit numerus s ← ∑ ex xs sit x {
+    sit signatus s ← ∑ ex xs sit x {
         redde x * x
     }
     redde f(s)
@@ -173,9 +173,9 @@ functio nomen(i32 n) → textus {
     }
 }
 
-functio summa_quadratorum(tensor<numerus, [4]> xs) → numerus {
-    sit (numerus) → numerus f ← functio (numerus x) → numerus ∴ x * x
-    sit numerus s ← ∑ ex xs sit x ∴ x * x
+functio summa_quadratorum(tensor<signatus, [4]> xs) → signatus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus ∴ x * x
+    sit signatus s ← ∑ ex xs sit x ∴ x * x
     redde f(s)
 }
 "#;
@@ -303,19 +303,19 @@ nucleum pondera(tensor<f32, [4, 2]> m, tensor<f32, [4]> v) → f32 {
 
 #[test]
 fn compact_preserves_inline_comments_with_collapsed_closures_and_groups_called_closures() {
-    let source = r#"functio quadra(numerus n) → numerus {
-    sit (numerus) → numerus f ← functio (numerus x) → numerus {
+    let source = r#"functio quadra(signatus n) → signatus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus {
         redde x * x
     } # square helper
-    sit numerus direct ← (functio (numerus x) → numerus {
+    sit signatus direct ← (functio (signatus x) → signatus {
         redde x + 1
     })(n) # invoke immediately
     redde f(direct)
 }
 "#;
-    let expected = r#"functio quadra(numerus n) → numerus {
-    sit (numerus) → numerus f ← functio (numerus x) → numerus ∴ x * x # square helper
-    sit numerus direct ← (functio (numerus x) → numerus ∴ x + 1)(n) # invoke immediately
+    let expected = r#"functio quadra(signatus n) → signatus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus ∴ x * x # square helper
+    sit signatus direct ← (functio (signatus x) → signatus ∴ x + 1)(n) # invoke immediately
     redde f(direct)
 }
 "#;
@@ -324,13 +324,13 @@ fn compact_preserves_inline_comments_with_collapsed_closures_and_groups_called_c
 
 #[test]
 fn compact_groups_immediately_called_ergo_return_closure() {
-    let source = r#"functio elige_signum(numerus n) → numerus {
-    redde (functio (numerus x) → numerus {
+    let source = r#"functio elige_signum(signatus n) → signatus {
+    redde (functio (signatus x) → signatus {
         redde ubi x ≻ 0 ergo 1 secus -1
     })(n)
 }
 "#;
-    let expected_compact = r#"functio elige_signum(numerus n) → numerus ∴ (functio (numerus x) → numerus ergo redde ubi x ≻ 0 ergo 1 secus -1)(n)
+    let expected_compact = r#"functio elige_signum(signatus n) → signatus ∴ (functio (signatus x) → signatus ergo redde ubi x ≻ 0 ergo 1 secus -1)(n)
 "#;
     let compact = format_compact_idempotent(source, "la");
     assert_eq!(compact, expected_compact);
@@ -367,8 +367,8 @@ fn commented_pass() {
 fn opener_comment() { # keep opener
 }
 
-fn control_blocks(bool a, bool b, int n) {
-    let int marker ← 1 # inline note
+fn control_blocks(bool a, bool b, signed n) {
+    let signed marker ← 1 # inline note
     let _ ? ← marker
     if a {
         pass
@@ -439,8 +439,8 @@ fn commented_pass() → void {
 fn opener_comment() → void { # keep opener
 }
 
-fn control_blocks(bool a, bool b, int n) → void {
-    let int marker ← 1 # inline note
+fn control_blocks(bool a, bool b, signed n) → void {
+    let signed marker ← 1 # inline note
     let _ ? ← marker
     if a {}
     elif b {}

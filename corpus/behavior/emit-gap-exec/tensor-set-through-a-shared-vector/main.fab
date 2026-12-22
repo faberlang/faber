@@ -10,7 +10,7 @@ import from "norma:console"
 
 # Two writes through one tensor, one in the caller and one in a callee, both
 # land on the same cells.
-fn put(mut tf32[3] dst, int i, f32 v) → void {
+fn put(mut tf32[3] dst, signed i, f32 v) → void {
     do {
         dst.set([i], v)
     }

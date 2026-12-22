@@ -22,7 +22,7 @@ kernel cosines<size N>(tensor<f64, [N]> x, mut tensor<f64, [N]> o) → void {
     o ⇇ x.cos()
 }
 
-fn outside(f64 got, f64 want) → int {
+fn outside(f64 got, f64 want) → signed {
     if (got - want).abs() ≻ 0.000000000000000000000000001 + 0.000000000000001 * want.abs() then return 1
 
     return 0
@@ -52,7 +52,7 @@ main {
     mut tensor<f64, [322]> c ← tf64[322] {}
     sines(x, mut s)
     cosines(x, mut c)
-    mut int bad ← 0
+    mut signed bad ← 0
 
     for exclusive 322 let i {
         bad ← bad + outside(s[[i]], x[[i]].sin()) + outside(c[[i]], x[[i]].cos())

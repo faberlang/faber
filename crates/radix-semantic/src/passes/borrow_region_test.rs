@@ -126,7 +126,7 @@ main {
     let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
     mut tensor<f32, [2, 2]> base ← data ↦ tensor<f32, [2, 2]>
     let tensor<f32, [2, 2]> view ← base.transpose()
-    let int dimensions ← view.length()
+    let signed dimensions ← view.length()
     base.set([0, 0], 9.0)
     print dimensions
 }
@@ -135,8 +135,8 @@ main {
 #[test]
 fn tensor_view_base_write_is_rejected_before_later_view_use() {
     let source = TENSOR_VIEW_LAST_USE_SOURCE.replace(
-        "    let int dimensions ← view.length()\n    base.set([0, 0], 9.0)\n    print dimensions",
-        "    base.set([0, 0], 9.0)\n    let int dimensions ← view.length()\n    print dimensions",
+        "    let signed dimensions ← view.length()\n    base.set([0, 0], 9.0)\n    print dimensions",
+        "    base.set([0, 0], 9.0)\n    let signed dimensions ← view.length()\n    print dimensions",
     );
     let result = analyze_en(&source);
     assert!(
@@ -197,11 +197,11 @@ interface EdgePolicy<C> {
 interface EdgeTransform<C, T> {
     fn transform(C coord, T value) → T
 }
-class ZeroGhost implements EdgePolicy<vector<int, size 1>> ∩ EdgeTransform<vector<int, size 1>, f32> {
-    fn remap(vector<int, size 1> coord) → vector<int, size 1> {
-        return [0] ↦ vector<int, size 1>
+class ZeroGhost implements EdgePolicy<vector<signed, size 1>> ∩ EdgeTransform<vector<signed, size 1>, f32> {
+    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {
+        return [0] ↦ vector<signed, size 1>
     }
-    fn transform(vector<int, size 1> coord, f32 value) → f32 {
+    fn transform(vector<signed, size 1> coord, f32 value) → f32 {
         return -value
     }
 }
@@ -305,9 +305,9 @@ fn while_back_edge_releases_mutable_borrow_before_source_write() {
     // re-enters the condition and must not make the released loan loop-wide.
     let source = r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ dum xs.longitudo() ≺ 5 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
     }
@@ -326,9 +326,9 @@ fn loop_break_releases_mutable_borrow_before_source_write() {
     // last use in the body.
     let source = r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
         rumpe
@@ -347,9 +347,9 @@ fn cyclic_release_does_not_weaken_conflict_when_borrow_still_live() {
     let result = analyze_source_la(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ dum xs.longitudo() ≺ 5 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         xs.appende(4)
         nota view.longitudo()
     }
@@ -374,9 +374,9 @@ fn production_path_consumes_the_handoff_table() {
     let result = analyze_ok_la(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ dum xs.longitudo() ≺ 5 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
     }
@@ -393,9 +393,9 @@ incipit {
 fn while_cfg_has_condition_body_back_edge_and_exit() {
     let source = r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ dum xs.longitudo() ≺ 5 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
     }
@@ -438,9 +438,9 @@ incipit {
 fn loop_cfg_has_back_edge_and_break_exit() {
     let source = r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
         si xs.longitudo() ≻ 0 { rumpe }
@@ -487,9 +487,9 @@ fn region_solver_converges_on_both_cyclic_shapes() {
     let dum = analyzed_region(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ dum xs.longitudo() ≺ 5 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
     }
@@ -499,9 +499,9 @@ incipit {
     let loop_facts = analyzed_region(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
         si xs.longitudo() ≻ 0 { rumpe }
@@ -561,7 +561,7 @@ fn first_function_def(hir: &radix_hir::HirModule) -> radix_hir::DefId {
 fn plain_function_reduces_to_settled_no_borrow_summary() {
     let (_regions, table, hir) = reduced(
         r"
-functio plain(numerus n) → numerus {
+functio plain(signatus n) → signatus {
     redde n
 }
 incipit { }
@@ -582,9 +582,9 @@ incipit { }
 #[test]
 fn borrow_local_last_use_summary_matches_live_regions() {
     let source = r"
-functio utitur() → numerus {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+functio utitur() → signatus {
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     redde view.longitudo()
 }
 incipit { }
@@ -621,7 +621,7 @@ incipit { }
 fn borrow_returning_parameter_carries_parameter_provenance() {
     let (_regions, table, hir) = reduced(
         r"
-functio eadem(de lista<numerus> xs) → de lista<numerus> {
+functio eadem(de lista<signatus> xs) → de lista<signatus> {
     redde xs
 }
 incipit { }
@@ -689,8 +689,8 @@ incipit { }
 fn absent_regions_fail_closed_for_borrow_returning_function() {
     let result = analyze_source_la(
         r"
-functio mutator(lista<numerus> xs) → in lista<numerus> {
-    varia in lista<numerus> view ← xs
+functio mutator(lista<signatus> xs) → in lista<signatus> {
+    varia in lista<signatus> view ← xs
     redde view
 }
 incipit { }
@@ -708,8 +708,8 @@ incipit { }
 fn foreign_region_facts_are_incoherent_for_borrow_returning_function() {
     let borrowing = analyze_source_la(
         r"
-functio mutator(lista<numerus> xs) → in lista<numerus> {
-    varia in lista<numerus> view ← xs
+functio mutator(lista<signatus> xs) → in lista<signatus> {
+    varia in lista<signatus> view ← xs
     redde view
 }
 incipit { }
@@ -717,7 +717,7 @@ incipit { }
     );
     let other = analyze_source_la(
         r"
-functio alia(numerus n) → numerus {
+functio alia(signatus n) → signatus {
     redde n
 }
 incipit { }
@@ -809,7 +809,7 @@ fn try_while_continue_edge_targets_condition_test() {
     assert_continue_edges_target_while_test(
         r"
 incipit {
-    varia numerus n ← 0
+    varia signatus n ← 0
     varia bivalens first ← verum
     itera ∞ dum first aut n ≺ 5 {
         first ← falsum
@@ -831,7 +831,7 @@ fn try_while_continue_through_bare_try_block_targets_condition_test() {
     assert_continue_edges_target_while_test(
         r"
 incipit {
-    varia numerus n ← 0
+    varia signatus n ← 0
     varia bivalens first ← verum
     itera ∞ dum first aut n ≺ 5 {
         first ← falsum
@@ -858,9 +858,9 @@ fn try_while_continue_keeps_borrow_live_into_condition() {
     let result = analyze_source_la(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia numerus n ← 0
-    varia in lista<numerus> view ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia signatus n ← 0
+    varia in lista<signatus> view ← xs
     varia bivalens first ← verum
     itera ∞ dum first aut view.longitudo() ≺ 10 {
         first ← falsum
@@ -903,7 +903,7 @@ fn text_slice_is_not_a_tensor_view() {
         ),
         (
             "literal receiver",
-            "functio f(numerus d) → textus { redde \"0123456789abcdef\".sectio(d, d + 1) }\nincipit { nota f(3) }",
+            "functio f(signatus d) → textus { redde \"0123456789abcdef\".sectio(d, d + 1) }\nincipit { nota f(3) }",
         ),
         (
             "bound then returned",
@@ -923,11 +923,11 @@ fn list_slice_is_not_a_tensor_view() {
     for (label, source) in [
         (
             "returned",
-            "functio f(lista<numerus> xs) → lista<numerus> { redde xs.sectio(0, 1) }\nincipit { nota f([1, 2]) }",
+            "functio f(lista<signatus> xs) → lista<signatus> { redde xs.sectio(0, 1) }\nincipit { nota f([1, 2]) }",
         ),
         (
             "bound then returned",
-            "functio f(lista<numerus> xs) → lista<numerus> {\n    sit lista<numerus> head ← xs.sectio(0, 1)\n    redde head\n}\nincipit { nota f([1, 2]) }",
+            "functio f(lista<signatus> xs) → lista<signatus> {\n    sit lista<signatus> head ← xs.sectio(0, 1)\n    redde head\n}\nincipit { nota f([1, 2]) }",
         ),
     ] {
         let (escaped, diagnostics) = has_tensor_view_escape(source);
@@ -975,7 +975,7 @@ fn tensor_receiver_view_methods_still_escape() {
 fn borrow_return_only_inside_if_carries_parameter_provenance() {
     let (_regions, table, hir) = reduced(
         r"
-functio eadem(bivalens b, de lista<numerus> xs) → de lista<numerus> {
+functio eadem(bivalens b, de lista<signatus> xs) → de lista<signatus> {
     si b {
         redde xs
     } secus {
@@ -1000,9 +1000,9 @@ incipit { }
 fn nested_borrow_return_with_differing_provenance_is_incoherent() {
     let result = analyze_source_la(
         r"
-functio mixta(bivalens b, lista<numerus> xs, lista<numerus> ys) → in lista<numerus> {
-    varia in lista<numerus> a ← xs
-    varia in lista<numerus> c ← ys
+functio mixta(bivalens b, lista<signatus> xs, lista<signatus> ys) → in lista<signatus> {
+    varia in lista<signatus> a ← xs
+    varia in lista<signatus> c ← ys
     si b {
         redde a
     }
@@ -1370,10 +1370,10 @@ fn first_use_inside_closure_keeps_write_conflict() {
     let result = analyze_source_la(
         r#"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     xs.appende(4)
-    sit _ keeper ← functio () → numerus ∴ view.longitudo()
+    sit _ keeper ← functio () → signatus ∴ view.longitudo()
     nota keeper()
 }
 "#,
@@ -1393,10 +1393,10 @@ fn first_use_inside_nested_closure_keeps_write_conflict() {
     let result = analyze_source_la(
         r#"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     xs.appende(4)
-    sit _ outer ← functio () → () → numerus ∴ functio () → numerus ∴ view.longitudo()
+    sit _ outer ← functio () → () → signatus ∴ functio () → signatus ∴ view.longitudo()
     nota outer()()
 }
 "#,
@@ -1415,10 +1415,10 @@ fn first_use_inside_reduction_lane_keeps_write_conflict() {
     let result = analyze_source_la(
         r#"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     xs.appende(4)
-    sit numerus total ← xs.reducta(functio (numerus a, numerus b) ∴ a + view.longitudo(), 0)
+    sit signatus total ← xs.reducta(functio (signatus a, signatus b) ∴ a + view.longitudo(), 0)
     nota total
 }
 "#,
@@ -1556,13 +1556,13 @@ fn closure_in_condition_body_gets_real_regions() {
 
     let result = analyze_source_la(
         r#"
-functio usatur(() → numerus f) → numerus {
+functio usatur(() → signatus f) → signatus {
     redde f()
 }
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    si usatur(functio () → numerus {
-        varia in lista<numerus> v ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    si usatur(functio () → signatus {
+        varia in lista<signatus> v ← xs
         redde v.longitudo()
     }) ≻ 1 {
         nota 1
@@ -1604,13 +1604,13 @@ incipit {
 fn closure_in_while_condition_stays_live_around_the_back_edge() {
     let result = analyze_source_la(
         r#"
-functio usatur(() → numerus f) → numerus {
+functio usatur(() → signatus f) → signatus {
     redde f()
 }
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
-    itera ∞ dum usatur(functio () → numerus ∴ view.longitudo()) ≺ 5 {
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
+    itera ∞ dum usatur(functio () → signatus ∴ view.longitudo()) ≺ 5 {
         xs.appende(4)
     }
 }
@@ -1630,14 +1630,14 @@ incipit {
 fn chain_call_argument_closure_gets_real_regions() {
     let result = analyze_source_la(
         r#"
-functio usatur(() → numerus f) → numerus {
+functio usatur(() → signatus f) → signatus {
     redde f()
 }
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     xs.appende(4)
-    nota usatur(functio () → numerus ∴ view.longitudo())
+    nota usatur(functio () → signatus ∴ view.longitudo())
 }
 "#,
     );
@@ -1675,12 +1675,12 @@ fn null_safe_index_payload_gets_cfg_nodes() {
 
     let result = analyze_en(
         r#"
-fn usatur(() → int f) → int {
+fn usatur(() → signed f) → signed {
     return f()
 }
 main {
-    mut list<int> ∪ none xs ← [1, 2, 3]
-    print xs?[usatur(fn () → int ∴ 7)]
+    mut list<signed> ∪ none xs ← [1, 2, 3]
+    print xs?[usatur(fn () → signed ∴ 7)]
 }
 "#,
     );
@@ -1779,9 +1779,9 @@ fn bounded_view_chains_retain_the_original_region_source() {
     let facts = analyzed_region(
         r"
 incipit {
-    varia lista<numerus, magnitudo 4> a ← [1, 2]
-    de lista<numerus, magnitudo 4> b ← a
-    de lista<numerus, magnitudo 4> c ← b
+    varia lista<signatus, magnitudo 4> a ← [1, 2]
+    de lista<signatus, magnitudo 4> b ← a
+    de lista<signatus, magnitudo 4> c ← b
     nota c[0]
 }
 ",
@@ -1798,8 +1798,8 @@ fn inferred_bounded_view_chain_retains_original_region_source() {
     let facts = analyzed_region(
         r"
 incipit {
-    varia lista<numerus, magnitudo 4> a ← [1, 2]
-    de lista<numerus, magnitudo 4> b ← a
+    varia lista<signatus, magnitudo 4> a ← [1, 2]
+    de lista<signatus, magnitudo 4> b ← a
     sit _ c ← b
     nota c[0]
 }
@@ -1818,9 +1818,9 @@ fn unbounded_ref_chain_keeps_its_direct_source() {
     let facts = analyzed_region(
         r"
 incipit {
-    varia lista<numerus> a ← [1, 2]
-    de lista<numerus> b ← a
-    de lista<numerus> c ← b
+    varia lista<signatus> a ← [1, 2]
+    de lista<signatus> b ← a
+    de lista<signatus> c ← b
     nota c[0]
 }
 ",
@@ -1835,9 +1835,9 @@ fn repointing_bounded_ref_view_tracks_new_source_and_cuts_off_prior_region() {
     let facts = analyzed_region(
         r"
 incipit {
-    varia lista<numerus, magnitudo 4> a ← [1, 2]
-    varia lista<numerus, magnitudo 4> b ← [3, 4]
-    de lista<numerus, magnitudo 4> cur ← a
+    varia lista<signatus, magnitudo 4> a ← [1, 2]
+    varia lista<signatus, magnitudo 4> b ← [3, 4]
+    de lista<signatus, magnitudo 4> cur ← a
     nota cur[0]
     cur ← b
     nota cur[0]
@@ -1880,10 +1880,10 @@ fn repointing_bounded_ref_view_through_chain_inherits_original_root() {
     let facts = analyzed_region(
         r"
 incipit {
-    varia lista<numerus, magnitudo 4> a ← [1, 2]
-    varia lista<numerus, magnitudo 4> b ← [3, 4]
-    de lista<numerus, magnitudo 4> v ← b
-    de lista<numerus, magnitudo 4> cur ← a
+    varia lista<signatus, magnitudo 4> a ← [1, 2]
+    varia lista<signatus, magnitudo 4> b ← [3, 4]
+    de lista<signatus, magnitudo 4> v ← b
+    de lista<signatus, magnitudo 4> cur ← a
     cur ← v
     nota cur[0]
 }
@@ -1909,9 +1909,9 @@ fn repointing_unbounded_or_genus_ref_cursor_adds_no_assignment_region() {
     let unbounded = analyzed_region(
         r"
 incipit {
-    varia lista<numerus> a ← [1, 2]
-    varia lista<numerus> b ← [3, 4]
-    de lista<numerus> cur ← a
+    varia lista<signatus> a ← [1, 2]
+    varia lista<signatus> b ← [3, 4]
+    de lista<signatus> cur ← a
     cur ← b
     nota cur[0]
 }
@@ -1922,7 +1922,7 @@ incipit {
     let genus = analyzed_region(
         r"
 genus Cell {
-    varia numerus value
+    varia signatus value
 }
 incipit {
     varia Cell a ← Cell { value = 1 }
@@ -1941,11 +1941,11 @@ fn loop_carried_bounded_ref_repoint_propagates_inherited_roots() {
     let facts = analyzed_region(
         r"
 incipit {
-    varia lista<numerus, magnitudo 4> a ← [1, 2]
-    varia lista<numerus, magnitudo 4> b ← [3, 4]
-    de lista<numerus, magnitudo 4> cur ← a
-    de lista<numerus, magnitudo 4> v ← a
-    varia numerus i ← 0
+    varia lista<signatus, magnitudo 4> a ← [1, 2]
+    varia lista<signatus, magnitudo 4> b ← [3, 4]
+    de lista<signatus, magnitudo 4> cur ← a
+    de lista<signatus, magnitudo 4> v ← a
+    varia signatus i ← 0
     itera ∞ dum i ≺ 2 {
         v ← cur
         cur ← b
@@ -1980,7 +1980,7 @@ incipit {
 fn mixed_temporary_return_provenance_is_not_a_parameter_summary() {
     for init in ["true ✓ self.values ✗ [2]", "true ✓ [2] ✗ self.values"] {
         let source = format!(
-            "class Holder {{\n    let list<int, size 4> values\n    fn identity() → ref list<int, size 4> {{\n        ref list<int, size 4> b ← {init}\n        return b\n    }}\n}}\nmain {{}}\n"
+            "class Holder {{\n    let list<signed, size 4> values\n    fn identity() → ref list<signed, size 4> {{\n        ref list<signed, size 4> b ← {init}\n        return b\n    }}\n}}\nmain {{}}\n"
         );
         let result = analyze_en(&source);
         let hir = result.hir.as_ref().expect("HIR");
@@ -2057,7 +2057,7 @@ fn bounded_ref_statement_branch_freezes_both_sources() {
         ),
     ] {
         let source = format!(
-            "main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← true ✓ a ✗ other\n    {operation}\n    print b[0]\n}}"
+            "main {{\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> other ← [2]\n    ref list<signed, size 4> b ← true ✓ a ✗ other\n    {operation}\n    print b[0]\n}}"
         );
         let mut fixture = analyze_en(&source);
         let hir = fixture.result.hir.as_mut().expect("typed HIR");
@@ -2121,7 +2121,7 @@ fn bounded_ref_statement_branch_freezes_both_sources() {
 fn bounded_ref_statement_branch_repoint_tracks_partial_origin() {
     use radix_diagnostics::DiagnosticId;
     use radix_hir::HirStatementKind;
-    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← a\n    b ← true ✓ other ✗ [3]\n    other[0] ← 9\n    print b[0]\n}";
+    let source = "main {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> other ← [2]\n    ref list<signed, size 4> b ← a\n    b ← true ✓ other ✗ [3]\n    other[0] ← 9\n    print b[0]\n}";
     let mut fixture = analyze_en(source);
     let hir = fixture.result.hir.as_mut().expect("typed HIR");
     let entry = hir.entry.as_mut().unwrap();
@@ -2172,7 +2172,7 @@ fn bounded_ref_statement_branch_repoint_tracks_partial_origin() {
 #[test]
 fn bounded_ref_statement_branch_write_before_borrow_is_allowed() {
     use radix_hir::HirStatementKind;
-    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    a[0] ← 9\n    ref list<int, size 4> b ← true ✓ a ✗ other\n    print b[0]\n}";
+    let source = "main {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> other ← [2]\n    a[0] ← 9\n    ref list<signed, size 4> b ← true ✓ a ✗ other\n    print b[0]\n}";
     let mut fixture = analyze_en(source);
     assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
     let hir = fixture.result.hir.as_mut().unwrap();
@@ -2210,7 +2210,7 @@ fn named_call_arguments_preserve_known_bounded_sources_without_proving_escape() 
     // The reader currently refuses named ordinary calls. Exercise the HIR boundary
     // directly so synthetic or future producers cannot silently lose the borrow.
     let result = analyze_en(
-        "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> { return true ✓ a ✗ b }\nmain {\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n ref list<int, size 4> v ← choose(a, b)\n print v[0]\n}",
+        "fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> { return true ✓ a ✗ b }\nmain {\n mut list<signed, size 4> a ← [1]\n mut list<signed, size 4> b ← [2]\n ref list<signed, size 4> v ← choose(a, b)\n print v[0]\n}",
     );
     assert!(result.is_ok(), "{:?}", result.diagnostics);
     let mut hir = result.hir.as_ref().expect("HIR").clone();
@@ -2271,7 +2271,7 @@ fn named_call_arguments_preserve_known_bounded_sources_without_proving_escape() 
 
 #[test]
 fn named_call_regions_block_writes_and_moves_but_end_at_last_use() {
-    let function = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> { return true ✓ a ✗ b }\n";
+    let function = "fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b) → ref list<signed, size 4> { return true ✓ a ✗ b }\n";
     for source_name in ["a", "b"] {
         for (action, expected) in [
             (
@@ -2290,7 +2290,7 @@ fn named_call_regions_block_writes_and_moves_but_end_at_last_use() {
                     format!("print v[0]\n {action}")
                 };
                 let text = format!(
-                    "{function}main {{\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n ref list<int, size 4> v ← choose(a, b)\n {statements}\n}}"
+                    "{function}main {{\n mut list<signed, size 4> a ← [1]\n mut list<signed, size 4> b ← [2]\n ref list<signed, size 4> v ← choose(a, b)\n {statements}\n}}"
                 );
                 let result = analyze_en(&text);
                 let mut hir = result.hir.as_ref().expect("typed HIR").clone();
@@ -2333,9 +2333,9 @@ fn named_call_regions_block_writes_and_moves_but_end_at_last_use() {
 
 #[test]
 fn unmarked_and_mut_bounded_parameters_do_not_yield_parameter_return_provenance() {
-    for param in ["list<int, [4]> xs", "mut list<int, [4]> xs"] {
+    for param in ["list<signed, [4]> xs", "mut list<signed, [4]> xs"] {
         let via_local = format!(
-            "fn first_view({param}) → ref list<int, [4]> {{\n    ref list<int, [4]> r ← xs\n    return r\n}}\nmain {{}}\n"
+            "fn first_view({param}) → ref list<signed, [4]> {{\n    ref list<signed, [4]> r ← xs\n    return r\n}}\nmain {{}}\n"
         );
         let result = analyze_en(&via_local);
         let hir = result.hir.as_ref().expect("HIR");
@@ -2356,7 +2356,7 @@ fn unmarked_and_mut_bounded_parameters_do_not_yield_parameter_return_provenance(
         );
 
         let direct = format!(
-            "fn first_view({param}) → ref list<int, [4]> {{\n    return xs\n}}\nmain {{}}\n"
+            "fn first_view({param}) → ref list<signed, [4]> {{\n    return xs\n}}\nmain {{}}\n"
         );
         let result = analyze_en(&direct);
         let hir = result.hir.as_ref().expect("HIR");

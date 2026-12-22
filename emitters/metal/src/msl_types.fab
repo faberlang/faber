@@ -13,7 +13,7 @@ class ValueType {
     let string scalar
     let string width
     let string record_name
-    let int type_node
+    let signed type_node
 }
 
 @ public {}
@@ -27,7 +27,7 @@ fn vector_type(string sc, string w) → ValueType {
 }
 
 @ public {}
-fn record_type(string name, int type_node) → ValueType {
+fn record_type(string name, signed type_node) → ValueType {
     return ValueType { kind ← "Record", scalar ← "", width ← "", record_name ← name, type_node ← type_node }
 }
 
@@ -36,7 +36,7 @@ fn decimal_type() → ValueType {
     return ValueType { kind ← "Decimal128", scalar ← "", width ← "", record_name ← "", type_node ← -1 }
 }
 
-fn is_ident_char(int b) → bool {
+fn is_ident_char(signed b) → bool {
     if b ≽ 48 and b ≼ 57 {
         return true
     }
@@ -63,7 +63,7 @@ fn sanitize_ident(string raw) → string {
     mut list<string> out ← empty
 
     for from bytes at [i] let byte {
-        let int b ↤ byte ↦ u8
+        let signed b ↤ byte ↦ u8
 
         if is_ident_char(b) {
             out.append(bytes[i ‥ i + 1] ↦ string ⊥ "_")
@@ -206,7 +206,7 @@ fn is_narrow_float(string ty) → bool {
 }
 
 @ public {}
-fn scalar_size_bytes(string ty) → int {
+fn scalar_size_bytes(string ty) → signed {
     switch ty {
         case "I8" {
             return 1
@@ -254,7 +254,7 @@ fn scalar_size_bytes(string ty) → int {
 }
 
 @ public {}
-fn scalar_bit_width(string ty) → int {
+fn scalar_bit_width(string ty) → signed {
     return scalar_size_bytes(ty) * 8
 }
 
@@ -324,7 +324,7 @@ fn msl_scalar(string ty) → string ⇥ protocol.EmitError {
 }
 
 @ public {}
-fn unsigned_msl_for_width(int bits) → string {
+fn unsigned_msl_for_width(signed bits) → string {
     switch bits {
         case 8 {
             return "uchar"
@@ -383,7 +383,7 @@ fn msl_value_type(ValueType vt) → string ⇥ protocol.EmitError {
 }
 
 @ public {}
-fn decode_value_type(sexp.Tree tree, int type_node) → ValueType ⇥ protocol.EmitError {
+fn decode_value_type(sexp.Tree tree, signed type_node) → ValueType ⇥ protocol.EmitError {
     mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
 
     do {
@@ -492,13 +492,13 @@ fn int_literal(string ty, string text) → string ⇥ protocol.EmitError {
     return "static_cast<§{ty}>(§{val})"(ty: msl_ty, val: text)
 }
 
-fn hex_digit(int v) → string {
+fn hex_digit(signed v) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
     return digits[v]
 }
 
-fn pow2_int(int n) → int {
-    mut int p ← 1
+fn pow2_int(signed n) → signed {
+    mut signed p ← 1
 
     for range 0 ‥ n {
         p ← p * 2
@@ -507,12 +507,12 @@ fn pow2_int(int n) → int {
     return p
 }
 
-fn u32_to_hex(int val) → string {
+fn u32_to_hex(signed val) → string {
     mut list<string> out ← ["0x"]
-    mut int shift ← 28
+    mut signed shift ← 28
 
     for ∞ while shift ≽ 0 {
-        let int d ← (val / pow2_int(shift)) % 16
+        let signed d ← (val / pow2_int(shift)) % 16
         out.append(hex_digit(d))
         shift ← shift - 4
     }
@@ -521,22 +521,22 @@ fn u32_to_hex(int val) → string {
 }
 
 class SplitU64 {
-    let int hi
-    let int lo
+    let signed hi
+    let signed lo
 }
 
 fn parse_u64_split(string digits) → SplitU64 {
     let list<b8> bytes ↤ digits
-    mut int hi ← 0
-    mut int lo ← 0
+    mut signed hi ← 0
+    mut signed lo ← 0
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≽ 48 and b ≼ 57 {
-            let int d ← b - 48
-            let int next_lo ← lo * 10 + d
-            let int carry ← next_lo / 4294967296
+            let signed d ← b - 48
+            let signed next_lo ← lo * 10 + d
+            let signed carry ← next_lo / 4294967296
             lo ← next_lo % 4294967296
             hi ← (hi * 10 + carry) % 4294967296
         }
@@ -545,18 +545,18 @@ fn parse_u64_split(string digits) → SplitU64 {
     return SplitU64 { hi ← hi, lo ← lo }
 }
 
-fn f64_subnormal_to_f32(int sign, int biased, int frac) → int {
-    let int shift ← 1 - biased
+fn f64_subnormal_to_f32(signed sign, signed biased, signed frac) → signed {
+    let signed shift ← 1 - biased
 
     if shift ≻ 24 {
         return sign
     }
 
-    let int sig ← 4503599627370496 + frac
-    let int div ← pow2_int(29 + shift)
-    let int half ← div / 2
-    let int rem ← sig % div
-    mut int mant ← sig / div
+    let signed sig ← 4503599627370496 + frac
+    let signed div ← pow2_int(29 + shift)
+    let signed half ← div / 2
+    let signed rem ← sig % div
+    mut signed mant ← sig / div
 
     if rem ≻ half or (rem ≡ half and mant % 2 ≡ 1) {
         mant ← mant + 1
@@ -565,10 +565,10 @@ fn f64_subnormal_to_f32(int sign, int biased, int frac) → int {
     return sign + mant
 }
 
-fn f64_normal_to_f32(int sign, int biased, int frac) → int {
-    let int rem ← frac % 536870912
-    mut int mant ← frac / 536870912
-    mut int out_exp ← biased
+fn f64_normal_to_f32(signed sign, signed biased, signed frac) → signed {
+    let signed rem ← frac % 536870912
+    mut signed mant ← frac / 536870912
+    mut signed out_exp ← biased
 
     if rem ≻ 268435456 or (rem ≡ 268435456 and mant % 2 ≡ 1) {
         mant ← mant + 1
@@ -586,18 +586,18 @@ fn f64_normal_to_f32(int sign, int biased, int frac) → int {
     return sign + out_exp * 8388608 + mant
 }
 
-fn f64_bits_to_f32_bits(SplitU64 bits) → int {
-    let int sign ← bits.hi / 2147483648 * 2147483648
-    let int raw_exp ← (bits.hi / 1048576) % 2048
-    let int frac ← (bits.hi % 1048576) * 4294967296 + bits.lo
+fn f64_bits_to_f32_bits(SplitU64 bits) → signed {
+    let signed sign ← bits.hi / 2147483648 * 2147483648
+    let signed raw_exp ← (bits.hi / 1048576) % 2048
+    let signed frac ← (bits.hi % 1048576) * 4294967296 + bits.lo
 
     if raw_exp ≡ 2047 {
         if frac ≡ 0 {
             return sign + 2139095040
         }
 
-        let int raw_payload ← frac / 536870912
-        let int quiet_payload ← when raw_payload ≽ 4194304 then raw_payload else raw_payload + 4194304
+        let signed raw_payload ← frac / 536870912
+        let signed quiet_payload ← when raw_payload ≽ 4194304 then raw_payload else raw_payload + 4194304
         return sign + 2139095040 + quiet_payload
     }
 
@@ -605,7 +605,7 @@ fn f64_bits_to_f32_bits(SplitU64 bits) → int {
         return sign
     }
 
-    let int biased ← raw_exp - 1023 + 127
+    let signed biased ← raw_exp - 1023 + 127
 
     if biased ≽ 255 {
         return sign + 2139095040
@@ -622,7 +622,7 @@ fn f64_bits_to_f32_bits(SplitU64 bits) → int {
 fn float_literal(string ty, string bits_text) → string ⇥ protocol.EmitError {
     if ty ≡ "F32" {
         let SplitU64 f64_bits ← parse_u64_split(bits_text)
-        let int f32_bits ← f64_bits_to_f32_bits(f64_bits)
+        let signed f32_bits ← f64_bits_to_f32_bits(f64_bits)
         return "as_type<float>(§u)"(u32_to_hex(f32_bits))
     }
 
@@ -631,7 +631,7 @@ fn float_literal(string ty, string bits_text) → string ⇥ protocol.EmitError 
 }
 
 @ public {}
-fn type_size_bytes(sexp.Tree tree, int type_node) → int ⇥ protocol.EmitError {
+fn type_size_bytes(sexp.Tree tree, signed type_node) → signed ⇥ protocol.EmitError {
     mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
 
     do {
@@ -647,7 +647,7 @@ fn type_size_bytes(sexp.Tree tree, int type_node) → int ⇥ protocol.EmitError
             return scalar_size_bytes(info.scalar)
         }
         case "Vector" {
-            let int lanes ← when info.width ≡ "W2" then 2 else 4
+            let signed lanes ← when info.width ≡ "W2" then 2 else 4
             return scalar_size_bytes(info.scalar) * lanes
         }
         case "Record" {
@@ -660,7 +660,7 @@ fn type_size_bytes(sexp.Tree tree, int type_node) → int ⇥ protocol.EmitError
 }
 
 @ public {}
-fn render_record_struct(sexp.Tree tree, int type_node) → string ⇥ protocol.EmitError {
+fn render_record_struct(sexp.Tree tree, signed type_node) → string ⇥ protocol.EmitError {
     mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
 
     do {
@@ -673,8 +673,8 @@ fn render_record_struct(sexp.Tree tree, int type_node) → string ⇥ protocol.E
 
     let string struct_name ← record_struct_ident(info.name)
     mut list<string> lines ← ["struct alignas(§{align}) §{name} {"(align: info.align, name: struct_name)]
-    mut int cursor ← 0
-    mut int pad_idx ← 0
+    mut signed cursor ← 0
+    mut signed pad_idx ← 0
 
     for from info.fields let field {
         if field.offset ≻ cursor {

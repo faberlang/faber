@@ -19,7 +19,7 @@ check_only = true
 importa ex "norma:console"
 
 genus Capsa {
-    varia lista<lista<numerus, [4]>> valores
+    varia lista<lista<signatus, [4]>> valores
 }
 
 incipit {

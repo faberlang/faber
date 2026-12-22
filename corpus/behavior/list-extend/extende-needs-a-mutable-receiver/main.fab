@@ -5,7 +5,7 @@ diagnostics = ["E1503"]
 
 +++ faber
 incipit {
-    sit lista<numerus> xs ← vacua
-    sit lista<numerus> ys ← vacua
+    sit lista<signatus> xs ← vacua
+    sit lista<signatus> ys ← vacua
     xs.extende(ys)
 }

@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0737"]
 
 +++ faber
-functio keep(saturatus<u8, u8> x) → numerus {
+functio keep(saturatus<u8, u8> x) → signatus {
     redde 0
 }

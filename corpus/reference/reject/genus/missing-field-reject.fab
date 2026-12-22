@@ -26,8 +26,8 @@ import from "norma:console"
 # error, so a genus value never exists half-built.
 
 class A {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 main {

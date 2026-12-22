@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [-2, 1, 4, 7, 12]
-    mut int sum_pos ← 0
+    let list<signed> xs ← [-2, 1, 4, 7, 12]
+    mut signed sum_pos ← 0
 
     for from xs let x if x ≻ 0 {
         sum_pos ← sum_pos + x
@@ -26,7 +26,7 @@ main {
 
     console.out ⇇ "§\n"(sum_pos)
 
-    mut int sum_range ← 0
+    mut signed sum_range ← 0
 
     for range 1 … 10 let k if k % 2 ≡ 0 and k ≺ 8 {
         sum_range ← sum_range + k
@@ -34,8 +34,8 @@ main {
 
     console.out ⇇ "§\n"(sum_range)
 
-    let list<int> ys ← [10, 20, 30, 40, 50]
-    mut int pair_sum ← 0
+    let list<signed> ys ← [10, 20, 30, 40, 50]
+    mut signed pair_sum ← 0
 
     for from xs with ys let a with b if a ≻ 0 and b ≺ 45 {
         pair_sum ← pair_sum + a + b

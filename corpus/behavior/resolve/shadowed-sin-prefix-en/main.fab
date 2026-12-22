@@ -4,6 +4,6 @@ diagnostics = ["E0504"]
 
 +++ faber
 main {
-    let int sin ← 1
+    let signed sin ← 1
     let _ x ← sin(1.0)
 }

@@ -35,14 +35,14 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
     let () capture → void bump ← fn () capture {
         total ← total + 1
     }
     bump()
     bump()
     console.out ⇇ "§\n"(total)
-    let (int) capture → void add ← fn (int k) capture {
+    let (signed) capture → void add ← fn (signed k) capture {
         total ← total + k
         console.out ⇇ "§\n"("added §"(k))
     }

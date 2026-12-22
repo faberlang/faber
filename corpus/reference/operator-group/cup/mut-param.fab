@@ -30,25 +30,25 @@ import from "norma:console"
 # =============================================================================
 
 class Circ {
-    mut int r = 1
+    mut signed r = 1
 
     fn grow() → void {
         self.r ← self.r + 1
     }
 
-    fn get() → int {
+    fn get() → signed {
         return self.r
     }
 }
 
 class Sq {
-    mut int s = 10
+    mut signed s = 10
 
     fn grow() → void {
         self.s ← self.s + 5
     }
 
-    fn get() → int {
+    fn get() → signed {
         return self.s
     }
 }
@@ -60,7 +60,7 @@ fn bump(mut Figura u) → void {
     u.grow()
 }
 
-fn size(ref Figura u) → int {
+fn size(ref Figura u) → signed {
     return u.get()
 }
 

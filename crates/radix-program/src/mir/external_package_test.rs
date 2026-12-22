@@ -59,9 +59,9 @@ fn external_mir_package_round_trips_siblings_and_provider_closure() {
         "src/math.fab",
         r#"
 import from "mirfixture:detail" detail
-fn hidden(int n) → int { return detail.finish(n) }
+fn hidden(signed n) → signed { return detail.finish(n) }
 @ public
-fn increment(int n) → int {
+fn increment(signed n) → signed {
     for range 0 … n let i { print i }
     return hidden(n)
 }
@@ -70,7 +70,7 @@ fn increment(int n) → int {
     write(
         &provider,
         "src/detail.fab",
-        "@ public\nfn finish(int n) → int { return n + 1 }",
+        "@ public\nfn finish(signed n) → signed { return n + 1 }",
     );
     write(
         &root,
@@ -79,7 +79,7 @@ fn increment(int n) → int {
 @ public
 class LocalRecord { let string label }
 @ public
-fn count(LocalRecord record, int limit) → int {
+fn count(LocalRecord record, signed limit) → signed {
     print "sibling-only"
     for range 0 … limit let i { print record.label }
     return 4
@@ -92,7 +92,7 @@ fn count(LocalRecord record, int limit) → int {
         r#"
 import from "./local" local
 import from "mirfixture:math" calc
-class EntryRecord { let int value }
+class EntryRecord { let signed value }
 main {
     let local.LocalRecord input ← local.LocalRecord { label = "caller-only" }
     let EntryRecord record ← EntryRecord { value = local.count(input, 4) }
@@ -410,13 +410,13 @@ locale = "en"
 
 +++ faber
 @ public
-fn double_it(int x) → int {
+fn double_it(signed x) → signed {
     return x + x
 }
 
 main {
-    let int y ← double_it(21)
-    let int z ← y + 0
+    let signed y ← double_it(21)
+    let signed z ← y + 0
 }
 "#;
     let kernel_source = r#"+++ toml

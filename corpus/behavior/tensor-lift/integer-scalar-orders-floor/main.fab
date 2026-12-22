@@ -8,12 +8,12 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit tensor<numerus, [2]> a ← [-3, 2] ↦ tensor<numerus, [2]>
-    sit tensor<numerus, [2]> product ← 2 * a
-    sit tensor<numerus, [2]> quotient ← a / 2
-    sit tensor<numerus, [2]> reverse_quotient ← 7 / a
-    sit tensor<numerus, [2]> remainder ← a % 2
-    sit tensor<numerus, [2]> reverse_remainder ← 7 % a
+    sit tensor<signatus, [2]> a ← [-3, 2] ↦ tensor<signatus, [2]>
+    sit tensor<signatus, [2]> product ← 2 * a
+    sit tensor<signatus, [2]> quotient ← a / 2
+    sit tensor<signatus, [2]> reverse_quotient ← 7 / a
+    sit tensor<signatus, [2]> remainder ← a % 2
+    sit tensor<signatus, [2]> reverse_remainder ← 7 % a
     console.out ⇇ "§\n"(product.flatten())
     console.out ⇇ "§\n"(quotient.flatten())
     console.out ⇇ "§\n"(reverse_quotient.flatten())

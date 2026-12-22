@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio queue_recover(varia queue<numerus, [2]> q) → numerus {
+functio queue_recover(varia queue<signatus, [2]> q) → signatus {
     redde q.decapita() vel 0
 }
 

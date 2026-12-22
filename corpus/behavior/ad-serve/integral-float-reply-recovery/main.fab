@@ -11,7 +11,7 @@ numbers = "@demo/numbers"
 import from "norma:console"
 
 @ answer 'numbers:float'
-fn reply(int value) → float {
+fn reply(signed value) → float {
     return value ↦ float
 }
 
@@ -19,8 +19,8 @@ fn narrow(channel source) → i8 {
     return source ↦ i8 ⊥ 42
 }
 
-fn ordinary(channel source) → int {
-    return source ↦ int
+fn ordinary(channel source) → signed {
+    return source ↦ signed
 }
 
 main {

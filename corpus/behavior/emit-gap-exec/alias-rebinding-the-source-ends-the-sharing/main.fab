@@ -10,8 +10,8 @@ import from "norma:console"
 # `a` is written whole again after the bind, so it no longer holds the list
 # `b` shares; the later append through `b` is invisible through `a`.
 main {
-    mut list<int> a ← [1, 2]
-    mut list<int> b ← a
+    mut list<signed> a ← [1, 2]
+    mut list<signed> b ← a
     a ← [7]
     b.append(3)
     console.out ⇇ "§\n"( a.length())

@@ -18,7 +18,7 @@ import from "norma:console"
 # Nested literal extents prove a flat index, a descending walk proves its
 # offset, and an inclusive walk takes the inclusive hull.
 main {
-    mut list<int> xs ← []
+    mut list<signed> xs ← []
 
     for exclusive 24 let r {
         for exclusive 24 let c {
@@ -26,7 +26,7 @@ main {
         }
     }
 
-    mut int nested ← 0
+    mut signed nested ← 0
 
     for exclusive 24 let r {
         for exclusive 24 let c {
@@ -36,7 +36,7 @@ main {
 
     console.out ⇇ "§\n"(nested)
 
-    mut int descending ← 0
+    mut signed descending ← 0
 
     for reverse 1 … 10 let i {
         descending ← descending + (3 * i + 1)
@@ -44,7 +44,7 @@ main {
 
     console.out ⇇ "§\n"(descending)
 
-    mut int inclusive ← 0
+    mut signed inclusive ← 0
 
     for inclusive 5 let i {
         inclusive ← inclusive + (2 * i + 1)

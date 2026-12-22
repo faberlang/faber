@@ -23,7 +23,7 @@ import from "norma:console"
 # The runner reports exit 65.
 main {
     console.out ⇇ "§\n"("before")
-    mut int big ← 300
+    mut signed big ← 300
     console.out ⇇ "§\n"(big ↦ u8)
 }
 

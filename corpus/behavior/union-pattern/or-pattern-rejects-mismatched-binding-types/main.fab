@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E0975"]
 
 +++ faber
-discretio Eventum { Ictus { numerus vis }, Verbum { textus vis } }
+discretio Eventum { Ictus { signatus vis }, Verbum { textus vis } }
 
 functio describe(Eventum e) → textus {
     discerne e {

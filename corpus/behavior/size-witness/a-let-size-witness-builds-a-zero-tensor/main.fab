@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn build(int rows) → void {
+fn build(signed rows) → void {
     let size R ← rows
     let tensor<f32, [size R]> values ← tf32[size R] {}
     console.out ⇇ "§\n"(values)

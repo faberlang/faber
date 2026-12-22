@@ -56,14 +56,14 @@ must ascend: building one with its start above its end ends the run with
 import from "norma:console"
 
 main {
-    mut int exclusivus ← 0
+    mut signed exclusivus ← 0
 
     for range 0 ‥ 5 {
         exclusivus ↑
     }
 
     console.out ⇇ "§\n"(exclusivus)
-    mut int inclusivus ← 0
+    mut signed inclusivus ← 0
 
     for range 0 … 5 {
         inclusivus ↑

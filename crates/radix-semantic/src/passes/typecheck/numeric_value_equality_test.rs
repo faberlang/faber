@@ -27,7 +27,7 @@ fn numeric_value_equality_cases() -> Vec<ValueEqualityCase> {
             source: r"
 incipit {
     sit u8 port ← 42 ∷ u8
-    sit numerus count ← 42
+    sit signatus count ← 42
     adfirma port ≅ count
 }
 ",
@@ -38,7 +38,7 @@ incipit {
             source: r"
 incipit {
     sit u8 port ← 42 ∷ u8
-    sit numerus count ← 42
+    sit signatus count ← 42
     adfirma port ≡ count
 }
 ",
@@ -158,7 +158,7 @@ incipit {
         ValueEqualityCase {
             name: "cross_width_params_approx_accepts",
             source: r"
-functio promoted(numerus left, u8 right) → bivalens {
+functio promoted(signatus left, u8 right) → bivalens {
     redde left ≅ right
 }
 ",

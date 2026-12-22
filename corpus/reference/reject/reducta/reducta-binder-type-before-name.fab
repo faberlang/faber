@@ -15,6 +15,6 @@ check_only = true
 
 +++ faber
 
-functio total() → numerus {
+functio total() → signatus {
     redde reducta via summa ante 16 sit f32 j ∴ j
 }

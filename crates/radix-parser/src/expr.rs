@@ -1312,7 +1312,9 @@ impl Parser {
                 KeywordScope::Contextual(owners)
                     if owners.iter().any(|owner| matches!(
                         owner,
-                        KeywordOwner::TypeName | KeywordOwner::Literal
+                        KeywordOwner::TypeName
+                            | KeywordOwner::TypeParameter
+                            | KeywordOwner::Literal
                     ))
             ),
             None => true,

@@ -8,12 +8,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn select(tuple<tuple<int, bool>, int> values) → bool {
+fn select(tuple<tuple<signed, bool>, signed> values) → bool {
     return values[0][1]
 }
 
 main {
-    console.out ⇇ "§\n"(select(tuple<tuple<int, bool>, int> [tuple<int, bool> [42, true], 7]))
+    console.out ⇇ "§\n"(select(tuple<tuple<signed, bool>, signed> [tuple<signed, bool> [42, true], 7]))
 }
 
 +++ text stdout

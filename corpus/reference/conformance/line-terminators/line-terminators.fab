@@ -42,7 +42,7 @@ import from "norma:console"
 
 # The one-letter text for a code point: characters that are invisible or look like another
 # letter are written by number, never as a literal.
-fn u(int n) → string {
+fn u(signed n) → string {
     let string[1] c ← n ↦ string[1] via code ⊥ "?"
     return c ↦ string
 }

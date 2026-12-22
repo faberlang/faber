@@ -41,7 +41,7 @@ fn rejection(source: &str, expected: DiagnosticId) -> SemanticError {
 #[test]
 fn reading_a_parameter_is_a_capture() {
     let err = rejection(
-        "functio f(numerus p) → numerus {\n    fixum numerus c = praefixum {\n        redde p\n    }\n    redde c\n}\n",
+        "functio f(signatus p) → signatus {\n    fixum signatus c = praefixum {\n        redde p\n    }\n    redde c\n}\n",
         DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "name"), Some("c"));
@@ -51,7 +51,7 @@ fn reading_a_parameter_is_a_capture() {
 #[test]
 fn reading_a_runtime_local_is_a_capture() {
     let err = rejection(
-        "incipit {\n    varia numerus v ← 4\n    fixum numerus c = praefixum {\n        redde v\n    }\n    nota c\n}\n",
+        "incipit {\n    varia signatus v ← 4\n    fixum signatus c = praefixum {\n        redde v\n    }\n    nota c\n}\n",
         DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "captured"), Some("v"));
@@ -60,7 +60,7 @@ fn reading_a_runtime_local_is_a_capture() {
 #[test]
 fn reading_an_earlier_compile_time_local_is_a_capture() {
     let err = rejection(
-        "incipit {\n    fixum numerus a = 3\n    fixum numerus c = praefixum {\n        redde a + 1\n    }\n    nota c\n}\n",
+        "incipit {\n    fixum signatus a = 3\n    fixum signatus c = praefixum {\n        redde a + 1\n    }\n    nota c\n}\n",
         DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "captured"), Some("a"));
@@ -69,7 +69,7 @@ fn reading_an_earlier_compile_time_local_is_a_capture() {
 #[test]
 fn reading_the_receiver_is_a_capture() {
     let err = rejection(
-        "genus Cista {\n    varia numerus n\n    functio ter() → numerus {\n        fixum numerus c = praefixum {\n            redde ego.n\n        }\n        redde c\n    }\n}\n",
+        "genus Cista {\n    varia signatus n\n    functio ter() → signatus {\n        fixum signatus c = praefixum {\n            redde ego.n\n        }\n        redde c\n    }\n}\n",
         DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "name"), Some("c"));
@@ -79,7 +79,7 @@ fn reading_the_receiver_is_a_capture() {
 #[test]
 fn a_parameter_is_named_before_the_receiver() {
     let err = rejection(
-        "genus Cista {\n    varia numerus n\n    functio ter(numerus p) → numerus {\n        fixum numerus c = praefixum {\n            redde ego.n + p\n        }\n        redde c\n    }\n}\n",
+        "genus Cista {\n    varia signatus n\n    functio ter(signatus p) → signatus {\n        fixum signatus c = praefixum {\n            redde ego.n + p\n        }\n        redde c\n    }\n}\n",
         DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "captured"), Some("p"));
@@ -88,7 +88,7 @@ fn a_parameter_is_named_before_the_receiver() {
 #[test]
 fn a_nested_site_may_not_read_the_enclosing_body() {
     let err = rejection(
-        "incipit {\n    fixum numerus c = praefixum {\n        fixum numerus a = 3\n        fixum numerus d = praefixum {\n            redde a\n        }\n        redde d\n    }\n    nota c\n}\n",
+        "incipit {\n    fixum signatus c = praefixum {\n        fixum signatus a = 3\n        fixum signatus d = praefixum {\n            redde a\n        }\n        redde d\n    }\n    nota c\n}\n",
         DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "name"), Some("d"));
@@ -98,7 +98,7 @@ fn a_nested_site_may_not_read_the_enclosing_body() {
 #[test]
 fn a_type_parameter_of_a_function_is_rejected() {
     let err = rejection(
-        "functio g<T>(T x) → numerus {\n    fixum numerus n = praefixum {\n        varia lista<T> ys ← vacua\n        redde 1\n    }\n    redde n\n}\n",
+        "functio g<T>(T x) → signatus {\n    fixum signatus n = praefixum {\n        varia lista<T> ys ← vacua\n        redde 1\n    }\n    redde n\n}\n",
         DiagnosticId::ComptimeTypeParameter,
     );
     assert_eq!(arg(&err, "name"), Some("n"));
@@ -128,8 +128,8 @@ fn a_local_body_may_not_open_ad() {
 #[test]
 fn local_sites_follow_the_module_sites_and_nested_run_first() {
     let fixture = analyze_source_la(
-        "fixum numerus M = praefixum {\n    redde 1\n}\n\
-         functio f() → numerus {\n    fixum numerus a = praefixum {\n        fixum numerus b = praefixum {\n            redde 2\n        }\n        redde b + 1\n    }\n    redde a\n}\n\
+        "fixum signatus M = praefixum {\n    redde 1\n}\n\
+         functio f() → signatus {\n    fixum signatus a = praefixum {\n        fixum signatus b = praefixum {\n            redde 2\n        }\n        redde b + 1\n    }\n    redde a\n}\n\
          incipit {\n    nota f()\n}\n",
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
@@ -151,8 +151,8 @@ fn local_sites_follow_the_module_sites_and_nested_run_first() {
 #[test]
 fn a_caller_waits_for_the_local_site_inside_its_callee() {
     let fixture = analyze_source_la(
-        "fixum numerus SUMMA = praefixum {\n    redde ima()\n}\n\
-         functio ima() → numerus {\n    fixum numerus k = praefixum {\n        redde 4\n    }\n    redde k * 2\n}\n\
+        "fixum signatus SUMMA = praefixum {\n    redde ima()\n}\n\
+         functio ima() → signatus {\n    fixum signatus k = praefixum {\n        redde 4\n    }\n    redde k * 2\n}\n\
          incipit {\n    nota SUMMA\n}\n",
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);

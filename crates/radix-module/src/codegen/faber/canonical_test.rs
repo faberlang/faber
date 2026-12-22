@@ -154,7 +154,7 @@ fn emits_alternate_exit_signature() {
     };
 
     let code = generate_faber(&program, &types, &interner);
-    assert!(code.contains("functio divide() → numerus ⇥ textus"));
+    assert!(code.contains("functio divide() → signatus ⇥ textus"));
 }
 
 #[test]
@@ -1021,7 +1021,7 @@ fn emits_local_and_control_statement_forms() {
     };
 
     let code = generate_faber(&program, &types, &interner);
-    assert!(code.contains("varia numerus counter ← 0"));
+    assert!(code.contains("varia signatus counter ← 0"));
     assert!(code.contains("perge"));
     assert!(code.contains("rumpe"));
     assert!(code.contains("tacet"));
@@ -1561,10 +1561,14 @@ fn emits_entry_annotations_before_main() {
 #[test]
 fn localized_assert_message_uses_each_locale_surface() {
     let cases = [
-        ("en", "fn check(int n) { assert n ≻ 0 panic \"bad\" }\n", "assert n ≻ 0 panic"),
+        (
+            "en",
+            "fn check(signed n) { assert n ≻ 0 panic \"bad\" }\n",
+            "assert n ≻ 0 panic",
+        ),
         (
             "la",
-            "functio check(numerus n) { adfirma n ≻ 0 mori \"bad\" }\n",
+            "functio check(signatus n) { adfirma n ≻ 0 mori \"bad\" }\n",
             "adfirma n ≻ 0 mori",
         ),
     ];
@@ -1651,12 +1655,12 @@ fn localized_emit_uses_llm_contextual_morphology_surface() {
     let session = crate::driver::Session::new(config);
     let source = r"
 @ public
-fn fetch() async → int { return 1 }
+fn fetch() async → signed { return 1 }
 @ public
-fn forward() async → int { return 1 }
+fn forward() async → signed { return 1 }
 @ public
-fn stream() stream → int {
-  let int value ↢ fetch()
+fn stream() stream → signed {
+  let signed value ↢ fetch()
   await fetch()
   yield value
 }
@@ -1676,15 +1680,15 @@ main async { }
     assert!(result.success(), "{:?}", result.diagnostics);
     let output = result.output.expect("emit should produce output").code;
     assert!(
-        output.contains("fn fetch() async → int"),
+        output.contains("fn fetch() async → signed"),
         "async posture must localize:\n{output}"
     );
     assert!(
-        output.contains("fn stream() stream → int"),
+        output.contains("fn stream() stream → signed"),
         "async stream posture must localize:\n{output}"
     );
     assert!(
-        output.contains("fn forward() async → int"),
+        output.contains("fn forward() async → signed"),
         "async function must keep the canonical posture word:\n{output}"
     );
     assert!(
@@ -1692,7 +1696,7 @@ main async { }
         "active return form must remain available:\n{output}"
     );
     assert!(
-        output.contains("let int value ↢ fetch()"),
+        output.contains("let signed value ↢ fetch()"),
         "await-directed binding must preserve its type and name:\n{output}"
     );
     assert!(output.contains("await fetch()"), "exspecta must localize:\n{output}");
@@ -1927,7 +1931,7 @@ fn canonical_round_trips_conversion_assign() {
     // (`sit numerus n ↤ "42"`) round-trips at the author level (syntax);
     // its HIR-lane end-to-end proof lands with the U5 semantic scope
     // resolution (the binding must be visible while the initializer checks).
-    let source = "incipit {\n  sit numerus n\n  n ↤ \"42\"\n}\n";
+    let source = "incipit {\n  sit signatus n\n  n ↤ \"42\"\n}\n";
     let (code, _) = canonical_round_trip(source);
     assert!(code.contains(" ↤ "), "↤ must survive canonical emit:\n{code}");
     assert!(!code.contains(" ← "), "must never rewrite ↤ to ←:\n{code}");
@@ -1936,7 +1940,7 @@ fn canonical_round_trips_conversion_assign() {
 
 #[test]
 fn canonical_round_trips_conversion_assign_recovery() {
-    let source = "incipit {\n  sit numerus n\n  n ↤ \"x\" ⊥ 0\n}\n";
+    let source = "incipit {\n  sit signatus n\n  n ↤ \"x\" ⊥ 0\n}\n";
     let (code, _) = canonical_round_trip(source);
     assert!(code.contains(" ↤ "), "↤ must survive canonical emit:\n{code}");
     assert!(code.contains(" ⊥ 0"), "⊥ recovery must survive canonical emit:\n{code}");
@@ -1946,7 +1950,7 @@ fn canonical_round_trips_conversion_assign_recovery() {
 
 #[test]
 fn canonical_conversion_assign_matches_ordinary_assign_for_regular_stores() {
-    let source = "incipit {\n  sit numerus n\n  n ← 5\n}\n";
+    let source = "incipit {\n  sit signatus n\n  n ← 5\n}\n";
     let (code, _) = canonical_round_trip(source);
     assert!(code.contains(" ← "), "ordinary ← must stay ←:\n{code}");
     assert!(!code.contains(" ↤ "), "ordinary ← must not become ↤:\n{code}");

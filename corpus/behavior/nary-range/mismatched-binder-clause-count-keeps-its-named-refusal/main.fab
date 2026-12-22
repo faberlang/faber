@@ -6,7 +6,7 @@ diagnostics = ["E0645"]
 +++ faber
 importa ex "norma:console"
 
-functio short(numerus m, numerus n) → vacuum {
+functio short(signatus m, signatus n) → vacuum {
     itera ante m, ante n sit i {
         console.out ⇇ "§\n"(i)
     }

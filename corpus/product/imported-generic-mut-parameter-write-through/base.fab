@@ -3,6 +3,6 @@ locale = "en"
 
 +++ faber
 @ public
-fn zero() → int {
+fn zero() → signed {
     return 0
 }

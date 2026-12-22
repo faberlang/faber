@@ -13,7 +13,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
 
     for ∞ {
         let string ∪ none next ← console.read_line()
@@ -23,7 +23,7 @@ main {
         }
 
         do {
-            total ← total + (next coalesce "" ↦ int)
+            total ← total + (next coalesce "" ↦ signed)
         }
         catch err {
             console.err ⇇ "skipped: «§»\n"(next coalesce "")

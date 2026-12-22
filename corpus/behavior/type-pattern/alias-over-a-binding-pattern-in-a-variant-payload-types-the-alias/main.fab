@@ -8,11 +8,11 @@ check_only = true
 +++ faber
 discretio Mandatum {
     Moveo {
-        numerus passus
+        signatus passus
     }
 }
 
-functio probe(Mandatum m) → numerus {
+functio probe(Mandatum m) → signatus {
     discerne m {
         casu Moveo sit passus ut n {
             redde n + n

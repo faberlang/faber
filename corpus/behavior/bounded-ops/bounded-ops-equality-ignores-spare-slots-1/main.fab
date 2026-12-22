@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> raw ← [1, 2]
-    sit lista<numerus, [8]> a ← raw ↦ lista<numerus, [8]>
-    sit lista<numerus, [8]> b ← raw ↦ lista<numerus, [8]>
+    sit lista<signatus> raw ← [1, 2]
+    sit lista<signatus, [8]> a ← raw ↦ lista<signatus, [8]>
+    sit lista<signatus, [8]> b ← raw ↦ lista<signatus, [8]>
 
     si a ≡ b {
         console.out ⇇ "§\n"(1)

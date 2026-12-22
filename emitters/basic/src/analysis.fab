@@ -19,8 +19,8 @@ import from "./names"
 # Extract the slot key of a projection-free MirPlace (`L:<id>` or `T:<id>`),
 # or `""` when projections are present.
 @ public
-fn place_slot(sexp.Tree mtree, int place_id) → string {
-    let int projs ← mir.field_val(mtree, place_id, "projections")
+fn place_slot(sexp.Tree mtree, signed place_id) → string {
+    let signed projs ← mir.field_val(mtree, place_id, "projections")
 
     if projs ≽ 0 and sexp.is_list(mtree, projs) and sexp.kids_of(mtree, projs).length() ≻ 0 then return ""
 
@@ -28,11 +28,11 @@ fn place_slot(sexp.Tree mtree, int place_id) → string {
 }
 
 @ public
-fn place_base_slot(sexp.Tree mtree, int place_id) → string {
-    let int base ← mir.field_val(mtree, place_id, "base")
+fn place_base_slot(sexp.Tree mtree, signed place_id) → string {
+    let signed base ← mir.field_val(mtree, place_id, "base")
     let string tag ← mir.variant_tag(mtree, base)
-    let int inner ← mir.variant_newtype(mtree, base)
-    let int id ← mir.parse_int_atom(mtree, inner)
+    let signed inner ← mir.variant_newtype(mtree, base)
+    let signed id ← mir.parse_int_atom(mtree, inner)
 
     if tag ≡ "Local" then return names.local_slot(id)
 
@@ -42,12 +42,12 @@ fn place_base_slot(sexp.Tree mtree, int place_id) → string {
 }
 
 @ public
-fn plain_temp_id(sexp.Tree mtree, int place_id) → int {
-    let int projs ← mir.field_val(mtree, place_id, "projections")
+fn plain_temp_id(sexp.Tree mtree, signed place_id) → signed {
+    let signed projs ← mir.field_val(mtree, place_id, "projections")
 
     if projs ≽ 0 and sexp.is_list(mtree, projs) and sexp.kids_of(mtree, projs).length() ≻ 0 then return -1
 
-    let int base ← mir.field_val(mtree, place_id, "base")
+    let signed base ← mir.field_val(mtree, place_id, "base")
 
     if mir.variant_tag(mtree, base) ≢ "Temp" then return -1
 
@@ -55,9 +55,9 @@ fn plain_temp_id(sexp.Tree mtree, int place_id) → int {
 }
 
 @ public
-fn operand_slot(sexp.Tree mtree, int op_id) → string {
+fn operand_slot(sexp.Tree mtree, signed op_id) → string {
     let string tag ← mir.variant_tag(mtree, op_id)
-    let int inner ← mir.variant_newtype(mtree, op_id)
+    let signed inner ← mir.variant_newtype(mtree, op_id)
 
     if tag ≡ "Place" then return place_slot(mtree, inner)
 
@@ -67,9 +67,9 @@ fn operand_slot(sexp.Tree mtree, int op_id) → string {
 }
 
 @ public
-fn operand_temp_id(sexp.Tree mtree, int op_id) → int {
+fn operand_temp_id(sexp.Tree mtree, signed op_id) → signed {
     let string tag ← mir.variant_tag(mtree, op_id)
-    let int inner ← mir.variant_newtype(mtree, op_id)
+    let signed inner ← mir.variant_newtype(mtree, op_id)
 
     if tag ≡ "Temp" then return mir.parse_int_atom(mtree, inner)
 
@@ -79,17 +79,17 @@ fn operand_temp_id(sexp.Tree mtree, int op_id) → int {
 }
 
 @ public
-fn stmt_written_place(sexp.Tree mtree, int stmt_id) → int {
-    let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+fn stmt_written_place(sexp.Tree mtree, signed stmt_id) → signed {
+    let signed kind_id ← mir.field_val(mtree, stmt_id, "kind")
     let string ktag ← mir.variant_tag(mtree, kind_id)
-    let int body ← mir.variant_struct(mtree, kind_id)
+    let signed body ← mir.variant_struct(mtree, kind_id)
 
     if ktag ≡ "Assign" then return mir.field_val(mtree, body, "place")
 
     if ktag ≡ "Construct" then return mir.field_val(mtree, body, "destination")
 
     if ktag ≡ "Call" or ktag ≡ "RuntimeCall" {
-        let int dest ← mir.field_val(mtree, body, "destination")
+        let signed dest ← mir.field_val(mtree, body, "destination")
 
         if mir.is_nil(mtree, dest) then return -1
 
@@ -101,34 +101,34 @@ fn stmt_written_place(sexp.Tree mtree, int stmt_id) → int {
 
 # Build a map of slot -> semantic TypeId for all locals, params, and temps of `fn_id`.
 @ public
-fn function_slot_types(sexp.Tree mtree, int fn_id) → map<string, int> {
-    mut map<string, int> out ← {}
-    let int params_id ← mir.field_val(mtree, fn_id, "params")
+fn function_slot_types(sexp.Tree mtree, signed fn_id) → map<string, signed> {
+    mut map<string, signed> out ← {}
+    let signed params_id ← mir.field_val(mtree, fn_id, "params")
 
     if params_id ≽ 0 and sexp.is_list(mtree, params_id) {
         for from sexp.kids_of(mtree, params_id) let p_id {
-            let int lid ← mir.parse_int_atom(mtree, mir.field_val(mtree, p_id, "local"))
-            let int ty ← mir.mir_ty_semantic(mtree, mir.field_val(mtree, p_id, "ty"))
+            let signed lid ← mir.parse_int_atom(mtree, mir.field_val(mtree, p_id, "local"))
+            let signed ty ← mir.mir_ty_semantic(mtree, mir.field_val(mtree, p_id, "ty"))
             out[names.local_slot(lid)] ← ty
         }
     }
 
-    let int locals_id ← mir.field_val(mtree, fn_id, "locals")
+    let signed locals_id ← mir.field_val(mtree, fn_id, "locals")
 
     if locals_id ≽ 0 and sexp.is_list(mtree, locals_id) {
         for from sexp.kids_of(mtree, locals_id) let l_id {
-            let int lid ← mir.parse_int_atom(mtree, mir.field_val(mtree, l_id, "id"))
-            let int ty ← mir.mir_ty_semantic(mtree, mir.field_val(mtree, l_id, "ty"))
+            let signed lid ← mir.parse_int_atom(mtree, mir.field_val(mtree, l_id, "id"))
+            let signed ty ← mir.mir_ty_semantic(mtree, mir.field_val(mtree, l_id, "ty"))
             out[names.local_slot(lid)] ← ty
         }
     }
 
-    let int temps_id ← mir.field_val(mtree, fn_id, "temps")
+    let signed temps_id ← mir.field_val(mtree, fn_id, "temps")
 
     if temps_id ≽ 0 and sexp.is_list(mtree, temps_id) {
         for from sexp.kids_of(mtree, temps_id) let t_id {
-            let int tid ← mir.parse_int_atom(mtree, mir.field_val(mtree, t_id, "id"))
-            let int ty ← mir.mir_ty_semantic(mtree, mir.field_val(mtree, t_id, "ty"))
+            let signed tid ← mir.parse_int_atom(mtree, mir.field_val(mtree, t_id, "id"))
+            let signed ty ← mir.mir_ty_semantic(mtree, mir.field_val(mtree, t_id, "ty"))
             out[names.temp_slot(tid)] ← ty
         }
     }
@@ -138,8 +138,8 @@ fn function_slot_types(sexp.Tree mtree, int fn_id) → map<string, int> {
 
 # Collect every slot key (`L:N` / `T:N`) read inside an operand, place projection,
 # value, runtime call, aggregate, or terminator.
-fn collect_place_proj_reads(sexp.Tree mtree, int place_id, mut list<string> out) → void {
-    let int projs ← mir.field_val(mtree, place_id, "projections")
+fn collect_place_proj_reads(sexp.Tree mtree, signed place_id, mut list<string> out) → void {
+    let signed projs ← mir.field_val(mtree, place_id, "projections")
 
     if projs ≺ 0 or ¬sexp.is_list(mtree, projs) {
         return
@@ -154,7 +154,7 @@ fn collect_place_proj_reads(sexp.Tree mtree, int place_id, mut list<string> out)
     }
 }
 
-fn collect_place_reads(sexp.Tree mtree, int place_id, mut list<string> out) → void {
+fn collect_place_reads(sexp.Tree mtree, signed place_id, mut list<string> out) → void {
     let string base ← place_base_slot(mtree, place_id)
 
     if base ≢ "" {
@@ -164,13 +164,13 @@ fn collect_place_reads(sexp.Tree mtree, int place_id, mut list<string> out) → 
     collect_place_proj_reads(mtree, place_id, mut out)
 }
 
-fn collect_operand_reads(sexp.Tree mtree, int op_id, mut list<string> out) → void {
+fn collect_operand_reads(sexp.Tree mtree, signed op_id, mut list<string> out) → void {
     if op_id ≺ 0 {
         return
     }
 
     let string tag ← mir.variant_tag(mtree, op_id)
-    let int inner ← mir.variant_newtype(mtree, op_id)
+    let signed inner ← mir.variant_newtype(mtree, op_id)
 
     if tag ≡ "Temp" {
         out.append(names.temp_slot(mir.parse_int_atom(mtree, inner)))
@@ -180,47 +180,47 @@ fn collect_operand_reads(sexp.Tree mtree, int op_id, mut list<string> out) → v
     }
 }
 
-fn collect_value_reads(sexp.Tree mtree, int val_id, mut list<string> out) → void {
-    let int kind_id ← mir.field_val(mtree, val_id, "kind")
+fn collect_value_reads(sexp.Tree mtree, signed val_id, mut list<string> out) → void {
+    let signed kind_id ← mir.field_val(mtree, val_id, "kind")
     let string ktag ← mir.variant_tag(mtree, kind_id)
 
     if ktag ≡ "Operand" {
         collect_operand_reads(mtree, mir.variant_newtype(mtree, kind_id), mut out)
     }
     elif ktag ≡ "Unary" {
-        let int body ← mir.variant_struct(mtree, kind_id)
+        let signed body ← mir.variant_struct(mtree, kind_id)
         collect_operand_reads(mtree, mir.field_val(mtree, body, "operand"), mut out)
     }
     elif ktag ≡ "Binary" {
-        let int body ← mir.variant_struct(mtree, kind_id)
+        let signed body ← mir.variant_struct(mtree, kind_id)
         collect_operand_reads(mtree, mir.field_val(mtree, body, "lhs"), mut out)
         collect_operand_reads(mtree, mir.field_val(mtree, body, "rhs"), mut out)
     }
     elif ktag ≡ "Option" {
-        let int opt_id ← mir.variant_newtype(mtree, kind_id)
+        let signed opt_id ← mir.variant_newtype(mtree, kind_id)
         let string otag ← mir.variant_tag(mtree, opt_id)
 
         if otag ≡ "Some" {
             collect_operand_reads(mtree, mir.variant_newtype(mtree, opt_id), mut out)
         }
         elif otag ≡ "Coalesce" {
-            let int obody ← mir.variant_struct(mtree, opt_id)
+            let signed obody ← mir.variant_struct(mtree, opt_id)
             collect_operand_reads(mtree, mir.field_val(mtree, obody, "value"), mut out)
             collect_operand_reads(mtree, mir.field_val(mtree, obody, "fallback"), mut out)
         }
     }
 }
 
-fn collect_stmt_reads(sexp.Tree mtree, int stmt_id, mut list<string> out) → void {
-    let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+fn collect_stmt_reads(sexp.Tree mtree, signed stmt_id, mut list<string> out) → void {
+    let signed kind_id ← mir.field_val(mtree, stmt_id, "kind")
     let string ktag ← mir.variant_tag(mtree, kind_id)
-    let int body ← mir.variant_struct(mtree, kind_id)
+    let signed body ← mir.variant_struct(mtree, kind_id)
 
     if ktag ≡ "Assign" {
         collect_value_reads(mtree, mir.field_val(mtree, body, "value"), mut out)
     }
     elif ktag ≡ "Call" {
-        let int args ← mir.field_val(mtree, body, "args")
+        let signed args ← mir.field_val(mtree, body, "args")
 
         if args ≽ 0 and sexp.is_list(mtree, args) {
             for from sexp.kids_of(mtree, args) let a {
@@ -229,8 +229,8 @@ fn collect_stmt_reads(sexp.Tree mtree, int stmt_id, mut list<string> out) → vo
         }
     }
     elif ktag ≡ "RuntimeCall" {
-        let int call_id ← mir.field_val(mtree, body, "call")
-        let int args ← mir.field_val(mtree, call_id, "args")
+        let signed call_id ← mir.field_val(mtree, body, "call")
+        let signed args ← mir.field_val(mtree, call_id, "args")
 
         if args ≽ 0 and sexp.is_list(mtree, args) {
             for from sexp.kids_of(mtree, args) let a {
@@ -239,11 +239,11 @@ fn collect_stmt_reads(sexp.Tree mtree, int stmt_id, mut list<string> out) → vo
         }
     }
     elif ktag ≡ "Construct" {
-        let int agg ← mir.field_val(mtree, body, "aggregate")
-        let int fields ← mir.field_val(mtree, agg, "fields")
+        let signed agg ← mir.field_val(mtree, body, "aggregate")
+        let signed fields ← mir.field_val(mtree, agg, "fields")
 
         if mir.variant_tag(mtree, fields) ≡ "Ordered" {
-            let int items ← mir.variant_newtype(mtree, fields)
+            let signed items ← mir.variant_newtype(mtree, fields)
 
             if items ≽ 0 and sexp.is_list(mtree, items) {
                 for from sexp.kids_of(mtree, items) let item {
@@ -255,27 +255,27 @@ fn collect_stmt_reads(sexp.Tree mtree, int stmt_id, mut list<string> out) → vo
         }
     }
 
-    let int dest ← stmt_written_place(mtree, stmt_id)
+    let signed dest ← stmt_written_place(mtree, stmt_id)
 
     if dest ≽ 0 {
         collect_place_proj_reads(mtree, dest, mut out)
     }
 }
 
-fn collect_term_reads(sexp.Tree mtree, int term_id, mut list<string> out) → void {
-    let int kind_id ← mir.field_val(mtree, term_id, "kind")
+fn collect_term_reads(sexp.Tree mtree, signed term_id, mut list<string> out) → void {
+    let signed kind_id ← mir.field_val(mtree, term_id, "kind")
     let string ktag ← mir.variant_tag(mtree, kind_id)
 
     if ktag ≡ "Branch" {
-        let int body ← mir.variant_struct(mtree, kind_id)
+        let signed body ← mir.variant_struct(mtree, kind_id)
         collect_operand_reads(mtree, mir.field_val(mtree, body, "condition"), mut out)
     }
     elif ktag ≡ "Switch" {
-        let int body ← mir.variant_struct(mtree, kind_id)
+        let signed body ← mir.variant_struct(mtree, kind_id)
         collect_operand_reads(mtree, mir.field_val(mtree, body, "value"), mut out)
     }
     elif ktag ≡ "Return" {
-        let int val ← mir.variant_newtype(mtree, kind_id)
+        let signed val ← mir.variant_newtype(mtree, kind_id)
 
         if ¬mir.is_nil(mtree, val) {
             collect_operand_reads(mtree, val, mut out)
@@ -283,13 +283,13 @@ fn collect_term_reads(sexp.Tree mtree, int term_id, mut list<string> out) → vo
     }
 }
 
-fn is_foldable_stmt(sexp.Tree mtree, int stmt_id) → bool {
-    let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+fn is_foldable_stmt(sexp.Tree mtree, signed stmt_id) → bool {
+    let signed kind_id ← mir.field_val(mtree, stmt_id, "kind")
     let string ktag ← mir.variant_tag(mtree, kind_id)
-    let int body ← mir.variant_struct(mtree, kind_id)
+    let signed body ← mir.variant_struct(mtree, kind_id)
 
     if ktag ≡ "Assign" {
-        let int val_id ← mir.field_val(mtree, body, "value")
+        let signed val_id ← mir.field_val(mtree, body, "value")
         let string vtag ← mir.variant_tag(mtree, mir.field_val(mtree, val_id, "kind"))
         return vtag ≢ "Closure"
     }
@@ -297,16 +297,16 @@ fn is_foldable_stmt(sexp.Tree mtree, int stmt_id) → bool {
     if ktag ≡ "Call" then return true
 
     if ktag ≡ "RuntimeCall" {
-        let int dest ← mir.field_val(mtree, body, "destination")
+        let signed dest ← mir.field_val(mtree, body, "destination")
 
         if mir.is_nil(mtree, dest) then return false
 
-        let int call_id ← mir.field_val(mtree, body, "call")
-        let int args ← mir.field_val(mtree, call_id, "args")
+        let signed call_id ← mir.field_val(mtree, body, "call")
+        let signed args ← mir.field_val(mtree, call_id, "args")
 
         if args ≺ 0 or ¬sexp.is_list(mtree, args) or sexp.kids_of(mtree, args).length() ≢ 1 then return false
 
-        let int intr ← mir.field_val(mtree, call_id, "intrinsic")
+        let signed intr ← mir.field_val(mtree, call_id, "intrinsic")
         let string itag ← mir.variant_tag(mtree, intr)
 
         if itag ≡ "Collection" {
@@ -315,8 +315,8 @@ fn is_foldable_stmt(sexp.Tree mtree, int stmt_id) → bool {
         }
 
         if itag ≡ "Convert" {
-            let int conv ← mir.variant_newtype(mtree, intr)
-            let int rec ← mir.field_val(mtree, conv, "recovery")
+            let signed conv ← mir.variant_newtype(mtree, intr)
+            let signed rec ← mir.field_val(mtree, conv, "recovery")
             return mir.is_nil(mtree, rec)
         }
     }
@@ -328,33 +328,33 @@ fn is_foldable_stmt(sexp.Tree mtree, int stmt_id) → bool {
 # that can safely fold into their single reader in the same block.
 # Never folds exact-int temps (they live in limb slots, not BASIC expressions).
 @ public
-fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index_nodes, sexp.Tree mtree, int fn_id, map<string, int> slot_types, map<string, int> const_temps) → map<string, bool> {
-    mut map<string, int> writes ← {}
-    mut map<string, int> reads ← {}
-    let int blocks_id ← mir.field_val(mtree, fn_id, "blocks")
-    let list<int> blocks ← sexp.kids_of(mtree, blocks_id)
+fn compute_foldable_temps(sexp.Tree htree, list<signed> type_nodes, list<signed> index_nodes, sexp.Tree mtree, signed fn_id, map<string, signed> slot_types, map<string, signed> const_temps) → map<string, bool> {
+    mut map<string, signed> writes ← {}
+    mut map<string, signed> reads ← {}
+    let signed blocks_id ← mir.field_val(mtree, fn_id, "blocks")
+    let list<signed> blocks ← sexp.kids_of(mtree, blocks_id)
 
     for from blocks let blk_id {
-        let int stmts_id ← mir.field_val(mtree, blk_id, "statements")
+        let signed stmts_id ← mir.field_val(mtree, blk_id, "statements")
 
         for from sexp.kids_of(mtree, stmts_id) let stmt_id {
-            let int dest ← stmt_written_place(mtree, stmt_id)
+            let signed dest ← stmt_written_place(mtree, stmt_id)
 
             if dest ≽ 0 {
-                let int base_t ← plain_temp_id(mtree, dest)
+                let signed base_t ← plain_temp_id(mtree, dest)
 
                 if base_t ≽ 0 {
                     let string tk ← names.temp_slot(base_t)
-                    let int prev ← when tk ∈ writes then writes[tk] else 0
+                    let signed prev ← when tk ∈ writes then writes[tk] else 0
                     writes[tk] ← prev + 1
                 }
                 else {
                     let string bslot ← place_base_slot(mtree, dest)
 
                     if bslot.starts_with("T:") {
-                        let int pw ← when bslot ∈ writes then writes[bslot] else 0
+                        let signed pw ← when bslot ∈ writes then writes[bslot] else 0
                         writes[bslot] ← pw + 1
-                        let int pr ← when bslot ∈ reads then reads[bslot] else 0
+                        let signed pr ← when bslot ∈ reads then reads[bslot] else 0
                         reads[bslot] ← pr + 1
                     }
                 }
@@ -365,7 +365,7 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
 
             for from rlist let rs {
                 if rs.starts_with("T:") {
-                    let int pr ← when rs ∈ reads then reads[rs] else 0
+                    let signed pr ← when rs ∈ reads then reads[rs] else 0
                     reads[rs] ← pr + 1
                 }
             }
@@ -376,7 +376,7 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
 
         for from trlist let rs {
             if rs.starts_with("T:") {
-                let int pr ← when rs ∈ reads then reads[rs] else 0
+                let signed pr ← when rs ∈ reads then reads[rs] else 0
                 reads[rs] ← pr + 1
             }
         }
@@ -386,26 +386,26 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
     mut map<string, map<string, bool>> deps ← {}
 
     for from blocks let blk_id {
-        let list<int> stmts ← sexp.kids_of(mtree, mir.field_val(mtree, blk_id, "statements"))
-        let int term_id ← mir.field_val(mtree, blk_id, "terminator")
+        let list<signed> stmts ← sexp.kids_of(mtree, mir.field_val(mtree, blk_id, "statements"))
+        let signed term_id ← mir.field_val(mtree, blk_id, "terminator")
 
         for range 0 ‥ stmts.length() let idx {
-            let int stmt_id ← stmts[idx]
-            let int dest ← stmt_written_place(mtree, stmt_id)
+            let signed stmt_id ← stmts[idx]
+            let signed dest ← stmt_written_place(mtree, stmt_id)
 
             if dest ≺ 0 {
                 continue
             }
 
-            let int tid ← plain_temp_id(mtree, dest)
+            let signed tid ← plain_temp_id(mtree, dest)
 
             if tid ≺ 0 {
                 continue
             }
 
             let string tkey ← names.temp_slot(tid)
-            let int wc ← when tkey ∈ writes then writes[tkey] else 0
-            let int rc ← when tkey ∈ reads then reads[tkey] else 0
+            let signed wc ← when tkey ∈ writes then writes[tkey] else 0
+            let signed rc ← when tkey ∈ reads then reads[tkey] else 0
 
             if wc ≢ 1 or rc ≢ 1 {
                 continue
@@ -480,7 +480,7 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
             mut bool clobbered ← false
 
             for range idx + 1 ‥ stmts.length() let j {
-                let int later ← stmts[j]
+                let signed later ← stmts[j]
                 mut list<string> lr ← []
                 collect_stmt_reads(mtree, later, mut lr)
 
@@ -495,7 +495,7 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
                     break
                 }
 
-                let int ldest ← stmt_written_place(mtree, later)
+                let signed ldest ← stmt_written_place(mtree, later)
 
                 if ldest ≽ 0 {
                     let string lbase ← place_base_slot(mtree, ldest)
@@ -536,11 +536,11 @@ fn compute_foldable_temps(sexp.Tree htree, list<int> type_nodes, list<int> index
 
 # Check whether a parameter local is used ONLY as the source of `Duplicate` (`copy`).
 @ public
-fn is_copy_param(sexp.Tree mtree, int fn_id, int param_local) → bool {
+fn is_copy_param(sexp.Tree mtree, signed fn_id, signed param_local) → bool {
     let string target ← names.local_slot(param_local)
-    mut int all_uses ← 0
-    mut int dup_uses ← 0
-    let list<int> blocks ← sexp.kids_of(mtree, mir.field_val(mtree, fn_id, "blocks"))
+    mut signed all_uses ← 0
+    mut signed dup_uses ← 0
+    let list<signed> blocks ← sexp.kids_of(mtree, mir.field_val(mtree, fn_id, "blocks"))
 
     for from blocks let blk_id {
         for from sexp.kids_of(mtree, mir.field_val(mtree, blk_id, "statements")) let stmt_id {
@@ -553,21 +553,21 @@ fn is_copy_param(sexp.Tree mtree, int fn_id, int param_local) → bool {
                 }
             }
 
-            let int dest ← stmt_written_place(mtree, stmt_id)
+            let signed dest ← stmt_written_place(mtree, stmt_id)
 
             if dest ≽ 0 and place_slot(mtree, dest) ≡ target {
                 all_uses ← all_uses + 1
             }
 
-            let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+            let signed kind_id ← mir.field_val(mtree, stmt_id, "kind")
 
             if mir.variant_tag(mtree, kind_id) ≡ "RuntimeCall" {
-                let int body ← mir.variant_struct(mtree, kind_id)
-                let int call_id ← mir.field_val(mtree, body, "call")
-                let int intr ← mir.field_val(mtree, call_id, "intrinsic")
+                let signed body ← mir.variant_struct(mtree, kind_id)
+                let signed call_id ← mir.field_val(mtree, body, "call")
+                let signed intr ← mir.field_val(mtree, call_id, "intrinsic")
 
                 if mir.variant_tag(mtree, intr) ≡ "Duplicate" {
-                    let list<int> args ← sexp.kids_of(mtree, mir.field_val(mtree, call_id, "args"))
+                    let list<signed> args ← sexp.kids_of(mtree, mir.field_val(mtree, call_id, "args"))
 
                     if args.length() ≡ 1 and operand_slot(mtree, args[0]) ≡ target {
                         dup_uses ← dup_uses + 1
@@ -592,22 +592,22 @@ fn is_copy_param(sexp.Tree mtree, int fn_id, int param_local) → bool {
 # Collect list slots that are indexed (`xs[i]`) in `fn_id`, plus any bounded-list
 # alias sources feeding them.
 @ public
-fn compute_list_uses(sexp.Tree htree, list<int> type_nodes, list<int> index_nodes, sexp.Tree mtree, int fn_id, map<string, int> slot_types) → map<string, bool> {
+fn compute_list_uses(sexp.Tree htree, list<signed> type_nodes, list<signed> index_nodes, sexp.Tree mtree, signed fn_id, map<string, signed> slot_types) → map<string, bool> {
     mut map<string, bool> uses ← {}
     mut map<string, list<string>> sources ← {}
-    let list<int> blocks ← sexp.kids_of(mtree, mir.field_val(mtree, fn_id, "blocks"))
+    let list<signed> blocks ← sexp.kids_of(mtree, mir.field_val(mtree, fn_id, "blocks"))
 
     for from blocks let blk_id {
         for from sexp.kids_of(mtree, mir.field_val(mtree, blk_id, "statements")) let stmt_id {
             scan_indexed_places_in_node(mtree, stmt_id, mut uses)
-            let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+            let signed kind_id ← mir.field_val(mtree, stmt_id, "kind")
 
             if mir.variant_tag(mtree, kind_id) ≡ "Assign" {
-                let int body ← mir.variant_struct(mtree, kind_id)
-                let int place_id ← mir.field_val(mtree, body, "place")
+                let signed body ← mir.variant_struct(mtree, kind_id)
+                let signed place_id ← mir.field_val(mtree, body, "place")
                 let string dst ← place_slot(mtree, place_id)
-                let int val_id ← mir.field_val(mtree, body, "value")
-                let int vkind ← mir.field_val(mtree, val_id, "kind")
+                let signed val_id ← mir.field_val(mtree, body, "value")
+                let signed vkind ← mir.field_val(mtree, val_id, "kind")
 
                 if dst ≢ "" and mir.variant_tag(mtree, vkind) ≡ "Operand" {
                     let string src ← operand_slot(mtree, mir.variant_newtype(mtree, vkind))
@@ -634,7 +634,7 @@ fn compute_list_uses(sexp.Tree htree, list<int> type_nodes, list<int> index_node
         pending.append(k)
     }
 
-    mut int head ← 0
+    mut signed head ← 0
 
     for ∞ while head ≺ pending.length() {
         let string next ← pending[head]
@@ -654,11 +654,11 @@ fn compute_list_uses(sexp.Tree htree, list<int> type_nodes, list<int> index_node
 }
 
 @ public
-fn is_bounded_list_pair(sexp.Tree htree, list<int> type_nodes, list<int> index_nodes, map<string, int> slot_types, string dst, string src) → bool {
+fn is_bounded_list_pair(sexp.Tree htree, list<signed> type_nodes, list<signed> index_nodes, map<string, signed> slot_types, string dst, string src) → bool {
     if ¬(dst ∈ slot_types) or ¬(src ∈ slot_types) then return false
 
-    let int dst_ty ← slot_types[dst]
-    let int src_ty ← slot_types[src]
+    let signed dst_ty ← slot_types[dst]
+    let signed src_ty ← slot_types[src]
 
     if ¬mir.is_bounded_buffer_type(htree, type_nodes, dst_ty) then return false
 
@@ -671,13 +671,13 @@ fn is_bounded_list_pair(sexp.Tree htree, list<int> type_nodes, list<int> index_n
 
 # Walk any MIR subtree looking for `((base ...) (projections (...)))` places with
 # Index / ProvenIndex projections.
-fn scan_indexed_places_in_node(sexp.Tree mtree, int node_id, mut map<string, bool> uses) → void {
+fn scan_indexed_places_in_node(sexp.Tree mtree, signed node_id, mut map<string, bool> uses) → void {
     if node_id ≺ 0 or ¬sexp.is_list(mtree, node_id) {
         return
     }
 
-    let int projs ← mir.field_val(mtree, node_id, "projections")
-    let int base ← mir.field_val(mtree, node_id, "base")
+    let signed projs ← mir.field_val(mtree, node_id, "projections")
+    let signed base ← mir.field_val(mtree, node_id, "base")
 
     if projs ≽ 0 and base ≽ 0 and sexp.is_list(mtree, projs) {
         for from sexp.kids_of(mtree, projs) let pr {
@@ -707,19 +707,19 @@ class ElidedRangeGuards {
     let map<string, bool> skip_branches
 }
 
-fn inc_count(mut map<string, int> counts, string key) → void {
-    let int prev ← when key ∈ counts then counts[key] else 0
+fn inc_count(mut map<string, signed> counts, string key) → void {
+    let signed prev ← when key ∈ counts then counts[key] else 0
     counts[key] ← prev + 1
 }
 
-fn count_of(map<string, int> counts, string key) → int {
+fn count_of(map<string, signed> counts, string key) → signed {
     return when key ∈ counts then counts[key] else 0
 }
 
-fn is_i64_edge_atom(sexp.Tree mtree, int op_id, bool allow_min) → bool {
+fn is_i64_edge_atom(sexp.Tree mtree, signed op_id, bool allow_min) → bool {
     if op_id ≺ 0 or mir.variant_tag(mtree, op_id) ≢ "Constant" then return false
 
-    let int cid ← mir.variant_newtype(mtree, op_id)
+    let signed cid ← mir.variant_newtype(mtree, op_id)
 
     if mir.variant_tag(mtree, cid) ≢ "Int" then return false
 
@@ -730,33 +730,33 @@ fn is_i64_edge_atom(sexp.Tree mtree, int op_id, bool allow_min) → bool {
     return allow_min and raw ≡ "-9223372036854775808"
 }
 
-fn is_i64_edge_val(sexp.Tree mtree, int val_id) → bool {
-    let int vkind ← mir.field_val(mtree, val_id, "kind")
+fn is_i64_edge_val(sexp.Tree mtree, signed val_id) → bool {
+    let signed vkind ← mir.field_val(mtree, val_id, "kind")
 
     if mir.variant_tag(mtree, vkind) ≢ "Operand" then return false
 
     return is_i64_edge_atom(mtree, mir.variant_newtype(mtree, vkind), true)
 }
 
-fn plain_local_slot(sexp.Tree mtree, int op_id) → string {
+fn plain_local_slot(sexp.Tree mtree, signed op_id) → string {
     if op_id ≺ 0 or mir.variant_tag(mtree, op_id) ≢ "Place" then return ""
 
     let string slot ← place_slot(mtree, mir.variant_newtype(mtree, op_id))
     return when slot.starts_with("L:") then slot else ""
 }
 
-fn is_brink_sub_val(sexp.Tree mtree, int val_id, string expected_lhs_slot) → bool {
-    let int vkind ← mir.field_val(mtree, val_id, "kind")
+fn is_brink_sub_val(sexp.Tree mtree, signed val_id, string expected_lhs_slot) → bool {
+    let signed vkind ← mir.field_val(mtree, val_id, "kind")
 
     if mir.variant_tag(mtree, vkind) ≢ "Binary" then return false
 
-    let int body ← mir.variant_struct(mtree, vkind)
-    let int op ← mir.field_val(mtree, body, "op")
+    let signed body ← mir.variant_struct(mtree, vkind)
+    let signed op ← mir.field_val(mtree, body, "op")
 
     if mir.variant_tag(mtree, op) ≢ "Sub" then return false
 
-    let int lhs ← mir.field_val(mtree, body, "lhs")
-    let int rhs ← mir.field_val(mtree, body, "rhs")
+    let signed lhs ← mir.field_val(mtree, body, "lhs")
+    let signed rhs ← mir.field_val(mtree, body, "rhs")
 
     if plain_local_slot(mtree, rhs) ≡ "" then return false
 
@@ -765,32 +765,32 @@ fn is_brink_sub_val(sexp.Tree mtree, int val_id, string expected_lhs_slot) → b
     return plain_local_slot(mtree, lhs) ≡ expected_lhs_slot
 }
 
-fn is_brink_cmp_val(sexp.Tree mtree, int val_id, string rhs_slot, bool allow_lt) → bool {
-    let int vkind ← mir.field_val(mtree, val_id, "kind")
+fn is_brink_cmp_val(sexp.Tree mtree, signed val_id, string rhs_slot, bool allow_lt) → bool {
+    let signed vkind ← mir.field_val(mtree, val_id, "kind")
 
     if mir.variant_tag(mtree, vkind) ≢ "Binary" then return false
 
-    let int body ← mir.variant_struct(mtree, vkind)
+    let signed body ← mir.variant_struct(mtree, vkind)
     let string op ← mir.variant_tag(mtree, mir.field_val(mtree, body, "op"))
 
     if op ≢ "Gt" and ¬(allow_lt and op ≡ "Lt") then return false
 
-    let int lhs ← mir.field_val(mtree, body, "lhs")
-    let int rhs ← mir.field_val(mtree, body, "rhs")
+    let signed lhs ← mir.field_val(mtree, body, "lhs")
+    let signed rhs ← mir.field_val(mtree, body, "rhs")
     return plain_local_slot(mtree, lhs) ≢ "" and operand_slot(mtree, rhs) ≡ rhs_slot
 }
 
-fn is_single_branch_temp(map<string, int> temp_writers, map<string, int> total_reads, map<string, int> branch_uses, string tkey) → bool {
+fn is_single_branch_temp(map<string, signed> temp_writers, map<string, signed> total_reads, map<string, signed> branch_uses, string tkey) → bool {
     return count_of(temp_writers, tkey) ≡ 1 and count_of(total_reads, tkey) ≡ 1 and count_of(branch_uses, tkey) ≡ 1
 }
 
-fn is_single_use_temp(map<string, int> temp_writers, map<string, int> total_reads, string tkey) → bool {
+fn is_single_use_temp(map<string, signed> temp_writers, map<string, signed> total_reads, string tkey) → bool {
     return count_of(temp_writers, tkey) ≡ 1 and count_of(total_reads, tkey) ≡ 1
 }
 
-fn unnamed_plain_int_locals(sexp.Tree htree, list<int> type_nodes, sexp.Tree mtree, int fn_node, map<string, int> slot_types) → map<string, bool> {
+fn unnamed_plain_int_locals(sexp.Tree htree, list<signed> type_nodes, sexp.Tree mtree, signed fn_node, map<string, signed> slot_types) → map<string, bool> {
     mut map<string, bool> out ← {}
-    let int locals_id ← mir.field_val(mtree, fn_node, "locals")
+    let signed locals_id ← mir.field_val(mtree, fn_node, "locals")
 
     if locals_id ≺ 0 or ¬sexp.is_list(mtree, locals_id) then return out
 
@@ -809,28 +809,28 @@ fn unnamed_plain_int_locals(sexp.Tree htree, list<int> type_nodes, sexp.Tree mtr
     return out
 }
 
-fn match_hoisted_brink(sexp.Tree mtree, string bslot, list<int> stmts, map<string, int> temp_defs, map<string, int> temp_writers, map<string, int> total_reads, map<string, int> branch_uses, mut map<string, bool> skip_slots, mut map<string, bool> skip_branches) → void {
+fn match_hoisted_brink(sexp.Tree mtree, string bslot, list<signed> stmts, map<string, signed> temp_defs, map<string, signed> temp_writers, map<string, signed> total_reads, map<string, signed> branch_uses, mut map<string, bool> skip_slots, mut map<string, bool> skip_branches) → void {
     mut bool saw_edge_const ← false
     mut list<string> red_temps ← []
     mut list<string> cmp_temps ← []
 
     for from stmts let stmt_id {
-        let int dest ← stmt_written_place(mtree, stmt_id)
-        let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+        let signed dest ← stmt_written_place(mtree, stmt_id)
+        let signed kind_id ← mir.field_val(mtree, stmt_id, "kind")
         let string ktag ← mir.variant_tag(mtree, kind_id)
-        let int body ← mir.variant_struct(mtree, kind_id)
+        let signed body ← mir.variant_struct(mtree, kind_id)
 
         if dest ≽ 0 and place_base_slot(mtree, dest) ≡ bslot {
             if ktag ≢ "Assign" or place_slot(mtree, dest) ≡ "" then return
 
-            let int val_id ← mir.field_val(mtree, body, "value")
+            let signed val_id ← mir.field_val(mtree, body, "value")
 
             if is_i64_edge_val(mtree, val_id) {
                 saw_edge_const ← true
                 continue
             }
 
-            let int vkind ← mir.field_val(mtree, val_id, "kind")
+            let signed vkind ← mir.field_val(mtree, val_id, "kind")
 
             if mir.variant_tag(mtree, vkind) ≢ "Operand" then return
 
@@ -848,7 +848,7 @@ fn match_hoisted_brink(sexp.Tree mtree, string bslot, list<int> stmts, map<strin
 
         if ktag ≡ "Assign" and dest ≽ 0 {
             let string tkey ← place_slot(mtree, dest)
-            let int val_id ← mir.field_val(mtree, body, "value")
+            let signed val_id ← mir.field_val(mtree, body, "value")
 
             if tkey.starts_with("T:") and is_single_branch_temp(temp_writers, total_reads, branch_uses, tkey) and is_brink_cmp_val(mtree, val_id, bslot, true) {
                 cmp_temps.append(tkey)
@@ -871,15 +871,15 @@ fn match_hoisted_brink(sexp.Tree mtree, string bslot, list<int> stmts, map<strin
     }
 }
 
-fn match_inline_reverse_guards(sexp.Tree mtree, list<int> stmts, map<string, int> temp_writers, map<string, int> total_reads, map<string, int> branch_uses, mut map<string, bool> skip_slots, mut map<string, bool> skip_branches) → void {
+fn match_inline_reverse_guards(sexp.Tree mtree, list<signed> stmts, map<string, signed> temp_writers, map<string, signed> total_reads, map<string, signed> branch_uses, mut map<string, bool> skip_slots, mut map<string, bool> skip_branches) → void {
     mut map<string, bool> inline_brinks ← {}
 
     for from stmts let stmt_id {
-        let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+        let signed kind_id ← mir.field_val(mtree, stmt_id, "kind")
 
         if mir.variant_tag(mtree, kind_id) ≢ "Assign" then continue
 
-        let int body ← mir.variant_struct(mtree, kind_id)
+        let signed body ← mir.variant_struct(mtree, kind_id)
         let string tkey ← place_slot(mtree, mir.field_val(mtree, body, "place"))
 
         if tkey.starts_with("T:") and is_single_use_temp(temp_writers, total_reads, tkey) and is_brink_sub_val(mtree, mir.field_val(mtree, body, "value"), "") {
@@ -891,13 +891,13 @@ fn match_inline_reverse_guards(sexp.Tree mtree, list<int> stmts, map<string, int
         mut list<string> cmp_temps ← []
 
         for from stmts let stmt_id {
-            let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+            let signed kind_id ← mir.field_val(mtree, stmt_id, "kind")
 
             if mir.variant_tag(mtree, kind_id) ≢ "Assign" then continue
 
-            let int body ← mir.variant_struct(mtree, kind_id)
+            let signed body ← mir.variant_struct(mtree, kind_id)
             let string tkey ← place_slot(mtree, mir.field_val(mtree, body, "place"))
-            let int val_id ← mir.field_val(mtree, body, "value")
+            let signed val_id ← mir.field_val(mtree, body, "value")
 
             if tkey.starts_with("T:") and is_single_branch_temp(temp_writers, total_reads, branch_uses, tkey) and is_brink_cmp_val(mtree, val_id, brink_tkey, false) {
                 cmp_temps.append(tkey)
@@ -915,21 +915,21 @@ fn match_inline_reverse_guards(sexp.Tree mtree, list<int> stmts, map<string, int
 # temps, and branch comparison temps that have no other uses in `fn_node`.
 # Authored i64 constants are never matched and remain refused by `int_atom`.
 @ public
-fn compute_elided_range_guards(sexp.Tree htree, list<int> type_nodes, sexp.Tree mtree, int fn_node, map<string, int> slot_types) → ElidedRangeGuards {
+fn compute_elided_range_guards(sexp.Tree htree, list<signed> type_nodes, sexp.Tree mtree, signed fn_node, map<string, signed> slot_types) → ElidedRangeGuards {
     let map<string, bool> unnamed_ints ← unnamed_plain_int_locals(htree, type_nodes, mtree, fn_node, slot_types)
-    mut list<int> stmts ← []
-    mut map<string, int> temp_defs ← {}
-    mut map<string, int> temp_writers ← {}
-    mut map<string, int> total_reads ← {}
-    mut map<string, int> branch_uses ← {}
+    mut list<signed> stmts ← []
+    mut map<string, signed> temp_defs ← {}
+    mut map<string, signed> temp_writers ← {}
+    mut map<string, signed> total_reads ← {}
+    mut map<string, signed> branch_uses ← {}
     mut map<string, bool> candidate_brinks ← {}
 
     for from sexp.kids_of(mtree, mir.field_val(mtree, fn_node, "blocks")) let blk_id {
         for from sexp.kids_of(mtree, mir.field_val(mtree, blk_id, "statements")) let stmt_id {
             stmts.append(stmt_id)
-            let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+            let signed kind_id ← mir.field_val(mtree, stmt_id, "kind")
             let string ktag ← mir.variant_tag(mtree, kind_id)
-            let int dest ← stmt_written_place(mtree, stmt_id)
+            let signed dest ← stmt_written_place(mtree, stmt_id)
 
             if dest ≽ 0 {
                 let string dslot ← place_slot(mtree, dest)
@@ -938,12 +938,12 @@ fn compute_elided_range_guards(sexp.Tree htree, list<int> type_nodes, sexp.Tree 
                     inc_count(mut temp_writers, dslot)
 
                     if ktag ≡ "Assign" {
-                        let int body ← mir.variant_struct(mtree, kind_id)
+                        let signed body ← mir.variant_struct(mtree, kind_id)
                         temp_defs[dslot] ← mir.field_val(mtree, body, "value")
                     }
                 }
                 elif ktag ≡ "Assign" and dslot ∈ unnamed_ints {
-                    let int body ← mir.variant_struct(mtree, kind_id)
+                    let signed body ← mir.variant_struct(mtree, kind_id)
 
                     if is_i64_edge_val(mtree, mir.field_val(mtree, body, "value")) {
                         candidate_brinks[dslot] ← true
@@ -959,11 +959,11 @@ fn compute_elided_range_guards(sexp.Tree htree, list<int> type_nodes, sexp.Tree 
             }
         }
 
-        let int term_id ← mir.field_val(mtree, blk_id, "terminator")
-        let int tkind ← mir.field_val(mtree, term_id, "kind")
+        let signed term_id ← mir.field_val(mtree, blk_id, "terminator")
+        let signed tkind ← mir.field_val(mtree, term_id, "kind")
 
         if mir.variant_tag(mtree, tkind) ≡ "Branch" {
-            let int tbody ← mir.variant_struct(mtree, tkind)
+            let signed tbody ← mir.variant_struct(mtree, tkind)
             let string cslot ← operand_slot(mtree, mir.field_val(mtree, tbody, "condition"))
 
             if cslot ≢ "" {

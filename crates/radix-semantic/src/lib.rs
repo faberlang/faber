@@ -1895,9 +1895,9 @@ fn register_locale_pack_type_spellings(
                 // Only the bare signed integer and float primitives are ruled here.
                 // Other numeric families must not acquire width-member metadata.
                 if let Some(width) = ty.and_then(|ty| match types.get(ty) {
-                    radix_types::Type::Primitive(radix_types::Primitive::Int) => {
-                        Some(radix_types::numeric_width::NumericWidth::I64)
-                    }
+                    radix_types::Type::Primitive(
+                        radix_types::Primitive::Int | radix_types::Primitive::Signed,
+                    ) => Some(radix_types::numeric_width::NumericWidth::I64),
                     radix_types::Type::Primitive(radix_types::Primitive::Float) => {
                         Some(radix_types::numeric_width::NumericWidth::F64)
                     }

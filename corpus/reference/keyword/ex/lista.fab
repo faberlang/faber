@@ -93,7 +93,7 @@ main {
 
     # --- Nested listas ---
 
-    let list<list<int>> matrix ← [[1, 2], [3, 4]]
+    let list<list<signed>> matrix ← [[1, 2], [3, 4]]
     let [ordo1, ordo2] ← matrix
     console.out ⇇ "§\n"(ordo1)
     console.out ⇇ "§\n"(ordo2)

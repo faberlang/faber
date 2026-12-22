@@ -7,16 +7,16 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn inner() async → int {
+fn inner() async → signed {
     return 14
 }
 
-fn outer() async → int {
+fn outer() async → signed {
     return await inner()
 }
 
 main async {
-    let int v ↢ outer()
+    let signed v ↢ outer()
     console.out ⇇ "§\n"(v)
 }
 

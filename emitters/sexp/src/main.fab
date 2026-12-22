@@ -19,11 +19,11 @@ import from "norma:value"
 class Reader {
     let sexp.Tree tree
 
-    fn kids(int id) → list<int> {
+    fn kids(signed id) → list<signed> {
         return sexp.kids_of(self.tree, id)
     }
 
-    fn child(int id, int pos) → int ⇥ string {
+    fn child(signed id, signed pos) → signed ⇥ string {
         let _ items ← self.kids(id)
 
         if pos ≺ 0 or pos ≽ items.length() then throw "incomplete IR form"
@@ -31,7 +31,7 @@ class Reader {
         return items[pos]
     }
 
-    fn atom(int id, int pos) → string ⇥ string {
+    fn atom(signed id, signed pos) → string ⇥ string {
         let _ item ← self.child(id, pos)
 
         if sexp.is_list(self.tree, item) then throw "expected IR atom"
@@ -39,8 +39,8 @@ class Reader {
         return sexp.text(self.tree, item)
     }
 
-    fn field(int id, string key) → int ⇥ string {
-        mut int found ← -1
+    fn field(signed id, string key) → signed ⇥ string {
+        mut signed found ← -1
 
         for from self.kids(id) let item {
             if sexp.count(self.tree, item) ≻ 0 and self.atom(item, 0) ≡ key {
@@ -55,21 +55,21 @@ class Reader {
         return found
     }
 
-    fn prop(int id, string key) → string ⇥ string {
+    fn prop(signed id, string key) → string ⇥ string {
         return self.atom(self.field(id, key), 1)
     }
 
-    fn val(int id, string key) → int ⇥ string {
+    fn val(signed id, string key) → signed ⇥ string {
         return self.child(self.field(id, key), 1)
     }
 
-    fn tag(int id) → string ⇥ string {
+    fn tag(signed id) → string ⇥ string {
         if sexp.is_list(self.tree, id) then return self.atom(id, 0)
 
         return sexp.text(self.tree, id)
     }
 
-    fn payload(int id) → int ⇥ string {
+    fn payload(signed id) → signed ⇥ string {
         let _ wrap ← self.child(id, 1)
 
         if ¬ ["struct", "newtype"].contains(self.tag(wrap)) then throw "invalid MIR variant"
@@ -78,7 +78,7 @@ class Reader {
     }
 
     fn symbol_name(string raw) → string ⇥ string {
-        let int index ↤ raw ⊥ (-1)
+        let signed index ↤ raw ⊥ (-1)
         let _ names ← self.val(self.tree.root, "symbols")
 
         if index ≺ 0 then throw "invalid symbol"
@@ -171,8 +171,8 @@ fn section(string doc, string tier) → Reader ⇥ string {
 
 class Link {
     mut string document
-    mut int function
-    mut int definition
+    mut signed function
+    mut signed definition
 }
 
 class Module {
@@ -184,7 +184,7 @@ class Module {
 }
 
 class Package {
-    mut int version
+    mut signed version
     mut string entry
     mut list<Module> modules
     mut list<Module> mir_providers
@@ -266,12 +266,12 @@ fn operation(string op) → string ⇥ string {
 class Unit {
     let Reader r
     let string prefix
-    let list<int> functions
+    let list<signed> functions
     let map<string, string> links
     let bool entry
     let Plan plan
 
-    fn base(int id) → string ⇥ string {
+    fn base(signed id) → string ⇥ string {
         let _ kind ← self.r.tag(id)
 
         if ¬ ["Temp", "Local"].contains(kind) then throw "unsupported place base " + kind
@@ -279,7 +279,7 @@ class Unit {
         return kind + number_text(self.r.tag(self.r.payload(id)))
     }
 
-    fn keys(int place) → list<string> ⇥ string {
+    fn keys(signed place) → list<string> ⇥ string {
         mut list<string> fields ← []
 
         for from self.r.kids(self.r.val(place, "projections")) let item {
@@ -296,7 +296,7 @@ class Unit {
         return fields
     }
 
-    fn store(int place, string expr) → string ⇥ string {
+    fn store(signed place, string expr) → string ⇥ string {
         if ¬ sexp.is_list(self.r.tree, place) {
             if self.r.tag(place) ≢ "#nil" then throw "invalid destination"
 
@@ -311,7 +311,7 @@ class Unit {
         return "(set! § (put § (list §) §))"(name, name, path.join(" "), expr)
     }
 
-    fn operand(int id) → string ⇥ string {
+    fn operand(signed id) → string ⇥ string {
         let _ kind ← self.r.tag(id)
 
         if kind ≡ "#nil" then return "(void)"
@@ -335,7 +335,7 @@ class Unit {
         throw "unsupported operand " + kind
     }
 
-    fn constant_code(int inner) → string ⇥ string {
+    fn constant_code(signed inner) → string ⇥ string {
         let _ ty ← self.r.tag(inner)
 
         if ty ≡ "Unit" or ty ≡ "Nil" then return "(void)"
@@ -352,14 +352,14 @@ class Unit {
         }
 
         if ty ≡ "String" {
-            let int index ↤ raw ⊥ (-1)
+            let signed index ↤ raw ⊥ (-1)
             return literal(self.r.atom(self.r.val(self.r.tree.root, "symbols"), index))
         }
 
         throw "unsupported constant " + ty
     }
 
-    fn expr(int id) → string ⇥ string {
+    fn expr(signed id) → string ⇥ string {
         let _ body ← self.r.payload(id)
         let _ kind ← self.r.tag(id)
 
@@ -397,7 +397,7 @@ class Unit {
         throw "unsupported expression " + kind
     }
 
-    fn resolve_call(int callee) → string ⇥ string {
+    fn resolve_call(signed callee) → string ⇥ string {
         if self.r.tag(callee) ≡ "Function" then return self.prefix + number_text(self.r.tag(self.r.payload(callee)))
 
         if self.r.tag(callee) ≢ "Definition" then throw "unsupported callee"
@@ -421,7 +421,7 @@ class Unit {
         return result
     }
 
-    fn call_code(int body, int dest) → string ⇥ string {
+    fn call_code(signed body, signed dest) → string ⇥ string {
         let _ target ← self.resolve_call(self.r.val(body, "callee"))
         let _ args ← self.r.kids(self.r.val(body, "args"))
         mut list<string> parts ← []
@@ -445,7 +445,7 @@ class Unit {
         return "(let* ([result (§ §)] [changes (cdr result)]) § (when (failed? (car result)) (raise (car result))) §)"(target, parts.join(" "), updates.join(" "), self.store(dest, "(car result)"))
     }
 
-    fn construct(int body, int dest, bool in_entry) → string ⇥ string {
+    fn construct(signed body, signed dest, bool in_entry) → string ⇥ string {
         let _ agg ← self.r.val(body, "aggregate")
         let _ shape ← self.r.tag(self.r.val(agg, "kind"))
         let _ fields ← self.r.val(agg, "fields")
@@ -485,7 +485,7 @@ class Unit {
             let _ ty ← self.semantic(self.r.val(agg, "ty"))
 
             if self.r.tag(ty) ≡ "Array" {
-                let int index ↤ self.r.tag(self.r.payload(ty))
+                let signed index ↤ self.r.tag(self.r.payload(ty))
                 let _ item_ty ← self.r.child(self.r.val(self.r.val(self.r.tree.root, "types"), "types"), index)
 
                 if self.r.tag(item_ty) ≡ "Bits" and self.r.tag(self.r.payload(item_ty)) ≡ "B8" then return self.store(dest, "(bytes §)"(values.join(" ")))
@@ -535,7 +535,7 @@ class Unit {
         return self.store(dest, "(hash §)"(items.join(" ")))
     }
 
-    fn statement(int id, bool in_entry) → string ⇥ string {
+    fn statement(signed id, bool in_entry) → string ⇥ string {
         let _ kind ← self.r.tag(id)
         let _ body ← self.r.payload(id)
 
@@ -564,13 +564,13 @@ class Unit {
         throw "unsupported statement " + kind
     }
 
-    fn format_text(int op, list<int> args) → string ⇥ string {
+    fn format_text(signed op, list<signed> args) → string ⇥ string {
         let _ raw ← self.r.prop(self.r.payload(op), "template")
-        let int index ↤ raw ⊥ (-1)
+        let signed index ↤ raw ⊥ (-1)
         let _ template ← self.r.atom(self.r.val(self.r.tree.root, "symbols"), index)
         let _ pieces ← template.split("§")
         mut list<string> parts ← [literal(pieces[0])]
-        mut int next_arg ← 0
+        mut signed next_arg ← 0
 
         for from pieces[1 ‥ pieces.length()] let piece {
             mut string digits ← ""
@@ -581,11 +581,11 @@ class Unit {
                 digits ← digits + (c ↦ string)
             }
 
-            mut int position ← next_arg
+            mut signed position ← next_arg
 
             if digits ≡ "" then next_arg ← next_arg + 1
             else {
-                let int explicit_index ↤ digits ⊥ (-1)
+                let signed explicit_index ↤ digits ⊥ (-1)
                 position ← explicit_index
             }
 
@@ -598,13 +598,13 @@ class Unit {
         return "(string-append §)"(parts.join(" "))
     }
 
-    fn semantic(int ty) → int ⇥ string {
+    fn semantic(signed ty) → signed ⇥ string {
         let _ raw ← self.r.prop(ty, "semantic")
-        let int index ↤ raw ⊥ (-1)
+        let signed index ↤ raw ⊥ (-1)
         return self.r.child(self.r.val(self.r.val(self.r.tree.root, "types"), "types"), index)
     }
 
-    fn table(int rows, string key) → int ⇥ string {
+    fn table(signed rows, string key) → signed ⇥ string {
         for from self.r.kids(rows) let row {
             if self.r.atom(row, 0) ≡ key then return self.r.child(row, 1)
         }
@@ -612,7 +612,7 @@ class Unit {
         return -1
     }
 
-    fn schema(int node, int depth) → string ⇥ string {
+    fn schema(signed node, signed depth) → string ⇥ string {
         if depth ≻ 16 then throw "recursive conversion"
 
         let _ tag ← self.r.tag(node)
@@ -635,7 +635,7 @@ class Unit {
 
         if ["Array", "Map", "Option"].contains(tag) {
             let _ raw ← when tag ≢ "Map" then self.r.tag(self.r.payload(node)) else self.r.atom(self.r.child(node, 1), 2)
-            let int idx ↤ raw
+            let signed idx ↤ raw
             let _ types ← self.r.val(self.r.val(self.r.tree.root, "types"), "types")
             return "(list '§ §)"(tag.lowercase(), self.schema(self.r.child(types, idx), depth + 1))
         }
@@ -645,7 +645,7 @@ class Unit {
         throw "unsupported field type " + tag
     }
 
-    fn record_schema(string key, int depth) → string ⇥ string {
+    fn record_schema(string key, signed depth) → string ⇥ string {
         let _ meta ← self.r.val(self.r.tree.root, "metadata")
         let _ name ← self.table(self.r.val(meta, "display_names"), key)
         let _ fields ← self.table(self.r.val(meta, "struct_fields"), key)
@@ -682,7 +682,7 @@ class Unit {
         return "(list 'record § (list §))"(quoted(self.r.tag(name)), rows.join(" "))
     }
 
-    fn contains_id(int members, string id) → bool ⇥ string {
+    fn contains_id(signed members, string id) → bool ⇥ string {
         for from self.r.kids(members) let item {
             if self.r.tag(item) ≡ id then return true
         }
@@ -690,7 +690,7 @@ class Unit {
         return false
     }
 
-    fn checked_conversion(int conv, int dest, string ty, string x) → string ⇥ string {
+    fn checked_conversion(signed conv, signed dest, string ty, string x) → string ⇥ string {
         let _ source ← self.semantic(self.r.val(conv, "source_ty"))
         let _ source_name ← when self.r.tag(source) ≡ "Primitive" then self.r.tag(self.r.payload(source)).lowercase() else self.r.tag(source)
         let _ target ← self.semantic(self.r.val(conv, "target_ty"))
@@ -727,7 +727,7 @@ class Unit {
         return self.store(dest, "(recovering (lambda () §) (lambda () §))"(expr, failure))
     }
 
-    fn type_name(int ty) → string ⇥ string {
+    fn type_name(signed ty) → string ⇥ string {
         let _ target ← self.semantic(ty)
         let _ tag ← self.r.tag(target)
 
@@ -746,7 +746,7 @@ class Unit {
         throw "unsupported target " + tag
     }
 
-    fn store_site(int site) → string ⇥ string {
+    fn store_site(signed site) → string ⇥ string {
         if ¬ sexp.is_list(self.r.tree, site) then return quoted("conversion")
 
         let _ kind ← self.r.prop(site, "kind")
@@ -756,32 +756,32 @@ class Unit {
 
         if slot ≡ "#nil" then return quoted(kind.lowercase())
 
-        let int index ↤ slot ⊥ (-1)
+        let signed index ↤ slot ⊥ (-1)
         let _ name ← self.r.atom(self.r.val(self.r.tree.root, "symbols"), index)
         let _ fallback ← when kind ≡ "Assignment" then "assignment to" else kind.lowercase()
         let _ label ← when kind ≡ "Declaration" then "declaration of" else fallback
         return quoted("§ `§`"(label, name))
     }
 
-    fn sparse_value(int agg) → string ⇥ string {
+    fn sparse_value(signed agg) → string ⇥ string {
         let _ tuple_node ← self.r.child(self.semantic(self.r.val(agg, "ty")), 1)
         let _ types ← self.r.val(self.r.tree.root, "types")
         let _ indices ← self.r.val(types, "indices")
-        let int shape ↤ self.r.atom(tuple_node, 2)
-        let int elem ↤ self.r.atom(tuple_node, 1)
+        let signed shape ↤ self.r.atom(tuple_node, 2)
+        let signed elem ↤ self.r.atom(tuple_node, 1)
         let _ ty ← self.r.child(self.r.val(types, "types"), elem)
         let _ zero ← when self.r.atom(self.r.child(ty, 1), 1) ≡ "Float" then "0.0" else "0"
         mut list<string> dims ← []
 
         for from self.r.kids(self.r.payload(self.r.child(indices, shape))) let item {
-            let int idx ↤ self.r.tag(item)
+            let signed idx ↤ self.r.tag(item)
             dims.append(number_text(self.r.tag(self.r.payload(self.r.child(indices, idx)))))
         }
 
         return "(sparse (list §) (make-hash) §)"(dims.join(" "), zero)
     }
 
-    fn collection(string tag, list<int> args, int dest) → string ⇥ string {
+    fn collection(string tag, list<signed> args, signed dest) → string ⇥ string {
         mut list<string> parts ← []
 
         for from args let arg {
@@ -803,7 +803,7 @@ class Unit {
         return self.store(dest, collection_expr(tag, parts))
     }
 
-    fn runtime_call(int invocation, int dest) → string ⇥ string {
+    fn runtime_call(signed invocation, signed dest) → string ⇥ string {
         let _ args ← self.r.kids(self.r.val(invocation, "args"))
         let _ op ← self.r.val(invocation, "intrinsic")
         let _ tag ← self.r.tag(op)
@@ -865,13 +865,13 @@ class Unit {
                 if ty ≢ "tensor" then throw "unsupported recovery"
 
                 let _ raw ← self.semantic(self.r.val(conv, "target_ty"))
-                let int idx ↤ self.r.atom(self.r.child(raw, 1), 2)
+                let signed idx ↤ self.r.atom(self.r.child(raw, 1), 2)
                 let _ indices ← self.r.val(self.r.val(self.r.tree.root, "types"), "indices")
                 let _ axes ← self.r.kids(self.r.payload(self.r.child(indices, idx)))
 
                 if axes.length() ≢ 1 then throw "unsupported tensor rank"
 
-                let int dim ↤ self.r.tag(axes[0])
+                let signed dim ↤ self.r.tag(axes[0])
                 let _ axis ← self.r.child(indices, dim)
 
                 if self.r.tag(axis) ≢ "Literal" then throw "dynamic tensor size"
@@ -893,7 +893,7 @@ class Unit {
 
     # Resolve the actual channel selected by the linked console implementation.
     # Both sinks have the same method spelling and live in separate type arenas.
-    fn console_sink(int f, string name) → string ⇥ string {
+    fn console_sink(signed f, string name) → string ⇥ string {
         if self.r.symbol_name(self.r.prop(f, "name")) ≢ quoted("sink") then throw "unsupported console function"
 
         let _ first ← self.r.child(self.r.val(f, "blocks"), 0)
@@ -914,7 +914,7 @@ class Unit {
         return "(define (§ receiver text) (display text (§)) (cons (void) #f))"(name, port)
     }
 
-    fn receiver(int f) → string ⇥ string {
+    fn receiver(signed f) → string ⇥ string {
         let _ source ← self.r.prop(f, "source")
         let _ methods ← self.r.val(self.r.val(self.r.tree.root, "metadata"), "method_defs")
         mut bool is_method ← false
@@ -935,7 +935,7 @@ class Unit {
         return "(hash §)"(updates.join(" "))
     }
 
-    fn finish(int term, string receiver) → string ⇥ string {
+    fn finish(signed term, string receiver) → string ⇥ string {
         let _ kind ← self.r.tag(term)
 
         if kind ≡ "Unreachable" then return "(error 'unreachable)"
@@ -964,7 +964,7 @@ class Unit {
         throw "unsupported terminator " + kind
     }
 
-    fn frame(int f, string name) → list<string> ⇥ string {
+    fn frame(signed f, string name) → list<string> ⇥ string {
         mut list<string> params ← []
 
         for from self.r.kids(self.r.val(f, "params")) let param {
@@ -988,7 +988,7 @@ class Unit {
         return code
     }
 
-    fn record_seed(int op, string expected) → bool ⇥ string {
+    fn record_seed(signed op, string expected) → bool ⇥ string {
         if self.r.tag(op) ≡ "Construct" {
             let _ agg ← self.r.val(self.r.payload(op), "aggregate")
 
@@ -1008,7 +1008,7 @@ class Unit {
         return false
     }
 
-    fn render(int f) → string ⇥ string {
+    fn render(signed f) → string ⇥ string {
         let _ name ← self.prefix + number_text(self.r.prop(f, "id"))
         let _ is_entry ← self.entry and self.r.prop(f, "name") ≡ "#nil" and self.r.kids(self.r.val(f, "params")).length() ≡ 0
 
@@ -1047,7 +1047,7 @@ class Plan {
     let bool commands = false
 }
 
-fn option_names(Reader h, int item, bool opt) → list<string> ⇥ string {
+fn option_names(Reader h, signed item, bool opt) → list<string> ⇥ string {
     mut list<string> flags ← []
 
     if opt {
@@ -1061,7 +1061,7 @@ fn option_names(Reader h, int item, bool opt) → list<string> ⇥ string {
     return flags
 }
 
-fn field_spec(Reader h, int item) → string ⇥ string {
+fn field_spec(Reader h, signed item) → string ⇥ string {
     let _ ty ← h.atom(item, 3)
 
     if ¬ ["int", "text", "bool"].contains(ty) then throw "sexp_cli_operand_type_unsupported"
@@ -1083,7 +1083,7 @@ class Surface {
     let string keys
 }
 
-fn surface(Reader h, int root, int local) → Surface ⇥ string {
+fn surface(Reader h, signed root, signed local) → Surface ⇥ string {
     mut list<string> specs ← []
     mut list<string> keys ← []
 
@@ -1099,7 +1099,7 @@ fn surface(Reader h, int root, int local) → Surface ⇥ string {
     return Surface { specs ← specs.join(" "), keys ← keys.join(" ") }
 }
 
-fn command_name(Reader r, list<int> funcs, string prefix, string spelling) → string ⇥ string {
+fn command_name(Reader r, list<signed> funcs, string prefix, string spelling) → string ⇥ string {
     mut string name ← ""
 
     for from funcs let f {
@@ -1117,7 +1117,7 @@ fn command_name(Reader r, list<int> funcs, string prefix, string spelling) → s
     return name
 }
 
-fn command_paths(Reader h, int cmd) → string ⇥ string {
+fn command_paths(Reader h, signed cmd) → string ⇥ string {
     let _ path ← h.kids(h.child(cmd, 1))
     mut list<string> words ← []
 
@@ -1141,7 +1141,7 @@ fn command_paths(Reader h, int cmd) → string ⇥ string {
     return paths.join(" ")
 }
 
-fn cli_code(Reader h, Reader r, list<int> funcs, string prefix) → Plan ⇥ string {
+fn cli_code(Reader h, Reader r, list<signed> funcs, string prefix) → Plan ⇥ string {
     let _ root ← h.tree.root
 
     if h.tag(root) ≢ "artifact" or ¬ ["159", "160", "161", "167", "168", "169"].contains(h.prop(root, "header")) then throw "unsupported HIR schema"
@@ -1155,7 +1155,7 @@ fn cli_code(Reader h, Reader r, list<int> funcs, string prefix) → Plan ⇥ str
     return Plan {}
 }
 
-fn plan_cli(Reader h, Reader r, list<int> funcs, string prefix, int node) → Plan ⇥ string {
+fn plan_cli(Reader h, Reader r, list<signed> funcs, string prefix, signed node) → Plan ⇥ string {
     let _ root ← surface(h, node, node)
     let _ commands ← h.kids(h.child(node, 10))
     let _ sub ← h.atom(node, 3) ≡ "subcommand"
@@ -1207,8 +1207,8 @@ fn module_list(value raw, bool local) → list<Module> ⇥ string {
 
         for from edges.keys() let key {
             let _ edge ← edges[key]
-            let int fid ↤ value.get(edge, "function")
-            let int def ↤ value.get(edge, "definition")
+            let signed fid ↤ value.get(edge, "function")
+            let signed def ↤ value.get(edge, "definition")
             links[key] ← Link { document ← value.require_string(edge, "document"), function ← fid, definition ← def }
         }
 
@@ -1230,19 +1230,19 @@ fn load_package(string root) → Package ⇥ string {
     let _ wire ← read_file(root + "/package.json")
     let json doc ← json.parse(wire)
     let value data ↤ doc
-    let int version ↤ value.get(data, "version")
+    let signed version ↤ value.get(data, "version")
     return Package { version ← version, entry ← value.require_string(data, "entry"), modules ← module_list(value.get(data, "modules"), true), mir_providers ← module_list(value.get(data, "mir_providers"), false) }
 }
 
 class Graph {
     let list<Module> modules
-    let int entry
+    let signed entry
     let map<string, string> prefixes
 }
 
 fn graph(string input, bool package_mode) → Graph ⇥ string {
     mut list<Module> modules ← []
-    mut int entry ← -1
+    mut signed entry ← -1
 
     if package_mode {
         let _ pkg ← load_package(input)
@@ -1345,7 +1345,7 @@ fn required_providers(list<Module> modules, map<string, string> prefixes) → ma
     return required
 }
 
-fn render_function(Unit unit, Module item, int f, string name, bool required) → string ⇥ string {
+fn render_function(Unit unit, Module item, signed f, string name, bool required) → string ⇥ string {
     if ¬ item.provider then return unit.render(f)
 
     if ¬ required then return ""

@@ -45,7 +45,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   Sign classes, division results, grades, and search hits.
 
-fn classis(int x) → string {
+fn classis(signed x) → string {
     if x ≺ 0 then return "negativus"
 
     if x ≡ 0 then return "nihil"
@@ -54,14 +54,14 @@ fn classis(int x) → string {
 }
 
 # Optional return: nihil when divisor is zero
-fn divide(int a, int b) → int ∪ none {
+fn divide(signed a, signed b) → signed ∪ none {
     if b ≡ 0 then return null
 
     return a / b
 }
 
 # sin chain with secus ergo redde fallback
-fn gradus(int puncta) → string {
+fn gradus(signed puncta) → string {
     if puncta ≽ 90 then return "A"
     elif puncta ≽ 80 then return "B"
     elif puncta ≽ 70 then return "C"
@@ -70,7 +70,7 @@ fn gradus(int puncta) → string {
 }
 
 # Early return inside itera ex loop
-fn inveni(list<int> res, int quaesitum) → int ∪ none {
+fn inveni(list<signed> res, signed quaesitum) → signed ∪ none {
     for from res let item {
         if item ≡ quaesitum then return item
     }
@@ -78,7 +78,7 @@ fn inveni(list<int> res, int quaesitum) → int ∪ none {
     return null
 }
 
-fn habet(map<string, int> map, string clavis) → bool {
+fn habet(map<string, signed> map, string clavis) → bool {
     for ref map let k {
         if k ≡ clavis then return true
     }
@@ -104,7 +104,7 @@ main {
     console.out ⇇ "§\n"(gradus(55))
 
     # Linear search with early redde
-    let list<int> numeri ← [1, 2, 3, 4, 5]
+    let list<signed> numeri ← [1, 2, 3, 4, 5]
     console.out ⇇ "§\n"(inveni(numeri, 3))
     console.out ⇇ "§\n"(inveni(numeri, 9))
 }

@@ -33,7 +33,7 @@ main {
 
     # Direct-child windows exclude nested descendants, including later siblings.
     let sexp.Tree nested ← parse_ok("(a (b c) d () (e (f)) z)")
-    let list<int> children ← sexp.kids_of(nested, nested.root)
+    let list<signed> children ← sexp.kids_of(nested, nested.root)
     console.out ⇇ "§\n"( children.length() ≡ 6)
     console.out ⇇ "§\n"( sexp.text(nested, children[0]) ≡ "a")
     console.out ⇇ "§\n"( sexp.count(nested, children[1]) ≡ 2)
@@ -56,10 +56,10 @@ main {
     console.out ⇇ "§\n"( sexp.print(parse_ok("((a) b (c))")) ≡ "(\n  (a)\n  b\n  (c)\n)")
 
     # A returned child window is owned, not an alias into the arena.
-    mut list<int> detached ← sexp.kids_of(nested, nested.root)
+    mut list<signed> detached ← sexp.kids_of(nested, nested.root)
     detached[0] ← detached[5]
     detached.append(detached[1])
-    let list<int> reread ← sexp.kids_of(nested, nested.root)
+    let list<signed> reread ← sexp.kids_of(nested, nested.root)
     console.out ⇇ "§\n"( reread.length() ≡ 6 and sexp.text(nested, reread[0]) ≡ "a")
     console.out ⇇ "§\n"( sexp.text(nested, reread[5]) ≡ "z")
 
@@ -177,7 +177,7 @@ main {
     console.out ⇇ "§\n"( sexp.print_forms(docs))
     console.out ⇇ "§\n"( sexp.print(docs))
     let sexp.Tree nested_docs ← sexp.parse_all("(a (b c))\n(d (e) f)")
-    let list<int> forms ← sexp.kids_of(nested_docs, nested_docs.root)
+    let list<signed> forms ← sexp.kids_of(nested_docs, nested_docs.root)
     console.out ⇇ "§\n"( forms.length() ≡ 2)
     console.out ⇇ "§\n"( sexp.count(nested_docs, forms[0]) ≡ 2)
     let string rendered_docs ← sexp.print_forms(nested_docs)
@@ -189,7 +189,7 @@ main {
     # chunk boundaries and the printer's escape ordering.
     let string encoded ← "(\"\" \"éλ\\n終\\t\\\"\\\\\\r\" \"fin\")"
     let sexp.Tree strings ← parse_ok(encoded)
-    let list<int> string_kids ← sexp.kids_of(strings, strings.root)
+    let list<signed> string_kids ← sexp.kids_of(strings, strings.root)
     console.out ⇇ "§\n"( sexp.text(strings, string_kids[0]) ≡ "")
     console.out ⇇ "§\n"( sexp.text(strings, string_kids[1]) ≡ "éλ\n終\t\"\\\r")
     console.out ⇇ "§\n"( sexp.print(strings) ≡ encoded)

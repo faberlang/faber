@@ -11,9 +11,9 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio probe(textus ∪ numerus ∪ nihil u) → vacuum {
+functio probe(textus ∪ signatus ∪ nihil u) → vacuum {
     discerne u {
-        casu numerus sit i {
+        casu signatus sit i {
             console.out ⇇ "§\n"(i)
         }
         casu textus sit s {

@@ -22,7 +22,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let ref list<int> xs ← [1, 2, 3]
+    let ref list<signed> xs ← [1, 2, 3]
     console.out ⇇ "§\n"(xs.length())
 }
 

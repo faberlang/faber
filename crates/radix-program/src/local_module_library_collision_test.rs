@@ -362,7 +362,7 @@ locale = "en"
 +++ faber
 @ public
 class Seal {
-    let int n
+    let signed n
 }
 
 @ public
@@ -416,7 +416,7 @@ locale = "en"
 {imports}
 main {{
     let client.Url ? ← client.split("https://example")
-    let int ? ← commands.issue().n
+    let signed ? ← commands.issue().n
 }}
 "#
         );
@@ -482,11 +482,11 @@ locale = "en"
 
 +++ faber
 class Hidden {
-    let int v
+    let signed v
 }
 
 @ public
-fn make(int n) → Hidden {
+fn make(signed n) → Hidden {
     return Hidden { v ← n }
 }
 "#,

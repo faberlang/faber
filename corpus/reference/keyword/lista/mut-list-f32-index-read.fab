@@ -22,13 +22,13 @@ import from "norma:console"
 # list-index trap. This also exercises a variable index in a larger floating-
 # point expression, rather than a standalone integer-list read.
 
-fn add_at(mut list<f32> values, int index) → f32 {
+fn add_at(mut list<f32> values, signed index) → f32 {
     return values[index] + 0.5 ∷ f32
 }
 
 main {
     mut list<f32> samples ← [1.0, 2.0]
-    mut int index ← 1
+    mut signed index ← 1
     console.out ⇇ "§\n"(add_at(mut samples, index))
 }
 

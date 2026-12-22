@@ -196,7 +196,7 @@ fn rational_refusals_and_latin_record() {
     )
     .unwrap();
     let mut parsed = radix_parser::parse(lex_with_locale_pack(
-        "functio identity(ratio<n: numerus> x) → ratio<n: numerus> { redde x }",
+        "functio identity(ratio<n: signatus> x) → ratio<n: signatus> { redde x }",
         &la,
     ));
     assert!(parsed.success(), "{:?}", parsed.errors);

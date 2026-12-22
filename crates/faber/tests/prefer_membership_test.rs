@@ -11,7 +11,7 @@ use temp::TempDir;
 
 const WARN_LABEL: &str = "W0073";
 
-const BODY_WITH_CHAINS: &str = r#"fn parse_flag(string s) → int {
+const BODY_WITH_CHAINS: &str = r#"fn parse_flag(string s) → signed {
     if s ≡ "true" or s ≡ "1" then return 1
     return 0
 }
@@ -35,7 +35,7 @@ main {
 }
 "#;
 
-const BODY_REWRITTEN: &str = r#"fn parse_flag(string s) → int {
+const BODY_REWRITTEN: &str = r#"fn parse_flag(string s) → signed {
     if s ∈ ["true", "1"] then return 1
     return 0
 }

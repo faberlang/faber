@@ -45,8 +45,8 @@ fn total(list<f32, [12]> w) → f32 {
     return s
 }
 
-fn count(list<int, [64]> xs) → int {
-    mut int n ← 0
+fn count(list<signed, [64]> xs) → signed {
+    mut signed n ← 0
 
     for from xs let x {
         n ← n + x
@@ -58,7 +58,7 @@ fn count(list<int, [64]> xs) → int {
 main {
     let list<f32, [12]> w ← [1.5, 2.5]
     console.out ⇇ "§\n"(total(w))
-    let list<int, [64]> xs ← [1, 2, 3]
+    let list<signed, [64]> xs ← [1, 2, 3]
     console.out ⇇ "§\n"(count(xs))
 }
 

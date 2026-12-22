@@ -39,9 +39,9 @@ import from "norma:console"
 #   legacy-head.expected — the doubled and summed values.
 
 main {
-    let _ a ← fn (int x) ∴ x * 2
+    let _ a ← fn (signed x) ∴ x * 2
     console.out ⇇ "§\n"(a(5))
-    let _ b ← fn (int x, int y) ∴ x + y
+    let _ b ← fn (signed x, signed y) ∴ x + y
     console.out ⇇ "§\n"(b(2, 3))
 }
 

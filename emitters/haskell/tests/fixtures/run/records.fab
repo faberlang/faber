@@ -3,11 +3,11 @@ locale = "en"
 
 +++ faber
 class Point {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
-fn norm1(Point p) → int {
+fn norm1(Point p) → signed {
     return p.x + p.y
 }
 

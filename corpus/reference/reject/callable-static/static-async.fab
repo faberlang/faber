@@ -15,7 +15,7 @@ diagnostics = ["E1812"]
 check_only = true
 
 +++ faber
-fn fetch() static async → int {
+fn fetch() static async → signed {
     return 1
 }
 

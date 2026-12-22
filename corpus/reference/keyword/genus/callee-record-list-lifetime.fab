@@ -21,15 +21,15 @@ import from "norma:console"
 # record value rather than retain a pointer into that frame.
 
 class Punctum {
-    mut int x = 0
-    mut int y = 0
+    mut signed x = 0
+    mut signed y = 0
 }
 
-fn make_punctum(int seed) → Punctum {
+fn make_punctum(signed seed) → Punctum {
     return Punctum { x ← seed, y ← seed + 1 }
 }
 
-fn make_list(int seed) → list<Punctum> {
+fn make_list(signed seed) → list<Punctum> {
     return [make_punctum(seed)]
 }
 

@@ -33,10 +33,10 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let list<int ∪ none> xs ← [null, 7]
-    let int ∪ none found ← xs.find(fn (int ∪ none x) → bool ∴ true)
+    let list<signed ∪ none> xs ← [null, 7]
+    let signed ∪ none found ← xs.find(fn (signed ∪ none x) → bool ∴ true)
     console.out ⇇ "§\n"(found)
-    let int ∪ none seven ← xs.find(fn (int ∪ none x) → bool ∴ x ≢ null)
+    let signed ∪ none seven ← xs.find(fn (signed ∪ none x) → bool ∴ x ≢ null)
     console.out ⇇ "§\n"(seven)
 }
 

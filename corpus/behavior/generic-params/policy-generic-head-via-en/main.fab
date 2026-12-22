@@ -9,7 +9,7 @@ import from "norma:console"
 
 class Item {
     let string name
-    let int score
+    let signed score
 }
 
 fn sort_by_score<via Dir>(list<Item> items) → list<Item> {
@@ -52,13 +52,13 @@ fn fold_pred<via Op>(tensor<f32, [4]> xs) → bool {
     }
 }
 
-fn fold_count<via Op>(tensor<f32, [4]> xs) → int {
+fn fold_count<via Op>(tensor<f32, [4]> xs) → signed {
     return reduce via Op from xs let v {
         return v ≻ 2.0
     }
 }
 
-fn fold_range<via Op>(int n) → int {
+fn fold_range<via Op>(signed n) → signed {
     return reduce via Op from 1 … n let k {
         return k
     }

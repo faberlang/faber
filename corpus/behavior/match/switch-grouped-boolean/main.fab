@@ -12,7 +12,7 @@ fn subject(bool value) → bool {
     return value
 }
 
-fn evaluate(bool value) → int {
+fn evaluate(bool value) → signed {
     switch subject(value) {
         case ((true)), (false) {
             console.out ⇇ "§\n"("matched")

@@ -8,17 +8,17 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 @ publica
-functio vincula_reductae(lista<numerus> xs) → numerus {
-    sit numerus a ← reducta ex xs fer 0 ut summa sit ? {
+functio vincula_reductae(lista<signatus> xs) → signatus {
+    sit signatus a ← reducta ex xs fer 0 ut summa sit ? {
         redde summa + 1
     }
-    sit numerus b ← reducta ex xs fer a ut summa {
+    sit signatus b ← reducta ex xs fer a ut summa {
         redde summa + 1
     }
-    sit numerus c ← reducta ex xs fer b ut summa sit x {
+    sit signatus c ← reducta ex xs fer b ut summa sit x {
         redde summa + x
     }
-    sit numerus d ← reducta ex xs fer c ut summa varia x {
+    sit signatus d ← reducta ex xs fer c ut summa varia x {
         x ← x + 1
         redde summa + x
     }

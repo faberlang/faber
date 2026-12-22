@@ -10,9 +10,9 @@ import from "norma:lir/ir"
 
 @ public
 class DataObject {
-    let int id
+    let signed id
     let string name
-    let int align
+    let signed align
     let bool readonly
     let string ∪ none section
     let list<b8> bytes
@@ -20,7 +20,7 @@ class DataObject {
 
 @ public
 class Import {
-    let int id
+    let signed id
     let string name
     let types.Sig sig
 }
@@ -33,15 +33,15 @@ enum SlotKind {
 
 @ public
 class StackSlot {
-    let int id
-    let int size
-    let int align
+    let signed id
+    let signed size
+    let signed align
     let SlotKind kind
 }
 
 @ public
 class Function {
-    let int id
+    let signed id
     let string name
     let types.Sig sig
     let string ∪ none section
@@ -59,7 +59,7 @@ enum EntryKind {
 @ public
 class Entry {
     let string name
-    let int func
+    let signed func
     let EntryKind kind
 }
 
@@ -109,7 +109,7 @@ fn parse_entry_kind(string name) → EntryKind ∪ none {
 }
 
 @ public
-fn find_function(Program prog, int id) → Function ∪ none {
+fn find_function(Program prog, signed id) → Function ∪ none {
     for from prog.functions let f {
         if f.id ≡ id then return f
     }
@@ -118,7 +118,7 @@ fn find_function(Program prog, int id) → Function ∪ none {
 }
 
 @ public
-fn find_import(Program prog, int id) → Import ∪ none {
+fn find_import(Program prog, signed id) → Import ∪ none {
     for from prog.imports let imp {
         if imp.id ≡ id then return imp
     }
@@ -127,7 +127,7 @@ fn find_import(Program prog, int id) → Import ∪ none {
 }
 
 @ public
-fn find_data(Program prog, int id) → DataObject ∪ none {
+fn find_data(Program prog, signed id) → DataObject ∪ none {
     for from prog.data let d {
         if d.id ≡ id then return d
     }
@@ -136,7 +136,7 @@ fn find_data(Program prog, int id) → DataObject ∪ none {
 }
 
 @ public
-fn find_slot(Function func, int id) → StackSlot ∪ none {
+fn find_slot(Function func, signed id) → StackSlot ∪ none {
     for from func.slots let s {
         if s.id ≡ id then return s
     }
@@ -145,7 +145,7 @@ fn find_slot(Function func, int id) → StackSlot ∪ none {
 }
 
 @ public
-fn find_block(Function func, int id) → ir.Block ∪ none {
+fn find_block(Function func, signed id) → ir.Block ∪ none {
     for from func.blocks let b {
         if b.id ≡ id then return b
     }

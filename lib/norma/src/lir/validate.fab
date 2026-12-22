@@ -18,51 +18,51 @@ class ValidatedLir {
 @ public
 union ValidationError {
     DuplicateFunction {
-        int id
+        signed id
     },
     DuplicateImport {
-        int id
+        signed id
     },
     DuplicateData {
-        int id
+        signed id
     },
     UnknownEntryFunction {
         string entry
-        int func
+        signed func
     },
     TooManyReturns {
         string func
         types.CallConv cc
-        int count
-        int limit
+        signed count
+        signed limit
     },
     EmptyFunction {
         string func
     },
     EntryBlockNotZero {
         string func
-        int first
+        signed first
     },
     EntryParamsMismatch {
         string func
     },
     DuplicateBlock {
         string func
-        int block
+        signed block
     },
     DuplicateSlot {
         string func
-        int slot
+        signed slot
     },
     InvalidSlotAlign {
         string func
-        int slot
-        int align
+        signed slot
+        signed align
     },
     InvalidMemAlign {
         string func
-        int block
-        int align
+        signed block
+        signed align
     },
     InvalidSection {
         string owner
@@ -70,46 +70,46 @@ union ValidationError {
     },
     DuplicateValueDef {
         string func
-        int val
+        signed val
     },
     UndefinedValue {
         string func
-        int block
-        int val
+        signed block
+        signed val
     },
     UnknownBlock {
         string func
-        int from_bb
-        int target
+        signed from_bb
+        signed target
     },
     BlockArgMismatch {
         string func
-        int from_bb
-        int target
+        signed from_bb
+        signed target
     },
     UnknownSlot {
         string func
-        int block
-        int slot
+        signed block
+        signed slot
     },
     UnknownData {
         string func
-        int block
-        int data
+        signed block
+        signed data
     },
     UnknownCallee {
         string func
-        int block
-        int callee
+        signed block
+        signed callee
     },
     UnknownImport {
         string func
-        int block
-        int import_id
+        signed block
+        signed import_id
     },
     TypeMismatch {
         string func
-        int block
+        signed block
         string detail
     }
 }
@@ -170,10 +170,10 @@ fn format_error(ValidationError err) → string {
     }
 }
 
-fn is_power_of_two(int n) → bool {
+fn is_power_of_two(signed n) → bool {
     if n ≼ 0 then return false
 
-    mut int x ← n
+    mut signed x ← n
 
     for ∞ while x ≻ 1 {
         if x % 2 ≢ 0 then return false
@@ -191,7 +191,7 @@ fn is_valid_section_name(string name) → bool {
     if bytes.length() ≡ 0 then return false
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≺ 33 or b ≻ 126 then return false
     }
@@ -209,12 +209,12 @@ fn ty_lists_eq(list<types.Ty> a, list<types.Ty> b) → bool {
     return true
 }
 
-fn term_successors(ir.Term term) → list<int> {
+fn term_successors(ir.Term term) → list<signed> {
     match term {
         case Jump let target, ? then return [target]
         case Branch let ?, then_bb, ?, else_bb, ? then return [then_bb, else_bb]
         case Switch let ?, cases, default_bb, ? {
-            mut list<int> out ← []
+            mut list<signed> out ← []
 
             for from cases let c {
                 out.append(c.target)
@@ -229,23 +229,23 @@ fn term_successors(ir.Term term) → list<int> {
     }
 }
 
-fn get_int_list(map<int, list<int>> m, int key) → list<int> {
-    let list<int> ∪ none found ← m.get(key)
+fn get_int_list(map<signed, list<signed>> m, signed key) → list<signed> {
+    let list<signed> ∪ none found ← m.get(key)
 
     if found ≢ null then return found
 
     return []
 }
 
-fn get_bool_map(map<int, map<int, bool>> m, int key) → map<int, bool> {
-    let map<int, bool> ∪ none found ← m.get(key)
+fn get_bool_map(map<signed, map<signed, bool>> m, signed key) → map<signed, bool> {
+    let map<signed, bool> ∪ none found ← m.get(key)
 
     if found ≢ null then return found
 
     return empty
 }
 
-fn get_binding_list(map<int, list<ir.ValBinding>> m, int key) → list<ir.ValBinding> {
+fn get_binding_list(map<signed, list<ir.ValBinding>> m, signed key) → list<ir.ValBinding> {
     let list<ir.ValBinding> ∪ none found ← m.get(key)
 
     if found ≢ null then return found
@@ -254,34 +254,34 @@ fn get_binding_list(map<int, list<ir.ValBinding>> m, int key) → list<ir.ValBin
 }
 
 class DomTree {
-    let map<int, bool> reachable
-    let map<int, list<int>> children
+    let map<signed, bool> reachable
+    let map<signed, list<signed>> children
 }
 
 class UndoEntry {
-    let int val
+    let signed val
     let bool had_prev
     let types.Ty prev_ty
 }
 
-fn get_int_or(map<int, int> m, int key, int fallback) → int {
-    let int ∪ none found ← m.get(key)
+fn get_int_or(map<signed, signed> m, signed key, signed fallback) → signed {
+    let signed ∪ none found ← m.get(key)
 
     if found ≢ null then return found
 
     return fallback
 }
 
-fn intersect_idom(int b1, int b2, map<int, int> idom, map<int, int> rpo_pos) → int {
-    mut int f1 ← b1
-    mut int f2 ← b2
+fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
+    mut signed f1 ← b1
+    mut signed f2 ← b2
 
     for ∞ while f1 ≢ f2 {
-        mut int p1 ← get_int_or(rpo_pos, f1, 0)
-        mut int p2 ← get_int_or(rpo_pos, f2, 0)
+        mut signed p1 ← get_int_or(rpo_pos, f1, 0)
+        mut signed p2 ← get_int_or(rpo_pos, f2, 0)
 
         for ∞ while p1 ≻ p2 {
-            let int next1 ← get_int_or(idom, f1, f1)
+            let signed next1 ← get_int_or(idom, f1, f1)
 
             if next1 ≡ f1 then break
 
@@ -290,7 +290,7 @@ fn intersect_idom(int b1, int b2, map<int, int> idom, map<int, int> rpo_pos) →
         }
 
         for ∞ while p2 ≻ p1 {
-            let int next2 ← get_int_or(idom, f2, f2)
+            let signed next2 ← get_int_or(idom, f2, f2)
 
             if next2 ≡ f2 then break
 
@@ -299,8 +299,8 @@ fn intersect_idom(int b1, int b2, map<int, int> idom, map<int, int> rpo_pos) →
         }
 
         if p1 ≡ p2 and f1 ≢ f2 {
-            let int next1 ← get_int_or(idom, f1, f1)
-            let int next2 ← get_int_or(idom, f2, f2)
+            let signed next1 ← get_int_or(idom, f1, f1)
+            let signed next2 ← get_int_or(idom, f2, f2)
 
             if next1 ≡ f1 and next2 ≡ f2 then break
 
@@ -313,22 +313,22 @@ fn intersect_idom(int b1, int b2, map<int, int> idom, map<int, int> rpo_pos) →
 }
 
 fn compute_dom_tree(program.Function func) → DomTree {
-    mut map<int, bool> valid_blocks ← empty
+    mut map<signed, bool> valid_blocks ← empty
 
     for from func.blocks let b {
         valid_blocks[b.id] ← true
     }
 
-    mut map<int, list<int>> preds ← empty
-    mut map<int, list<int>> succs ← empty
+    mut map<signed, list<signed>> preds ← empty
+    mut map<signed, list<signed>> succs ← empty
 
     for from func.blocks let b {
-        mut list<int> s ← []
+        mut list<signed> s ← []
 
         for from term_successors(b.term) let target {
             if valid_blocks.has(target) {
                 s.append(target)
-                mut list<int> pl ← get_int_list(preds, target)
+                mut list<signed> pl ← get_int_list(preds, target)
                 pl.append(b.id)
                 preds[target] ← pl
             }
@@ -338,23 +338,23 @@ fn compute_dom_tree(program.Function func) → DomTree {
     }
 
     # Iterative DFS post-order from entry block 0 for fast Cooper-Harvey-Kennedy convergence.
-    mut map<int, bool> reachable ← empty
-    mut list<int> postorder ← []
+    mut map<signed, bool> reachable ← empty
+    mut list<signed> postorder ← []
 
     if valid_blocks.has(0) {
-        mut list<int> dfs_bid ← [0]
-        mut list<int> dfs_idx ← [0]
+        mut list<signed> dfs_bid ← [0]
+        mut list<signed> dfs_idx ← [0]
         reachable[0] ← true
 
         for ∞ while dfs_bid.length() ≻ 0 {
-            let int top ← dfs_bid.length() - 1
-            let int cur ← dfs_bid[top]
-            let int ci ← dfs_idx[top]
-            let list<int> nexts ← get_int_list(succs, cur)
+            let signed top ← dfs_bid.length() - 1
+            let signed cur ← dfs_bid[top]
+            let signed ci ← dfs_idx[top]
+            let list<signed> nexts ← get_int_list(succs, cur)
 
             if ci ≺ nexts.length() {
                 dfs_idx[top] ← ci + 1
-                let int nx ← nexts[ci]
+                let signed nx ← nexts[ci]
 
                 if ¬ reachable.has(nx) {
                     reachable[nx] ← true
@@ -370,18 +370,18 @@ fn compute_dom_tree(program.Function func) → DomTree {
         }
     }
 
-    mut list<int> rpo ← []
-    mut map<int, int> rpo_pos ← empty
-    mut int pi ← postorder.length() - 1
+    mut list<signed> rpo ← []
+    mut map<signed, signed> rpo_pos ← empty
+    mut signed pi ← postorder.length() - 1
 
     for ∞ while pi ≽ 0 {
-        let int bid ← postorder[pi]
+        let signed bid ← postorder[pi]
         rpo_pos[bid] ← rpo.length()
         rpo.append(bid)
         pi ↓
     }
 
-    mut map<int, int> idom ← empty
+    mut map<signed, signed> idom ← empty
 
     if reachable.has(0) {
         idom[0] ← 0
@@ -391,9 +391,9 @@ fn compute_dom_tree(program.Function func) → DomTree {
             changed ← false
 
             for range 1 ‥ rpo.length() let ri {
-                let int b ← rpo[ri]
-                let list<int> p_list ← get_int_list(preds, b)
-                mut int new_idom ← -1
+                let signed b ← rpo[ri]
+                let list<signed> p_list ← get_int_list(preds, b)
+                mut signed new_idom ← -1
 
                 for from p_list let p {
                     if ¬ idom.has(p) then continue
@@ -407,7 +407,7 @@ fn compute_dom_tree(program.Function func) → DomTree {
                 }
 
                 if new_idom ≽ 0 {
-                    let int ∪ none old_v ← idom.get(b)
+                    let signed ∪ none old_v ← idom.get(b)
 
                     if old_v ≡ null or old_v ≢ new_idom {
                         idom[b] ← new_idom
@@ -419,19 +419,19 @@ fn compute_dom_tree(program.Function func) → DomTree {
     }
 
     # Build children in func.blocks order for deterministic error ordering.
-    mut map<int, list<int>> children ← empty
-    mut map<int, bool> seen_child ← empty
+    mut map<signed, list<signed>> children ← empty
+    mut map<signed, bool> seen_child ← empty
 
     for from func.blocks let block {
-        let int bid ← block.id
+        let signed bid ← block.id
 
         if bid ≡ 0 or ¬ idom.has(bid) or seen_child.has(bid) then continue
 
         seen_child[bid] ← true
-        let int ∪ none parent ← idom.get(bid)
+        let signed ∪ none parent ← idom.get(bid)
 
         if parent ≢ null {
-            mut list<int> cl ← get_int_list(children, parent)
+            mut list<signed> cl ← get_int_list(children, parent)
             cl.append(bid)
             children[parent] ← cl
         }
@@ -440,7 +440,7 @@ fn compute_dom_tree(program.Function func) → DomTree {
     return DomTree { reachable ← reachable, children ← children }
 }
 
-fn lookup_val(string fname, int bid, int v, map<int, types.Ty> available, mut list<ValidationError> errors) → types.Ty ∪ none {
+fn lookup_val(string fname, signed bid, signed v, map<signed, types.Ty> available, mut list<ValidationError> errors) → types.Ty ∪ none {
     let types.Ty ∪ none found ← available.get(v)
 
     if found ≢ null then return found
@@ -449,19 +449,19 @@ fn lookup_val(string fname, int bid, int v, map<int, types.Ty> available, mut li
     return null
 }
 
-fn check_single_res(string fname, int bid, ir.Inst inst, types.Ty expected, mut list<ValidationError> errors) {
+fn check_single_res(string fname, signed bid, ir.Inst inst, types.Ty expected, mut list<ValidationError> errors) {
     if inst.results.length() ≢ 1 or ¬ types.ty_eq(inst.results[0].ty, expected) {
         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "expected single result of type §"(types.ty_name(expected)) })
     }
 }
 
-fn check_no_res(string fname, int bid, ir.Inst inst, string op_label, mut list<ValidationError> errors) {
+fn check_no_res(string fname, signed bid, ir.Inst inst, string op_label, mut list<ValidationError> errors) {
     if inst.results.length() ≢ 0 {
         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ produces no results"(op_label) })
     }
 }
 
-fn check_mem_align(string fname, int bid, types.MemFlags flags, mut list<ValidationError> errors) {
+fn check_mem_align(string fname, signed bid, types.MemFlags flags, mut list<ValidationError> errors) {
     match flags.align {
         case Bytes let align {
             if ¬ is_power_of_two(align) {
@@ -472,7 +472,7 @@ fn check_mem_align(string fname, int bid, types.MemFlags flags, mut list<Validat
     }
 }
 
-fn check_call_sig(string fname, int bid, ir.Inst inst, types.Sig sig, list<int> args, string label, map<int, types.Ty> available, mut list<ValidationError> errors) {
+fn check_call_sig(string fname, signed bid, ir.Inst inst, types.Sig sig, list<signed> args, string label, map<signed, types.Ty> available, mut list<ValidationError> errors) {
     mut list<types.Ty ∪ none> arg_tys ← []
 
     for from args let a {
@@ -503,7 +503,7 @@ fn check_call_sig(string fname, int bid, ir.Inst inst, types.Sig sig, list<int> 
     }
 }
 
-fn check_convert(string fname, int bid, ir.Inst inst, ir.ConvertOp cop, int src, types.Ty dst, map<int, types.Ty> available, mut list<ValidationError> errors) → void {
+fn check_convert(string fname, signed bid, ir.Inst inst, ir.ConvertOp cop, signed src, types.Ty dst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
     let types.Ty ∪ none st ← lookup_val(fname, bid, src, available, mut errors)
 
     if st ≡ null then return
@@ -512,18 +512,18 @@ fn check_convert(string fname, int bid, ir.Inst inst, ir.ConvertOp cop, int src,
 
     match cop {
         case SExt {
-            let int ∪ none a ← types.ty_int_bits(st)
-            let int ∪ none b ← types.ty_int_bits(dst)
+            let signed ∪ none a ← types.ty_int_bits(st)
+            let signed ∪ none b ← types.ty_int_bits(dst)
             ok ← a ≢ null and b ≢ null and b ≻ a
         }
         case ZExt {
-            let int ∪ none a ← types.ty_int_bits(st)
-            let int ∪ none b ← types.ty_int_bits(dst)
+            let signed ∪ none a ← types.ty_int_bits(st)
+            let signed ∪ none b ← types.ty_int_bits(dst)
             ok ← a ≢ null and b ≢ null and b ≻ a
         }
         case ir.ConvertOp.Trunc {
-            let int ∪ none a ← types.ty_int_bits(st)
-            let int ∪ none b ← types.ty_int_bits(dst)
+            let signed ∪ none a ← types.ty_int_bits(st)
+            let signed ∪ none b ← types.ty_int_bits(dst)
             ok ← a ≢ null and b ≢ null and b ≺ a
         }
         case SIntToFloat then ok ← types.ty_is_int(st) and types.ty_is_float(dst)
@@ -547,7 +547,7 @@ fn check_convert(string fname, int bid, ir.Inst inst, ir.ConvertOp cop, int src,
     }
 }
 
-fn check_atomic(string fname, int bid, ir.Inst inst, ir.AtomicOp aop, int addr, int ∪ none val, int ∪ none expected, map<int, types.Ty> available, mut list<ValidationError> errors) {
+fn check_atomic(string fname, signed bid, ir.Inst inst, ir.AtomicOp aop, signed addr, signed ∪ none val, signed ∪ none expected, map<signed, types.Ty> available, mut list<ValidationError> errors) {
     let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
 
     if at ≢ null and ¬ types.ty_eq(at, variant types.Ty.Ptr) {
@@ -613,7 +613,7 @@ fn check_atomic(string fname, int bid, ir.Inst inst, ir.AtomicOp aop, int addr, 
     }
 }
 
-fn check_atomic_rmw(string fname, int bid, ir.Inst inst, string name, int ∪ none val, int ∪ none expected, map<int, types.Ty> available, mut list<ValidationError> errors) → void {
+fn check_atomic_rmw(string fname, signed bid, ir.Inst inst, string name, signed ∪ none val, signed ∪ none expected, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
     if expected ≢ null {
         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ takes no expected"(name) })
     }
@@ -635,7 +635,7 @@ fn check_atomic_rmw(string fname, int bid, ir.Inst inst, string name, int ∪ no
     }
 }
 
-fn validate_inst(program.Function func, int bid, ir.Inst inst, map<int, types.Ty> available, map<int, bool> slots, map<int, program.Function> funcs, map<int, program.Import> imports, map<int, bool> datas, mut list<ValidationError> errors) {
+fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, map<signed, bool> slots, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, mut list<ValidationError> errors) {
     let string fname ← func.name
 
     match inst.op {
@@ -859,7 +859,7 @@ fn validate_inst(program.Function func, int bid, ir.Inst inst, map<int, types.Ty
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "indirect callee must be ptr, got §"(types.ty_name(ct)) })
             }
 
-            let int ret_limit ← types.cc_max_returns(sig.cc)
+            let signed ret_limit ← types.cc_max_returns(sig.cc)
 
             if sig.rets.length() ≻ ret_limit {
                 errors.append(variant TooManyReturns { func ← "§ (call.indirect)"(fname), cc ← sig.cc, count ← sig.rets.length(), limit ← ret_limit })
@@ -871,7 +871,7 @@ fn validate_inst(program.Function func, int bid, ir.Inst inst, map<int, types.Ty
     }
 }
 
-fn check_edge(string fname, int from_bb, int target, list<int> args, map<int, types.Ty> available, map<int, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+fn check_edge(string fname, signed from_bb, signed target, list<signed> args, map<signed, types.Ty> available, map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
     let list<types.Ty> ∪ none expected ← block_params.get(target)
 
     if expected ≡ null {
@@ -885,7 +885,7 @@ fn check_edge(string fname, int from_bb, int target, list<int> args, map<int, ty
     }
 
     for exclusive args.length() let i {
-        let int arg ← args[i]
+        let signed arg ← args[i]
         let types.Ty ∪ none got ← available.get(arg)
 
         if got ≡ null {
@@ -897,7 +897,7 @@ fn check_edge(string fname, int from_bb, int target, list<int> args, map<int, ty
     }
 }
 
-fn validate_term(program.Function func, int bid, ir.Term term, map<int, types.Ty> available, map<int, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+fn validate_term(program.Function func, signed bid, ir.Term term, map<signed, types.Ty> available, map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
     let string fname ← func.name
 
     match term {
@@ -938,7 +938,7 @@ fn validate_term(program.Function func, int bid, ir.Term term, map<int, types.Ty
             }
 
             for exclusive vals.length() let i {
-                let int v ← vals[i]
+                let signed v ← vals[i]
                 let types.Ty ∪ none got ← available.get(v)
 
                 if got ≡ null {
@@ -954,8 +954,8 @@ fn validate_term(program.Function func, int bid, ir.Term term, map<int, types.Ty
     }
 }
 
-fn validate_function(program.Function func, map<int, program.Function> funcs, map<int, program.Import> imports, map<int, bool> datas, mut list<ValidationError> errors) → void {
-    let int ret_limit ← types.cc_max_returns(func.sig.cc)
+fn validate_function(program.Function func, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, mut list<ValidationError> errors) → void {
+    let signed ret_limit ← types.cc_max_returns(func.sig.cc)
 
     if func.sig.rets.length() ≻ ret_limit {
         errors.append(variant TooManyReturns { func ← func.name, cc ← func.sig.cc, count ← func.sig.rets.length(), limit ← ret_limit })
@@ -967,7 +967,7 @@ fn validate_function(program.Function func, map<int, program.Function> funcs, ma
         errors.append(variant InvalidSection { owner ← "fn§"(func.id), section ← sec })
     }
 
-    mut map<int, bool> slots ← empty
+    mut map<signed, bool> slots ← empty
 
     for from func.slots let s {
         if slots.has(s.id) {
@@ -1002,9 +1002,9 @@ fn validate_function(program.Function func, map<int, program.Function> funcs, ma
         errors.append(variant EntryParamsMismatch { func ← func.name })
     }
 
-    mut map<int, list<types.Ty>> block_params ← empty
-    mut map<int, bool> all_val_defs ← empty
-    mut map<int, list<ir.ValBinding>> block_defs ← empty
+    mut map<signed, list<types.Ty>> block_params ← empty
+    mut map<signed, bool> all_val_defs ← empty
+    mut map<signed, list<ir.ValBinding>> block_defs ← empty
 
     for from func.blocks let block {
         if block_params.has(block.id) {
@@ -1042,30 +1042,30 @@ fn validate_function(program.Function func, map<int, program.Function> funcs, ma
     }
 
     let DomTree dom_tree ← compute_dom_tree(func)
-    mut map<int, int> first_block_idx ← empty
+    mut map<signed, signed> first_block_idx ← empty
 
     for range 0 ‥ func.blocks.length() let bi {
-        let int bid ← func.blocks[bi].id
+        let signed bid ← func.blocks[bi].id
 
         if ¬ first_block_idx.has(bid) then first_block_idx[bid] ← bi
     }
 
     if dom_tree.reachable.has(0) {
-        mut map<int, types.Ty> available ← empty
-        mut list<int> work_bid ← [0]
+        mut map<signed, types.Ty> available ← empty
+        mut list<signed> work_bid ← [0]
         mut list<bool> work_enter ← [true]
         mut list<UndoEntry> undo_log ← []
-        mut list<int> frame_marks ← []
+        mut list<signed> frame_marks ← []
 
         for ∞ while work_bid.length() ≻ 0 {
-            let int top ← work_bid.length() - 1
-            let int bid ← work_bid[top]
+            let signed top ← work_bid.length() - 1
+            let signed bid ← work_bid[top]
             let bool entering ← work_enter[top]
             let _ ? ← work_bid.remove_last()
             let _ ? ← work_enter.remove_last()
 
             if ¬ entering {
-                let int mark ← frame_marks[frame_marks.length() - 1]
+                let signed mark ← frame_marks[frame_marks.length() - 1]
                 let _ ? ← frame_marks.remove_last()
 
                 for ∞ while undo_log.length() ≻ mark {
@@ -1087,7 +1087,7 @@ fn validate_function(program.Function func, map<int, program.Function> funcs, ma
             work_bid.append(bid)
             work_enter.append(false)
 
-            let int ∪ none bidx ← first_block_idx.get(bid)
+            let signed ∪ none bidx ← first_block_idx.get(bid)
 
             if bidx ≢ null {
                 let ir.Block block ← func.blocks[bidx]
@@ -1125,8 +1125,8 @@ fn validate_function(program.Function func, map<int, program.Function> funcs, ma
                 validate_term(func, block.id, block.term, available, block_params, mut errors)
             }
 
-            let list<int> kids ← get_int_list(dom_tree.children, bid)
-            mut int ki ← kids.length() - 1
+            let list<signed> kids ← get_int_list(dom_tree.children, bid)
+            mut signed ki ← kids.length() - 1
 
             for ∞ while ki ≽ 0 {
                 work_bid.append(kids[ki])
@@ -1139,10 +1139,10 @@ fn validate_function(program.Function func, map<int, program.Function> funcs, ma
     # Validate unreachable blocks and any duplicate-ID occurrences with an empty available map.
     for range 0 ‥ func.blocks.length() let bi {
         let ir.Block block ← func.blocks[bi]
-        let int ∪ none first_idx ← first_block_idx.get(block.id)
+        let signed ∪ none first_idx ← first_block_idx.get(block.id)
 
         if ¬ dom_tree.reachable.has(block.id) or first_idx ≡ null or first_idx ≢ bi {
-            mut map<int, types.Ty> available ← empty
+            mut map<signed, types.Ty> available ← empty
 
             for from block.params let p {
                 available[p.val] ← p.ty
@@ -1164,7 +1164,7 @@ fn validate_function(program.Function func, map<int, program.Function> funcs, ma
 @ public
 fn validate(program.Program prog) → list<ValidationError> {
     mut list<ValidationError> errors ← []
-    mut map<int, program.Function> funcs ← empty
+    mut map<signed, program.Function> funcs ← empty
 
     for from prog.functions let f {
         if funcs.has(f.id) {
@@ -1174,7 +1174,7 @@ fn validate(program.Program prog) → list<ValidationError> {
         funcs[f.id] ← f
     }
 
-    mut map<int, program.Import> imports ← empty
+    mut map<signed, program.Import> imports ← empty
     mut map<string, types.Sig> import_sigs ← empty
 
     for from prog.imports let imp {
@@ -1200,7 +1200,7 @@ fn validate(program.Program prog) → list<ValidationError> {
         }
     }
 
-    mut map<int, bool> datas ← empty
+    mut map<signed, bool> datas ← empty
 
     for from prog.data let d {
         if datas.has(d.id) {

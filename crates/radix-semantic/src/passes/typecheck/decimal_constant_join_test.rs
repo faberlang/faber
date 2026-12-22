@@ -86,7 +86,7 @@ fn constant_beside_d64_is_checked_for_range() {
 #[test]
 fn typed_operands_beside_d64_still_need_conversion() {
     assert_rejects_with_id_la(
-        &format!("functio f({D} d, numerus n) → {D} {{ redde d + n }}"),
+        &format!("functio f({D} d, signatus n) → {D} {{ redde d + n }}"),
         radix_diagnostics::DiagnosticId::NumericFamilyCrossingRequiresConversion,
     );
     assert_rejects_with_id_la(

@@ -6,12 +6,12 @@ target = "clif"
 +++ faber
 import from "norma:console"
 
-fn primary() → int {
+fn primary() → signed {
     console.out ⇇ "§\n"("primary step")
     return 1
 }
 
-fn companion() → int {
+fn companion() → signed {
     console.out ⇇ "§\n"("companion step")
     return 2
 }

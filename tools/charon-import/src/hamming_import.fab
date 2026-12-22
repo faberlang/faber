@@ -121,9 +121,9 @@ class HammingImportOptions {
     let string dest_dir
     let string package_name
     let string locale
-    let int max_bytes
-    let int max_depth
-    let int expected_pointer_width
+    let signed max_bytes
+    let signed max_depth
+    let signed expected_pointer_width
     let string ∪ none faber_bin
 }
 
@@ -152,7 +152,7 @@ class ApiSpecialization {
     let string specialized_faber_name
     let bool monomorphized
     let string target
-    let int pointer_width_bits
+    let signed pointer_width_bits
     let string usize_faber_type
     let string char_faber_type
     let string concrete_return_rust
@@ -164,7 +164,7 @@ class ApiSpecialization {
 @ public
 class TupleCheckSummary {
     let string typed_id
-    let int field_count
+    let signed field_count
     let string element_summary
     let bool verified_by_lower_tuple
 }
@@ -182,7 +182,7 @@ class HammingImportResult {
     let string import_report_json
     let string import_report_sha256
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class VerifiedProvenance {
@@ -200,9 +200,9 @@ class VerifiedProvenance {
 }
 
 class TranslatedPairMatch {
-    let int tuple_local_id
-    let int left_payload_local
-    let int right_payload_local
+    let signed tuple_local_id
+    let signed left_payload_local
+    let signed right_payload_local
     let list<string> none_none_stmts
     let list<string> none_some_stmts
     let list<string> some_none_stmts
@@ -218,8 +218,8 @@ class TranslateContext {
     let lower_usize_counter.HammingSliceMatch counter_match
     let string entry_faber_name
     let string spec_faber_name
-    let int none_variant_id
-    let int some_variant_id
+    let signed none_variant_id
+    let signed some_variant_id
     let string result_adt_name
     let string ok_ctor_name
     let string err_ctor_name
@@ -246,7 +246,7 @@ fn hamming_diag(string reason, string ∪ none item, string message) → diagnos
     return diagnostic.make_diagnostic(HAMMING_STAGE, reason, item, null, message)
 }
 
-fn hamming_fail(string package_name, string dest, string reason, string ∪ none item, string message, int exit_code) → HammingImportResult {
+fn hamming_fail(string package_name, string dest, string reason, string ∪ none item, string message, signed exit_code) → HammingImportResult {
     return HammingImportResult { ok ← false, package_name ← package_name, dest ← dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← hamming_diag(reason, item, message), exit_code ← exit_code }
 }
 
@@ -281,7 +281,7 @@ fn sha256_hex_text(string text) → string {
     return sha256_hex_bytes(raw)
 }
 
-fn utf8_byte_length(string text) → int {
+fn utf8_byte_length(string text) → signed {
     let list<b8> raw ↤ text
     return raw.length()
 }
@@ -390,7 +390,7 @@ fn get_opt_bool(value obj, string key, bool fallback) → bool {
     return fallback
 }
 
-fn verify_provenance_and_notice(HammingImportOptions opts, string llbc_sha256, int llbc_len, string llbc_charon_version) → VerifiedProvenance ⇥ diagnostic.Diagnostic {
+fn verify_provenance_and_notice(HammingImportOptions opts, string llbc_sha256, signed llbc_len, string llbc_charon_version) → VerifiedProvenance ⇥ diagnostic.Diagnostic {
     mut string ∪ none source_id ← null
     mut string ∪ none crate_name ← null
     mut string ∪ none manifest_sha ← null
@@ -454,11 +454,11 @@ fn verify_provenance_and_notice(HammingImportOptions opts, string llbc_sha256, i
 
         let value expected_bytes_val ← value.get(artifacts, "replay_llbc_bytes")
 
-        if expected_bytes_val ⊭ int {
+        if expected_bytes_val ⊭ signed {
             throw hamming_diag("provenance_missing_size", prov_path, "provenance missing integer `artifacts.replay_llbc_bytes`")
         }
 
-        let int expected_bytes ← expected_bytes_val ↦ int ⊥ -1
+        let signed expected_bytes ← expected_bytes_val ↦ signed ⊥ -1
 
         if expected_bytes ≢ llbc_len {
             throw hamming_diag("llbc_size_mismatch", opts.llbc_path, "LLBC byte length § does not match provenance §"(llbc_len, expected_bytes))
@@ -572,8 +572,8 @@ fn collect_ok_decls(value translated, string section) → map<string, value> {
             if ok_val ⊨ map<string, value> {
                 let value id_val ← value.get(ok_val, "def_id")
 
-                if id_val ⊨ int {
-                    let int did ← id_val ↦ int ⊥ -1
+                if id_val ⊨ signed {
+                    let signed did ← id_val ↦ signed ⊥ -1
 
                     if did ≽ 0 {
                         out["§"(did)] ← ok_val
@@ -678,7 +678,7 @@ fn format_item_path(value decl_obj) → string {
     }
 
     mut list<string> ordered ← []
-    mut int idx ← rev.length() - 1
+    mut signed idx ← rev.length() - 1
 
     for ∞ while idx ≽ 0 {
         ordered.append(rev[idx])
@@ -756,7 +756,7 @@ fn describe_tuple_field_type(value fty_raw, map<string, value> type_decls, lower
     let value adt_ref ← value.get(fty, "Adt")
 
     if adt_ref ⊨ map<string, value> {
-        let int fid ← value.get(adt_ref, "id") ↦ int ⊥ -1
+        let signed fid ← value.get(adt_ref, "id") ↦ signed ⊥ -1
         let string fid_key ← "§"(fid)
 
         if full_adts.by_def_id.has(fid_key) {
@@ -825,7 +825,7 @@ fn verify_tuple_layouts(value llbc_root, map<string, value> type_decls, lower_ad
     return out
 }
 
-fn find_local_index(value place_val) → int ∪ none {
+fn find_local_index(value place_val) → signed ∪ none {
     let value p ← unwrap_untagged(place_val)
 
     if p ⊭ map<string, value> then return null
@@ -835,15 +835,15 @@ fn find_local_index(value place_val) → int ∪ none {
     if kind ⊨ map<string, value> {
         let value loc ← value.get(kind, "Local")
 
-        if loc ⊨ int {
-            return loc ↦ int ⊥ -1
+        if loc ⊨ signed {
+            return loc ↦ signed ⊥ -1
         }
     }
 
     return null
 }
 
-fn unwrap_single_local_projection(value place_val) → int ∪ none {
+fn unwrap_single_local_projection(value place_val) → signed ∪ none {
     let value p ← unwrap_untagged(place_val)
 
     if p ⊭ map<string, value> then return null
@@ -853,7 +853,7 @@ fn unwrap_single_local_projection(value place_val) → int ∪ none {
     if kind ⊨ map<string, value> {
         let value loc ← value.get(kind, "Local")
 
-        if loc ⊨ int then return loc ↦ int ⊥ -1
+        if loc ⊨ signed then return loc ↦ signed ⊥ -1
 
         let value proj ← value.get(kind, "Projection")
 
@@ -873,7 +873,7 @@ fn unwrap_single_local_projection(value place_val) → int ∪ none {
     return null
 }
 
-fn extract_tuple_field_projection(value place_val) → list<int> ∪ none {
+fn extract_tuple_field_projection(value place_val) → list<signed> ∪ none {
     let value p ← unwrap_untagged(place_val)
 
     if p ⊭ map<string, value> then return null
@@ -890,7 +890,7 @@ fn extract_tuple_field_projection(value place_val) → list<int> ∪ none {
 
     if parts.length() ≢ 2 then return null
 
-    let int ∪ none base_id ← find_local_index(parts[0])
+    let signed ∪ none base_id ← find_local_index(parts[0])
 
     if base_id ≡ null then return null
 
@@ -906,15 +906,15 @@ fn extract_tuple_field_projection(value place_val) → list<int> ∪ none {
 
     if fparts.length() ≢ 2 then return null
 
-    if fparts[1] ⊨ int {
-        let int fidx ← fparts[1] ↦ int ⊥ -1
+    if fparts[1] ⊨ signed {
+        let signed fidx ← fparts[1] ↦ signed ⊥ -1
         return [base_id, fidx]
     }
 
     return null
 }
 
-fn extract_payload_field_projection(value place_val) → list<int> ∪ none {
+fn extract_payload_field_projection(value place_val) → list<signed> ∪ none {
     let value p ← unwrap_untagged(place_val)
 
     if p ⊭ map<string, value> then return null
@@ -943,8 +943,8 @@ fn extract_payload_field_projection(value place_val) → list<int> ∪ none {
 
     if fparts.length() ≢ 2 then return null
 
-    if fparts[0] ⊨ int {
-        let list<int> ∪ none outer_proj ← extract_tuple_field_projection(parts[0])
+    if fparts[0] ⊨ signed {
+        let list<signed> ∪ none outer_proj ← extract_tuple_field_projection(parts[0])
 
         if outer_proj ≢ null and outer_proj.length() ≡ 2 {
             return outer_proj
@@ -959,7 +959,7 @@ fn extract_payload_field_projection(value place_val) → list<int> ∪ none {
 
     if adt_info ⊭ list<value> then return null
 
-    let list<int> ∪ none outer_proj ← extract_tuple_field_projection(parts[0])
+    let list<signed> ∪ none outer_proj ← extract_tuple_field_projection(parts[0])
 
     if outer_proj ≢ null and outer_proj.length() ≡ 2 {
         return outer_proj
@@ -1037,7 +1037,7 @@ fn extract_operand_const_usize(value op_val) → string ∪ none {
     return null
 }
 
-fn extract_call_fun_id(value call_obj) → int ∪ none {
+fn extract_call_fun_id(value call_obj) → signed ∪ none {
     let value inner_call ← value.get(call_obj, "call")
 
     if inner_call ⊭ map<string, value> then return null
@@ -1056,8 +1056,8 @@ fn extract_call_fun_id(value call_obj) → int ∪ none {
 
     let value fv ← value.get(kind, "Fun")
 
-    if fv ⊨ int {
-        return fv ↦ int ⊥ -1
+    if fv ⊨ signed {
+        return fv ↦ signed ⊥ -1
     }
 
     return null
@@ -1088,7 +1088,7 @@ fn extract_local_name_map(value locals_obj) → map<string, string> {
 
     for from locs let loc {
         if loc ⊨ map<string, value> {
-            let int idx ← value.get(loc, "index") ↦ int ⊥ -1
+            let signed idx ← value.get(loc, "index") ↦ signed ⊥ -1
 
             if idx ≽ 0 {
                 out["§"(idx)] ← "l_§"(idx)
@@ -1099,10 +1099,10 @@ fn extract_local_name_map(value locals_obj) → map<string, string> {
     return out
 }
 
-fn extract_param_locals(value locals_obj) → list<int> {
-    let int arg_count ← value.get(locals_obj, "arg_count") ↦ int ⊥ 0
-    mut list<int> params ← []
-    mut int i ← 1
+fn extract_param_locals(value locals_obj) → list<signed> {
+    let signed arg_count ← value.get(locals_obj, "arg_count") ↦ signed ⊥ 0
+    mut list<signed> params ← []
+    mut signed i ← 1
 
     for ∞ while i ≼ arg_count {
         params.append(i)
@@ -1112,7 +1112,7 @@ fn extract_param_locals(value locals_obj) → list<int> {
     return params
 }
 
-fn is_scalar_bool_local(value locals_obj, int local_id) → bool {
+fn is_scalar_bool_local(value locals_obj, signed local_id) → bool {
     let value arr_val ← value.get(locals_obj, "locals")
 
     if arr_val ⊭ list<value> then return false
@@ -1120,7 +1120,7 @@ fn is_scalar_bool_local(value locals_obj, int local_id) → bool {
     let list<value> locs ↤ arr_val ⊥ []
 
     for from locs let loc {
-        if loc ⊨ map<string, value> and value.get(loc, "index") ↦ int ⊥ -1 ≡ local_id {
+        if loc ⊨ map<string, value> and value.get(loc, "index") ↦ signed ⊥ -1 ≡ local_id {
             let value ty ← unwrap_untagged(value.get(loc, "ty"))
 
             if ty ⊨ map<string, value> {
@@ -1133,7 +1133,7 @@ fn is_scalar_bool_local(value locals_obj, int local_id) → bool {
     return false
 }
 
-fn is_scalar_isize_local(value locals_obj, int local_id) → bool {
+fn is_scalar_isize_local(value locals_obj, signed local_id) → bool {
     let value arr_val ← value.get(locals_obj, "locals")
 
     if arr_val ⊭ list<value> then return false
@@ -1141,7 +1141,7 @@ fn is_scalar_isize_local(value locals_obj, int local_id) → bool {
     let list<value> locs ↤ arr_val ⊥ []
 
     for from locs let loc {
-        if loc ⊨ map<string, value> and value.get(loc, "index") ↦ int ⊥ -1 ≡ local_id {
+        if loc ⊨ map<string, value> and value.get(loc, "index") ↦ signed ⊥ -1 ≡ local_id {
             let value ty ← unwrap_untagged(value.get(loc, "ty"))
 
             if ty ⊨ map<string, value> {
@@ -1162,7 +1162,7 @@ fn is_scalar_isize_local(value locals_obj, int local_id) → bool {
     return false
 }
 
-fn resolve_local_binding(int loc_id, map<string, string> local_exprs) → string {
+fn resolve_local_binding(signed loc_id, map<string, string> local_exprs) → string {
     let string key ← "§"(loc_id)
 
     if local_exprs.has(key) then return local_exprs[key]
@@ -1182,7 +1182,7 @@ fn is_empty_cleanup_stmt(value st) → bool {
     return value.get(kind, "StorageLive") ≢ null or value.get(kind, "StorageDead") ≢ null or value.get(kind, "Drop") ≢ null
 }
 
-fn is_empty_cleanup_switch(value sw_val, int depth) → bool {
+fn is_empty_cleanup_switch(value sw_val, signed depth) → bool {
     if depth ≻ 4 or sw_val ⊭ map<string, value> then return false
 
     let value branches_val ← value.get(sw_val, "branches")
@@ -1250,7 +1250,7 @@ fn lookup_variant_by_rust_name(lower_adt.LoweredAdt adt, string name) → lower_
     return null
 }
 
-fn extract_adt_def_id_from_ty(value ty_val) → int ∪ none {
+fn extract_adt_def_id_from_ty(value ty_val) → signed ∪ none {
     let value inner ← unwrap_untagged(ty_val)
 
     if inner ⊭ map<string, value> then return null
@@ -1261,8 +1261,8 @@ fn extract_adt_def_id_from_ty(value ty_val) → int ∪ none {
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊨ int {
-        let int id ← id_val ↦ int ⊥ -1
+    if id_val ⊨ signed {
+        let signed id ← id_val ↦ signed ⊥ -1
 
         if id ≽ 0 then return id
     }
@@ -1270,7 +1270,7 @@ fn extract_adt_def_id_from_ty(value ty_val) → int ∪ none {
     return null
 }
 
-fn extract_output_adt_id(value fun_obj) → int ∪ none {
+fn extract_output_adt_id(value fun_obj) → signed ∪ none {
     let value sig ← unwrap_untagged(value.get(fun_obj, "signature"))
 
     if sig ⊭ map<string, value> then return null
@@ -1278,7 +1278,7 @@ fn extract_output_adt_id(value fun_obj) → int ∪ none {
     return extract_adt_def_id_from_ty(value.get(sig, "output"))
 }
 
-fn extract_err_adt_id_from_result_decl(value result_type_decl) → int ∪ none {
+fn extract_err_adt_id_from_result_decl(value result_type_decl) → signed ∪ none {
     let value kind ← unwrap_untagged(value.get(result_type_decl, "kind"))
 
     if kind ⊭ map<string, value> then return null
@@ -1306,7 +1306,7 @@ fn extract_err_adt_id_from_result_decl(value result_type_decl) → int ∪ none 
     return null
 }
 
-fn find_option_adt_id_in_stmts(value stmts_val, map<string, string> role_by_fun_id) → int ∪ none {
+fn find_option_adt_id_in_stmts(value stmts_val, map<string, string> role_by_fun_id) → signed ∪ none {
     if stmts_val ⊭ list<value> then return null
 
     let list<value> stmts ↤ stmts_val ⊥ []
@@ -1319,7 +1319,7 @@ fn find_option_adt_id_in_stmts(value stmts_val, map<string, string> role_by_fun_
         let value call_val ← value.get(kind, "Call")
 
         if call_val ⊨ map<string, value> {
-            let int ∪ none tf_id ← extract_call_fun_id(call_val)
+            let signed ∪ none tf_id ← extract_call_fun_id(call_val)
 
             if tf_id ≢ null {
                 let string tf_key ← "§"(tf_id)
@@ -1334,7 +1334,7 @@ fn find_option_adt_id_in_stmts(value stmts_val, map<string, string> role_by_fun_
         let value loop_val ← value.get(kind, "Loop")
 
         if loop_val ⊨ map<string, value> {
-            let int ∪ none found ← find_option_adt_id_in_stmts(value.get(loop_val, "statements"), role_by_fun_id)
+            let signed ∪ none found ← find_option_adt_id_in_stmts(value.get(loop_val, "statements"), role_by_fun_id)
 
             if found ≢ null then return found
         }
@@ -1343,19 +1343,19 @@ fn find_option_adt_id_in_stmts(value stmts_val, map<string, string> role_by_fun_
     return null
 }
 
-fn extract_option_adt_id_from_spec(value spec_fun_obj, map<string, string> role_by_fun_id) → int ∪ none {
+fn extract_option_adt_id_from_spec(value spec_fun_obj, map<string, string> role_by_fun_id) → signed ∪ none {
     let value body_stmts ← value.get(value.get(value.get(spec_fun_obj, "body"), "Structured"), "body")
     return find_option_adt_id_in_stmts(value.get(body_stmts, "statements"), role_by_fun_id)
 }
 
-fn extract_some_some_payload_locals(value some_some_block) → list<int> ∪ none {
+fn extract_some_some_payload_locals(value some_some_block) → list<signed> ∪ none {
     let value stmts_val ← value.get(some_some_block, "statements")
 
     if stmts_val ⊭ list<value> then return null
 
     let list<value> stmts ↤ stmts_val ⊥ []
-    mut int ∪ none left_id ← null
-    mut int ∪ none right_id ← null
+    mut signed ∪ none left_id ← null
+    mut signed ∪ none right_id ← null
 
     for from stmts let st {
         let value kind ← unwrap_untagged(value.get(st, "kind"))
@@ -1370,7 +1370,7 @@ fn extract_some_some_payload_locals(value some_some_block) → list<int> ∪ non
 
         if parts.length() ≢ 2 then continue
 
-        let int ∪ none dst_id ← find_local_index(parts[0])
+        let signed ∪ none dst_id ← find_local_index(parts[0])
         let value rv ← unwrap_untagged(parts[1])
         let value use_val ← value.get(rv, "Use")
 
@@ -1380,7 +1380,7 @@ fn extract_some_some_payload_locals(value some_some_block) → list<int> ∪ non
 
         if op_p ≡ null then continue
 
-        let list<int> ∪ none pay ← extract_payload_field_projection(op_p)
+        let list<signed> ∪ none pay ← extract_payload_field_projection(op_p)
 
         if pay ≢ null and pay.length() ≡ 2 {
             if pay[1] ≡ 0 and left_id ≡ null {
@@ -1399,7 +1399,7 @@ fn extract_some_some_payload_locals(value some_some_block) → list<int> ∪ non
 
 fn tail_ident(string rust_path) → string {
     let list<string> parts ← rust_path.split("::")
-    mut int idx ← parts.length() - 1
+    mut signed idx ← parts.length() - 1
 
     for ∞ while idx ≽ 0 {
         let string seg ← parts[idx]
@@ -1414,7 +1414,7 @@ fn tail_ident(string rust_path) → string {
     return rust_path
 }
 
-fn is_checked_counter_store_stmt(value st, int counter_local_id, int call_dest_local_id) → bool {
+fn is_checked_counter_store_stmt(value st, signed counter_local_id, signed call_dest_local_id) → bool {
     let value kind ← unwrap_untagged(value.get(st, "kind"))
 
     if kind ⊭ map<string, value> then return false
@@ -1427,7 +1427,7 @@ fn is_checked_counter_store_stmt(value st, int counter_local_id, int call_dest_l
 
     if parts.length() ≢ 2 then return false
 
-    let int ∪ none dst_id ← find_local_index(parts[0])
+    let signed ∪ none dst_id ← find_local_index(parts[0])
 
     if dst_id ≡ null or dst_id ≢ counter_local_id then return false
 
@@ -1440,7 +1440,7 @@ fn is_checked_counter_store_stmt(value st, int counter_local_id, int call_dest_l
 
     if op_p ≡ null then return false
 
-    let list<int> ∪ none tproj ← extract_tuple_field_projection(op_p)
+    let list<signed> ∪ none tproj ← extract_tuple_field_projection(op_p)
 
     if tproj ≡ null or tproj.length() ≢ 2 then return false
 
@@ -1456,7 +1456,7 @@ fn translate_wrapper_function(TranslateContext ctx, string fun_key) → Translat
     }
 
     let value locals_obj ← value.get(structured, "locals")
-    let list<int> params ← extract_param_locals(locals_obj)
+    let list<signed> params ← extract_param_locals(locals_obj)
 
     if params.length() ≢ 2 {
         return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unexpected_arity", "fun:§"(fun_key), "expected 2 parameters on `strsim::hamming`, got §"(params.length())) }
@@ -1505,12 +1505,12 @@ fn translate_wrapper_function(TranslateContext ctx, string fun_key) → Translat
             let list<value> parts ↤ asgn ⊥ []
 
             if parts.length() ≡ 2 {
-                let int ∪ none dst_id ← find_local_index(parts[0])
+                let signed ∪ none dst_id ← find_local_index(parts[0])
                 let value rv ← unwrap_untagged(parts[1])
                 let value ref_obj ← value.get(rv, "Ref")
 
                 if dst_id ≢ null and ref_obj ⊨ map<string, value> {
-                    let int ∪ none src_id ← unwrap_single_local_projection(value.get(ref_obj, "place"))
+                    let signed ∪ none src_id ← unwrap_single_local_projection(value.get(ref_obj, "place"))
 
                     if src_id ≢ null {
                         ref_origin["§"(dst_id)] ← "p_§"(src_id)
@@ -1525,8 +1525,8 @@ fn translate_wrapper_function(TranslateContext ctx, string fun_key) → Translat
         let value call_val ← value.get(kind, "Call")
 
         if call_val ⊨ map<string, value> {
-            let int ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
-            let int ∪ none target_fid ← extract_call_fun_id(call_val)
+            let signed ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
+            let signed ∪ none target_fid ← extract_call_fun_id(call_val)
             let list<value> args ← extract_call_args(call_val)
 
             if dst_id ≡ null or target_fid ≡ null {
@@ -1541,7 +1541,7 @@ fn translate_wrapper_function(TranslateContext ctx, string fun_key) → Translat
                 }
 
                 let value ∪ none arg_p ← extract_operand_place(args[0])
-                let int ∪ none arg_id ← when arg_p ≢ null then find_local_index(arg_p) else null
+                let signed ∪ none arg_id ← when arg_p ≢ null then find_local_index(arg_p) else null
 
                 if arg_id ≡ null {
                     return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_operand", "fun:§"(fun_key), "`str::chars` argument must be a local reference") }
@@ -1557,7 +1557,7 @@ fn translate_wrapper_function(TranslateContext ctx, string fun_key) → Translat
 
                 for from args let a {
                     let value ∪ none ap ← extract_operand_place(a)
-                    let int ∪ none aid ← when ap ≢ null then find_local_index(ap) else null
+                    let signed ∪ none aid ← when ap ≢ null then find_local_index(ap) else null
 
                     if aid ≡ null {
                         return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_operand", "fun:§"(fun_key), "wrapper call argument must be a local") }
@@ -1615,8 +1615,8 @@ fn find_adt_ctor_for_aggregate(TranslateContext ctx, value agg_val) → string �
 
     if tref ⊭ map<string, value> then return null
 
-    let int adt_id ← value.get(tref, "id") ↦ int ⊥ -1
-    let int var_id ← ap[1] ↦ int ⊥ -1
+    let signed adt_id ← value.get(tref, "id") ↦ signed ⊥ -1
+    let signed var_id ← ap[1] ↦ signed ⊥ -1
     let string id_key ← "§"(adt_id)
 
     if ¬ ctx.adts_by_id.has(id_key) then return null
@@ -1698,7 +1698,7 @@ fn translate_return_branch_stmts(TranslateContext ctx, value block_val, map<stri
                 return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("invalid_assign", HAMMING_SPECIALIZED_RUST_PATH, "malformed Assign payload in return branch") }
             }
 
-            let int ∪ none dst_id ← find_local_index(parts[0])
+            let signed ∪ none dst_id ← find_local_index(parts[0])
             let value rv ← unwrap_untagged(parts[1])
 
             if dst_id ≡ null {
@@ -1715,7 +1715,7 @@ fn translate_return_branch_stmts(TranslateContext ctx, value block_val, map<stri
                 let value ∪ none op_p ← extract_operand_place(use_val)
 
                 if op_p ≢ null {
-                    let int ∪ none src_id ← find_local_index(op_p)
+                    let signed ∪ none src_id ← find_local_index(op_p)
 
                     if src_id ≢ null {
                         exprs["§"(dst_id)] ← resolve_local_binding(src_id, exprs)
@@ -1740,7 +1740,7 @@ fn translate_return_branch_stmts(TranslateContext ctx, value block_val, map<stri
 
                 for from ops let o {
                     let value ∪ none op_p ← extract_operand_place(o)
-                    let int ∪ none aid ← when op_p ≢ null then find_local_index(op_p) else null
+                    let signed ∪ none aid ← when op_p ≢ null then find_local_index(op_p) else null
 
                     if aid ≡ null {
                         return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_operand", HAMMING_SPECIALIZED_RUST_PATH, "aggregate operand must be a local") }
@@ -1789,7 +1789,7 @@ fn find_inner_bool_branch(value sw_obj, bool target_val) → value ∪ none {
                 if pair.length() ≡ 2 {
                     let value cv ← unwrap_untagged(pair[0])
                     let value ck ← unwrap_untagged(value.get(cv, "kind"))
-                    let int bidx ← pair[1] ↦ int ⊥ -1
+                    let signed bidx ← pair[1] ↦ signed ⊥ -1
 
                     if ck ⊨ map<string, value> and value.get(ck, "Bool") ⊨ bool {
                         let bool bv ← value.get(ck, "Bool") ↦ bool ⊥ false
@@ -1805,8 +1805,8 @@ fn find_inner_bool_branch(value sw_obj, bool target_val) → value ∪ none {
 
     let value fb_val ← value.get(data, "fallback")
 
-    if fb_val ⊨ int {
-        let int fb ← fb_val ↦ int ⊥ -1
+    if fb_val ⊨ signed {
+        let signed fb ← fb_val ↦ signed ⊥ -1
 
         if fb ≽ 0 and fb ≺ branches.length() then return branches[fb]
     }
@@ -1823,8 +1823,8 @@ fn find_fallback_branch(value sw_obj) → value ∪ none {
     let list<value> branches ↤ branches_val ⊥ []
     let value fb_val ← value.get(data, "fallback")
 
-    if fb_val ⊨ int {
-        let int fb ← fb_val ↦ int ⊥ -1
+    if fb_val ⊨ signed {
+        let signed fb ← fb_val ↦ signed ⊥ -1
 
         if fb ≽ 0 and fb ≺ branches.length() then return branches[fb]
     }
@@ -1832,7 +1832,7 @@ fn find_fallback_branch(value sw_obj) → value ∪ none {
     return null
 }
 
-fn find_variant_branch(value sw_obj, int target_disc) → value ∪ none {
+fn find_variant_branch(value sw_obj, signed target_disc) → value ∪ none {
     let value data ← unwrap_untagged(value.get(sw_obj, "data"))
     let value branches_val ← value.get(sw_obj, "branches")
 
@@ -1851,7 +1851,7 @@ fn find_variant_branch(value sw_obj, int target_disc) → value ∪ none {
                 if pair.length() ≡ 2 {
                     let value cv ← unwrap_untagged(pair[0])
                     let value ck ← unwrap_untagged(value.get(cv, "kind"))
-                    let int bidx ← pair[1] ↦ int ⊥ -1
+                    let signed bidx ← pair[1] ↦ signed ⊥ -1
 
                     if ck ⊨ map<string, value> {
                         let value iv ← value.get(ck, "Integer")
@@ -1875,8 +1875,8 @@ fn find_variant_branch(value sw_obj, int target_disc) → value ∪ none {
 
     let value fb_val ← value.get(data, "fallback")
 
-    if fb_val ⊨ int {
-        let int fb ← fb_val ↦ int ⊥ -1
+    if fb_val ⊨ signed {
+        let signed fb ← fb_val ↦ signed ⊥ -1
 
         if fb ≽ 0 and fb ≺ branches.length() then return branches[fb]
     }
@@ -1884,7 +1884,7 @@ fn find_variant_branch(value sw_obj, int target_disc) → value ∪ none {
     return null
 }
 
-fn translate_some_some_branch(TranslateContext ctx, value some_some_block, int left_bind_local, int right_bind_local, string indent) → StmtTranslateResult {
+fn translate_some_some_branch(TranslateContext ctx, value some_some_block, signed left_bind_local, signed right_bind_local, string indent) → StmtTranslateResult {
     let value stmts_val ← value.get(some_some_block, "statements")
 
     if stmts_val ⊭ list<value> {
@@ -1894,7 +1894,7 @@ fn translate_some_some_branch(TranslateContext ctx, value some_some_block, int l
     let list<value> stmts ↤ stmts_val ⊥ []
     mut map<string, string> ref_origin ← empty
     mut list<string> lines ← []
-    mut int ∪ none cmp_bool_local ← null
+    mut signed ∪ none cmp_bool_local ← null
 
     for from stmts let st {
         let value kind ← unwrap_untagged(value.get(st, "kind"))
@@ -1918,7 +1918,7 @@ fn translate_some_some_branch(TranslateContext ctx, value some_some_block, int l
                 return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("invalid_assign", HAMMING_SPECIALIZED_RUST_PATH, "malformed Assign payload in Some/Some branch") }
             }
 
-            let int ∪ none dst_id ← find_local_index(parts[0])
+            let signed ∪ none dst_id ← find_local_index(parts[0])
             let value rv ← unwrap_untagged(parts[1])
 
             if dst_id ≡ null {
@@ -1935,7 +1935,7 @@ fn translate_some_some_branch(TranslateContext ctx, value some_some_block, int l
                 let value ∪ none op_p ← extract_operand_place(use_val)
 
                 if op_p ≢ null {
-                    let list<int> ∪ none pay ← extract_payload_field_projection(op_p)
+                    let list<signed> ∪ none pay ← extract_payload_field_projection(op_p)
 
                     if pay ≢ null and pay.length() ≡ 2 {
                         if pay[1] ≡ 0 and dst_id ≢ left_bind_local {
@@ -1955,7 +1955,7 @@ fn translate_some_some_branch(TranslateContext ctx, value some_some_block, int l
             let value ref_obj ← value.get(rv, "Ref")
 
             if ref_obj ⊨ map<string, value> {
-                let int ∪ none src_id ← find_local_index(value.get(ref_obj, "place"))
+                let signed ∪ none src_id ← find_local_index(value.get(ref_obj, "place"))
 
                 if src_id ≢ null {
                     ref_origin["§"(dst_id)] ← resolve_local_binding(src_id, ref_origin)
@@ -1970,8 +1970,8 @@ fn translate_some_some_branch(TranslateContext ctx, value some_some_block, int l
         let value call_val ← value.get(kind, "Call")
 
         if call_val ⊨ map<string, value> {
-            let int ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
-            let int ∪ none tf_id ← extract_call_fun_id(call_val)
+            let signed ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
+            let signed ∪ none tf_id ← extract_call_fun_id(call_val)
             let list<value> args ← extract_call_args(call_val)
 
             if dst_id ≡ null or tf_id ≡ null {
@@ -1987,8 +1987,8 @@ fn translate_some_some_branch(TranslateContext ctx, value some_some_block, int l
 
                 let value ∪ none a0 ← extract_operand_place(args[0])
                 let value ∪ none a1 ← extract_operand_place(args[1])
-                let int ∪ none id0 ← when a0 ≢ null then find_local_index(a0) else null
-                let int ∪ none id1 ← when a1 ≢ null then find_local_index(a1) else null
+                let signed ∪ none id0 ← when a0 ≢ null then find_local_index(a0) else null
+                let signed ∪ none id1 ← when a1 ≢ null then find_local_index(a1) else null
 
                 if id0 ≡ null or id1 ≡ null {
                     return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_operand", HAMMING_SPECIALIZED_RUST_PATH, "`char::ne` arguments must be local references") }
@@ -2021,15 +2021,15 @@ fn translate_some_some_branch(TranslateContext ctx, value some_some_block, int l
 
             let list<value> tstmts ↤ tstmts_val ⊥ []
             mut bool saw_checked_inc ← false
-            mut int call_dest_local_id ← -1
+            mut signed call_dest_local_id ← -1
 
             for from tstmts let tst {
-                let int st_id ← value.get(tst, "id") ↦ int ⊥ -1
+                let signed st_id ← value.get(tst, "id") ↦ signed ⊥ -1
 
                 if st_id ≡ ctx.counter_match.call_stmt_id {
                     let value tkind ← unwrap_untagged(value.get(tst, "kind"))
                     let value tcall ← value.get(tkind, "Call")
-                    let int ∪ none cdest ← when tcall ⊨ map<string, value> then find_local_index(value.get(tcall, "dest")) else null
+                    let signed ∪ none cdest ← when tcall ⊨ map<string, value> then find_local_index(value.get(tcall, "dest")) else null
 
                     if cdest ≢ null {
                         call_dest_local_id ← cdest
@@ -2098,7 +2098,7 @@ fn translate_loop_body(TranslateContext ctx, value loop_block, value locals_obj,
     mut list<string> lines ← []
     mut map<string, string> ref_origin ← empty
     mut list<value> switch_stmts ← []
-    mut int ∪ none pair_local_id ← null
+    mut signed ∪ none pair_local_id ← null
 
     for from stmts let st {
         let value kind ← unwrap_untagged(value.get(st, "kind"))
@@ -2122,7 +2122,7 @@ fn translate_loop_body(TranslateContext ctx, value loop_block, value locals_obj,
                 return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("invalid_assign", HAMMING_SPECIALIZED_RUST_PATH, "malformed Assign payload in loop body") }
             }
 
-            let int ∪ none dst_id ← find_local_index(parts[0])
+            let signed ∪ none dst_id ← find_local_index(parts[0])
             let value rv ← unwrap_untagged(parts[1])
 
             if dst_id ≡ null {
@@ -2138,7 +2138,7 @@ fn translate_loop_body(TranslateContext ctx, value loop_block, value locals_obj,
             let value ref_obj ← value.get(rv, "Ref")
 
             if ref_obj ⊨ map<string, value> {
-                let int ∪ none src_id ← find_local_index(value.get(ref_obj, "place"))
+                let signed ∪ none src_id ← find_local_index(value.get(ref_obj, "place"))
 
                 if src_id ≢ null {
                     ref_origin["§"(dst_id)] ← "l_§"(src_id)
@@ -2155,8 +2155,8 @@ fn translate_loop_body(TranslateContext ctx, value loop_block, value locals_obj,
                 if ops.length() ≡ 2 {
                     let value ∪ none p0 ← extract_operand_place(ops[0])
                     let value ∪ none p1 ← extract_operand_place(ops[1])
-                    let int ∪ none id0 ← when p0 ≢ null then find_local_index(p0) else null
-                    let int ∪ none id1 ← when p1 ≢ null then find_local_index(p1) else null
+                    let signed ∪ none id0 ← when p0 ≢ null then find_local_index(p0) else null
+                    let signed ∪ none id1 ← when p1 ≢ null then find_local_index(p1) else null
 
                     if id0 ≡ null or id1 ≡ null {
                         return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_operand", HAMMING_SPECIALIZED_RUST_PATH, "option pair tuple operands must be locals") }
@@ -2174,8 +2174,8 @@ fn translate_loop_body(TranslateContext ctx, value loop_block, value locals_obj,
         let value call_val ← value.get(kind, "Call")
 
         if call_val ⊨ map<string, value> {
-            let int ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
-            let int ∪ none tf_id ← extract_call_fun_id(call_val)
+            let signed ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
+            let signed ∪ none tf_id ← extract_call_fun_id(call_val)
             let list<value> args ← extract_call_args(call_val)
 
             if dst_id ≡ null or tf_id ≡ null {
@@ -2190,7 +2190,7 @@ fn translate_loop_body(TranslateContext ctx, value loop_block, value locals_obj,
                 }
 
                 let value ∪ none arg_p ← extract_operand_place(args[0])
-                let int ∪ none arg_id ← when arg_p ≢ null then find_local_index(arg_p) else null
+                let signed ∪ none arg_id ← when arg_p ≢ null then find_local_index(arg_p) else null
 
                 if arg_id ≡ null {
                     return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_operand", HAMMING_SPECIALIZED_RUST_PATH, "`Iterator::next` argument must be a local mutable reference") }
@@ -2272,14 +2272,14 @@ fn translate_loop_body(TranslateContext ctx, value loop_block, value locals_obj,
         return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("empty_return_branch", HAMMING_SPECIALIZED_RUST_PATH, "expected non-empty return statements in all three termination arms") }
     }
 
-    let list<int> ∪ none pay_ids ← extract_some_some_payload_locals(some_some_blk)
+    let list<signed> ∪ none pay_ids ← extract_some_some_payload_locals(some_some_blk)
 
     if pay_ids ≡ null {
         return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("missing_payload_binding", HAMMING_SPECIALIZED_RUST_PATH, "could not derive Option payload local IDs from Some/Some branch") }
     }
 
-    let int left_pay_id ← pay_ids[0]
-    let int right_pay_id ← pay_ids[1]
+    let signed left_pay_id ← pay_ids[0]
+    let signed right_pay_id ← pay_ids[1]
     let StmtTranslateResult ss_res ← translate_some_some_branch(ctx, some_some_blk, left_pay_id, right_pay_id, indent + "                ")
 
     if ¬ ss_res.ok then return ss_res
@@ -2335,7 +2335,7 @@ fn translate_generic_hamming(TranslateContext ctx, string fun_key) → Translate
     }
 
     let value locals_obj ← value.get(structured, "locals")
-    let list<int> params ← extract_param_locals(locals_obj)
+    let list<signed> params ← extract_param_locals(locals_obj)
 
     if params.length() ≢ 2 {
         return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unexpected_arity", "fun:§"(fun_key), "expected 2 parameters on `generic_hamming`, got §"(params.length())) }
@@ -2380,7 +2380,7 @@ fn translate_generic_hamming(TranslateContext ctx, string fun_key) → Translate
                 return TranslateResult { ok ← false, source ← "", error ← hamming_diag("invalid_assign", "fun:§"(fun_key), "malformed Assign payload in `§`"(ctx.spec_faber_name)) }
             }
 
-            let int ∪ none dst_id ← find_local_index(parts[0])
+            let signed ∪ none dst_id ← find_local_index(parts[0])
             let value rv ← unwrap_untagged(parts[1])
 
             if dst_id ≡ null {
@@ -2404,14 +2404,14 @@ fn translate_generic_hamming(TranslateContext ctx, string fun_key) → Translate
                 let value ∪ none op_p ← extract_operand_place(use_val)
 
                 if op_p ≢ null {
-                    let int ∪ none src_id ← find_local_index(op_p)
+                    let signed ∪ none src_id ← find_local_index(op_p)
 
                     if src_id ≢ null {
                         local_exprs["§"(dst_id)] ← resolve_local_binding(src_id, local_exprs)
                         continue
                     }
 
-                    let list<int> ∪ none tproj ← extract_tuple_field_projection(op_p)
+                    let list<signed> ∪ none tproj ← extract_tuple_field_projection(op_p)
 
                     if tproj ≢ null and tproj.length() ≡ 2 {
                         body_lines.append("    mut §.CharsCursor l_§ ← copy l_§[§]"(ctx.chars_alias, dst_id, tproj[0], tproj[1]))
@@ -2430,8 +2430,8 @@ fn translate_generic_hamming(TranslateContext ctx, string fun_key) → Translate
                 if ops.length() ≡ 2 {
                     let value ∪ none p0 ← extract_operand_place(ops[0])
                     let value ∪ none p1 ← extract_operand_place(ops[1])
-                    let int ∪ none id0 ← when p0 ≢ null then find_local_index(p0) else null
-                    let int ∪ none id1 ← when p1 ≢ null then find_local_index(p1) else null
+                    let signed ∪ none id0 ← when p0 ≢ null then find_local_index(p0) else null
+                    let signed ∪ none id1 ← when p1 ≢ null then find_local_index(p1) else null
 
                     if id0 ≡ null or id1 ≡ null {
                         return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_operand", "fun:§"(fun_key), "iterator tuple operands must be locals") }
@@ -2448,8 +2448,8 @@ fn translate_generic_hamming(TranslateContext ctx, string fun_key) → Translate
         let value call_val ← value.get(kind, "Call")
 
         if call_val ⊨ map<string, value> {
-            let int ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
-            let int ∪ none tf_id ← extract_call_fun_id(call_val)
+            let signed ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
+            let signed ∪ none tf_id ← extract_call_fun_id(call_val)
             let list<value> args ← extract_call_args(call_val)
 
             if dst_id ≡ null or tf_id ≡ null {
@@ -2464,7 +2464,7 @@ fn translate_generic_hamming(TranslateContext ctx, string fun_key) → Translate
                 }
 
                 let value ∪ none arg_p ← extract_operand_place(args[0])
-                let int ∪ none arg_id ← when arg_p ≢ null then find_local_index(arg_p) else null
+                let signed ∪ none arg_id ← when arg_p ≢ null then find_local_index(arg_p) else null
 
                 if arg_id ≡ null {
                     return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_operand", "fun:§"(fun_key), "`into_iter` argument must be a local") }
@@ -2607,7 +2607,7 @@ fn tuple_summary_to_value(TupleCheckSummary t) → value {
     return obj ↦ value
 }
 
-fn build_report_json(string package_name, VerifiedProvenance prov, string llbc_sha256, int llbc_bytes, ApiSpecialization spec, list<ForeignCallAccount> accounts, admit_iter_borrow.IterBorrowReport borrow_report, adapter_chars.CharsAdapterReport chars_report, lower_discriminant.PairMatchPlan pair_plan, lower_usize_counter.HammingSliceMatch counter_match, list<TupleCheckSummary> tuple_checks, list<map<string, value>> file_digests) → string {
+fn build_report_json(string package_name, VerifiedProvenance prov, string llbc_sha256, signed llbc_bytes, ApiSpecialization spec, list<ForeignCallAccount> accounts, admit_iter_borrow.IterBorrowReport borrow_report, adapter_chars.CharsAdapterReport chars_report, lower_discriminant.PairMatchPlan pair_plan, lower_usize_counter.HammingSliceMatch counter_match, list<TupleCheckSummary> tuple_checks, list<map<string, value>> file_digests) → string {
     mut list<value> fvals ← []
 
     for from accounts let a {
@@ -2695,7 +2695,7 @@ fn file_digest_entry(string rel_path, string content) → map<string, value> {
 fn verify_staged_file(string faber_bin, string file_path) → diagnostic.Diagnostic ∪ none {
     do {
         let value raw ← process.capture([faber_bin, "check", "--lower", file_path])
-        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let signed status ← value.get(raw, "status") ↦ signed ⊥ -1
 
         if status ≢ 0 {
             let string stderr_text ← value.get(raw, "stderr") ↦ string ⊥ ""
@@ -2874,8 +2874,8 @@ fn import_hamming_package(HammingImportOptions opts) → HammingImportResult {
         }
     }
 
-    let int ∪ none result_type_id ← extract_output_adt_id(fun_decls[entry_fk])
-    let int ∪ none option_type_id ← extract_option_adt_id_from_spec(fun_decls[spec_fk], role_by_fun_id)
+    let signed ∪ none result_type_id ← extract_output_adt_id(fun_decls[entry_fk])
+    let signed ∪ none option_type_id ← extract_option_adt_id_from_spec(fun_decls[spec_fk], role_by_fun_id)
 
     if result_type_id ≡ null or option_type_id ≡ null {
         return hamming_fail(pkg_name, clean_dest, "adt_discovery_failed", entry_tid, "could not derive Result and Option ADT type IDs from indexed LLBC declarations", diagnostic.EXIT_DATA_ERR)
@@ -2883,7 +2883,7 @@ fn import_hamming_package(HammingImportOptions opts) → HammingImportResult {
 
     let string result_key ← "§"(result_type_id)
     let string option_key ← "§"(option_type_id)
-    let int ∪ none err_type_id ← when type_decls.has(result_key) then extract_err_adt_id_from_result_decl(type_decls[result_key]) else null
+    let signed ∪ none err_type_id ← when type_decls.has(result_key) then extract_err_adt_id_from_result_decl(type_decls[result_key]) else null
 
     if err_type_id ≡ null {
         return hamming_fail(pkg_name, clean_dest, "adt_discovery_failed", "type:§"(result_key), "could not derive error ADT type ID from Result enum declaration", diagnostic.EXIT_DATA_ERR)

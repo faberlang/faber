@@ -13,7 +13,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn contains(int value) → bool {
+fn contains(signed value) → bool {
     return value ∈ 0 ‥ 10
 }
 

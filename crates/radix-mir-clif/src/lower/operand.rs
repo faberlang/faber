@@ -658,7 +658,7 @@ impl FunctionLower<'_, '_> {
             Rep::WideInt(_) => {
                 let narrow = self.builder.ins().iconst(types::I32, 0);
                 self.call_runtime(&abi::WIDE_LIMBS_TO_FLOAT, &[value, narrow])?
-                    .ok_or_else(|| Decline::new("wide int approximate conversion"))
+                    .ok_or_else(|| Decline::new("wide signed approximate conversion"))
             }
             _ => Err(Decline::new("approximate operand")),
         }

@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio queue_iter(queue<numerus> q) → vacuum {
+functio queue_iter(queue<signatus> q) → vacuum {
     itera ex q sit item {
         console.out ⇇ "§\n"(item)
     }

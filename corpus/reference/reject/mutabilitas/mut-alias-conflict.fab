@@ -23,9 +23,9 @@ import from "norma:console"
 # This exemplum intentionally fails to compile.
 
 main {
-    mut list<int> a ← [1, 2, 3]
-    mut mut list<int> b ← a
-    mut mut list<int> c ← a
+    mut list<signed> a ← [1, 2, 3]
+    mut mut list<signed> b ← a
+    mut mut list<signed> c ← a
     console.out ⇇ "§\n"(b.length())
     console.out ⇇ "§\n"(c.length())
 }

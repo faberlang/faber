@@ -105,36 +105,36 @@ fn private_helper_edit_invalidates_template_consumer_but_preserves_ordinary_call
     let pkg = test_package_id("helper_inval");
 
     let provider_v1 = r"@ privata
-functio leaf_bias(numerus n) → numerus {
+functio leaf_bias(signatus n) → signatus {
     redde n + 1
 }
 
 @ privata
-functio scale_impl(numerus n) → numerus {
+functio scale_impl(signatus n) → signatus {
     redde leaf_bias(n) * 2
 }
 
 @ publica
-functio apply_template<T>(T item, numerus n) → numerus {
+functio apply_template<T>(T item, signatus n) → signatus {
     redde scale_impl(n)
 }
 
 @ publica
-functio ordinary_add(numerus a, numerus b) → numerus {
+functio ordinary_add(signatus a, signatus b) → signatus {
     redde a + b
 }
 ";
     let template_consumer = r#"importa ex "./provider" prov
 
 @ publica
-functio run_template() → numerus {
+functio run_template() → signatus {
     redde prov.apply_template(42, 3)
 }
 "#;
     let ordinary_consumer = r#"importa ex "./provider" prov
 
 @ publica
-functio run_ordinary() → numerus {
+functio run_ordinary() → signatus {
     redde prov.ordinary_add(2, 5)
 }
 "#;
@@ -142,7 +142,7 @@ functio run_ordinary() → numerus {
 importa ex "./ordinary_consumer" oc
 
 @ publica
-functio main_val() → numerus {
+functio main_val() → signatus {
     redde tc.run_template() + oc.run_ordinary()
 }
 "#;
@@ -237,19 +237,19 @@ fn struct_field_default_edit_invalidates_only_consumer_relying_on_default() {
 
     let provider_v1 = r#"@ publica
 genus Settings {
-    varia numerus retries = 3
+    varia signatus retries = 3
     varia textus tag = "alpha"
 }
 
 @ publica
-functio ordinary_count() → numerus {
+functio ordinary_count() → signatus {
     redde 7
 }
 "#;
     let default_consumer = r#"importa ex "./provider" prov
 
 @ publica
-functio make_defaulted() → numerus {
+functio make_defaulted() → signatus {
     varia prov.Settings s ← prov.Settings { tag = "custom" }
     redde s.retries
 }
@@ -257,7 +257,7 @@ functio make_defaulted() → numerus {
     let override_consumer = r#"importa ex "./provider" prov
 
 @ publica
-functio make_explicit() → numerus {
+functio make_explicit() → signatus {
     varia prov.Settings s ← prov.Settings { retries = 99, tag = "custom" }
     redde s.retries
 }
@@ -265,7 +265,7 @@ functio make_explicit() → numerus {
     let ordinary_consumer = r#"importa ex "./provider" prov
 
 @ publica
-functio run() → numerus {
+functio run() → signatus {
     redde prov.ordinary_count()
 }
 "#;
@@ -274,7 +274,7 @@ importa ex "./override_consumer" oc
 importa ex "./ordinary_consumer" rc
 
 @ publica
-functio main_val() → numerus {
+functio main_val() → signatus {
     redde dc.make_defaulted() + oc.make_explicit() + rc.run()
 }
 "#;
@@ -306,7 +306,7 @@ functio main_val() → numerus {
 
     // Change only `retries` default expression from `3` to `12`.
     let provider_v2 =
-        provider_v1.replace("varia numerus retries = 3", "varia numerus retries = 12");
+        provider_v1.replace("varia signatus retries = 3", "varia signatus retries = 12");
     fs::write(root.join("src/provider.fab"), &provider_v2).expect("write v2");
     let prog_v2 = analyze_temp_package(&root);
     let after_v2 = capture_template_deps_from_analyzed_program(
@@ -359,29 +359,29 @@ functio echo_val<T>(T x) → T {
 }
 
 @ publica
-functio sized_sum<magnitudo N>(lista<numerus, magnitudo N> xs) → numerus {
+functio sized_sum<magnitudo N>(lista<signatus, magnitudo N> xs) → signatus {
     redde xs.longitudo()
 }
 ";
     let main_v1 = r#"importa ex "./provider" prov
 
 @ publica
-functio run() → numerus {
-    varia numerus a ← prov.echo_val(5)
+functio run() → signatus {
+    varia signatus a ← prov.echo_val(5)
     varia textus b ← prov.echo_val("hi")
-    varia lista<numerus, magnitudo 4> xs4 ← [1, 2, 3, 4]
-    varia numerus c ← prov.sized_sum(xs4)
+    varia lista<signatus, magnitudo 4> xs4 ← [1, 2, 3, 4]
+    varia signatus c ← prov.sized_sum(xs4)
     redde a + c
 }
 "#;
     let main_v2 = r#"importa ex "./provider" prov
 
 @ publica
-functio run() → numerus {
-    varia numerus a ← prov.echo_val(5)
+functio run() → signatus {
+    varia signatus a ← prov.echo_val(5)
     varia textus b ← prov.echo_val("hi")
-    varia lista<numerus, magnitudo 8> xs8 ← [1, 2, 3, 4, 5, 6, 7, 8]
-    varia numerus c ← prov.sized_sum(xs8)
+    varia lista<signatus, magnitudo 8> xs8 ← [1, 2, 3, 4, 5, 6, 7, 8]
+    varia signatus c ← prov.sized_sum(xs8)
     redde a + c
 }
 "#;
@@ -411,7 +411,7 @@ functio run() → numerus {
     assert_eq!(
         echo_keys.len(),
         2,
-        "expected distinct keys for echo_val<int> and echo_val<text>, got {echo_keys:?}"
+        "expected distinct keys for echo_val<signed> and echo_val<text>, got {echo_keys:?}"
     );
     assert_ne!(echo_keys[0].key.key_digest, echo_keys[1].key.key_digest);
 
@@ -529,21 +529,21 @@ fn param_default_edit_invalidates_only_omitting_caller() {
     let pkg = test_package_id("param_default");
 
     let provider_v1 = r"@ publica
-functio bump(numerus x, numerus step vel 1) → numerus {
+functio bump(signatus x, signatus step vel 1) → signatus {
     redde x + step
 }
 ";
     let omit_caller = r#"importa ex "./provider" prov
 
 @ publica
-functio run() → numerus {
+functio run() → signatus {
     redde prov.bump(10)
 }
 "#;
     let explicit_caller = r#"importa ex "./provider" prov
 
 @ publica
-functio run() → numerus {
+functio run() → signatus {
     redde prov.bump(10, 5)
 }
 "#;
@@ -551,7 +551,7 @@ functio run() → numerus {
 importa ex "./explicit_caller" ec
 
 @ publica
-functio main_val() → numerus {
+functio main_val() → signatus {
     redde oc.run() + ec.run()
 }
 "#;
@@ -581,7 +581,7 @@ functio main_val() → numerus {
     assert!(baseline.modules[&oc_id].depends_on_param_default(&prov_id, "bump", "step"));
     assert!(baseline.modules[&ec_id].is_ordinary_only());
 
-    let provider_v2 = provider_v1.replace("numerus step vel 1", "numerus step vel 100");
+    let provider_v2 = provider_v1.replace("signatus step vel 1", "signatus step vel 100");
     fs::write(root.join("src/provider.fab"), &provider_v2).expect("write v2");
     let prog_v2 = analyze_temp_package(&root);
     let after_v2 = capture_template_deps_from_analyzed_program(
@@ -1284,31 +1284,31 @@ fn project_template_deps_tracks_comment_helper_and_missing_body_fail_closed() {
     let policy = policy_digest("policy-v1");
 
     let provider_v1 = r"@ privata
-functio leaf_bias(numerus n) → numerus {
+functio leaf_bias(signatus n) → signatus {
     redde n + 1
 }
 
 @ publica
-functio apply_template<T>(T item, numerus n) → numerus {
+functio apply_template<T>(T item, signatus n) → signatus {
     redde leaf_bias(n) * 2
 }
 
 @ publica
-functio ordinary_add(numerus a, numerus b) → numerus {
+functio ordinary_add(signatus a, signatus b) → signatus {
     redde a + b
 }
 ";
     let template_consumer = r#"importa ex "./provider" prov
 
 @ publica
-functio run_template() → numerus {
+functio run_template() → signatus {
     redde prov.apply_template(42, 3)
 }
 "#;
     let ordinary_consumer = r#"importa ex "./provider" prov
 
 @ publica
-functio run_ordinary() → numerus {
+functio run_ordinary() → signatus {
     redde prov.ordinary_add(2, 5)
 }
 "#;
@@ -1316,7 +1316,7 @@ functio run_ordinary() → numerus {
 importa ex "./ordinary_consumer" oc
 
 @ publica
-functio main_val() → numerus {
+functio main_val() → signatus {
     redde tc.run_template() + oc.run_ordinary()
 }
 "#;
@@ -1383,8 +1383,7 @@ functio main_val() → numerus {
     assert_eq!(helper_verdicts[&oc_id], TemplateReuseVerdict::Reusable);
 
     // 3. Removing the template from provider -> ConservativeMiss (fail-closed cold path).
-    let provider_no_tmpl =
-        "@ publica\nfunctio ordinary_add(numerus a, numerus b) → numerus {\n    redde a + b\n}\n";
+    let provider_no_tmpl = "@ publica\nfunctio ordinary_add(signatus a, signatus b) → signatus {\n    redde a + b\n}\n";
     let mut fresh_only_prov = BTreeMap::new();
     let prov_path = root.join("src/provider.fab");
     fs::write(&prov_path, provider_no_tmpl).expect("write provider without template");

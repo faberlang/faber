@@ -9,10 +9,10 @@ locale = "en"
 import from "norma:sexp"
 
 @ public
-const int SCHEMA_VERSION = 1
+const signed SCHEMA_VERSION = 1
 
 @ public
-const int CANONICAL_FORMAT_VERSION = 1
+const signed CANONICAL_FORMAT_VERSION = 1
 
 @ public
 enum WireFamily {
@@ -23,15 +23,15 @@ enum WireFamily {
 @ public
 class LirHeader {
     let WireFamily family
-    let int version
+    let signed version
     let list<string> requires
 }
 
 @ public
-const int CANONICAL_PTR_BYTES = 8
+const signed CANONICAL_PTR_BYTES = 8
 
 @ public
-const int MAX_FAST_RETURNS = 2
+const signed MAX_FAST_RETURNS = 2
 
 @ public
 enum LaneTy {
@@ -63,7 +63,7 @@ union AlignFact {
     Unaligned,
     Natural,
     Bytes {
-        int n
+        signed n
     }
 }
 
@@ -112,17 +112,17 @@ class LirLimits {
 @ public
 union CodecError {
     Syntax {
-        int line
-        int column
-        int offset
+        signed line
+        signed column
+        signed offset
         string reason
     },
     InvalidEnvelope,
     UnsupportedSchema {
-        int version
+        signed version
     },
     UnsupportedFormat {
-        int version
+        signed version
     },
     LegacyTargetField,
     Malformed {
@@ -151,7 +151,7 @@ fn lane_name(LaneTy lane) → string {
 }
 
 @ public
-fn lane_lanes_in_128(LaneTy lane) → int {
+fn lane_lanes_in_128(LaneTy lane) → signed {
     match lane {
         case LaneTy.I8 then return 16
         case LaneTy.I16 then return 8
@@ -225,7 +225,7 @@ fn ty_is_float(Ty ty) → bool {
 }
 
 @ public
-fn ty_int_bits(Ty ty) → int ∪ none {
+fn ty_int_bits(Ty ty) → signed ∪ none {
     match ty {
         case Ty.I8 then return 8
         case Ty.I16 then return 16
@@ -237,7 +237,7 @@ fn ty_int_bits(Ty ty) → int ∪ none {
 }
 
 @ public
-fn ty_byte_size(Ty ty, int ptr_bytes) → int {
+fn ty_byte_size(Ty ty, signed ptr_bytes) → signed {
     match ty {
         case Ty.I8 then return 1
         case Ty.I16 then return 2
@@ -252,19 +252,19 @@ fn ty_byte_size(Ty ty, int ptr_bytes) → int {
 }
 
 @ public
-fn ty_canonical_byte_size(Ty ty) → int {
+fn ty_canonical_byte_size(Ty ty) → signed {
     return ty_byte_size(ty, CANONICAL_PTR_BYTES)
 }
 
 @ public
-fn ty_ptr_int_ty(int ptr_bytes) → Ty {
+fn ty_ptr_int_ty(signed ptr_bytes) → Ty {
     if ptr_bytes ≡ 4 then return variant Ty.I32
 
     return variant Ty.I64
 }
 
 @ public
-fn align_effective_bytes(AlignFact align, Ty ty, int ptr_bytes) → int {
+fn align_effective_bytes(AlignFact align, Ty ty, signed ptr_bytes) → signed {
     match align {
         case Unaligned then return 1
         case Natural then return ty_byte_size(ty, ptr_bytes)
@@ -305,7 +305,7 @@ fn parse_cc(string name) → CallConv ∪ none {
 }
 
 @ public
-fn cc_max_returns(CallConv cc) → int {
+fn cc_max_returns(CallConv cc) → signed {
     match cc {
         case FaberFast then return MAX_FAST_RETURNS
         case PlatformC then return 1

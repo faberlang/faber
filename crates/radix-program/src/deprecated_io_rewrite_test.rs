@@ -422,7 +422,7 @@ fn deprecated_io_rewrite_standalone_object_binds_runtime_operands() {
 @ option name short "n" long "name" type string
 @ option { binding = code, long = "code", type = int, coalesce = 0 }
 @ operand string input
-@ operand rest int counts
+@ operand rest signed counts
 main args args exit args.code {
   print args.input
   print args.name coalesce "none"
@@ -476,7 +476,7 @@ main args args exit args.code {
     for (args, diagnostic) in [
         (
             &["Ada", "--code", "bad"][..],
-            "invalid numerus value 'bad' for option 'code'",
+            "invalid signatus value 'bad' for option 'code'",
         ),
         (&["Ada", "--unknown"], "unknown option '--unknown'"),
         (&["Ada", "--name"], "missing value for --name"),

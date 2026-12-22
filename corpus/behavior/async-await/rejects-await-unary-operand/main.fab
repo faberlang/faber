@@ -3,7 +3,7 @@ locale = "en"
 diagnostics = ["E1850"]
 
 +++ faber
-fn value() async → int {
+fn value() async → signed {
     return 1
 }
 

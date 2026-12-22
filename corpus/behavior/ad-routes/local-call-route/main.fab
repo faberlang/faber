@@ -11,12 +11,12 @@ math = "@demo/math"
 import from "norma:console"
 
 @ answer 'math:scale'
-fn scale(int n) → int {
+fn scale(signed n) → signed {
     return n * 2
 }
 
 main {
-    let int result ← call 'math:scale' (21) ↦ int
+    let signed result ← call 'math:scale' (21) ↦ signed
     console.out ⇇ "§\n"(result)
 }
 

@@ -13,7 +13,7 @@ import from "norma:console"
 
 # A written step is checked at entry even when the bound runs nothing.
 main {
-    mut int stride ← 2
+    mut signed stride ← 2
     stride ← stride - 5
 
     for exclusive 0 step stride let i {

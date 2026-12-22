@@ -14,7 +14,7 @@ main {
     out.sink("extra")
     let status done ← out.finish()
     assert done ≡ status.done
-    mut int n ← 0
+    mut signed n ← 0
     for from ch.receive<string>().iterator() let msg {
         if n ≡ 0 {
             assert msg.data ≡ "hello"
@@ -35,7 +35,7 @@ main {
     let _ out ← ch.send<string>()
     out ⇇ "extra"
     out.finish()
-    mut int n ← 0
+    mut signed n ← 0
     for from ch.receive<string>().iterator() let msg {
         if n ≡ 0 {
             assert msg.data ≡ "hello"
@@ -51,8 +51,8 @@ main {
 const SINK_VALUE_ECHO_PROGRAM: &str = r#"+++
 locale = "en"
 +++
-fn count_items(channel s) → int {
-    mut int n ← 0
+fn count_items(channel s) → signed {
+    mut signed n ← 0
     for from s.receive<string>().iterator() let item {
         if n ≡ 0 {
             assert item.data ≡ "salve"
@@ -144,7 +144,7 @@ main {
     out.flush()
     let status done ← out.finish()
     assert done ≡ status.done
-    mut int n ← 0
+    mut signed n ← 0
     for from ch.receive<string>().iterator() let msg {
         assert msg.data ≡ "hello"
         n ← n + 1

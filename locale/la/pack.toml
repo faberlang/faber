@@ -274,7 +274,6 @@ RangeFault = "RangeFault"
 ArithmeticaFault = "ArithmeticaFault"
 ascii = "ascii"
 textus = "textus"
-numerus = "numerus"
 modulus = "modulus_t"
 saturatus = "saturatus"
 exactus = "exactus"
@@ -833,7 +832,7 @@ help = "indicem argumentorum generis ante `(` vocationis per `>` claude"
 
 [diagnostics.E0117]
 message = "uncus claudens post corpus generis exspectabatur"
-help = "genus post membra eius claude, ut in `{genus} Name {{ {sit} {numerus} value }`"
+help = "genus post membra eius claude, ut in `{genus} Name {{ {sit} {signatus} value }`"
 
 [diagnostics.E0118]
 message = "`∴` post subscriptionem clausurae exspectabatur"
@@ -1225,7 +1224,7 @@ help = "post argumenta generis rationis, campos eius per `{{` incipe"
 
 [diagnostics.E0215]
 message = "argumentum generis `{ratio}` titulatum esse debet"
-help = "scribe quodque argumentum generis `{ratio}` ut `campus: genus`, exempli gratia `nomen: numerus`"
+help = "scribe quodque argumentum generis `{ratio}` ut `campus: genus`, exempli gratia `nomen: signatus`"
 
 [diagnostics.E0216]
 message = "exspectabatur `>` post argumenta generis `{ratio}`"
@@ -1321,11 +1320,11 @@ help = "compara per `≡` pro `{verum}` aut `{falsum}`; utere `⊨ nihil` ad nul
 
 [diagnostics.E0239]
 message = "exspectabatur uncus clausorius post corpus schematis"
-help = "schema post columnas claude, ut in `{schema} Nomen {{ {columna} numerus id }`"
+help = "schema post columnas claude, ut in `{schema} Nomen {{ {columna} signatus id }`"
 
 [diagnostics.E0240]
 message = "exspectabatur uncus aperiens pro corpore schematis"
-help = "corpus schematis per `{{` incipe, ut in `{schema} Nomen {{ {columna} numerus id }`"
+help = "corpus schematis per `{{` incipe, ut in `{schema} Nomen {{ {columna} signatus id }`"
 
 [diagnostics.E0241]
 message = "exspectabatur `)` post argumenta `{scriptum}`"
@@ -1413,7 +1412,7 @@ help = "corpus unionis per `{{` incipe, ut in `{discretio} Nomen {{ Prima, Secun
 
 [diagnostics.E0262]
 message = "exspectabatur uncus clausorius post campos variantis unionis"
-help = "contentum variantis post campos per `}` claude, ut in `Circulus {{ numerus radius }`"
+help = "contentum variantis post campos per `}` claude, ut in `Circulus {{ signatus radius }`"
 
 [diagnostics.E0263]
 message = "`{vector}` latitudinem post genus elementi requirit"
@@ -1437,7 +1436,7 @@ help = "serva `←` pro ligaminibus ordinariis; ligamina exspectata `{sit}` / `{
 
 [diagnostics.E0268]
 message = "assignatio conversione directa `↤` genus destinationis concretum requirit"
-help = "scribe genus concretum pro ligamine, e.g. `sit numerus x ↤ valor`"
+help = "scribe genus concretum pro ligamine, e.g. `sit signatus x ↤ valor`"
 
 [diagnostics.E0269]
 message = "commata membra trunci declarationis non separant"
@@ -1472,7 +1471,7 @@ message = "numerus integer in litterali JSON extra amplitudinem signatam 64 biti
 help = "ut numerus integer magnus exactus servetur, textum JSON per `json.parse` potius resolve"
 
 [diagnostics.E0277]
-message = "litteralis integer JSON modum `numerus` subterfluit"
+message = "litteralis integer JSON modum `signatus` subterfluit"
 help = "scribe valorem ut fractum aut textum"
 
 [diagnostics.E0278]
@@ -1969,7 +1968,7 @@ help = "scribe specificationem inter virgulas, ut `x ¶ \".2\"`; specificatio co
 
 [diagnostics.E0403]
 message = "expressio `ordinata` vel `reducta` fons ansae esse non potest"
-help = "liga eam prius ad nomen, deinde per nomen itera: `sit lista<numerus> ys ← ordinata via ascendens ex xs`, deinde `itera ex ys fixum x`"
+help = "liga eam prius ad nomen, deinde per nomen itera: `sit lista<signatus> ys ← ordinata via ascendens ex xs`, deinde `itera ex ys fixum x`"
 
 [diagnostics.E0404]
 message = "`{glyph}` signum retractum est; negatio `≡` scribitur `{replacement}`"
@@ -2733,7 +2732,7 @@ help = "scribe `magnitudo _` pro numero vel capacitate illata; `_` nudum in loco
 
 [diagnostics.E0594]
 message = "capacitas post `{magnitudo}` scribitur"
-help = "scribe `{queue}<numerus, {magnitudo} 4>`, `{stack}<numerus, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` aut `{ascii}<{magnitudo} 8>` pro capacitate tot ad summum; numerus nudus capacitas non est"
+help = "scribe `{queue}<signatus, {magnitudo} 4>`, `{stack}<signatus, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` aut `{ascii}<{magnitudo} 8>` pro capacitate tot ad summum; numerus nudus capacitas non est"
 
 [diagnostics.E0595]
 message = "commentarium sententiam vel articulum demissum cui adhaereat non habet"
@@ -2913,7 +2912,7 @@ message = "`intervallum` unum finem et gradum temporis compilationis optionalem 
 help = "scribe `intervallum<T>` aut `intervallum<T, 2>` cum uno typo finis et gradu litterali integro positivo optionali"
 
 [diagnostics.E0640]
-message = "typus finis pro `intervallum` esse debet `numerus` aut `instans`"
+message = "typus finis pro `intervallum` esse debet `signatus` aut `instans`"
 help = "typo integro aut `instans` pro fine intervalli utere"
 
 [diagnostics.E0641]
@@ -2922,7 +2921,7 @@ help = "gradum pro finibus `instans` omitte; scribe `intervallum<instans>`"
 
 [diagnostics.E0642]
 message = "gradus pro `intervallum` litteralis integer positivus esse debet"
-help = "litterali integro positivo pro gradu temporis compilationis utere, ut `intervallum<numerus, 2>`"
+help = "litterali integro positivo pro gradu temporis compilationis utere, ut `intervallum<signatus, 2>`"
 
 [diagnostics.E0643]
 message = "expressio invalida inter demissionem producta"
@@ -2982,7 +2981,7 @@ help = "argumentis signatis solum utere cum chordam aut litterale `forma` applic
 
 [diagnostics.E0657]
 message = "numerus elementorum listae post `{magnitudo}` scribitur"
-help = "scribe `{lista}<numerus, {magnitudo} 4>` pro quattuor elementis ad summum, aut `{lista}<numerus, {magnitudo} 1 … 8>` pro ambitu; ambitus nudus valorem terminat, non numerum"
+help = "scribe `{lista}<signatus, {magnitudo} 4>` pro quattuor elementis ad summum, aut `{lista}<signatus, {magnitudo} 1 … 8>` pro ambitu; ambitus nudus valorem terminat, non numerum"
 
 [diagnostics.E0658]
 message = "`{lista}` unum parametrum typi requirit"
@@ -3073,7 +3072,7 @@ message = "nucleus valorem `{family}` ({site}) adhibere non potest; acervum hosp
 help = "tensores, vectores, matrices, typos valoris, aut collectionem terminatam capacitate statica adhibe"
 
 [diagnostics.E0680]
-message = "nucleus `{numerus}` ({site}) adhibere non potest; integri in nucleo latitudinem expressam requirunt"
+message = "nucleus `{signatus}` ({site}) adhibere non potest; integri in nucleo latitudinem expressam requirunt"
 help = "scribe `i32` aut `i64`"
 
 [diagnostics.E0681]
@@ -3130,7 +3129,7 @@ help = "declara `⇥ {textus}` (unum nuntium constantem pro quoque loco defectus
 
 [diagnostics.E0694]
 message = "nucleus listam sine limite magnitudinis superiori adhibere non potest ({site}); omnes sedes usque ad maximum evolvit"
-help = "da listae magnitudinem finitam constantem, ut `{lista}<numerus, {magnitudo} 1 … 8>`"
+help = "da listae magnitudinem finitam constantem, ut `{lista}<signatus, {magnitudo} 1 … 8>`"
 
 [diagnostics.E0695]
 message = "ansa infinita `∞` intra nucleum aut regionem machinae non licet"
@@ -3230,11 +3229,11 @@ help = "valoribus non negativis pro utroque fine utere, quia longitudo listae ne
 
 [diagnostics.E0719]
 message = "finis ambitus longitudinis listae litteralis integer non negativus aut `∞` esse debet"
-help = "valoribus integris aut signis infinitatis (`-∞` tantum in fine infimo) utere, ut `{lista}<numerus, {magnitudo} 1 ‥ ∞>`; nomina et expressiones magnitudinis fines constantes non sunt"
+help = "valoribus integris aut signis infinitatis (`-∞` tantum in fine infimo) utere, ut `{lista}<signatus, {magnitudo} 1 ‥ ∞>`; nomina et expressiones magnitudinis fines constantes non sunt"
 
 [diagnostics.E0720]
 message = "ambitus longitudinis listae verbum modi condendi non accipit"
-help = "ambitum in lista scribe, ut `{lista}<numerus, {magnitudo} 1 … 8>`; semper intercipit, dum `saturatus`, `exactus`, et `modulus` latitudinem numeri accipiunt"
+help = "ambitum in lista scribe, ut `{lista}<signatus, {magnitudo} 1 … 8>`; semper intercipit, dum `saturatus`, `exactus`, et `modulus` latitudinem numeri accipiunt"
 
 [diagnostics.E0721]
 message = "ambitus longitudinis listae nullam longitudinem tenet"
@@ -3570,7 +3569,7 @@ help = "utere uno tantum charactere pro vexillo brevi, sine linea coniunctionis 
 
 [diagnostics.E0804]
 message = "typi listarum CLI typo elementi nominato uti debent"
-help = "utere typo elementi nominato, ut `{lista}<{textus}>` aut `{lista}<{numerus}>`"
+help = "utere typo elementi nominato, ut `{lista}<{textus}>` aut `{lista}<{signatus}>`"
 
 [diagnostics.E0805]
 message = "operandum {label} `{binding}` cum ligamine CLI globali confligit"
@@ -3622,11 +3621,11 @@ help = "relinque corpus radicis `{incipit}` vacuum; pone actionem iussi in funct
 
 [diagnostics.E0817]
 message = "typus elementi listae CLI non sustentus `{type}`"
-help = "utere `{lista}` cum elementis `{textus}`, `{numerus}`, aut `b8` pro lista CLI"
+help = "utere `{lista}` cum elementis `{textus}`, `{signatus}`, aut `b8` pro lista CLI"
 
 [diagnostics.E0818]
 message = "typus CLI non sustentus `{type}`"
-help = "utere `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}`, aut typo sustento `{lista}`"
+help = "utere `{textus}`, `{signatus}`, `{fractus}`, `{bivalens}`, `{ignotum}`, aut typo sustento `{lista}`"
 
 [diagnostics.E0819]
 message = "forma typi CLI non sustenta"
@@ -3790,7 +3789,7 @@ help = "exscribe ex valore eiusdem typi `{genus}`"
 
 [diagnostics.E0859]
 message = "adsignatio conversione directa `↤` typum destinationis resolutum requirit"
-help = "scribe typum concretum pro destinatione, e.g. `sit numerus x ↤ valor`"
+help = "scribe typum concretum pro destinatione, e.g. `sit signatus x ↤ valor`"
 
 [diagnostics.E0860]
 message = "discordia canalis erroris `{conversio}` propagantis"
@@ -3802,7 +3801,7 @@ help = "fac ut subsidium `⊥` valor typi destinati conversionis sit"
 
 [diagnostics.E0862]
 message = "typus elementi `{copia}` digeri non potest"
-help = "utere elementis digeribilibus ut `{textus}`, `{numerus}`, aut `{iuncta}` cum partibus digeribilibus; vita `{fractus}`, `{json}`, `{regex}`, et collectiones mutabiles"
+help = "utere elementis digeribilibus ut `{textus}`, `{signatus}`, aut `{iuncta}` cum partibus digeribilibus; vita `{fractus}`, `{json}`, `{regex}`, et collectiones mutabiles"
 
 [diagnostics.E0863]
 message = "`⇇` valorem `{value}` in scopum `{target}` exscribere non potest"
@@ -3977,8 +3976,8 @@ message = "integer ad fractum implicite converti non potest"
 help = "converte integrum explicite per `↦`"
 
 [diagnostics.E0906]
-message = "typus finis intervalli `numerus` aut `instans` esse debet"
-help = "utere finibus `{numerus}` aut `{instans}`; typi mensurati `{numerus}` et `{instans}` etiam valent"
+message = "typus finis intervalli `signatus` aut `instans` esse debet"
+help = "utere finibus `{signatus}` aut `{instans}`; typi mensurati `{signatus}` et `{instans}` etiam valent"
 
 [diagnostics.E0907]
 message = "gradus valoris pro hoc intervallo non sustinetur"
@@ -4241,7 +4240,7 @@ message = "operandi numerici requiruntur"
 help = "valoribus numericis pro utroque operando huius operatoris utere"
 
 [diagnostics.E0972]
-message = "litteralis integer extra fines `{numerus}` est"
+message = "litteralis integer extra fines `{signatus}` est"
 help = "scribe valorem inter -9223372036854775808 et 9223372036854775807, valorem maiorem non negativum in cella `u64` repone, aut cellam `inf` declara quae omnem integrum capiat"
 
 [diagnostics.E0973]
@@ -4638,7 +4637,7 @@ help = "utere valoribus `{textus}` aut `{ascii}` ex utraque parte `+`; alios val
 
 [diagnostics.E1072]
 message = "typus clavis `{tabula}` digeri non potest"
-help = "utere clavibus digeribilibus ut `{textus}`, `{numerus}`, aut `{iuncta}` cum partibus digeribilibus; vita `{fractus}`, `{json}`, `{regex}`, et collectiones mutabiles"
+help = "utere clavibus digeribilibus ut `{textus}`, `{signatus}`, aut `{iuncta}` cum partibus digeribilibus; vita `{fractus}`, `{json}`, `{regex}`, et collectiones mutabiles"
 
 [diagnostics.E1073]
 message = "`{exspecta}` contextum asynchronum requirit"
@@ -4729,8 +4728,8 @@ message = "discordia typi argumenti"
 help = "transmitte valorem typi declarati parametri, aut eum expresse per `↦` converte cum illa conversio sustineatur"
 
 [diagnostics.E1095]
-message = "index listae `numerus` esse debet"
-help = "indica valores `{lista}` per `numerus`"
+message = "index listae `signatus` esse debet"
+help = "indica valores `{lista}` per `signatus`"
 
 [diagnostics.E1096]
 message = "sparsio listae operandum `{lista}` requirit"
@@ -4793,8 +4792,8 @@ message = "argumentum typi `{rejected}` non est latitudo bituum nudorum pro para
 help = "transmitte latitudinem bituum nudorum (`b8`, `b16`, `b32`, aut `b64`) pro hoc parametro generico `{bits}`"
 
 [diagnostics.E1111]
-message = "methodi operatoris per bitus receptorium `numerus` requirunt"
-help = "voca methodos per bitus in receptoriis `numerus`"
+message = "methodi operatoris per bitus receptorium `signatus` requirunt"
+help = "voca methodos per bitus in receptoriis `signatus`"
 
 [diagnostics.E1112]
 message = "operandus `bivalens` requiritur"
@@ -4962,7 +4961,7 @@ help = "contrahe dimensionem interiorem: latitudines vectorum congruere debent e
 
 [diagnostics.E1156]
 message = "operator `{op}` typos elementorum numericos requirit"
-help = "utere typis elementorum numericis (`{numerus}`, `{fractus}`, aut numericis latitudinis fixae)"
+help = "utere typis elementorum numericis (`{signatus}`, `{fractus}`, aut numericis latitudinis fixae)"
 
 [diagnostics.E1157]
 message = "operator `{op}` ad hos typos operandorum non pertinet"
@@ -5041,16 +5040,16 @@ message = "finis intervalli unicum scalare Unicode esse debet"
 help = "transmitte valores `textus` aut `{ascii}` qui praecise unum scalare Unicode continent"
 
 [diagnostics.E1177]
-message = "typus finis intervalli `numerus` aut `instans` esse debet"
-help = "utere finibus `numerus`, `fractus`, `instans`, aut scalaribus latitudinis fixae"
+message = "typus finis intervalli `signatus` aut `instans` esse debet"
+help = "utere finibus `signatus`, `fractus`, `instans`, aut scalaribus latitudinis fixae"
 
 [diagnostics.E1178]
-message = "auxiliares expansionis intervalli solum fines nudos `{numerus}` sustinent"
-help = "utere finibus nudis `{numerus}` in `{intervallum}` pro auxiliaribus expansionis hodie"
+message = "auxiliares expansionis intervalli solum fines nudos `{signatus}` sustinent"
+help = "utere finibus nudis `{signatus}` in `{intervallum}` pro auxiliaribus expansionis hodie"
 
 [diagnostics.E1179]
-message = "`{longitudo}` intervalli fines `{numerus}` requirit"
-help = "utere finibus `{numerus}` pro intervallo ad `.{longitudo}()` transmisso"
+message = "`{longitudo}` intervalli fines `{signatus}` requirit"
+help = "utere finibus `{signatus}` pro intervallo ad `.{longitudo}()` transmisso"
 
 [diagnostics.E1180]
 message = "nulla operatio immersionis definita valorem {value} pro destinato {target} accipit"
@@ -5074,7 +5073,7 @@ help = "utere finibus intervalli litteralibus et extensione basis statica, et in
 
 [diagnostics.E1185]
 message = "exponens `ldexp` integer latitudinis fixae esse debet"
-help = "transmitte integrum signatum aut insignatum latitudinis fixae (exempli gratia `numerus`, `i32`, `u8`) aut vas integrum eiusdem figurae"
+help = "transmitte integrum signatum aut insignatum latitudinis fixae (exempli gratia `signatus`, `i32`, `u8`) aut vas integrum eiusdem figurae"
 
 [diagnostics.E1186]
 message = "ordinatio listae valorum bituum non sustinetur; lista bituum aequalitatem totius valoris tantum habet"
@@ -5189,8 +5188,8 @@ message = "sparsio obiecti operandum tabulae requirit"
 help = "sparge valorem `{tabula}` vel `{tabulae}` intra constructionem `{tabula}` vel `{tabulae}`"
 
 [diagnostics.E1214]
-message = "index `{lista}<b8>` debet esse `numerus` aut intervallum"
-help = "indica `{lista}<b8>` per `numerus` aut intervallum integrum"
+message = "index `{lista}<b8>` debet esse `signatus` aut intervallum"
+help = "indica `{lista}<b8>` per `signatus` aut intervallum integrum"
 
 [diagnostics.E1215]
 message = "litteralis `{lista}<b8>` characterem invalidum `{character}` continet"
@@ -5261,7 +5260,7 @@ message = "fracta exacta et saturata cum aliis fractis in arithmetica misceri no
 help = "converte alterum operandum ad eandem cellam fracti per `↦`; fractum exactum vel saturatum numquam tacite miscetur cum fracto nudo, alia cella, vel alia latitudine"
 
 [diagnostics.E1232]
-message = "incrementum/decrementum postfixum operandum `numerus` requirit"
+message = "incrementum/decrementum postfixum operandum `signatus` requirit"
 help = "applica incrementum aut decrementum postfixum valori integro"
 
 [diagnostics.E1233]
@@ -5497,12 +5496,12 @@ message = "methodus receptaculi tensoris `strue` abrogata est"
 help = "scribe `flat ↦ {tensor}<f32, [2, 2]>` ad data plana in tensorem convertenda"
 
 [diagnostics.E1292]
-message = "argumentum typi tensoris typus tensoris completus esse debet, ut `tf32[2, 2]` aut `tensor<numerus, [4]>`"
+message = "argumentum typi tensoris typus tensoris completus esse debet, ut `tf32[2, 2]` aut `tensor<signatus, [4]>`"
 help = "include et typum elementi et figuram in argumento typi tensoris"
 
 [diagnostics.E1293]
-message = "index `textus` debet esse `numerus` aut intervallum"
-help = "indica `textus` per `numerus` aut intervallum integrum"
+message = "index `textus` debet esse `signatus` aut intervallum"
+help = "indica `textus` per `signatus` aut intervallum integrum"
 
 [diagnostics.E1294]
 message = "litteralis `{textus}` capacitatem suam declaratam {capacity} superat"
@@ -5778,7 +5777,7 @@ help = "lege textum decimalem sine indicio basis; ad formandum per basim, prius 
 
 [diagnostics.E1367]
 message = "fractus aut decimalis in integrum sine nomine rotundationis non convertitur"
-help = "nomina regulam rotundationis, exempli gratia `x ↦ {numerus} {via} {floor}` aut `x ↦ {numerus} {via} {half_even}` (etiam `{ceil}` et `{trunc}`)"
+help = "nomina regulam rotundationis, exempli gratia `x ↦ {signatus} {via} {floor}` aut `x ↦ {signatus} {via} {half_even}` (etiam `{ceil}` et `{trunc}`)"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` genus exspectatum aedificat, sed genus exspectatum plurium generum unio est"
@@ -5877,11 +5876,11 @@ message = "materializatio `{matrix}` fontem `{lista}` cum typo elementi congruen
 help = "materializa `{lista}` cellularum matricis cum `↦ {matrix}<T, [R, C]>`; fons litteralis figuram litteralem requirit"
 
 [diagnostics.E1392]
-message = "`∷` factum quod compilator probare potest enuntiat; haec ascriptio numerica coartat, praecisionem fracti amittit, aut `numerus`↔`fractus` transit, itaque conversio est"
+message = "`∷` factum quod compilator probare potest enuntiat; haec ascriptio numerica coartat, praecisionem fracti amittit, aut `signatus`↔`fractus` transit, itaque conversio est"
 help = "converte explicite cum `↦`, ut in `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "conversio ad `{lista}<b8>` ex `{numerus}`, `{fractus}`, aut `{bivalens}` nullam latitudinem octettorum nec ordinem praedefinitum habet"
+message = "conversio ad `{lista}<b8>` ex `{signatus}`, `{fractus}`, aut `{bivalens}` nullam latitudinem octettorum nec ordinem praedefinitum habet"
 help = "elige numerum 16, 32, aut 64 bitorum et eum ad `{lista}<b8, {magnitudo} N>` cum `{via} {le}` aut `{via} {be}` converte; pone `N` pro latitudine exacta octettorum (2, 4, aut 8)"
 
 [diagnostics.E1394]
@@ -5897,7 +5896,7 @@ message = "conversio ex `{lista}<b8>` ad `{fractus}` nullam latitudinem nec ordi
 help = "lege fenestram octettorum latitudinis exactae cum ordine expresso, exempli gratia `raw[0 ‥ 4] ↦ f32 {via} {le}`"
 
 [diagnostics.E1397]
-message = "conversio ex `{lista}<b8>` ad `{numerus}` nullam latitudinem nec ordinem octettorum praedefinitum habet"
+message = "conversio ex `{lista}<b8>` ad `{signatus}` nullam latitudinem nec ordinem octettorum praedefinitum habet"
 help = "elige destinationem latitudinis fixae et fenestram octettorum exactam, exempli gratia `bytes[0 ‥ 4] ↦ u32 {via} {le}`"
 
 [diagnostics.E1398]
@@ -5909,8 +5908,8 @@ message = "haec conversio `{ordo}` deficere non potest, itaque nullum praesumptu
 help = "tolle praesumptum `⊥`; haec conversio `{ordo}` deficere non potest"
 
 [diagnostics.E1400]
-message = "hoc `{ordo}` membrum valoris `textus` habet, itaque nullam conversionem `numerus` habet"
-help = "solum `{ordo}` cuius membra numeri sunt ad `numerus` et ex eo convertitur; converte ad `textus` pro nomine membri"
+message = "hoc `{ordo}` membrum valoris `textus` habet, itaque nullam conversionem `signatus` habet"
+help = "solum `{ordo}` cuius membra numeri sunt ad `signatus` et ex eo convertitur; converte ad `textus` pro nomine membri"
 
 [diagnostics.E1401]
 message = "conversio ex `{fiet}` finem asynchroni et synchroni transit"
@@ -5981,7 +5980,7 @@ message = "conversio ex scalari ad `{tensor}` nullam figuram diffusionis praedef
 help = "construe aut imple `{tensor}` explicite cum typo `{tensor}` pleno"
 
 [diagnostics.E1418]
-message = "destinatio materializationis `{sermo}` non sustinetur; exspectata `{vacuum}`, `{valor}`, scalaris (`numerus`, `fractus`, `bivalens`, `textus`, `{ascii}`, `{lista}<b8>`, `instans`), aut `{lista}<T>`"
+message = "destinatio materializationis `{sermo}` non sustinetur; exspectata `{vacuum}`, `{valor}`, scalaris (`signatus`, `fractus`, `bivalens`, `textus`, `{ascii}`, `{lista}<b8>`, `instans`), aut `{lista}<T>`"
 help = "utere destinatione canalis sustentata, ut `{valor}`, `{lista}<T>`, aut typo scalari"
 
 [diagnostics.E1419]
@@ -6046,7 +6045,7 @@ help = "converte `{valor}` ad `{textus}` prius, ut `{valor} ↦ {textus} ↦ {re
 
 [diagnostics.E1434]
 message = "extractio `{valor}` ad typum numericum magnitudinis fixae non sustinetur"
-help = "extrahe valores numericos ut `{numerus}` aut `{fractus}` prius, deinde ad typum magnitudinis fixae converte"
+help = "extrahe valores numericos ut `{signatus}` aut `{fractus}` prius, deinde ad typum magnitudinis fixae converte"
 
 [diagnostics.E1435]
 message = "`{valor} ∷ T` non sustinetur quia forma valoris dynamici tempore compilationis adseverari non potest"
@@ -6086,7 +6085,7 @@ help = "applica hunc contractum solum declarationibus `{functio}`"
 
 [diagnostics.E1444]
 message = "campus contractus annotationis `{field}` typum scalarem habere debet"
-help = "declara campos scalares tantum: `{textus} nomen`, `{numerus} n`, `{fractus} f`, aut `{bivalens} vexillum`"
+help = "declara campos scalares tantum: `{textus} nomen`, `{signatus} n`, `{fractus} f`, aut `{bivalens} vexillum`"
 
 [diagnostics.E1445]
 message = "nota `@ annotatio` invalida{?detail|: |}"
@@ -6098,7 +6097,7 @@ help = "utere litterali textus, numeri, bivalenti, aut `{nulla}` typo campi cong
 
 [diagnostics.E1447]
 message = "contractus annotationis methodos declarare non possunt{?method|: |}"
-help = "declara campos scalares tantum: `{textus} nomen`, `{numerus} n`, `{fractus} f`, aut `{bivalens} vexillum`"
+help = "declara campos scalares tantum: `{textus} nomen`, `{signatus} n`, `{fractus} f`, aut `{bivalens} vexillum`"
 
 [diagnostics.E1448]
 message = "`@ annotatio` immediate ante declarationem `{genus}` solum valet{?placement|, not on |}"
@@ -6253,8 +6252,8 @@ message = "alterum `{implendum}` contractum ordinandi sibi vindicat"
 help = "utere uno tantum contractu pro quoque munere compilatoris; tolle declarationem vel importationem superfluam"
 
 [diagnostics.E1486]
-message = "contractus ordinandi exacte `compare(T other) → {numerus}` super uno parametro typi declarare debet"
-help = "declara `{implendum} Orderable<T>` cum sola methodo `{functio} compare(T other) → {numerus}`"
+message = "contractus ordinandi exacte `compare(T other) → {signatus}` super uno parametro typi declarare debet"
+help = "declara `{implendum} Orderable<T>` cum sola methodo `{functio} compare(T other) → {signatus}`"
 
 [diagnostics.E1487]
 message = "`@ faber contract` in `{implendum}` solum valet"
@@ -6502,7 +6501,7 @@ help = "scribe notam in vocatione ut signatura declarat, exempli gratia `f({axis
 
 [diagnostics.E1548]
 message = "nota `{axis}` hic scripta est sed parametrum non `{axis}` declaratur"
-help = "tolle notam `{axis}`, aut declara parametrum `axis numerus`"
+help = "tolle notam `{axis}`, aut declara parametrum `axis signatus`"
 
 [diagnostics.E1549]
 message = "hoc argumentum nota `{found}` signatur, sed parametrum eius `{expected}` declaratur"
@@ -6590,7 +6589,7 @@ help = "per `{copy}` liga ut fontem duplices"
 
 [diagnostics.E1570]
 message = "hoc argumentum est argumentum `{magnitudo}` et cum nota `{magnitudo}` scribendum est"
-help = "notam scribe ut signatura parametrum declarat, exempli gratia `f<numerus, magnitudo 4>(x)`"
+help = "notam scribe ut signatura parametrum declarat, exempli gratia `f<signatus, magnitudo 4>(x)`"
 
 [diagnostics.E1571]
 message = "nota `{magnitudo}` hic scripta est sed vocatum nullum parametrum `{magnitudo}` declarat"
@@ -6638,7 +6637,7 @@ help = "in functionibus viae AIR integrum terminatum adhibe, vel valorem `inf` e
 
 [diagnostics.E1582]
 message = "`@ faber {{ lane = \"{lane}\" }` listam sine summo magnitudinis respuit: AD retrorsum omnes sedes usque ad maximum evolvit"
-help = "da listae magnitudinem finitam constantem, ut `{lista}<{numerus}, {magnitudo} 1 … 8>`, vel listam extra viam move"
+help = "da listae magnitudinem finitam constantem, ut `{lista}<{signatus}, {magnitudo} 1 … 8>`, vel listam extra viam move"
 
 [diagnostics.E1583]
 message = "`@ faber {{ lane = \"{lane}\" }` hoc corpus functionis respuit: assignatio mutatio est extra subcopiam AIR v1"
@@ -7823,7 +7822,7 @@ help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {e
 
 [diagnostics.W0053]
 message = "index intra nucleum intra fines esse probari non potuit; probatus manet (una comparatio per lineam, fatalis in lapsu)"
-help = "indicem typo terminato (velut `saturatus<numerus, 0 ‥ N>`) aut custode finium circumscribe, vel per `{accipe}` lege"
+help = "indicem typo terminato (velut `saturatus<signatus, 0 ‥ N>`) aut custode finium circumscribe, vel per `{accipe}` lege"
 
 [diagnostics.W0054]
 message = "litterale textus `\\\"` supervacanee effugit"
@@ -8192,7 +8191,7 @@ help = "sagittae sunt `←` et `→`, negatio est `¬`, coalescentia nulla est `
 
 [diagnostics.E1852]
 message = "haec declaratio non est syntaxis Faber"
-help = "scribe typum ante nomen (`{sit} numerus x ← 5`) et declara functiones per `{functio} adde(numerus a, numerus b) → numerus`"
+help = "scribe typum ante nomen (`{sit} signatus x ← 5`) et declara functiones per `{functio} adde(signatus a, signatus b) → signatus`"
 
 [diagnostics.E1853]
 message = "corpus mapae agrum reddere debet generis ipsius ({field})"
@@ -8700,3 +8699,7 @@ help = "signaturas aperte remove aut exemplum non signatum extra locum scribe an
 [diagnostics.E1979]
 message = "plugin `{target}` notas necessarias {tier} pro {family} {version} non sustinet: {missing}"
 help = "plugin emissorem renova aut structuras quae `{missing}` requirunt remove"
+
+[diagnostics.E1980]
+message = "nomen generis numeri `{spelling}` antiquatum est"
+help = "adhibe `{signatus}` si valor negativus esse potest, aut `{insignatus}` pro numeris, magnitudinibus, et spatiis quae negativa esse non possunt"

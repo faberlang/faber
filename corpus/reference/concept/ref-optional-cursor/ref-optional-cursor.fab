@@ -45,13 +45,13 @@ import from "norma:console"
 # =============================================================================
 
 class Node {
-    mut int value
+    mut signed value
     mut Node next optional
 }
 
 # Walk to the last node: the cursor starts at the bare (=ref) parameter and
 # re-points along `next` until there is none.
-fn last(Node head) → int {
+fn last(Node head) → signed {
     ref Node ∪ none cur ← head
 
     for ∞ until cur ⊨ none {
@@ -65,9 +65,9 @@ fn last(Node head) → int {
 
 # Count by the same cursor discipline: after the re-point the next test
 # re-narrows the name.
-fn length(Node head) → int {
+fn length(Node head) → signed {
     ref Node ∪ none cur ← head
-    mut int count ← 0
+    mut signed count ← 0
 
     for ∞ until cur ⊨ none {
         count ← count + 1

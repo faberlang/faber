@@ -42,8 +42,8 @@ fn format_idempotent(source: &str) -> String {
     once
 }
 
-const EN_PROBE: &str = "fn add(int a, int b) → int {
-    let int s ← a + b
+const EN_PROBE: &str = "fn add(signed a, signed b) → signed {
+    let signed s ← a + b
 
     return s
 }
@@ -51,27 +51,27 @@ const EN_PROBE: &str = "fn add(int a, int b) → int {
 
 
 main {
-    let int x ← 1
+    let signed x ← 1
 
     # step two
-    let int y ← 2
+    let signed y ← 2
 
 
     print add(x, y)
 }
 ";
 
-const EN_PROBE_FORMATTED: &str = "fn add(int a, int b) → int {
-    let int s ← a + b
+const EN_PROBE_FORMATTED: &str = "fn add(signed a, signed b) → signed {
+    let signed s ← a + b
 
     return s
 }
 
 main {
-    let int x ← 1
+    let signed x ← 1
 
     # step two
-    let int y ← 2
+    let signed y ← 2
 
     print add(x, y)
 }
@@ -79,8 +79,8 @@ main {
 
 #[test]
 fn block_statements_stay_tight_with_neighbors_unless_author_separates_them() {
-    let source = "main {\n    let int start ← 0\n    if true { print 1 }\n    print 2\n    for ∞ while false { print 3 }\n    for range 0 ‥ 0 let i { print i }\n    do { print 4 }\n    switch 1 {\n        case 1 { print 5 }\n        default { print 6 }\n    }\n    do { print 7 } catch err { print err }\n    print 8\n}\n";
-    let expected = "main {\n    let int start ← 0\n    if true {\n        print 1\n    }\n    print 2\n    for ∞ while false {\n        print 3\n    }\n    for range 0 ‥ 0 let i {\n        print i\n    }\n    do {\n        print 4\n    }\n    switch 1 {\n        case 1 {\n            print 5\n        }\n        default {\n            print 6\n        }\n    }\n    do {\n        print 7\n    }\n    catch err {\n        print err\n    }\n    print 8\n}\n";
+    let source = "main {\n    let signed start ← 0\n    if true { print 1 }\n    print 2\n    for ∞ while false { print 3 }\n    for range 0 ‥ 0 let i { print i }\n    do { print 4 }\n    switch 1 {\n        case 1 { print 5 }\n        default { print 6 }\n    }\n    do { print 7 } catch err { print err }\n    print 8\n}\n";
+    let expected = "main {\n    let signed start ← 0\n    if true {\n        print 1\n    }\n    print 2\n    for ∞ while false {\n        print 3\n    }\n    for range 0 ‥ 0 let i {\n        print i\n    }\n    do {\n        print 4\n    }\n    switch 1 {\n        case 1 {\n            print 5\n        }\n        default {\n            print 6\n        }\n    }\n    do {\n        print 7\n    }\n    catch err {\n        print err\n    }\n    print 8\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
@@ -101,8 +101,8 @@ fn consecutive_block_statements_preserve_authored_blanks_and_collapse_runs() {
 
 #[test]
 fn comments_following_code_get_one_blank_line_above_and_attach_below() {
-    let source = "main {\n    let int start ← 0\n\n\n    # leading conditional comment\n\n    if true { print 1 }\n    print 2\n}\n";
-    let expected = "main {\n    let int start ← 0\n\n    # leading conditional comment\n    if true {\n        print 1\n    }\n    print 2\n}\n";
+    let source = "main {\n    let signed start ← 0\n\n\n    # leading conditional comment\n\n    if true { print 1 }\n    print 2\n}\n";
+    let expected = "main {\n    let signed start ← 0\n\n    # leading conditional comment\n    if true {\n        print 1\n    }\n    print 2\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
@@ -112,7 +112,7 @@ fn every_supported_continuation_stays_attached_and_commented_ones_own_the_gap() 
     let expected = "main {\n    if true {\n        print 1\n    }\n    elif false {\n        print 2\n    }\n    else {\n        print 3\n    }\n    do {\n        print 4\n    }\n    catch err {\n        print err\n    }\n    do {\n        print 5\n    }\n}\n";
     assert_eq!(format_idempotent(source), expected);
 
-    let commented = "main {\n    let int start ← 0\n    if true { print 1 }\n\n    # elif continuation comment\n    elif false { print 2 }\n\n    # else continuation comment\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 }\n}\n";
+    let commented = "main {\n    let signed start ← 0\n    if true { print 1 }\n\n    # elif continuation comment\n    elif false { print 2 }\n\n    # else continuation comment\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 }\n}\n";
     let formatted = format_idempotent(commented);
     assert!(
         formatted.contains("    }\n\n    # elif continuation comment\n    elif false {"),
@@ -133,33 +133,33 @@ fn comments_on_catch_continuations_stay_above_the_keyword() {
 
 #[test]
 fn match_statements_and_value_conditionals_stay_tight_unless_separated() {
-    let source = "union Choice {\n    A {\n        int n\n    },\n    B\n}\n\nmain {\n    let Choice first ← variant A { n = 1 } ∷ Choice\n    match first {\n        case A let n { print n }\n        case B { print 2 }\n    }\n    let int number ← true ✓ 1 ✗ 2\n    print number\n}\n";
+    let source = "union Choice {\n    A {\n        signed n\n    },\n    B\n}\n\nmain {\n    let Choice first ← variant A { n = 1 } ∷ Choice\n    match first {\n        case A let n { print n }\n        case B { print 2 }\n    }\n    let signed number ← true ✓ 1 ✗ 2\n    print number\n}\n";
     let formatted = format_idempotent(source);
     assert!(
         formatted.contains("let Choice first ← variant A { n = 1 } ∷ Choice\n    match first {"),
         "{formatted}"
     );
     assert!(
-        formatted.contains("}\n    let int number ← when true then 1 else 2"),
+        formatted.contains("}\n    let signed number ← when true then 1 else 2"),
         "{formatted}"
     );
     assert!(
-        formatted.contains("let int number ← when true then 1 else 2\n    print number"),
+        formatted.contains("let signed number ← when true then 1 else 2\n    print number"),
         "{formatted}"
     );
 }
 
 #[test]
 fn nested_method_declarations_are_separated_without_block_edge_blanks() {
-    let source = "class Box {\n    mut int value = 0\n    fn first() → int { return self.value }\n    fn second() → int { return self.value }\n}\n";
-    let expected = "class Box {\n    mut int value = 0\n\n    fn first() → int {\n        return self.value\n    }\n\n    fn second() → int {\n        return self.value\n    }\n}\n";
+    let source = "class Box {\n    mut signed value = 0\n    fn first() → signed { return self.value }\n    fn second() → signed { return self.value }\n}\n";
+    let expected = "class Box {\n    mut signed value = 0\n\n    fn first() → signed {\n        return self.value\n    }\n\n    fn second() → signed {\n        return self.value\n    }\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
 #[test]
 fn ordinary_statement_spacing_is_only_collapsed_not_inserted() {
-    let source = "main {\n    let int a ← 1\n\n\n    let int b ← 2\n    print a + b\n}\n";
-    let expected = "main {\n    let int a ← 1\n\n    let int b ← 2\n    print a + b\n}\n";
+    let source = "main {\n    let signed a ← 1\n\n\n    let signed b ← 2\n    print a + b\n}\n";
+    let expected = "main {\n    let signed a ← 1\n\n    let signed b ← 2\n    print a + b\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
@@ -176,8 +176,8 @@ fn a_formatted_file_with_blank_lines_is_a_fixed_point() {
 #[test]
 fn statements_without_blank_lines_stay_tight() {
     let source = "main {
-    let int x ← 1
-    let int y ← 2
+    let signed x ← 1
+    let signed y ← 2
     print x + y
 }
 ";
@@ -186,8 +186,8 @@ fn statements_without_blank_lines_stay_tight() {
 
 #[test]
 fn blank_lines_survive_inside_nested_blocks() {
-    let source = "fn run(int n) → int {
-    mut int total ← 0
+    let source = "fn run(signed n) → signed {
+    mut signed total ← 0
 
     if n ≻ 0 {
         total ← total + 1
@@ -216,8 +216,8 @@ fn blank_lines_survive_inside_nested_blocks() {
     return total
 }
 ";
-    let expected = "fn run(int n) → int {
-    mut int total ← 0
+    let expected = "fn run(signed n) → signed {
+    mut signed total ← 0
 
     if n ≻ 0 {
         total ← total + 1
@@ -253,8 +253,8 @@ fn blank_lines_survive_inside_nested_blocks() {
 /// header each render with no doubled separator.
 #[test]
 fn loop_heads_keep_one_separator_before_the_binder_and_the_brace() {
-    let source = "main {\n    for range 0 ‥ 3 {\n        print 1\n    }\n\n    for range 0 ‥ 3 let i {\n        print i\n    }\n\n    let list<int> xs ← [0, 1, 2]\n\n    for from xs let v {\n        print v\n    }\n}\n";
-    let expected = "main {\n    for range 0 ‥ 3 {\n        print 1\n    }\n\n    for range 0 ‥ 3 let i {\n        print i\n    }\n\n    let list<int> xs ← [0, 1, 2]\n\n    for from xs let v {\n        print v\n    }\n}\n";
+    let source = "main {\n    for range 0 ‥ 3 {\n        print 1\n    }\n\n    for range 0 ‥ 3 let i {\n        print i\n    }\n\n    let list<signed> xs ← [0, 1, 2]\n\n    for from xs let v {\n        print v\n    }\n}\n";
+    let expected = "main {\n    for range 0 ‥ 3 {\n        print 1\n    }\n\n    for range 0 ‥ 3 let i {\n        print i\n    }\n\n    let list<signed> xs ← [0, 1, 2]\n\n    for from xs let v {\n        print v\n    }\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
@@ -262,7 +262,7 @@ fn loop_heads_keep_one_separator_before_the_binder_and_the_brace() {
 fn blank_line_after_an_opening_brace_is_dropped() {
     let source = "main {
 
-    let int x ← 1
+    let signed x ← 1
 
     if x ≻ 0 {
 
@@ -271,7 +271,7 @@ fn blank_line_after_an_opening_brace_is_dropped() {
 }
 ";
     let expected = "main {
-    let int x ← 1
+    let signed x ← 1
 
     if x ≻ 0 {
         print x
@@ -284,13 +284,13 @@ fn blank_line_after_an_opening_brace_is_dropped() {
 #[test]
 fn blank_line_before_a_closing_brace_is_dropped() {
     let source = "main {
-    let int x ← 1
+    let signed x ← 1
     print x
 
 }
 ";
     let expected = "main {
-    let int x ← 1
+    let signed x ← 1
     print x
 }
 ";
@@ -327,8 +327,8 @@ const LA_PROBE: &str = "+++ toml
 locale = \"la\"
 
 +++ faber
-functio adde(numerus a, numerus b) → numerus {
-    sit numerus s ← a + b
+functio adde(signatus a, signatus b) → signatus {
+    sit signatus s ← a + b
 
     redde s
 }
@@ -336,10 +336,10 @@ functio adde(numerus a, numerus b) → numerus {
 
 
 incipit {
-    sit numerus x ← 1
+    sit signatus x ← 1
 
     # gradus secundus
-    sit numerus y ← 2
+    sit signatus y ← 2
 
 
     nota adde(x, y)
@@ -350,17 +350,17 @@ const LA_PROBE_FORMATTED: &str = "+++ toml
 locale = \"la\"
 
 +++ faber
-functio adde(numerus a, numerus b) → numerus {
-    sit numerus s ← a + b
+functio adde(signatus a, signatus b) → signatus {
+    sit signatus s ← a + b
 
     redde s
 }
 
 incipit {
-    sit numerus x ← 1
+    sit signatus x ← 1
 
     # gradus secundus
-    sit numerus y ← 2
+    sit signatus y ← 2
 
     nota adde(x, y)
 }
@@ -374,11 +374,11 @@ fn latin_locale_keeps_authored_blank_lines_too() {
 #[test]
 fn blank_line_runs_before_comments_collapse_to_one() {
     let source = "main {
-    let int x ← 1
+    let signed x ← 1
 
 
     # two blanks before this comment
-    let int y ← 2
+    let signed y ← 2
 
 
 
@@ -387,10 +387,10 @@ fn blank_line_runs_before_comments_collapse_to_one() {
 }
 ";
     let expected = "main {
-    let int x ← 1
+    let signed x ← 1
 
     # two blanks before this comment
-    let int y ← 2
+    let signed y ← 2
 
     # three blanks before this one
     print x + y
@@ -402,19 +402,19 @@ fn blank_line_runs_before_comments_collapse_to_one() {
 #[test]
 fn comment_following_code_always_gets_one_blank_line_above_it() {
     let source = "main {
-    let int x ← 1
+    let signed x ← 1
 
     # one blank before this comment
-    let int y ← 2
+    let signed y ← 2
     # no blank before this one
     print x + y
 }
 ";
     let expected = "main {
-    let int x ← 1
+    let signed x ← 1
 
     # one blank before this comment
-    let int y ← 2
+    let signed y ← 2
 
     # no blank before this one
     print x + y
@@ -425,7 +425,7 @@ fn comment_following_code_always_gets_one_blank_line_above_it() {
 
 #[test]
 fn blank_run_before_a_block_end_comment_collapses_to_one() {
-    let source = "fn f() → int {
+    let source = "fn f() → signed {
     return 1
 
 
@@ -437,7 +437,7 @@ main {
     print f()
 }
 ";
-    let expected = "fn f() → int {
+    let expected = "fn f() → signed {
     return 1
 
     # three blanks then the closing brace
@@ -469,13 +469,13 @@ fn blank_lines_between_a_comment_and_its_statement_collapse_so_comment_attaches(
 
 #[test]
 fn top_level_single_line_groups_stay_tight_and_comments_separate_sections() {
-    let source = "type Signum = int
+    let source = "type Signum = signed
 type Cognomen = string
 type Viget = bool
 # --- Generic type aliases ---
 
 type Nomina = list<string>
-type Puncta = list<int>
+type Puncta = list<signed>
 type Index = map<string, int>
 # Nullable type alias
 type NomenOptivum = string ∪ none
@@ -494,13 +494,13 @@ main {
     print puncta
 }
 ";
-    let expected = "type Signum = int
+    let expected = "type Signum = signed
 type Cognomen = string
 type Viget = bool
 
 # --- Generic type aliases ---
 type Nomina = list<string>
-type Puncta = list<int>
+type Puncta = list<signed>
 type Index = map<string, int>
 
 # Nullable type alias
@@ -529,22 +529,22 @@ main {
 fn file_header_comment_keeps_optional_blank_line_and_adjacent_functions_separate_above_doc() {
     let source = "# Module header comment.
 
-fn first() → int {
+fn first() → signed {
     return 1
 }
 # Doc comment for second
-fn second() → int {
+fn second() → signed {
     return 2
 }
 ";
     let expected = "# Module header comment.
 
-fn first() → int {
+fn first() → signed {
     return 1
 }
 
 # Doc comment for second
-fn second() → int {
+fn second() → signed {
     return 2
 }
 ";
@@ -554,18 +554,18 @@ fn second() → int {
 #[test]
 fn class_field_comments_separate_from_preceding_field() {
     let source = "class FileStatus {
-    mut int mode
+    mut signed mode
     # permission bits
-    mut int link_count
-    mut int owner
+    mut signed link_count
+    mut signed owner
 }
 ";
     let expected = "class FileStatus {
-    mut int mode
+    mut signed mode
 
     # permission bits
-    mut int link_count
-    mut int owner
+    mut signed link_count
+    mut signed owner
 }
 ";
     assert_eq!(format_idempotent(source), expected);

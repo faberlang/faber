@@ -140,7 +140,7 @@ main {
 // A plain bind of a shareable value aliases its source (D-1), so the object a
 // `mut` parameter names can be written through the alias. WARN008 must not
 // call that `mut` unused: removing it would make the write through the alias illegal.
-const ALIAS_BOX: &str = "class Box {\n    mut int v = 0\n}\n";
+const ALIAS_BOX: &str = "class Box {\n    mut signed v = 0\n}\n";
 
 #[test]
 fn write_through_a_plain_bind_alias_is_a_mut_param_write() {
@@ -173,12 +173,12 @@ fn mut_param_without_alias_or_write_still_warns() {
 
 #[test]
 fn scalar_named_in_a_tensor_extent_is_used() {
-    let source = r"fn runtime_size(int value) → int {
+    let source = r"fn runtime_size(signed value) → signed {
     return value
 }
 main {
     let list<f32> xs ← [1.0, 2.0, 3.0]
-    let int n ← runtime_size(4)
+    let signed n ← runtime_size(4)
     let tensor<f32, [size (n - 1)]> dynamic ← xs ↦ tensor<f32, [size (n - 1)]>
     print dynamic.length()
 }";
@@ -187,11 +187,11 @@ main {
 
 #[test]
 fn scalar_named_in_a_tf32_extent_is_used() {
-    let source = r"fn runtime_extent(int value) → int {
+    let source = r"fn runtime_extent(signed value) → signed {
     return value
 }
 main {
-    let int n ← runtime_extent(3)
+    let signed n ← runtime_extent(3)
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, size n] a ← flat ↦ tf32[2, size n]
     print a.length()
@@ -201,13 +201,13 @@ main {
 
 #[test]
 fn genuinely_unused_scalar_still_warns() {
-    let source = r"fn runtime_size(int value) → int {
+    let source = r"fn runtime_size(signed value) → signed {
     return value
 }
 main {
     let list<f32> xs ← [1.0, 2.0, 3.0]
-    let int n ← runtime_size(4)
-    let int dead ← runtime_size(2)
+    let signed n ← runtime_size(4)
+    let signed dead ← runtime_size(2)
     let tensor<f32, [size (n - 1)]> dynamic ← xs ↦ tensor<f32, [size (n - 1)]>
     print dynamic.length()
 }";

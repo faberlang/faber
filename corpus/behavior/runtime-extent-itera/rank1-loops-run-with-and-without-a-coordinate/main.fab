@@ -9,12 +9,12 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # A rank-1 runtime-extent tensor loops with and without a coordinate binding.
-fn rt(int v) → int {
+fn rt(signed v) → signed {
     return v
 }
 
 main {
-    let int n ← rt(3)
+    let signed n ← rt(3)
     let list<f32> flat ← [1.0, 2.0, 3.0]
     let tf32[size n] a ← flat ↦ tensor<f32, [size n]>
     mut f32 plain ← 0.0

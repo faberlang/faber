@@ -5,4 +5,4 @@ diagnostics = ["E0839"]
 
 +++ faber
 
-functio bad(tensor<f32, [2, 3]> g, numerus a) → tensor<f32, [2]> { redde g.summa(axis a) }
+functio bad(tensor<f32, [2, 3]> g, signatus a) → tensor<f32, [2]> { redde g.summa(axis a) }

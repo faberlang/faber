@@ -48,7 +48,7 @@ locale = "en"
 
 class Persona {
     mut string nomen
-    mut int aetas
+    mut signed aetas
     mut string urbs
 }
 
@@ -58,18 +58,18 @@ class Civis {
 }
 
 class Datum {
-    mut int numerus
+    mut signed numerus
     mut bool activus
 }
 
 class Forma {
     mut string hospes
-    mut int portus
+    mut signed portus
     mut bool tutus
 }
 
 class Plenus {
-    mut int signum
+    mut signed signum
     mut string nomen
     mut string epistula
     mut string munus
@@ -98,7 +98,7 @@ main {
 
     let _ persona ← Persona { nomen = "Marcus", aetas = 30, urbs = "Roma" }
     let string nomen ← persona.nomen
-    let int aetas ← persona.aetas
+    let signed aetas ← persona.aetas
     print nomen
     print aetas
 
@@ -113,7 +113,7 @@ main {
     # --- Mutable destructuring with varia ---
 
     let _ datum ← Datum { numerus = 100, activus = true }
-    mut int numerus ← datum.numerus
+    mut signed numerus ← datum.numerus
     mut bool activus ← datum.activus
     print numerus
     print activus
@@ -126,7 +126,7 @@ main {
 
     let _ forma ← Forma { hospes = "localis", portus = 8080, tutus = true }
     let string hospes ← forma.hospes
-    let int porta ← forma.portus
+    let signed porta ← forma.portus
     let bool tutus ← forma.tutus
     print hospes
     print porta

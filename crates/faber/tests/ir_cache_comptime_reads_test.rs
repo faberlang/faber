@@ -132,32 +132,32 @@ fn write_comptime_package(root: &Path, leaf_expr: &str, provider_expr: &str, unr
     fs::write(
         src.join("helper.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn leaf() → int {{ return {leaf_expr} }}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn leaf() → signed {{ return {leaf_expr} }}\n"
         ),
     )
     .unwrap();
     fs::write(
         src.join("provider.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n@ public\nfn compute() → int {{ return {provider_expr} }}\n"
+            "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n@ public\nfn compute() → signed {{ return {provider_expr} }}\n"
         ),
     )
     .unwrap();
     fs::write(
         src.join("fold.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./provider\" let provider\n@ public\nconst int ANSWER = comptime {\n  return provider.compute()\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./provider\" let provider\n@ public\nconst signed ANSWER = comptime {\n  return provider.compute()\n}\n",
     )
     .unwrap();
     fs::write(
         src.join("unrelated.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn untouched() → int {{ return {unrelated_val} }}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn untouched() → signed {{ return {unrelated_val} }}\n"
         ),
     )
     .unwrap();
     fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./fold\" let fold\nimport from \"./unrelated\" let unrelated\nimport from \"norma:console\" let console\nconst int TOP = fold.ANSWER + 1\nmain {\n  console.print(\"§\"(TOP + unrelated.untouched()))\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./fold\" let fold\nimport from \"./unrelated\" let unrelated\nimport from \"norma:console\" let console\nconst signed TOP = fold.ANSWER + 1\nmain {\n  console.print(\"§\"(TOP + unrelated.untouched()))\n}\n",
     )
     .unwrap();
 }

@@ -37,19 +37,19 @@ fn default_kir_limits() → kir.KirLimits {
     return kir.KirLimits { wire ← wire_limits, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
 }
 
-const int MAX_BODY_NODES = 524288
-const int MAX_BODY_DEPTH = 128
+const signed MAX_BODY_NODES = 524288
+const signed MAX_BODY_DEPTH = 128
 
 fn default_body_limits() → body.Limits {
     return body.Limits { nodes ← MAX_BODY_NODES, depth ← MAX_BODY_DEPTH }
 }
 
-fn require_arg_value(list<string> args, int idx, string flag) → string ⇥ string {
+fn require_arg_value(list<string> args, signed idx, string flag) → string ⇥ string {
     require idx + 1 ≺ args.length() throw "`§` requires a value"(flag)
     return args[idx + 1]
 }
 
-fn parse_flag_step(mut EmitArgs opts, list<string> args, int idx) → int ⇥ string {
+fn parse_flag_step(mut EmitArgs opts, list<string> args, signed idx) → signed ⇥ string {
     let string arg ← args[idx]
 
     switch arg {
@@ -83,7 +83,7 @@ fn parse_flag_step(mut EmitArgs opts, list<string> args, int idx) → int ⇥ st
     }
 }
 
-fn parse_other_arg(mut EmitArgs opts, string arg, int idx) → int ⇥ string {
+fn parse_other_arg(mut EmitArgs opts, string arg, signed idx) → signed ⇥ string {
     if arg.starts_with("--output=") {
         opts.output_path ← arg.slice(9, arg.length()) ⊥ ""
         return idx + 1
@@ -102,7 +102,7 @@ fn parse_other_arg(mut EmitArgs opts, string arg, int idx) → int ⇥ string {
 
 fn parse_emit_args(list<string> args) → EmitArgs ⇥ string {
     mut _ opts ← EmitArgs { input_path ← "", output_path ← "", include_kir ← false, as_json ← false, as_module ← false, taken ← empty }
-    mut int i ← 1
+    mut signed i ← 1
 
     for ∞ while i ≺ args.length() {
         i ← parse_flag_step(mut opts, args, i)

@@ -35,7 +35,7 @@ import from "./hir"
 @ public
 class Local {
     let string name
-    let int ty
+    let signed ty
     let bool has_const
     let i128 const_val
 }
@@ -48,10 +48,10 @@ class Local {
 @ public
 class Operand {
     let string text
-    let int ty
+    let signed ty
     let bool has_const
     let i128 const_val
-    let int int_repr
+    let signed int_repr
 }
 
 # One range axis. The first five strings are Odin source fragments: `binder`
@@ -95,7 +95,7 @@ fn fits_i64(i128 v) → bool {
 
 # Map a HIR type code to the Odin type name used in generated declarations.
 @ public
-fn odin_type_name(int ty) → string {
+fn odin_type_name(signed ty) → string {
     if ty ≡ hir.TY_INT then return "i64"
 
     return "string"
@@ -294,7 +294,7 @@ fn emit_axis_nest(mut list<string> out, list<Axis> axes, string body_text) → v
     }
 
     append_indented_lines(mut out, body_text)
-    let int count ← axes.length()
+    let signed count ← axes.length()
 
     for exclusive count let i {
         let Axis axis ← axes[count - 1 - i]
@@ -356,9 +356,9 @@ fn emit_lockstep_loop(mut list<string> out, list<Axis> axes, string coord_name, 
 # Representation tags stored in Operand.int_repr. `const` declares a
 # compile-time constant and binds its value with `=`; variables use `←`.
 @ public
-const int REPR_I64 = 0
+const signed REPR_I64 = 0
 @ public
-const int REPR_EXACT = 1
+const signed REPR_EXACT = 1
 
 # Exact-integer bounds. The cap is asymmetric because the generated
 # representation is a sign plus a u64 magnitude: positives reach

@@ -83,8 +83,8 @@ class FileChange {
     let string status
     let string ∪ none sha256_before
     let string ∪ none sha256_after
-    let int bytes_before
-    let int bytes_after
+    let signed bytes_before
+    let signed bytes_after
     let list<DiffLine> diff_lines
 }
 
@@ -225,7 +225,7 @@ class ApplyGuardResult {
 
 class DiskFile {
     let string rel_path
-    let int byte_length
+    let signed byte_length
     let string sha256
     let string content
     let bool is_text
@@ -234,7 +234,7 @@ class DiskFile {
 class InvFileEntry {
     let string path
     let string ownership
-    let int byte_length
+    let signed byte_length
     let string sha256
     let string ∪ none origin_id
 }
@@ -343,8 +343,8 @@ fn int_string_from_map(value obj, string key) → string ∪ none {
 
     let value v ← value.get(obj, key)
 
-    if v ⊨ int {
-        let int n ← v ↦ int ⊥ 0
+    if v ⊨ signed {
+        let signed n ← v ↦ signed ⊥ 0
         return "§"(n)
     }
 
@@ -505,7 +505,7 @@ fn parse_inventory_files(value tree, mut map<string, InvFileEntry> out) → void
         let string ∪ none sha ← opt_string_from_map(entry, "sha256")
         let string ∪ none oid ← opt_string_from_map(entry, "origin_id")
         let value bl_val ← value.get(entry, "byte_length")
-        let int byte_len ← when bl_val ⊨ int then bl_val ↦ int ⊥ 0 else 0
+        let signed byte_len ← when bl_val ⊨ signed then bl_val ↦ signed ⊥ 0 else 0
 
         if p ≢ null and own ≢ null and sha ≢ null {
             out[p] ← InvFileEntry { path ← p, ownership ← own, byte_length ← byte_len, sha256 ← sha, origin_id ← oid }
@@ -841,14 +841,14 @@ fn split_lines(string text) → list<string> {
 fn compute_line_diff(string before_text, string after_text) → list<DiffLine> {
     let list<string> a ← split_lines(before_text)
     let list<string> b ← split_lines(after_text)
-    mut int prefix ← 0
+    mut signed prefix ← 0
 
     for ∞ while prefix ≺ a.length() and prefix ≺ b.length() and a[prefix] ≡ b[prefix] {
         prefix ↑
     }
 
-    mut int a_end ← a.length()
-    mut int b_end ← b.length()
+    mut signed a_end ← a.length()
+    mut signed b_end ← b.length()
 
     for ∞ while a_end ≻ prefix and b_end ≻ prefix and a[a_end - 1] ≡ b[b_end - 1] {
         a_end ↓
@@ -856,14 +856,14 @@ fn compute_line_diff(string before_text, string after_text) → list<DiffLine> {
     }
 
     mut list<DiffLine> lines ← []
-    mut int i ← prefix
+    mut signed i ← prefix
 
     for ∞ while i ≺ a_end {
         lines.append(DiffLine { tag ← "-", text ← a[i] })
         i ↑
     }
 
-    mut int j ← prefix
+    mut signed j ← prefix
 
     for ∞ while j ≺ b_end {
         lines.append(DiffLine { tag ← "+", text ← b[j] })
@@ -967,7 +967,7 @@ fn strip_trailing_open_brace(string line) → string {
 fn extract_signatures_from_text(string rel_path, string text, mut map<string, SignatureInfo> out) → void {
     let list<string> lines ← split_lines(text)
     mut bool next_public ← false
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ lines.length() {
         let string trimmed ← lines[i].trim()

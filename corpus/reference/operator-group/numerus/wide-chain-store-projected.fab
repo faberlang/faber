@@ -25,7 +25,7 @@ class Box {
     mut i64 value
 }
 
-fn cells(int i) → void {
+fn cells(signed i) → void {
     mut Box box ← Box { value = 0 }
     mut list<i64> values ← [0]
     box.value ← (i * 7) % 41 - 20

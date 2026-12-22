@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia lista<numerus, [4]> a ← [1, 2]
-    varia lista<numerus, [4]> b ← exemplum a
+    varia lista<signatus, [4]> a ← [1, 2]
+    varia lista<signatus, [4]> b ← exemplum a
     b[0] ← 9
     a[1] ← 7
     console.out ⇇ "§\n"(a[0])

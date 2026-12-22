@@ -10,7 +10,7 @@ import from "norma:console"
 # Forwarding `<via Layout>` through a generic helper dispatches both rope layouts:
 # interleaved rotates (x[0], x[1]) so the unit lands at x[1], while half rotates
 # (x[0], x[2]) so the unit lands at x[2].
-fn apply_rope<size D, via Layout ∈ [interleaved, half]>(tensor<f32, [4]> x, int pos, tensor<f32, [1, 2, 3]> table) → tensor<f32, [4]> {
+fn apply_rope<size D, via Layout ∈ [interleaved, half]>(tensor<f32, [4]> x, signed pos, tensor<f32, [1, 2, 3]> table) → tensor<f32, [4]> {
     return x.rope<size D, via Layout>(pos, table)
 }
 

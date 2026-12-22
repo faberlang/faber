@@ -16,7 +16,7 @@ check_only = true
 
 +++ faber
 # The call has no error channel, so a recovery default has nothing to handle.
-fn value() → int { return 1 }
+fn value() → signed { return 1 }
 main {
     value() ⊥ 0
 }

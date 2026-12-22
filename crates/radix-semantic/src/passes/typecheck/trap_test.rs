@@ -27,7 +27,7 @@ fn trap_binds_inference_hole_to_tagged_result() {
     // escaping error type. Separate slots: the variants carry the
     // discrimination, not the member set.
     let result = test_support::analyze_ok_la(concat!(
-        "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
+        "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
     let tys = entry_local_tys(&result);
@@ -36,7 +36,7 @@ fn trap_binds_inference_hole_to_tagged_result() {
     };
     let (success, error) = trapped_slots(&result, local_ty);
     assert!(
-        is_primitive(&result, success, Primitive::Int),
+        is_primitive(&result, success, Primitive::Signed),
         "R must be the body's success type"
     );
     assert!(
@@ -52,7 +52,7 @@ fn trap_union_hole_annotation_solves_to_tagged_result() {
     // result flows in as the hole's single member, and the ordinary WARN017
     // cross-shape warning names the `∪` that solved to one type.
     let result = test_support::analyze_source_la(concat!(
-        "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
+        "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n    sit ∪ r ← capta { f() }\n    nota r\n}\n",
     ));
     assert!(
@@ -69,7 +69,7 @@ fn trap_union_hole_annotation_solves_to_tagged_result() {
     );
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
-    assert!(is_primitive(&result, success, Primitive::Int));
+    assert!(is_primitive(&result, success, Primitive::Signed));
     assert!(is_primitive(&result, error, Primitive::String));
 }
 
@@ -96,9 +96,9 @@ fn trap_supports_explicit_trapped_annotation() {
     // The ruled two-slot idiom over a trap: annotate `trapped<R, T>` and read
     // the result through the variant arms.
     test_support::assert_accepts_la(concat!(
-        "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
+        "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n",
-        "    sit trapped<numerus, textus> r ← capta { f() }\n",
+        "    sit trapped<signatus, textus> r ← capta { f() }\n",
         "    discerne r {\n",
         "        casu returned sit value { nota value }\n",
         "        casu thrown sit error { nota error }\n",
@@ -113,9 +113,9 @@ fn trap_explicit_union_annotation_mismatches_the_tagged_result() {
     // not that union, so the ordinary initializer check reports the mismatch.
     test_support::assert_rejects_with_id_la(
         concat!(
-            "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
+            "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
             "incipit {\n",
-            "    sit numerus ∪ textus r ← capta { f() }\n",
+            "    sit signatus ∪ textus r ← capta { f() }\n",
             "    nota r\n",
             "}\n",
         ),
@@ -129,7 +129,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
     // twin): `value : numerus` inside `casu returned`, `error : textus`
     // inside `casu thrown` — never the declared `R`/`T` parameters.
     test_support::assert_accepts_la(concat!(
-        "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
+        "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n",
         "    sit _ r ← capta { f() }\n",
         "    discerne r {\n",
@@ -142,7 +142,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
     // `returned` arm is a typed error, not an open hole.
     test_support::assert_rejects_with_id_la(
         concat!(
-            "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
+            "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
             "incipit {\n",
             "    sit _ r ← capta { f() }\n",
             "    discerne r {\n",
@@ -160,12 +160,12 @@ fn trap_captures_raise_payload() {
     // An explicit `iace` inside the body is an alternate exit toward the
     // same `T` slot — no channel-specific typing.
     let result = test_support::analyze_ok_la(concat!(
-        "functio f() → numerus ⇥ textus {\n    iace \"boom\"\n}\n\n",
+        "functio f() → signatus ⇥ textus {\n    iace \"boom\"\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
-    assert!(is_primitive(&result, success, Primitive::Int));
+    assert!(is_primitive(&result, success, Primitive::Signed));
     assert!(is_primitive(&result, error, Primitive::String));
 }
 
@@ -174,8 +174,8 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
     // Two failable calls with different error channels: `T` is the union of
     // the escaping error types.
     let result = test_support::analyze_ok_la(concat!(
-        "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
-        "functio g() → numerus ⇥ numerus {\n    redde 7\n}\n\n",
+        "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
+        "functio g() → signatus ⇥ signatus {\n    redde 7\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    sit _ s ← capta { g() }\n    nota r\n    nota s\n}\n",
     ));
     let tys = entry_local_tys(&result);
@@ -186,8 +186,8 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
     );
     // A body whose two calls throw different error types unions them.
     let result = test_support::analyze_ok_la(concat!(
-        "functio f() → numerus ⇥ textus {\n    iace \"x\"\n}\n\n",
-        "functio g() → numerus ⇥ numerus {\n    iace 7\n}\n\n",
+        "functio f() → signatus ⇥ textus {\n    iace \"x\"\n}\n\n",
+        "functio g() → signatus ⇥ signatus {\n    iace 7\n}\n\n",
         "incipit {\n",
         "    sit _ r ← capta {\n",
         "        si verum { f() } secus { g() }\n",
@@ -208,8 +208,8 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
             assert!(
                 members
                     .iter()
-                    .any(|ty| is_primitive(&result, *ty, Primitive::Int)),
-                "numerus error member: {members:?}"
+                    .any(|ty| is_primitive(&result, *ty, Primitive::Signed)),
+                "signatus error member: {members:?}"
             );
         }
         other => panic!("expected a two-member error union, got {other:?}"),
@@ -226,7 +226,7 @@ fn bare_failable_call_still_requires_one_of_three_answers() {
     // trap), a bare failable call in a non-⇥ function still fails SEM011.
     test_support::assert_rejects_with_id_la(
         concat!(
-            "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
+            "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
             "functio g() → vacuum {\n    f()\n}\n",
         ),
         radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
@@ -239,7 +239,7 @@ fn trap_does_not_leak_past_its_boundary() {
     // rejects: the sink is restored, not widened.
     test_support::assert_rejects_with_id_la(
         concat!(
-            "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
+            "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
             "functio g() → vacuum {\n",
             "    sit _ r ← capta { f() }\n",
             "    nota r\n",
@@ -272,7 +272,7 @@ fn trap_partial_overlap_stays_legal() {
     // T and E share a member: legal, exactly as before — each slot keeps its
     // own shape and the variants keep them apart.
     test_support::assert_accepts_la(concat!(
-        "functio f() → numerus ⇥ numerus ∪ textus {\n    redde 1\n}\n\n",
+        "functio f() → signatus ⇥ signatus ∪ textus {\n    redde 1\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
 }
@@ -288,7 +288,7 @@ fn trap_of_infallible_body_warns_and_empties_the_error_channel() {
     // dedicated `trap_error_channel_empty` warning fires instead of an
     // inference error.
     let result = test_support::analyze_source_la(concat!(
-        "functio f() → numerus {\n    redde 42\n}\n\n",
+        "functio f() → signatus {\n    redde 42\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
     assert!(
@@ -305,7 +305,7 @@ fn trap_of_infallible_body_warns_and_empties_the_error_channel() {
     );
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
-    assert!(is_primitive(&result, success, Primitive::Int));
+    assert!(is_primitive(&result, success, Primitive::Signed));
     assert!(
         is_primitive(&result, error, Primitive::Never),
         "the empty error channel types as numquam"

@@ -51,9 +51,9 @@ fn routed_matmul<size E, size R, size K>(tensor<u32, [E, R, K]> w, tensor<u32, [
 }
 
 main {
-    let int expert_count ← 2
-    let int row_count ← 2
-    let int inner_count ← 2
+    let signed expert_count ← 2
+    let signed row_count ← 2
+    let signed inner_count ← 2
     let size E ← expert_count
     let size R ← row_count
     let size K ← inner_count

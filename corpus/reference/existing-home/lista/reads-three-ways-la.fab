@@ -38,9 +38,9 @@ importa ex "norma:console"
 # =============================================================================
 
 incipit {
-    sit lista<numerus> xs ← [10, 20, 30]
+    sit lista<signatus> xs ← [10, 20, 30]
     sit textus s ← "héj"
-    varia numerus far ← 2
+    varia signatus far ← 2
     far ← far + 5
 
     # bracket read: in range only (out of range would end the run)

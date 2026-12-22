@@ -21,7 +21,7 @@ check_only = true
 # refused at check time. Methods are checked; collect into a fresh set
 # declared before the loop when growth is what is meant.
 main {
-    mut set<int> s ← [1]
+    mut set<signed> s ← [1]
 
     for from s let x {
         s.add(x + 1)

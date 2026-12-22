@@ -39,7 +39,7 @@ import from "norma:console"
 # =============================================================================
 
 class A {
-    mut int x
+    mut signed x
 }
 
 class B {
@@ -52,21 +52,21 @@ fn f(A ∪ B v) → string {
     return "B§"(v.s)
 }
 
-fn g(string ∪ int v) → string {
-    if v ⊭ int then return "notint"
+fn g(string ∪ signed v) → string {
+    if v ⊭ signed then return "notint"
 
     return "int"
 }
 
 fn h<T>(T v) → string {
-    return when v ⊨ int then "int" else "notint"
+    return when v ⊨ signed then "int" else "notint"
 }
 
-fn tot(list<string ∪ int> xs) → int {
-    mut int t ← 0
+fn tot(list<string ∪ signed> xs) → signed {
+    mut signed t ← 0
 
     for from xs let x {
-        if x ⊨ int {
+        if x ⊨ signed {
             t ← t + x
         }
         else {

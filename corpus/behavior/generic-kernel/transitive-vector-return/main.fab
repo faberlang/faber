@@ -14,7 +14,7 @@ kernel step<float R, size N>(tensor<R, [N]> src, mut tensor<R, [N]> dst) → voi
     }
 }
 
-fn run_sim<float R>(int n) → f64 {
+fn run_sim<float R>(signed n) → f64 {
     let size N ← n
     let tensor<R, [size N]> src ← tensor<R, [size N]> {}
     mut tensor<R, [size N]> dst ← tensor<R, [size N]> {}

@@ -35,7 +35,7 @@ targets = ["fhir"]
         dir.join("src/lib.fab"),
         r"
 @ public
-fn n() → int {
+fn n() → signed {
   return 1
 }
 ",

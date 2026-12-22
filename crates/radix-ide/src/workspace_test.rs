@@ -33,14 +33,14 @@ fn cross_file_imports_overlays_navigation_and_workspace_symbols() {
     let math_source = "\
 # Add two numbers together.
 @ public
-fn add(int a, int b) → int {
+fn add(signed a, signed b) → signed {
     return a + b
 }
 
 @ public
 class Vec2 {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 ";
     fs::write(&math_path, math_source).expect("write math.fab");
@@ -49,13 +49,13 @@ class Vec2 {
     let main_source = "\
 import from \"./math\" let math
 
-fn use_vec(math.Vec2 v) → int {
+fn use_vec(math.Vec2 v) → signed {
     return math.add(v.x, v.y)
 }
 
 main {
     let _ v ← math.Vec2 { x ← 3, y ← 4 }
-    let int ? ← use_vec(v)
+    let signed ? ← use_vec(v)
 }
 ";
     fs::write(&main_path, main_source).expect("write main.fab");
@@ -127,8 +127,8 @@ fn add(string a, string b) → string {
 
 @ public
 class Vec2 {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 ";
     session.set_overlay(&math_path, broken_math.to_owned());
@@ -176,7 +176,7 @@ locale = \"en\"
 +++ faber
 
 @ public
-fn value() → int {
+fn value() → signed {
     return 99
 }
 ";
@@ -193,11 +193,11 @@ locale = \"en\"
 
 @ public
 class Holder {
-    let int value
+    let signed value
 }
 
 @ public
-fn value() → int {
+fn value() → signed {
     return 42
 }
 
@@ -205,7 +205,7 @@ fn value() → int {
 import from \"./other\" let { value }
 
 test \"authored import overlap stays clean\" {
-    let int ? ← value()
+    let signed ? ← value()
 }
 ";
     fs::write(&provider_path, provider_src).expect("write provider.fab");
@@ -220,7 +220,7 @@ locale = \"en\"
 import from \"./provider\" let provider
 
 @ public
-fn main_val() → int {
+fn main_val() → signed {
     return provider.value()
 }
 ";
@@ -263,7 +263,7 @@ fn main_val() → int {
         .hover(&consumer_path, use_byte)
         .expect("cross-file hover for provider.value");
     assert!(
-        hover.markdown.contains("fn value() → int"),
+        hover.markdown.contains("fn value() → signed"),
         "expected top-level fn hover, got {}",
         hover.markdown
     );
@@ -311,7 +311,7 @@ fn step<size R, size C>(mut Param<size R, size C> st, tensor<f32, [R, C]> src) �
 +++ faber test
 import from \"demo:muon\" let muon
 
-fn helper(int v) → int {
+fn helper(signed v) → signed {
     return v * 2
 }
 
@@ -319,7 +319,7 @@ test \"qualified self import\" {
     let tensor<f32, [2, 2]> a ← tf32[2, 2] {}
     let tensor<f32, [2, 2]> b ← tf32[2, 2] {}
     mut muon.Param<size 2, size 2> st ← muon.Param<size 2, size 2> { p = a }
-    let int ? ← helper(3)
+    let signed ? ← helper(3)
     muon.step(mut st, b)
 }
 ";
@@ -395,13 +395,13 @@ fn workspace_symbols_match_cold_and_warm_semantic_indexes() {
     let path = dir.join("symbols.fab");
     let source = "\
 # Describes the calculation.
-fn calculate(int parameter) → int {
-    let int local_value ← parameter
+fn calculate(signed parameter) → signed {
+    let signed local_value ← parameter
     return local_value
 }
 
 class Container {
-    let int member
+    let signed member
 }
 ";
     fs::write(&path, source).expect("write source");
@@ -434,7 +434,7 @@ fn workspace_symbols_prefilters_uncached_files() {
     let dir = fresh_temp_dir("symbol-prefilter");
     let matching = dir.join("matching.fab");
     let unrelated = dir.join("unrelated.fab");
-    fs::write(&matching, "class Container {\n    let int member\n}\n").unwrap();
+    fs::write(&matching, "class Container {\n    let signed member\n}\n").unwrap();
     fs::write(&unrelated, "fn other() {}\n").unwrap();
     let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
     assert_eq!(session.workspace_symbols("container.MEMBER").len(), 1);
@@ -456,14 +456,15 @@ fn cold_cross_file_references_include_module_without_stem_in_import() {
     )
     .unwrap();
     let provider = src.join("mod.fab");
-    let provider_text = "@ public\nfn add(int a, int b) → int {\n    return a + b\n}\n";
+    let provider_text = "@ public\nfn add(signed a, signed b) → signed {\n    return a + b\n}\n";
     fs::write(&provider, provider_text).unwrap();
     let first = src.join("first.fab");
     let first_text =
-        "import from \"./mod\" let math\n\nmain {\n    let int ? ← math.add(1, 2)\n}\n";
+        "import from \"./mod\" let math\n\nmain {\n    let signed ? ← math.add(1, 2)\n}\n";
     fs::write(&first, first_text).unwrap();
     let second = src.join("second.fab");
-    let second_text = "import from \"./\" let math\n\nmain {\n    let int ? ← math.add(3, 4)\n}\n";
+    let second_text =
+        "import from \"./\" let math\n\nmain {\n    let signed ? ← math.add(3, 4)\n}\n";
     fs::write(&second, second_text).unwrap();
     let session = || WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
     let mut cold = session();

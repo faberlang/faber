@@ -20,7 +20,7 @@ import from "norma:console"
 # A witness end above the width cannot enlarge a saturating cell
 # =============================================================================
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 

@@ -7,35 +7,35 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fallback() → list<int> {
+fn fallback() → list<signed> {
     console.out ⇇ "§\n"(90)
     return [7]
 }
 
-fn project(int ignored, list<int> ∪ none value) → list<int> {
+fn project(signed ignored, list<signed> ∪ none value) → list<signed> {
     return value coalesce fallback()
 }
 
-fn forward(list<int> ∪ none value, int ignored) → list<int> {
+fn forward(list<signed> ∪ none value, signed ignored) → list<signed> {
     return project(ignored, value)
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ys ← [2]
-    mut list<int> ∪ none view ← when false then xs else ys
-    mut list<int> result ← forward(view, 5)
-    let list<int> ∪ none peer ← result
+    mut list<signed> xs ← [1]
+    mut list<signed> ys ← [2]
+    mut list<signed> ∪ none view ← when false then xs else ys
+    mut list<signed> result ← forward(view, 5)
+    let list<signed> ∪ none peer ← result
     result.append(3)
     console.out ⇇ "§\n"(xs.length())
     console.out ⇇ "§\n"(ys.length())
     console.out ⇇ "§\n"(view!length())
     ys.append(4)
     console.out ⇇ "§\n"(peer!length())
-    mut list<int> ∪ none absent_option ← xs
+    mut list<signed> ∪ none absent_option ← xs
     absent_option ← null
-    mut list<int> absent ← forward(absent_option, 6)
-    let list<int> ∪ none absent_peer ← absent
+    mut list<signed> absent ← forward(absent_option, 6)
+    let list<signed> ∪ none absent_peer ← absent
     absent.append(5)
     console.out ⇇ "§\n"(absent_peer!length())
     console.out ⇇ "§\n"(ys.length())

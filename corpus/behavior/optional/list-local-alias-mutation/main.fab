@@ -7,45 +7,45 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fallback() → list<int> {
+fn fallback() → list<signed> {
     console.out ⇇ "§\n"(70)
     return [7]
 }
 
-fn mark(int n) → int {
+fn mark(signed n) → signed {
     console.out ⇇ "§\n"(n)
     return n
 }
 
-fn forward(list<int> ∪ none value) → list<int> ∪ none {
+fn forward(list<signed> ∪ none value) → list<signed> ∪ none {
     return middle(value)
 }
 
-fn middle(list<int> ∪ none value) → list<int> ∪ none {
+fn middle(list<signed> ∪ none value) → list<signed> ∪ none {
     return identity(value)
 }
 
-fn identity(list<int> ∪ none value) → list<int> ∪ none {
+fn identity(list<signed> ∪ none value) → list<signed> ∪ none {
     return value
 }
 
-fn length(list<int> ∪ none value) → int {
+fn length(list<signed> ∪ none value) → signed {
     return value!length()
 }
 
 main {
     for exclusive 2 let iteration {
-        mut list<int> values ← [1, 2]
-        mut list<int> ∪ none view ← values
-        mut list<int> ∪ none peer ← values
-        let list<int> ∪ none forwarded ← forward(peer)
-        let list<int> ∪ none independent ← copy view
-        let list<int> chosen ← copy (view coalesce fallback())
-        let list<int> chosen_literal ← copy (view coalesce ([mark(71)] ↦ list<int>))
+        mut list<signed> values ← [1, 2]
+        mut list<signed> ∪ none view ← values
+        mut list<signed> ∪ none peer ← values
+        let list<signed> ∪ none forwarded ← forward(peer)
+        let list<signed> ∪ none independent ← copy view
+        let list<signed> chosen ← copy (view coalesce fallback())
+        let list<signed> chosen_literal ← copy (view coalesce ([mark(71)] ↦ list<signed>))
         values[0] ← mark(9)
         view ← null
-        let list<int> missing ← copy (view coalesce fallback())
-        let list<int> missing_literal ← copy (view coalesce ([mark(71)] ↦ list<int>))
+        let list<signed> missing ← copy (view coalesce fallback())
+        let list<signed> missing_literal ← copy (view coalesce ([mark(71)] ↦ list<signed>))
         values.append(mark(3))
         console.out ⇇ "§\n"(chosen.get(0) coalesce -1)
         console.out ⇇ "§\n"(missing.get(0) coalesce -1)
@@ -56,7 +56,7 @@ main {
         console.out ⇇ "§\n"(length(peer))
         console.out ⇇ "§\n"(length(forwarded))
         console.out ⇇ "§\n"(length(independent))
-        mut list<int> snapshot ← copy values
+        mut list<signed> snapshot ← copy values
         snapshot[0] ← 77
         snapshot.append(8)
         console.out ⇇ "§\n"(peer!get(0) coalesce -1)
@@ -68,7 +68,7 @@ main {
         view ← peer
 
         if false {
-            let list<int> ∪ none unseen ← values
+            let list<signed> ∪ none unseen ← values
             console.out ⇇ "§\n"(unseen!length())
         }
 

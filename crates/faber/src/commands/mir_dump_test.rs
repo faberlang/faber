@@ -24,7 +24,7 @@ fn run_mir(args: &[&str]) -> (bool, String, String) {
 fn mir_reads_plain_english_source_without_frontmatter() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("plain.fab");
-    std::fs::write(&file, "fn f() → int { return 3 }\n").expect("write source");
+    std::fs::write(&file, "fn f() → signed { return 3 }\n").expect("write source");
     let path = file.to_str().expect("utf-8 path");
     let (ok, stdout, stderr) = run_mir(&[path]);
     assert!(ok, "plain en source must parse:\n{stderr}");
@@ -41,7 +41,7 @@ fn mir_keeps_a_files_own_frontmatter_locale() {
     let file = root.path().join("latin.fab");
     std::fs::write(
         &file,
-        "+++\nlocale = \"la\"\n+++\nfunctio f() → numerus { redde 3 }\n",
+        "+++\nlocale = \"la\"\n+++\nfunctio f() → signatus { redde 3 }\n",
     )
     .expect("write source");
     let path = file.to_str().expect("utf-8 path");
@@ -103,7 +103,7 @@ fn mir_emit_stdout_and_file_round_trip() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source.fab");
     let file = root.path().join("output.fab");
-    std::fs::write(&source, "fn f() → int { return 3 }\n").unwrap();
+    std::fs::write(&source, "fn f() → signed { return 3 }\n").unwrap();
     let binary = super::format_test::faber_binary().canonicalize().unwrap();
     let stdout = Command::new(&binary)
         .args(["emit", "--target", "mir"])

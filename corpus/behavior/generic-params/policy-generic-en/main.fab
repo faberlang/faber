@@ -19,7 +19,7 @@ main {
     mut tensor<f32, [2]> xs ← tf32[2] {}
     xs[[0]] ← 10.0
     xs[[1]] ← 20.0
-    let int a ← leaf<int, via sum>(4)
+    let signed a ← leaf<signed, via sum>(4)
     let f32 b ← forward<f32, size 2, via max>(xs)
     let u32 c ↤ leaf<string, via sum>("ff") via hex ⊥ 0
     console.out ⇇ "§\n"(a)

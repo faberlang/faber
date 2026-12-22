@@ -13,7 +13,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Cell {
-    mut int c
+    mut signed c
     mut u8 b
     mut i8 k
     mut u64 u

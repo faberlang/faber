@@ -44,7 +44,7 @@ fn scoped_imports_colliding_short_names_and_self_imports_run_on_clif_jit() {
         "util",
         &[(
             "math",
-            "+++\nlocale = \"en\"\n+++\n@ public\nfn value() → int {\n    return 11\n}\n",
+            "+++\nlocale = \"en\"\n+++\n@ public\nfn value() → signed {\n    return 11\n}\n",
         )],
     );
     write_library(
@@ -53,7 +53,7 @@ fn scoped_imports_colliding_short_names_and_self_imports_run_on_clif_jit() {
         "util",
         &[(
             "math",
-            "+++\nlocale = \"en\"\n+++\n@ public\nfn value() → int {\n    return 29\n}\n",
+            "+++\nlocale = \"en\"\n+++\n@ public\nfn value() → signed {\n    return 29\n}\n",
         )],
     );
     // Scoped library whose module imports a sibling via its own `[library] provider`.
@@ -64,11 +64,11 @@ fn scoped_imports_colliding_short_names_and_self_imports_run_on_clif_jit() {
         &[
             (
                 "base",
-                "+++\nlocale = \"en\"\n+++\n@ public\nfn bias() → int {\n    return 2\n}\n",
+                "+++\nlocale = \"en\"\n+++\n@ public\nfn bias() → signed {\n    return 2\n}\n",
             ),
             (
                 "nn",
-                "+++\nlocale = \"en\"\n+++\nimport from \"gradus:base\" base\n@ public\nfn score(int x) → int {\n    return x + base.bias()\n}\n",
+                "+++\nlocale = \"en\"\n+++\nimport from \"gradus:base\" base\n@ public\nfn score(signed x) → signed {\n    return x + base.bias()\n}\n",
             ),
         ],
     );
@@ -86,7 +86,7 @@ import from "@bar/util:math" bar_math
 import from "@faberlang/gradus:nn" nn
 
 main {
-    let int total ← nn.score(foo_math.value() + bar_math.value())
+    let signed total ← nn.score(foo_math.value() + bar_math.value())
     console.out ⇇ "§\n"(total)
 }
 "#,
@@ -130,7 +130,7 @@ fn dependencies_aliases_resolve_on_clif_jit_and_reject_norma_alias() {
         "custom",
         &[(
             "utils",
-            "+++\nlocale = \"en\"\n+++\n@ public\nfn triple(int x) → int {\n    return x * 3\n}\n",
+            "+++\nlocale = \"en\"\n+++\n@ public\nfn triple(signed x) → signed {\n    return x * 3\n}\n",
         )],
     );
     write_library(
@@ -139,7 +139,7 @@ fn dependencies_aliases_resolve_on_clif_jit_and_reject_norma_alias() {
         "gradus",
         &[(
             "ops",
-            "+++\nlocale = \"en\"\n+++\n@ public\nfn offset() → int {\n    return 6\n}\n",
+            "+++\nlocale = \"en\"\n+++\n@ public\nfn offset() → signed {\n    return 6\n}\n",
         )],
     );
 
@@ -178,7 +178,7 @@ import from "mycode:utils" utils
 import from "gradus:ops" ops
 
 main {
-    let int result ← utils.triple(12) + ops.offset()
+    let signed result ← utils.triple(12) + ops.offset()
     console.out ⇇ "§\n"(result)
 }
 "#,
@@ -247,7 +247,7 @@ fn unscoped_non_norma_import_refused_against_managed_home_but_allowed_with_expli
         "gradus",
         &[(
             "ops",
-            "+++\nlocale = \"en\"\n+++\n@ public\nfn seven() → int {\n    return 7\n}\n",
+            "+++\nlocale = \"en\"\n+++\n@ public\nfn seven() → signed {\n    return 7\n}\n",
         )],
     );
 

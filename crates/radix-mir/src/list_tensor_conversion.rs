@@ -232,7 +232,7 @@ fn validate_flat_source(
 pub fn is_numeric_element(ty: TypeId, types: &TypeTable) -> bool {
     matches!(
         normalized_type(ty, types),
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
             | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
     )
 }

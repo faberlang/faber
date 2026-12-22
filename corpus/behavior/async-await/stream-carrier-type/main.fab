@@ -2,10 +2,10 @@
 locale = "en"
 
 +++ faber
-fn values() stream → int { yield 1 }
-fn forward(stream<int> value) → stream<int> { return value }
-fn nested(stream<stream<int>> value) → stream<stream<int>> { return value }
-fn fallible(stream<int ⇥ string> value) → stream<int ⇥ string> { return value }
+fn values() stream → signed { yield 1 }
+fn forward(stream<signed> value) → stream<signed> { return value }
+fn nested(stream<stream<signed>> value) → stream<stream<signed>> { return value }
+fn fallible(stream<signed ⇥ string> value) → stream<signed ⇥ string> { return value }
 main async {
     for from forward(values()) let n {
     }

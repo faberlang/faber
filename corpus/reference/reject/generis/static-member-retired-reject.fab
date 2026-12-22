@@ -24,8 +24,8 @@ import from "norma:console"
 # module or block `const`. `static` no longer introduces a member.
 
 class Punctum {
-    static int ORIGO = 0
-    mut int y
+    static signed ORIGO = 0
+    mut signed y
 }
 
 main {

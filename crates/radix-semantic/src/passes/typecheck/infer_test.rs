@@ -93,7 +93,7 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Vector(_, _)),
-        "F-010: unify_join(Vector<f32,4>, Vector<numerus,4>) must produce a Vector, got {:?}",
+        "F-010: unify_join(Vector<f32,4>, Vector<signatus,4>) must produce a Vector, got {:?}",
         checker.types.get(resolved),
     );
 
@@ -107,7 +107,7 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Matrix(_, _)),
-        "F-010: unify_join(Matrix<f32,[2,2]>, Matrix<numerus,[2,2]>) must produce a Matrix, got {:?}",
+        "F-010: unify_join(Matrix<f32,[2,2]>, Matrix<signatus,[2,2]>) must produce a Matrix, got {:?}",
         checker.types.get(resolved),
     );
 
@@ -121,7 +121,7 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Sparse(_, _)),
-        "F-010: unify_join(Sparsa<f32,[2,2]>, Sparsa<numerus,[2,2]>) must produce a Sparsa, got {:?}",
+        "F-010: unify_join(Sparsa<f32,[2,2]>, Sparsa<signatus,[2,2]>) must produce a Sparsa, got {:?}",
         checker.types.get(resolved),
     );
 
@@ -135,7 +135,7 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Atomic(_)),
-        "F-010: unify_join(Atomic<f32>, Atomic<numerus>) must produce an Atomic, got {:?}",
+        "F-010: unify_join(Atomic<f32>, Atomic<signatus>) must produce an Atomic, got {:?}",
         checker.types.get(resolved),
     );
 
@@ -149,7 +149,7 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Range(..)),
-        "F-010: unify_join(Intervallum<f32>, Intervallum<numerus>) must produce an Intervallum, got {:?}",
+        "F-010: unify_join(Intervallum<f32>, Intervallum<signatus>) must produce an Intervallum, got {:?}",
         checker.types.get(resolved),
     );
 }
@@ -733,7 +733,7 @@ fn unify_with_policy_binds_infer_inside_atomic_and_record() {
     assert_eq!(
         atomic_resolved,
         atomic_number,
-        "atomic<T> must bind T := numerus, got {:?}",
+        "atomic<T> must bind T := signatus, got {:?}",
         checker.types.get(atomic_resolved)
     );
 
@@ -751,7 +751,7 @@ fn unify_with_policy_binds_infer_inside_atomic_and_record() {
     assert_eq!(
         record_resolved,
         record_number,
-        "record field hole must bind to numerus, got {:?}",
+        "record field hole must bind to signatus, got {:?}",
         checker.types.get(record_resolved)
     );
 }

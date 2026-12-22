@@ -221,7 +221,7 @@ fn trailing_token_after_route_is_rejected() {
 #[test]
 fn ad_annotation_requires_a_functio() {
     assert_issue(
-        &parse_la("@ ad 'x:y'\nsit numerus n ← 1"),
+        &parse_la("@ ad 'x:y'\nsit signatus n ← 1"),
         radix_diagnostics::DiagnosticId::AnswerAnnotationRequiresFunction,
     );
 }
@@ -323,8 +323,8 @@ fn answer_non_external_without_body_is_rejected() {
 #[test]
 fn external_and_answer_stay_ordinary_identifiers_outside_head() {
     let en = parse_en(
-        "fn helper(int external) → int {\n\
-         let int answer ← external + 1\n\
+        "fn helper(signed external) → signed {\n\
+         let signed answer ← external + 1\n\
          return answer\n\
          }",
     );

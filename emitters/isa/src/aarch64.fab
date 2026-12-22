@@ -11,60 +11,60 @@ import from "./macho"
 
 import from "./opt"
 
-const int SP = 31
-const int XZR = 31
-const int FP = 29
-const int LR = 30
+const signed SP = 31
+const signed XZR = 31
+const signed FP = 29
+const signed LR = 30
 
-const int SCRATCH0 = 9
-const int SCRATCH1 = 10
-const int SCRATCH2 = 11
-const int SCRATCH3 = 12
-const int SCRATCH4 = 13
-const int ADDR_SCRATCH0 = 14
-const int ADDR_SCRATCH1 = 15
-const int FP_SCRATCH0 = 16
-const int FP_SCRATCH1 = 17
-const int FP_SCRATCH2 = 18
-const int VEC_SCRATCH0 = 16
-const int VEC_SCRATCH1 = 17
+const signed SCRATCH0 = 9
+const signed SCRATCH1 = 10
+const signed SCRATCH2 = 11
+const signed SCRATCH3 = 12
+const signed SCRATCH4 = 13
+const signed ADDR_SCRATCH0 = 14
+const signed ADDR_SCRATCH1 = 15
+const signed FP_SCRATCH0 = 16
+const signed FP_SCRATCH1 = 17
+const signed FP_SCRATCH2 = 18
+const signed VEC_SCRATCH0 = 16
+const signed VEC_SCRATCH1 = 17
 
-const int COND_EQ = 0
-const int COND_NE = 1
-const int COND_CS = 2
-const int COND_CC = 3
-const int COND_MI = 4
-const int COND_VS = 6
-const int COND_VC = 7
-const int COND_HI = 8
-const int COND_LS = 9
-const int COND_GE = 10
-const int COND_LT = 11
-const int COND_GT = 12
-const int COND_LE = 13
+const signed COND_EQ = 0
+const signed COND_NE = 1
+const signed COND_CS = 2
+const signed COND_CC = 3
+const signed COND_MI = 4
+const signed COND_VS = 6
+const signed COND_VC = 7
+const signed COND_HI = 8
+const signed COND_LS = 9
+const signed COND_GE = 10
+const signed COND_LT = 11
+const signed COND_GT = 12
+const signed COND_LE = 13
 
 class Fixup {
-    let int word_idx
+    let signed word_idx
 
     # 0 = B26, 1 = CBNZ19_W32, 2 = BCOND19, 3 = CBZ19_W32, 4 = CBNZ19_X64, 5 = CBZ19_X64
-    let int kind
-    let int rt
+    let signed kind
+    let signed rt
     let string label
 }
 
 class Imm12 {
-    let int imm
+    let signed imm
     let bool shift12
     let bool neg
 }
 
-fn try_encode_imm12(int v) → Imm12 ∪ none {
+fn try_encode_imm12(signed v) → Imm12 ∪ none {
     if v ≽ 0 and v ≼ 4095 ∴ Imm12 { imm ← v, shift12 ← false, neg ← false }
 
     if v ≻ 0 and v ∧ 0xFFF ≡ 0 and v ⇒ 12 ≼ 4095 ∴ Imm12 { imm ← v ⇒ 12, shift12 ← true, neg ← false }
 
     if v ≺ 0 and v ≻ -16777216 {
-        let int pos ← -v
+        let signed pos ← -v
 
         if pos ≽ 1 and pos ≼ 4095 ∴ Imm12 { imm ← pos, shift12 ← false, neg ← true }
 
@@ -74,11 +74,11 @@ fn try_encode_imm12(int v) → Imm12 ∪ none {
     return null
 }
 
-fn invert_cond(int cond) → int ∴ cond ⊻ 1
+fn invert_cond(signed cond) → signed ∴ cond ⊻ 1
 
 class FuncEmitter {
-    mut list<int> words
-    mut map<string, int> labels
+    mut list<signed> words
+    mut map<string, signed> labels
     mut list<Fixup> fixups
     mut list<macho.TextReloc> relocs
 
@@ -86,36 +86,36 @@ class FuncEmitter {
         self.labels[label] ← self.words.length()
     }
 
-    fn find_label(string label) → int {
+    fn find_label(string label) → signed {
         if label ∈ self.labels ∴ self.labels[label]
 
         return -1
     }
 
-    fn emit(int w) → void then self.words.append(w ∧ 0xFFFFFFFF)
+    fn emit(signed w) → void then self.words.append(w ∧ 0xFFFFFFFF)
 
     fn stp_fp_lr_pre() → void then self.emit(0xa9bf7bfd)
 
     fn ldp_fp_lr_post() → void then self.emit(0xa8c17bfd)
 
-    fn stp_pair_pre(int r1, int r2) → void {
+    fn stp_pair_pre(signed r1, signed r2) → void {
         # stp x(r1), x(r2), [sp, #-16]!
-        let int imm7 ← -2 ∧ 0x7F
+        let signed imm7 ← -2 ∧ 0x7F
         self.emit(0xa9800000 ∨ (imm7 ⇐ 15) ∨ ((r2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (r1 ∧ 31))
     }
 
-    fn ldp_pair_post(int r1, int r2) → void {
+    fn ldp_pair_post(signed r1, signed r2) → void {
         # ldp x(r1), x(r2), [sp], #16
         self.emit(0xa8c00000 ∨ (2 ⇐ 15) ∨ ((r2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (r1 ∧ 31))
     }
 
     fn mov_fp_sp() → void then self.emit(0x910003fd)
 
-    fn add_imm(int rd, int rn, int imm12) → void then self.emit(0x91000000 ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn add_imm(signed rd, signed rn, signed imm12) → void then self.emit(0x91000000 ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn sub_imm(int rd, int rn, int imm12) → void then self.emit(0xd1000000 ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn sub_imm(signed rd, signed rn, signed imm12) → void then self.emit(0xd1000000 ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn add_offset(int rd, int rn, int offset, int scratch) → void {
+    fn add_offset(signed rd, signed rn, signed offset, signed scratch) → void {
         if offset ≽ 0 and offset ≺ 4096 then self.add_imm(rd, rn, offset)
         else {
             self.mov_imm64(scratch, offset)
@@ -125,7 +125,7 @@ class FuncEmitter {
         }
     }
 
-    fn sub_sp(int bytes, int scratch) → void {
+    fn sub_sp(signed bytes, signed scratch) → void {
         if bytes ≡ 0 then return
 
         if bytes ≻ 0 and bytes ≺ 4096 then self.sub_imm(SP, SP, bytes)
@@ -137,13 +137,13 @@ class FuncEmitter {
         }
     }
 
-    fn add_sp(int bytes, int scratch) → void {
+    fn add_sp(signed bytes, signed scratch) → void {
         if bytes ≡ 0 then return
 
         self.add_offset(SP, SP, bytes, scratch)
     }
 
-    fn load_frame_u64(int rd, int off) → void {
+    fn load_frame_u64(signed rd, signed off) → void {
         if off ≽ 0 and off ≺ 4096 * 8 and off ∧ 7 ≡ 0 then self.ldr_uoff(8, rd, SP, off)
         else {
             self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
@@ -151,7 +151,7 @@ class FuncEmitter {
         }
     }
 
-    fn store_frame_u64(int rt, int off) → void {
+    fn store_frame_u64(signed rt, signed off) → void {
         if off ≽ 0 and off ≺ 4096 * 8 and off ∧ 7 ≡ 0 then self.str_uoff(8, rt, SP, off)
         else {
             self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
@@ -159,7 +159,7 @@ class FuncEmitter {
         }
     }
 
-    fn load_mem(int sz, int rt, int base, int disp) → void {
+    fn load_mem(signed sz, signed rt, signed base, signed disp) → void {
         if disp ≽ 0 and disp ≺ 4096 * sz and disp % sz ≡ 0 then self.ldr_uoff(sz, rt, base, disp)
         else {
             self.mov_imm64(ADDR_SCRATCH0, disp)
@@ -168,7 +168,7 @@ class FuncEmitter {
         }
     }
 
-    fn store_mem(int sz, int rt, int base, int disp) → void {
+    fn store_mem(signed sz, signed rt, signed base, signed disp) → void {
         if disp ≽ 0 and disp ≺ 4096 * sz and disp % sz ≡ 0 then self.str_uoff(sz, rt, base, disp)
         else {
             self.mov_imm64(ADDR_SCRATCH0, disp)
@@ -177,22 +177,22 @@ class FuncEmitter {
         }
     }
 
-    fn mov_x64(int rd, int rm) → void {
+    fn mov_x64(signed rd, signed rm) → void {
         # orr x(rd), xzr, x(rm)
         self.emit(0xaa0003e0 ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
     }
 
-    fn mov_w32(int rd, int rm) → void then self.emit(0x2a0003e0 ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
+    fn mov_w32(signed rd, signed rm) → void then self.emit(0x2a0003e0 ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
 
-    fn movz(int rd, int imm16, int hw) → void then self.emit(0xd2800000 ∨ ((hw ∧ 3) ⇐ 21) ∨ ((imm16 ∧ 0xFFFF) ⇐ 5) ∨ (rd ∧ 31))
+    fn movz(signed rd, signed imm16, signed hw) → void then self.emit(0xd2800000 ∨ ((hw ∧ 3) ⇐ 21) ∨ ((imm16 ∧ 0xFFFF) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn movk(int rd, int imm16, int hw) → void then self.emit(0xf2800000 ∨ ((hw ∧ 3) ⇐ 21) ∨ ((imm16 ∧ 0xFFFF) ⇐ 5) ∨ (rd ∧ 31))
+    fn movk(signed rd, signed imm16, signed hw) → void then self.emit(0xf2800000 ∨ ((hw ∧ 3) ⇐ 21) ∨ ((imm16 ∧ 0xFFFF) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn mov_imm64(int rd, int value) → void {
+    fn mov_imm64(signed rd, signed value) → void {
         mut bool emitted ← false
 
         for range 0 ‥ 4 let hw {
-            let int bits ← (value ⇒ (hw * 16)) ∧ 0xFFFF
+            let signed bits ← (value ⇒ (hw * 16)) ∧ 0xFFFF
 
             if bits ≢ 0 {
                 if ¬ emitted {
@@ -206,9 +206,9 @@ class FuncEmitter {
         if ¬ emitted then self.movz(rd, 0, 0)
     }
 
-    fn ldr_uoff(int size, int rt, int rn, int off) → void {
-        mut int base ← 0xf9400000
-        mut int scale ← 8
+    fn ldr_uoff(signed size, signed rt, signed rn, signed off) → void {
+        mut signed base ← 0xf9400000
+        mut signed scale ← 8
 
         if size ≡ 1 {
             base ← 0x39400000
@@ -223,13 +223,13 @@ class FuncEmitter {
             scale ← 4
         }
 
-        let int imm12 ← (off / scale) ∧ 0xFFF
+        let signed imm12 ← (off / scale) ∧ 0xFFF
         self.emit(base ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
     }
 
-    fn str_uoff(int size, int rt, int rn, int off) → void {
-        mut int base ← 0xf9000000
-        mut int scale ← 8
+    fn str_uoff(signed size, signed rt, signed rn, signed off) → void {
+        mut signed base ← 0xf9000000
+        mut signed scale ← 8
 
         if size ≡ 1 {
             base ← 0x39000000
@@ -244,272 +244,272 @@ class FuncEmitter {
             scale ← 4
         }
 
-        let int imm12 ← (off / scale) ∧ 0xFFF
+        let signed imm12 ← (off / scale) ∧ 0xFFF
         self.emit(base ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
     }
 
-    fn add_reg(int sf, int rd, int rn, int rm) → void then self.emit(0x0b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn add_reg(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x0b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn adds_reg(int sf, int rd, int rn, int rm) → void then self.emit(0x2b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn adds_reg(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x2b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn adc_reg(int rd, int rn, int rm) → void then self.emit(0x9a000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn adc_reg(signed rd, signed rn, signed rm) → void then self.emit(0x9a000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn adcs_reg(int rd, int rn, int rm) → void then self.emit(0xba000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn adcs_reg(signed rd, signed rn, signed rm) → void then self.emit(0xba000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn sub_reg(int sf, int rd, int rn, int rm) → void then self.emit(0x4b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn sub_reg(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x4b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn subs_reg(int sf, int rd, int rn, int rm) → void then self.emit(0x6b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn subs_reg(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x6b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn sbc_reg(int rd, int rn, int rm) → void then self.emit(0xda000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn sbc_reg(signed rd, signed rn, signed rm) → void then self.emit(0xda000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn sbcs_reg(int rd, int rn, int rm) → void then self.emit(0xfa000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn sbcs_reg(signed rd, signed rn, signed rm) → void then self.emit(0xfa000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn add_imm_w(int sf, int rd, int rn, int imm12, bool shift12) → void {
-        let int sh ← when shift12 then 1 else 0
+    fn add_imm_w(signed sf, signed rd, signed rn, signed imm12, bool shift12) → void {
+        let signed sh ← when shift12 then 1 else 0
         self.emit(0x11000000 ∨ (sf ⇐ 31) ∨ (sh ⇐ 22) ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
     }
 
-    fn adds_imm_w(int sf, int rd, int rn, int imm12, bool shift12) → void {
-        let int sh ← when shift12 then 1 else 0
+    fn adds_imm_w(signed sf, signed rd, signed rn, signed imm12, bool shift12) → void {
+        let signed sh ← when shift12 then 1 else 0
         self.emit(0x31000000 ∨ (sf ⇐ 31) ∨ (sh ⇐ 22) ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
     }
 
-    fn sub_imm_w(int sf, int rd, int rn, int imm12, bool shift12) → void {
-        let int sh ← when shift12 then 1 else 0
+    fn sub_imm_w(signed sf, signed rd, signed rn, signed imm12, bool shift12) → void {
+        let signed sh ← when shift12 then 1 else 0
         self.emit(0x51000000 ∨ (sf ⇐ 31) ∨ (sh ⇐ 22) ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
     }
 
-    fn subs_imm_w(int sf, int rd, int rn, int imm12, bool shift12) → void {
-        let int sh ← when shift12 then 1 else 0
+    fn subs_imm_w(signed sf, signed rd, signed rn, signed imm12, bool shift12) → void {
+        let signed sh ← when shift12 then 1 else 0
         self.emit(0x71000000 ∨ (sf ⇐ 31) ∨ (sh ⇐ 22) ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
     }
 
-    fn cmp_imm(int sf, int rn, int imm12, bool shift12) → void then self.subs_imm_w(sf, XZR, rn, imm12, shift12)
+    fn cmp_imm(signed sf, signed rn, signed imm12, bool shift12) → void then self.subs_imm_w(sf, XZR, rn, imm12, shift12)
 
-    fn cmp_reg(int sf, int rn, int rm) → void then self.subs_reg(sf, XZR, rn, rm)
+    fn cmp_reg(signed sf, signed rn, signed rm) → void then self.subs_reg(sf, XZR, rn, rm)
 
     fn nop() → void then self.emit(0xd503201f)
 
-    fn align_to(int align_bytes) → void {
-        let int align_words ← align_bytes / 4
+    fn align_to(signed align_bytes) → void {
+        let signed align_words ← align_bytes / 4
 
         for ∞ while self.words.length() % align_words ≢ 0 {
             self.nop()
         }
     }
 
-    fn mul_reg(int sf, int rd, int rn, int rm) → void then self.emit(0x1b007c00 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn mul_reg(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x1b007c00 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn smulh(int rd, int rn, int rm) → void then self.emit(0x9b407c00 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn smulh(signed rd, signed rn, signed rm) → void then self.emit(0x9b407c00 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn umulh(int rd, int rn, int rm) → void then self.emit(0x9bc07c00 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn umulh(signed rd, signed rn, signed rm) → void then self.emit(0x9bc07c00 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn sdiv(int sf, int rd, int rn, int rm) → void then self.emit(0x1ac00c00 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn sdiv(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x1ac00c00 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn udiv(int sf, int rd, int rn, int rm) → void then self.emit(0x1ac00800 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn udiv(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x1ac00800 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn msub(int sf, int rd, int rn, int rm, int ra) → void then self.emit(0x1b008000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((ra ∧ 31) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn msub(signed sf, signed rd, signed rn, signed rm, signed ra) → void then self.emit(0x1b008000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((ra ∧ 31) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn madd64(int rd, int rn, int rm, int ra) → void then self.emit(0x9b000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((ra ∧ 31) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn madd64(signed rd, signed rn, signed rm, signed ra) → void then self.emit(0x9b000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((ra ∧ 31) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn asr_imm64(int rd, int rn, int shift) → void then self.emit(0x9340fc00 ∨ ((shift ∧ 63) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn asr_imm64(signed rd, signed rn, signed shift) → void then self.emit(0x9340fc00 ∨ ((shift ∧ 63) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn lsr_imm64(int rd, int rn, int shift) → void then self.emit(0xd340fc00 ∨ ((shift ∧ 63) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn lsr_imm64(signed rd, signed rn, signed shift) → void then self.emit(0xd340fc00 ∨ ((shift ∧ 63) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
     fn dmb_ish() → void then self.emit(0xd5033bbf)
 
     fn dmb_ishld() → void then self.emit(0xd50339bf)
 
-    fn ldrb_post1(int rt, int rn) → void then self.emit(0x38401400 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    fn ldrb_post1(signed rt, signed rn) → void then self.emit(0x38401400 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
 
-    fn strb_post1(int rt, int rn) → void then self.emit(0x38001400 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    fn strb_post1(signed rt, signed rn) → void then self.emit(0x38001400 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
 
-    fn and_reg(int sf, int rd, int rn, int rm) → void then self.emit(0x0a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn and_reg(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x0a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn orr_reg(int sf, int rd, int rn, int rm) → void then self.emit(0x2a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn orr_reg(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x2a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn eor_reg(int sf, int rd, int rn, int rm) → void then self.emit(0x4a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn eor_reg(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x4a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn mvn_reg(int sf, int rd, int rm) → void then self.emit(0x2a2003e0 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
+    fn mvn_reg(signed sf, signed rd, signed rm) → void then self.emit(0x2a2003e0 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
 
-    fn lslv(int sf, int rd, int rn, int rm) → void then self.emit(0x1ac02000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn lslv(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x1ac02000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn lsrv(int sf, int rd, int rn, int rm) → void then self.emit(0x1ac02400 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn lsrv(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x1ac02400 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn asrv(int sf, int rd, int rn, int rm) → void then self.emit(0x1ac02800 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn asrv(signed sf, signed rd, signed rn, signed rm) → void then self.emit(0x1ac02800 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn csel(int sf, int rd, int rn, int rm, int cond) → void then self.emit(0x1a800000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((cond ∧ 0xF) ⇐ 12) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn csel(signed sf, signed rd, signed rn, signed rm, signed cond) → void then self.emit(0x1a800000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((cond ∧ 0xF) ⇐ 12) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn cset(int rd, int cond) → void {
-        let int inv ← cond ⊻ 1
+    fn cset(signed rd, signed cond) → void {
+        let signed inv ← cond ⊻ 1
         self.emit(0x1a9f07e0 ∨ ((inv ∧ 0xF) ⇐ 12) ∨ (rd ∧ 31))
     }
 
-    fn uxtb(int rd, int rn) → void then self.emit(0x53001c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn uxtb(signed rd, signed rn) → void then self.emit(0x53001c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn uxth(int rd, int rn) → void then self.emit(0x53003c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn uxth(signed rd, signed rn) → void then self.emit(0x53003c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn sxtb(int rd, int rn) → void then self.emit(0x93401c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn sxtb(signed rd, signed rn) → void then self.emit(0x93401c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn sxth(int rd, int rn) → void then self.emit(0x93403c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn sxth(signed rd, signed rn) → void then self.emit(0x93403c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
-    fn sxtw(int rd, int rn) → void then self.emit(0x93407c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    fn sxtw(signed rd, signed rn) → void then self.emit(0x93407c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
 
     fn b_label(string label) → void {
-        let int idx ← self.words.length()
+        let signed idx ← self.words.length()
         self.emit(0x14000000)
         self.fixups.append(Fixup { word_idx ← idx, kind ← 0, rt ← 0, label ← label })
     }
 
-    fn cbnz_w32(int rt, string label) → void {
-        let int idx ← self.words.length()
+    fn cbnz_w32(signed rt, string label) → void {
+        let signed idx ← self.words.length()
         self.emit(0x35000000 ∨ (rt ∧ 31))
         self.fixups.append(Fixup { word_idx ← idx, kind ← 1, rt ← rt, label ← label })
     }
 
-    fn cbz_w32(int rt, string label) → void {
-        let int idx ← self.words.length()
+    fn cbz_w32(signed rt, string label) → void {
+        let signed idx ← self.words.length()
         self.emit(0x34000000 ∨ (rt ∧ 31))
         self.fixups.append(Fixup { word_idx ← idx, kind ← 3, rt ← rt, label ← label })
     }
 
-    fn cbnz(int sf, int rt, string label) → void {
+    fn cbnz(signed sf, signed rt, string label) → void {
         if sf ≡ 0 {
             self.cbnz_w32(rt, label)
             return
         }
 
-        let int idx ← self.words.length()
+        let signed idx ← self.words.length()
         self.emit(0xb5000000 ∨ (rt ∧ 31))
         self.fixups.append(Fixup { word_idx ← idx, kind ← 4, rt ← rt, label ← label })
     }
 
-    fn cbz(int sf, int rt, string label) → void {
+    fn cbz(signed sf, signed rt, string label) → void {
         if sf ≡ 0 {
             self.cbz_w32(rt, label)
             return
         }
 
-        let int idx ← self.words.length()
+        let signed idx ← self.words.length()
         self.emit(0xb4000000 ∨ (rt ∧ 31))
         self.fixups.append(Fixup { word_idx ← idx, kind ← 5, rt ← rt, label ← label })
     }
 
-    fn b_cond_label(int cond, string label) → void {
-        let int idx ← self.words.length()
+    fn b_cond_label(signed cond, string label) → void {
+        let signed idx ← self.words.length()
         self.emit(0x54000000 ∨ (cond ∧ 0xF))
         self.fixups.append(Fixup { word_idx ← idx, kind ← 2, rt ← cond, label ← label })
     }
 
-    fn bl_symbol(int base_byte_off, string symbol) → void {
-        let int reloc_off ← base_byte_off + self.words.length() * 4
+    fn bl_symbol(signed base_byte_off, string symbol) → void {
+        let signed reloc_off ← base_byte_off + self.words.length() * 4
         self.emit(0x94000000)
         self.relocs.append(macho.TextReloc { offset ← reloc_off, symbol ← symbol, kind ← macho.Arm64RelocKind.Branch26 })
     }
 
-    fn adrp_add_symbol(int base_byte_off, int rd, string symbol) → void {
-        let int adrp_off ← base_byte_off + self.words.length() * 4
+    fn adrp_add_symbol(signed base_byte_off, signed rd, string symbol) → void {
+        let signed adrp_off ← base_byte_off + self.words.length() * 4
         self.emit(0x90000000 ∨ (rd ∧ 31))
         self.relocs.append(macho.TextReloc { offset ← adrp_off, symbol ← symbol, kind ← macho.Arm64RelocKind.Page21 })
-        let int add_off ← base_byte_off + self.words.length() * 4
+        let signed add_off ← base_byte_off + self.words.length() * 4
         self.emit(0x91000000 ∨ ((rd ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
         self.relocs.append(macho.TextReloc { offset ← add_off, symbol ← symbol, kind ← macho.Arm64RelocKind.PageOff12 })
     }
 
-    fn blr(int rn) → void {
+    fn blr(signed rn) → void {
         self.emit(0xd63f0000 ∨ ((rn ∧ 31) ⇐ 5))
     }
 
-    fn fmov_from_gpr(bool is64, int fd, int rn) → void {
-        let int base ← when is64 then 0x9e670000 else 0x1e270000
+    fn fmov_from_gpr(bool is64, signed fd, signed rn) → void {
+        let signed base ← when is64 then 0x9e670000 else 0x1e270000
         self.emit(base ∨ ((rn ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn fmov_to_gpr(bool is64, int rd, int fn_reg) → void {
-        let int base ← when is64 then 0x9e660000 else 0x1e260000
+    fn fmov_to_gpr(bool is64, signed rd, signed fn_reg) → void {
+        let signed base ← when is64 then 0x9e660000 else 0x1e260000
         self.emit(base ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
     }
 
-    fn fmadd(bool is64, int fd, int fn_reg, int fm, int fa) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn fmadd(bool is64, signed fd, signed fn_reg, signed fm, signed fa) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1f000000 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fa ∧ 31) ⇐ 10) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn fadd(bool is64, int fd, int fn_reg, int fm) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn fadd(bool is64, signed fd, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e202800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn fsub(bool is64, int fd, int fn_reg, int fm) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn fsub(bool is64, signed fd, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e203800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn fmul(bool is64, int fd, int fn_reg, int fm) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn fmul(bool is64, signed fd, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e200800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn fdiv(bool is64, int fd, int fn_reg, int fm) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn fdiv(bool is64, signed fd, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e201800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn fcmp(bool is64, int fn_reg, int fm) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn fcmp(bool is64, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e202000 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5))
     }
 
-    fn fcvt_s_to_d(int dd, int sn) → void then self.emit(0x1e22c000 ∨ ((sn ∧ 31) ⇐ 5) ∨ (dd ∧ 31))
+    fn fcvt_s_to_d(signed dd, signed sn) → void then self.emit(0x1e22c000 ∨ ((sn ∧ 31) ⇐ 5) ∨ (dd ∧ 31))
 
-    fn fcvt_d_to_s(int sd, int dn) → void then self.emit(0x1e624000 ∨ ((dn ∧ 31) ⇐ 5) ∨ (sd ∧ 31))
+    fn fcvt_d_to_s(signed sd, signed dn) → void then self.emit(0x1e624000 ∨ ((dn ∧ 31) ⇐ 5) ∨ (sd ∧ 31))
 
-    fn fneg(bool is64, int fd, int fn_reg) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn fneg(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e214000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn frintn(bool is64, int fd, int fn_reg) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn frintn(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e244000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn frintp(bool is64, int fd, int fn_reg) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn frintp(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e24c000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn frintm(bool is64, int fd, int fn_reg) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn frintm(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e254000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn frintz(bool is64, int fd, int fn_reg) → void {
-        let int ft ← when is64 then 0x00400000 else 0
+    fn frintz(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
         self.emit(0x1e25c000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn scvtf(bool is64_fp, int sf, int fd, int rn) → void {
-        let int ft ← when is64_fp then 0x00400000 else 0
+    fn scvtf(bool is64_fp, signed sf, signed fd, signed rn) → void {
+        let signed ft ← when is64_fp then 0x00400000 else 0
         self.emit(0x1e220000 ∨ (sf ⇐ 31) ∨ ft ∨ ((rn ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn ucvtf(bool is64_fp, int sf, int fd, int rn) → void {
-        let int ft ← when is64_fp then 0x00400000 else 0
+    fn ucvtf(bool is64_fp, signed sf, signed fd, signed rn) → void {
+        let signed ft ← when is64_fp then 0x00400000 else 0
         self.emit(0x1e230000 ∨ (sf ⇐ 31) ∨ ft ∨ ((rn ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
     }
 
-    fn fcvtzs(int sf, bool is64_fp, int rd, int fn_reg) → void {
-        let int ft ← when is64_fp then 0x00400000 else 0
+    fn fcvtzs(signed sf, bool is64_fp, signed rd, signed fn_reg) → void {
+        let signed ft ← when is64_fp then 0x00400000 else 0
         self.emit(0x1e380000 ∨ (sf ⇐ 31) ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
     }
 
-    fn fcvtzu(int sf, bool is64_fp, int rd, int fn_reg) → void {
-        let int ft ← when is64_fp then 0x00400000 else 0
+    fn fcvtzu(signed sf, bool is64_fp, signed rd, signed fn_reg) → void {
+        let signed ft ← when is64_fp then 0x00400000 else 0
         self.emit(0x1e390000 ∨ (sf ⇐ 31) ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
     }
 
-    fn atomic_sz_bits(int sz) → int {
+    fn atomic_sz_bits(signed sz) → signed {
         if sz ≡ 1 ∴ 0
 
         if sz ≡ 2 ∴ 1
@@ -519,50 +519,50 @@ class FuncEmitter {
         return 3
     }
 
-    fn ldar(int sz, int rt, int rn) → void {
-        let int sb ← self.atomic_sz_bits(sz)
+    fn ldar(signed sz, signed rt, signed rn) → void {
+        let signed sb ← self.atomic_sz_bits(sz)
         self.emit((sb ⇐ 30) ∨ 0x08dffc00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
     }
 
-    fn stlr(int sz, int rt, int rn) → void {
-        let int sb ← self.atomic_sz_bits(sz)
+    fn stlr(signed sz, signed rt, signed rn) → void {
+        let signed sb ← self.atomic_sz_bits(sz)
         self.emit((sb ⇐ 30) ∨ 0x089ffc00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
     }
 
-    fn ldadd(int sz, bool acq, bool rel, int rs, int rt, int rn) → void {
-        let int sb ← self.atomic_sz_bits(sz)
-        let int ab ← when acq then 0x00800000 else 0
-        let int rb ← when rel then 0x00400000 else 0
+    fn ldadd(signed sz, bool acq, bool rel, signed rs, signed rt, signed rn) → void {
+        let signed sb ← self.atomic_sz_bits(sz)
+        let signed ab ← when acq then 0x00800000 else 0
+        let signed rb ← when rel then 0x00400000 else 0
         self.emit((sb ⇐ 30) ∨ 0x38200000 ∨ ab ∨ rb ∨ ((rs ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
     }
 
-    fn swp(int sz, bool acq, bool rel, int rs, int rt, int rn) → void {
-        let int sb ← self.atomic_sz_bits(sz)
-        let int ab ← when acq then 0x00800000 else 0
-        let int rb ← when rel then 0x00400000 else 0
+    fn swp(signed sz, bool acq, bool rel, signed rs, signed rt, signed rn) → void {
+        let signed sb ← self.atomic_sz_bits(sz)
+        let signed ab ← when acq then 0x00800000 else 0
+        let signed rb ← when rel then 0x00400000 else 0
         self.emit((sb ⇐ 30) ∨ 0x38208000 ∨ ab ∨ rb ∨ ((rs ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
     }
 
-    fn cas(int sz, bool acq, bool rel, int rs, int rt, int rn) → void {
+    fn cas(signed sz, bool acq, bool rel, signed rs, signed rt, signed rn) → void {
         # ARMv8.1-A LSE CAS: base 0x08a07c00, L=bit22 acquire, o0=bit15 release.
         # Rs is expected input and overwritten with the old memory value (Rt is unchanged).
-        let int sb ← self.atomic_sz_bits(sz)
-        let int lb ← when acq then 0x00400000 else 0
-        let int ob ← when rel then 0x00008000 else 0
+        let signed sb ← self.atomic_sz_bits(sz)
+        let signed lb ← when acq then 0x00400000 else 0
+        let signed ob ← when rel then 0x00008000 else 0
         self.emit((sb ⇐ 30) ∨ 0x08a07c00 ∨ lb ∨ ob ∨ ((rs ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
     }
 
-    fn ldr_q_uoff(int qt, int rn, int off) → void {
-        let int imm12 ← (off / 16) ∧ 0xFFF
+    fn ldr_q_uoff(signed qt, signed rn, signed off) → void {
+        let signed imm12 ← (off / 16) ∧ 0xFFF
         self.emit(0x3dc00000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (qt ∧ 31))
     }
 
-    fn str_q_uoff(int qt, int rn, int off) → void {
-        let int imm12 ← (off / 16) ∧ 0xFFF
+    fn str_q_uoff(signed qt, signed rn, signed off) → void {
+        let signed imm12 ← (off / 16) ∧ 0xFFF
         self.emit(0x3d800000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (qt ∧ 31))
     }
 
-    fn load_base_q_any(int qt, int base, int off) → void {
+    fn load_base_q_any(signed qt, signed base, signed off) → void {
         if off ≽ 0 and off ≺ 4096 * 16 and off ∧ 15 ≡ 0 then self.ldr_q_uoff(qt, base, off)
         else {
             self.add_offset(ADDR_SCRATCH1, base, off, ADDR_SCRATCH0)
@@ -570,7 +570,7 @@ class FuncEmitter {
         }
     }
 
-    fn store_base_q_any(int qt, int base, int off) → void {
+    fn store_base_q_any(signed qt, signed base, signed off) → void {
         if off ≽ 0 and off ≺ 4096 * 16 and off ∧ 15 ≡ 0 then self.str_q_uoff(qt, base, off)
         else {
             self.add_offset(ADDR_SCRATCH1, base, off, ADDR_SCRATCH0)
@@ -578,11 +578,11 @@ class FuncEmitter {
         }
     }
 
-    fn load_frame_q(int qt, int off) → void then self.load_base_q_any(qt, SP, off)
+    fn load_frame_q(signed qt, signed off) → void then self.load_base_q_any(qt, SP, off)
 
-    fn store_frame_q(int qt, int off) → void then self.store_base_q_any(qt, SP, off)
+    fn store_frame_q(signed qt, signed off) → void then self.store_base_q_any(qt, SP, off)
 
-    fn load_mem_q(int qt, int base, int disp) → void {
+    fn load_mem_q(signed qt, signed base, signed disp) → void {
         if disp ≡ 0 then self.ldr_q_uoff(qt, base, 0)
         else {
             self.mov_imm64(ADDR_SCRATCH0, disp)
@@ -591,7 +591,7 @@ class FuncEmitter {
         }
     }
 
-    fn store_mem_q(int qt, int base, int disp) → void {
+    fn store_mem_q(signed qt, signed base, signed disp) → void {
         if disp ≡ 0 then self.str_q_uoff(qt, base, 0)
         else {
             self.mov_imm64(ADDR_SCRATCH0, disp)
@@ -602,45 +602,45 @@ class FuncEmitter {
 
     fn ret() → void then self.emit(0xd65f03c0)
 
-    fn brk(int imm16) → void then self.emit(0xd4200000 ∨ ((imm16 ∧ 0xFFFF) ⇐ 5))
+    fn brk(signed imm16) → void then self.emit(0xd4200000 ∨ ((imm16 ∧ 0xFFFF) ⇐ 5))
 
     fn patch_labels() → void ⇥ string {
         for from self.fixups let fx {
-            let int target ← self.find_label(fx.label)
+            let signed target ← self.find_label(fx.label)
 
             if target ≺ 0 then throw "unresolved branch label: " + fx.label
 
-            let int delta ← target - fx.word_idx
+            let signed delta ← target - fx.word_idx
 
             if fx.kind ≡ 0 {
-                let int imm26 ← delta ∧ 0x03FFFFFF
+                let signed imm26 ← delta ∧ 0x03FFFFFF
                 self.words[fx.word_idx] ← 0x14000000 ∨ imm26
             }
             elif fx.kind ≡ 1 {
-                let int imm19 ← delta ∧ 0x7FFFF
+                let signed imm19 ← delta ∧ 0x7FFFF
                 self.words[fx.word_idx] ← 0x35000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 31)
             }
             elif fx.kind ≡ 3 {
-                let int imm19 ← delta ∧ 0x7FFFF
+                let signed imm19 ← delta ∧ 0x7FFFF
                 self.words[fx.word_idx] ← 0x34000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 31)
             }
             elif fx.kind ≡ 4 {
-                let int imm19 ← delta ∧ 0x7FFFF
+                let signed imm19 ← delta ∧ 0x7FFFF
                 self.words[fx.word_idx] ← 0xb5000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 31)
             }
             elif fx.kind ≡ 5 {
-                let int imm19 ← delta ∧ 0x7FFFF
+                let signed imm19 ← delta ∧ 0x7FFFF
                 self.words[fx.word_idx] ← 0xb4000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 31)
             }
             else {
-                let int imm19 ← delta ∧ 0x7FFFF
+                let signed imm19 ← delta ∧ 0x7FFFF
                 self.words[fx.word_idx] ← 0x54000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 0xF)
             }
         }
     }
 }
 
-fn arm_cmp_cond(string op) → int ⇥ string {
+fn arm_cmp_cond(string op) → signed ⇥ string {
     if op ≡ "eq" ∴ COND_EQ
 
     if op ≡ "ne" ∴ COND_NE
@@ -666,7 +666,7 @@ fn arm_cmp_cond(string op) → int ⇥ string {
 
 fn arm_cmp_is_signed(string op) → bool ∴ op ≡ "slt" or op ≡ "sle" or op ≡ "sgt" or op ≡ "sge"
 
-fn val_in_reg(mut FuncEmitter fe, opt.AllocPlan plan, string v, int scratch) → int {
+fn val_in_reg(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed scratch) → signed {
     if v ∈ plan.slot_load_alias ∴ plan.slot_load_alias[v]
 
     if v ∈ plan.val_reg ∴ plan.val_reg[v]
@@ -675,15 +675,15 @@ fn val_in_reg(mut FuncEmitter fe, opt.AllocPlan plan, string v, int scratch) →
     return scratch
 }
 
-fn dest_reg_or(opt.AllocPlan plan, string v, int scratch) → int {
+fn dest_reg_or(opt.AllocPlan plan, string v, signed scratch) → signed {
     if v ∈ plan.val_reg ∴ plan.val_reg[v]
 
     return scratch
 }
 
-fn load_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, int dst) → void {
+fn load_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed dst) → void {
     if v ∈ plan.slot_load_alias {
-        let int sreg ← plan.slot_load_alias[v]
+        let signed sreg ← plan.slot_load_alias[v]
 
         if sreg ≢ dst then fe.mov_x64(dst, sreg)
 
@@ -691,7 +691,7 @@ fn load_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, int dst) → void 
     }
 
     if v ∈ plan.val_reg {
-        let int rs ← plan.val_reg[v]
+        let signed rs ← plan.val_reg[v]
 
         if rs ≢ dst then fe.mov_x64(dst, rs)
 
@@ -701,9 +701,9 @@ fn load_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, int dst) → void 
     fe.load_frame_u64(dst, plan.val_stack[v])
 }
 
-fn store_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, int src) → void {
+fn store_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed src) → void {
     if v ∈ plan.val_reg {
-        let int rd ← plan.val_reg[v]
+        let signed rd ← plan.val_reg[v]
 
         if rd ≢ src then fe.mov_x64(rd, src)
 
@@ -713,14 +713,14 @@ fn store_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, int src) → void
     fe.store_frame_u64(src, plan.val_stack[v])
 }
 
-fn store_if_spilled(mut FuncEmitter fe, opt.AllocPlan plan, string v, int src) → void {
+fn store_if_spilled(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed src) → void {
     if ¬ (v ∈ plan.val_reg) then fe.store_frame_u64(src, plan.val_stack[v])
 }
 
 fn cse_non_imm12_consts(mut lir.LirFunc f) → void {
     mut map<string, string> entry_consts ← {}
     mut map<string, string> subst ← {}
-    let int entry_bi ← lir.find_block_idx(f, "bb0")
+    let signed entry_bi ← lir.find_block_idx(f, "bb0")
 
     if entry_bi ≽ 0 {
         mut lir.LirBlock eb ← f.blocks[entry_bi]
@@ -888,18 +888,18 @@ fn is_supported_ovf_subop(string s) → bool ∴ s ≡ "sadd.ovf" or s ≡ "ssub
 
 fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
     let map<string, string> val_types ← lir.collect_val_types(f)
-    mut map<string, int> use_counts ← {}
+    mut map<string, signed> use_counts ← {}
 
     for from f.blocks let blk {
         for from blk.insts let inst {
             for from lir.inst_used_vals(inst) let u {
-                let int prev ← when u ∈ use_counts then use_counts[u] else 0
+                let signed prev ← when u ∈ use_counts then use_counts[u] else 0
                 use_counts[u] ← prev + 1
             }
         }
 
         for from lir.term_used_vals(blk) let u {
-            let int prev ← when u ∈ use_counts then use_counts[u] else 0
+            let signed prev ← when u ∈ use_counts then use_counts[u] else 0
             use_counts[u] ← prev + 1
         }
     }
@@ -907,10 +907,10 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
     mut map<string, bool> elided ← {}
 
     for from f.blocks let blk {
-        mut int inst_count ← blk.insts.length()
+        mut signed inst_count ← blk.insts.length()
 
         if blk.term_op ≡ "br" and blk.term_a1.length() ≡ 0 and blk.term_a2.length() ≡ 0 and inst_count ≻ 0 {
-            let int cuc ← when blk.term_cond ∈ use_counts then use_counts[blk.term_cond] else 0
+            let signed cuc ← when blk.term_cond ∈ use_counts then use_counts[blk.term_cond] else 0
 
             if cuc ≡ 1 {
                 let lir.LirInst last ← blk.insts[inst_count - 1]
@@ -926,7 +926,7 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
             }
         }
 
-        mut int i ← 0
+        mut signed i ← 0
 
         for ∞ while i ≺ inst_count {
             if i + 2 ≺ inst_count {
@@ -937,8 +937,8 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
                 if s_inst.op ≡ "int" and s_inst.subop ≡ "sub" and (s_inst.res_tys[0] ≡ "i32" or s_inst.res_tys[0] ≡ "i64") and c_inst.op ≡ "cmp" and (c_inst.subop ≡ "uge" or c_inst.subop ≡ "ult") and c_inst.a ≡ s_inst.a and c_inst.b ≡ s_inst.b and sel_inst.op ≡ "select" {
                     let string sub_v ← s_inst.res_names[0]
                     let string cmp_v ← c_inst.res_names[0]
-                    let int sub_uc ← when sub_v ∈ use_counts then use_counts[sub_v] else 0
-                    let int cmp_uc ← when cmp_v ∈ use_counts then use_counts[cmp_v] else 0
+                    let signed sub_uc ← when sub_v ∈ use_counts then use_counts[sub_v] else 0
+                    let signed cmp_uc ← when cmp_v ∈ use_counts then use_counts[cmp_v] else 0
 
                     if sub_uc ≡ 1 and cmp_uc ≡ 1 and sel_inst.a ≡ cmp_v and ((sel_inst.b ≡ sub_v and sel_inst.c ≢ sub_v) or (sel_inst.c ≡ sub_v and sel_inst.b ≢ sub_v)) {
                         elided[sub_v] ← true
@@ -956,8 +956,8 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
                 if o_inst.op ≡ "int.ovf" and is_supported_ovf_subop(o_inst.subop) and o_inst.res_names.length() ≡ 2 and (o_inst.res_tys[0] ≡ "i32" or o_inst.res_tys[0] ≡ "i64") and sel_inst.op ≡ "select" {
                     let string res_v ← o_inst.res_names[0]
                     let string ovf_v ← o_inst.res_names[1]
-                    let int res_uc ← when res_v ∈ use_counts then use_counts[res_v] else 0
-                    let int ovf_uc ← when ovf_v ∈ use_counts then use_counts[ovf_v] else 0
+                    let signed res_uc ← when res_v ∈ use_counts then use_counts[res_v] else 0
+                    let signed ovf_uc ← when ovf_v ∈ use_counts then use_counts[ovf_v] else 0
 
                     if res_uc ≡ 1 and ovf_uc ≡ 1 and sel_inst.a ≡ ovf_v and ((sel_inst.b ≡ res_v and sel_inst.c ≢ res_v) or (sel_inst.c ≡ res_v and sel_inst.b ≢ res_v)) {
                         elided[res_v] ← true
@@ -974,7 +974,7 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
 
                 if c_inst.op ≡ "cmp" and ¬ lir.is_float_cmp_op(c_inst.subop) and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_wide128_ty(sel_inst.res_tys[0]) and (¬ (c_inst.a ∈ val_types) or ¬ lir.is_i128_ty(val_types[c_inst.a])) {
                     let string cmp_v ← c_inst.res_names[0]
-                    let int cmp_uc ← when cmp_v ∈ use_counts then use_counts[cmp_v] else 0
+                    let signed cmp_uc ← when cmp_v ∈ use_counts then use_counts[cmp_v] else 0
 
                     if cmp_uc ≡ 1 and sel_inst.a ≡ cmp_v {
                         elided[cmp_v] ← true
@@ -991,7 +991,7 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
     return elided
 }
 
-fn allocate_aarch64(lir.LirFunc f, list<int> block_order, map<string, bool> elided_vals) → opt.AllocPlan ⇥ string {
+fn allocate_aarch64(lir.LirFunc f, list<signed> block_order, map<string, bool> elided_vals) → opt.AllocPlan ⇥ string {
     mut bool has_call ← false
 
     for from f.blocks let b {
@@ -1000,7 +1000,7 @@ fn allocate_aarch64(lir.LirFunc f, list<int> block_order, map<string, bool> elid
         }
     }
 
-    mut int num_params ← 0
+    mut signed num_params ← 0
 
     for from f.param_tys let pty {
         if lir.is_i128_ty(pty) {
@@ -1010,17 +1010,17 @@ fn allocate_aarch64(lir.LirFunc f, list<int> block_order, map<string, bool> elid
         elif ¬ lir.is_fp_or_vec_ty(pty) and num_params ≺ 8 then num_params ↑
     }
 
-    mut int num_rets ← 0
+    mut signed num_rets ← 0
 
     for from f.ret_tys let rty {
         if lir.is_i128_ty(rty) then num_rets ← num_rets + 2
         elif ¬ lir.is_fp_or_vec_ty(rty) then num_rets ↑
     }
 
-    mut list<int> reg_pool ← []
+    mut list<signed> reg_pool ← []
 
     if ¬ has_call {
-        mut int r ← 8
+        mut signed r ← 8
 
         for ∞ while r ≽ num_params {
             if r ≢ 0 and r ≽ num_rets then reg_pool.append(r)
@@ -1029,7 +1029,7 @@ fn allocate_aarch64(lir.LirFunc f, list<int> block_order, map<string, bool> elid
         }
     }
 
-    let list<int> callee_saved ← [19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+    let list<signed> callee_saved ← [19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
 
     for from callee_saved let r {
         reg_pool.append(r)
@@ -1038,16 +1038,16 @@ fn allocate_aarch64(lir.LirFunc f, list<int> block_order, map<string, bool> elid
     return opt.allocate_optimized(f, block_order, reg_pool, callee_saved, 4, elided_vals, true)
 }
 
-fn resolve_jump_target(lir.LirFunc f, map<string, int> block_idx, bool opt_basic, string target) → string {
+fn resolve_jump_target(lir.LirFunc f, map<string, signed> block_idx, bool opt_basic, string target) → string {
     if ¬ opt_basic ∴ target
 
     mut string cur ← target
-    mut int hops ← 0
+    mut signed hops ← 0
 
     for ∞ while hops ≺ 8 {
         if ¬ (cur ∈ block_idx) then break
 
-        let int bi ← block_idx[cur]
+        let signed bi ← block_idx[cur]
         let lir.LirBlock blk ← f.blocks[bi]
 
         if blk.insts.length() ≡ 0 and blk.param_names.length() ≡ 0 and blk.term_op ≡ "jmp" and blk.term_a1.length() ≡ 0 and blk.term_t1 ≢ cur {
@@ -1060,7 +1060,7 @@ fn resolve_jump_target(lir.LirFunc f, map<string, int> block_idx, bool opt_basic
     return cur
 }
 
-fn emit_cond_branch_with_fallthrough(mut FuncEmitter fe, int cond, string then_bb, string else_bb, string next_bb) → void {
+fn emit_cond_branch_with_fallthrough(mut FuncEmitter fe, signed cond, string then_bb, string else_bb, string next_bb) → void {
     if then_bb ≡ next_bb and else_bb ≢ next_bb then fe.b_cond_label(invert_cond(cond), "L_" + else_bb)
     else {
         fe.b_cond_label(cond, "L_" + then_bb)
@@ -1069,10 +1069,10 @@ fn emit_cond_branch_with_fallthrough(mut FuncEmitter fe, int cond, string then_b
     }
 }
 
-fn coalesced_promoted_store_dst(list<lir.LirInst> insts, int store_idx, int inst_count, string val_name, opt.AllocPlan plan) → int {
+fn coalesced_promoted_store_dst(list<lir.LirInst> insts, signed store_idx, signed inst_count, string val_name, opt.AllocPlan plan) → signed {
     if store_idx ≽ inst_count ∴ -1
 
-    let int uc ← when val_name ∈ plan.val_use_counts then plan.val_use_counts[val_name] else 0
+    let signed uc ← when val_name ∈ plan.val_use_counts then plan.val_use_counts[val_name] else 0
 
     if uc ≢ 1 ∴ -1
 
@@ -1087,8 +1087,8 @@ fn coalesced_promoted_store_dst(list<lir.LirInst> insts, int store_idx, int inst
     return -1
 }
 
-fn emit_int_add_sub_mul(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string subop, int sf, string lhs, string rhs, int dst) → void ⇥ string {
-    let int r_lhs ← val_in_reg(mut fe, plan, lhs, SCRATCH0)
+fn emit_int_add_sub_mul(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string subop, signed sf, string lhs, string rhs, signed dst) → void ⇥ string {
+    let signed r_lhs ← val_in_reg(mut fe, plan, lhs, SCRATCH0)
 
     if (subop ≡ "add" or subop ≡ "sub") and rhs ∈ imm_consts {
         let Imm12 imm ← imm_consts[rhs]
@@ -1100,7 +1100,7 @@ fn emit_int_add_sub_mul(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm1
         return
     }
 
-    let int r_rhs ← val_in_reg(mut fe, plan, rhs, SCRATCH1)
+    let signed r_rhs ← val_in_reg(mut fe, plan, rhs, SCRATCH1)
 
     if subop ≡ "add" then fe.add_reg(sf, dst, r_lhs, r_rhs)
     elif subop ≡ "sub" then fe.sub_reg(sf, dst, r_lhs, r_rhs)
@@ -1108,10 +1108,10 @@ fn emit_int_add_sub_mul(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm1
     else then throw "unsupported int op in AArch64: " + subop
 }
 
-fn emit_int_cmp(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string subop, string lhs, string rhs) → int ⇥ string {
+fn emit_int_cmp(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string subop, string lhs, string rhs) → signed ⇥ string {
     let string ty ← plan.val_types[lhs]
-    let int sf ← when lir.ty_is64(ty) then 1 else 0
-    let int cond ← arm_cmp_cond(subop)
+    let signed sf ← when lir.ty_is64(ty) then 1 else 0
+    let signed cond ← arm_cmp_cond(subop)
 
     if ty ≡ "i8" or ty ≡ "i16" {
         load_val(mut fe, plan, lhs, SCRATCH0)
@@ -1141,7 +1141,7 @@ fn emit_int_cmp(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_c
         fe.cmp_reg(sf, SCRATCH0, SCRATCH1)
     }
     else {
-        let int r_lhs ← val_in_reg(mut fe, plan, lhs, SCRATCH0)
+        let signed r_lhs ← val_in_reg(mut fe, plan, lhs, SCRATCH0)
 
         if rhs ∈ imm_consts {
             let Imm12 imm ← imm_consts[rhs]
@@ -1152,18 +1152,18 @@ fn emit_int_cmp(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_c
             }
         }
 
-        let int r_rhs ← val_in_reg(mut fe, plan, rhs, SCRATCH1)
+        let signed r_rhs ← val_in_reg(mut fe, plan, rhs, SCRATCH1)
         fe.cmp_reg(sf, r_lhs, r_rhs)
     }
 
     return cond
 }
 
-fn emit_fused_bin_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string ovf_subop, string lhs, string rhs, string res_val, int flag_cond, string sel_val, string sel_ty, string when_true, string when_false, int coalesced_dst) → void {
-    let int sf ← when lir.ty_is64(sel_ty) then 1 else 0
+fn emit_fused_bin_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string ovf_subop, string lhs, string rhs, string res_val, signed flag_cond, string sel_val, string sel_ty, string when_true, string when_false, signed coalesced_dst) → void {
+    let signed sf ← when lir.ty_is64(sel_ty) then 1 else 0
     let string other_val ← when when_true ≡ res_val then when_false else when_true
-    let int r_lhs ← val_in_reg(mut fe, plan, lhs, SCRATCH0)
-    let int r_other ← val_in_reg(mut fe, plan, other_val, SCRATCH3)
+    let signed r_lhs ← val_in_reg(mut fe, plan, lhs, SCRATCH0)
+    let signed r_other ← val_in_reg(mut fe, plan, other_val, SCRATCH3)
     mut bool used_imm ← false
 
     if rhs ∈ imm_consts {
@@ -1178,13 +1178,13 @@ fn emit_fused_bin_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm
     }
 
     if ¬ used_imm {
-        let int r_rhs ← val_in_reg(mut fe, plan, rhs, SCRATCH1)
+        let signed r_rhs ← val_in_reg(mut fe, plan, rhs, SCRATCH1)
 
         if ovf_subop ≡ "sadd.ovf" or ovf_subop ≡ "uadd.ovf" then fe.adds_reg(sf, SCRATCH2, r_lhs, r_rhs)
         else then fe.subs_reg(sf, SCRATCH2, r_lhs, r_rhs)
     }
 
-    let int r_out ← when coalesced_dst ≽ 0 then coalesced_dst else dest_reg_or(plan, sel_val, SCRATCH2)
+    let signed r_out ← when coalesced_dst ≽ 0 then coalesced_dst else dest_reg_or(plan, sel_val, SCRATCH2)
 
     if when_true ≡ res_val then fe.csel(sf, r_out, SCRATCH2, r_other, flag_cond)
     else then fe.csel(sf, r_out, r_other, SCRATCH2, flag_cond)
@@ -1192,18 +1192,18 @@ fn emit_fused_bin_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm
     if coalesced_dst ≺ 0 then store_if_spilled(mut fe, plan, sel_val, r_out)
 }
 
-fn emit_fused_cmp_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string cmp_subop, string lhs, string rhs, string sel_val, string sel_ty, string when_true, string when_false, int coalesced_dst) → void ⇥ string {
-    let int sf ← when lir.ty_is64(sel_ty) then 1 else 0
-    let int cond ← emit_int_cmp(mut fe, plan, imm_consts, cmp_subop, lhs, rhs)
-    let int r_t ← val_in_reg(mut fe, plan, when_true, SCRATCH2)
-    let int r_f ← val_in_reg(mut fe, plan, when_false, SCRATCH3)
-    let int r_out ← when coalesced_dst ≽ 0 then coalesced_dst else dest_reg_or(plan, sel_val, SCRATCH0)
+fn emit_fused_cmp_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string cmp_subop, string lhs, string rhs, string sel_val, string sel_ty, string when_true, string when_false, signed coalesced_dst) → void ⇥ string {
+    let signed sf ← when lir.ty_is64(sel_ty) then 1 else 0
+    let signed cond ← emit_int_cmp(mut fe, plan, imm_consts, cmp_subop, lhs, rhs)
+    let signed r_t ← val_in_reg(mut fe, plan, when_true, SCRATCH2)
+    let signed r_f ← val_in_reg(mut fe, plan, when_false, SCRATCH3)
+    let signed r_out ← when coalesced_dst ≽ 0 then coalesced_dst else dest_reg_or(plan, sel_val, SCRATCH0)
     fe.csel(sf, r_out, r_t, r_f, cond)
 
     if coalesced_dst ≺ 0 then store_if_spilled(mut fe, plan, sel_val, r_out)
 }
 
-fn emit_loc_move(mut FuncEmitter fe, int src, int dst) → void {
+fn emit_loc_move(mut FuncEmitter fe, signed src, signed dst) → void {
     if src ≡ dst then return
 
     if src ≺ 1024 and dst ≺ 1024 then fe.mov_x64(dst, src)
@@ -1216,22 +1216,22 @@ fn emit_loc_move(mut FuncEmitter fe, int src, int dst) → void {
 }
 
 fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> dst_names, list<string> src_names) → void {
-    let int n ← src_names.length()
+    let signed n ← src_names.length()
 
     if n ≡ 0 then return
 
-    mut list<int> srcs ← []
-    mut list<int> dsts ← []
-    mut list<int> vsrcs ← []
-    mut list<int> vdsts ← []
+    mut list<signed> srcs ← []
+    mut list<signed> dsts ← []
+    mut list<signed> vsrcs ← []
+    mut list<signed> vdsts ← []
 
     for range 0 ‥ n let i {
         let string sn ← src_names[i]
         let string dn ← dst_names[i]
 
         if lir.is_wide128_ty(plan.val_types[dn]) {
-            let int so ← plan.val_stack[sn]
-            let int doff ← plan.val_stack[dn]
+            let signed so ← plan.val_stack[sn]
+            let signed doff ← plan.val_stack[dn]
 
             if so ≢ doff {
                 vsrcs.append(so)
@@ -1239,13 +1239,13 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
             }
         }
         else {
-            mut int sloc ← 0
+            mut signed sloc ← 0
 
             if sn ∈ plan.slot_load_alias then sloc ← plan.slot_load_alias[sn]
             elif sn ∈ plan.val_reg then sloc ← plan.val_reg[sn]
             else then sloc ← 1024 + plan.val_stack[sn]
 
-            let int dloc ← when dn ∈ plan.val_reg then plan.val_reg[dn] else 1024 + plan.val_stack[dn]
+            let signed dloc ← when dn ∈ plan.val_reg then plan.val_reg[dn] else 1024 + plan.val_stack[dn]
 
             if sloc ≢ dloc {
                 srcs.append(sloc)
@@ -1266,7 +1266,7 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
         for range 0 ‥ vsrcs.length() let i {
             if vdone[i] then continue
 
-            let int d ← vdsts[i]
+            let signed d ← vdsts[i]
             mut bool blocked ← false
 
             for range 0 ‥ vsrcs.length() let j {
@@ -1290,7 +1290,7 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
 
         if vprogress then continue
 
-        mut int vcyc ← -1
+        mut signed vcyc ← -1
 
         for range 0 ‥ vsrcs.length() let i {
             if ¬ vdone[i] {
@@ -1301,7 +1301,7 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
 
         if vcyc ≺ 0 then break
 
-        let int vsaved ← vsrcs[vcyc]
+        let signed vsaved ← vsrcs[vcyc]
         fe.load_frame_q(VEC_SCRATCH1, vsaved)
 
         for range 0 ‥ vsrcs.length() let j {
@@ -1321,7 +1321,7 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
         for range 0 ‥ srcs.length() let i {
             if done[i] then continue
 
-            let int d ← dsts[i]
+            let signed d ← dsts[i]
             mut bool blocked ← false
 
             for range 0 ‥ srcs.length() let j {
@@ -1340,7 +1340,7 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
 
         if progress then continue
 
-        mut int cyc ← -1
+        mut signed cyc ← -1
 
         for range 0 ‥ srcs.length() let i {
             if ¬ done[i] {
@@ -1351,7 +1351,7 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
 
         if cyc ≺ 0 then break
 
-        let int saved ← srcs[cyc]
+        let signed saved ← srcs[cyc]
         emit_loc_move(mut fe, saved, SCRATCH2)
 
         for range 0 ‥ srcs.length() let j {
@@ -1361,17 +1361,17 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
 }
 
 class DarwinArgPlan {
-    mut list<int> kinds
-    mut list<int> locs
-    mut int aligned_stack_bytes
+    mut list<signed> kinds
+    mut list<signed> locs
+    mut signed aligned_stack_bytes
 }
 
 fn compute_darwin_args(list<string> param_tys) → DarwinArgPlan ⇥ string {
-    mut list<int> kinds ← []
-    mut list<int> locs ← []
-    mut int next_gpr ← 0
-    mut int next_fp ← 0
-    mut int nsaa ← 0
+    mut list<signed> kinds ← []
+    mut list<signed> locs ← []
+    mut signed next_gpr ← 0
+    mut signed next_fp ← 0
+    mut signed nsaa ← 0
 
     for from param_tys let ty {
         if lir.is_fp_or_vec_ty(ty) {
@@ -1381,8 +1381,8 @@ fn compute_darwin_args(list<string> param_tys) → DarwinArgPlan ⇥ string {
                 next_fp ↑
             }
             else {
-                let int sz ← lir.ty_byte_size(ty)
-                let int off ← lir.align_up(nsaa, sz)
+                let signed sz ← lir.ty_byte_size(ty)
+                let signed off ← lir.align_up(nsaa, sz)
                 kinds.append(2)
                 locs.append(off)
                 nsaa ← off + sz
@@ -1396,7 +1396,7 @@ fn compute_darwin_args(list<string> param_tys) → DarwinArgPlan ⇥ string {
             }
             else {
                 next_gpr ← 8
-                let int off ← lir.align_up(nsaa, 16)
+                let signed off ← lir.align_up(nsaa, 16)
                 kinds.append(2)
                 locs.append(off)
                 nsaa ← off + 16
@@ -1408,8 +1408,8 @@ fn compute_darwin_args(list<string> param_tys) → DarwinArgPlan ⇥ string {
             next_gpr ↑
         }
         else {
-            let int sz ← lir.ty_byte_size(ty)
-            let int off ← lir.align_up(nsaa, sz)
+            let signed sz ← lir.ty_byte_size(ty)
+            let signed off ← lir.align_up(nsaa, sz)
             kinds.append(2)
             locs.append(off)
             nsaa ← off + sz
@@ -1419,8 +1419,8 @@ fn compute_darwin_args(list<string> param_tys) → DarwinArgPlan ⇥ string {
     return DarwinArgPlan { kinds ← kinds, locs ← locs, aligned_stack_bytes ← lir.align_up(nsaa, 16) }
 }
 
-fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_tys_map) → int ⇥ string {
-    mut int max_bytes ← 0
+fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_tys_map) → signed ⇥ string {
+    mut signed max_bytes ← 0
 
     for from func.blocks let blk {
         for from blk.insts let inst {
@@ -1460,8 +1460,8 @@ fn load_call_args_darwin(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ca
                 fe.store_mem(8, SCRATCH1, SP, ap.locs[aidx] + 8)
             }
             else {
-                let int sz ← lir.ty_byte_size(aty)
-                let int r ← val_in_reg(mut fe, plan, call_args[aidx], SCRATCH0)
+                let signed sz ← lir.ty_byte_size(aty)
+                let signed r ← val_in_reg(mut fe, plan, call_args[aidx], SCRATCH0)
                 fe.store_mem(sz, r, SP, ap.locs[aidx])
             }
         }
@@ -1469,14 +1469,14 @@ fn load_call_args_darwin(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ca
 
     # 2. Populate GPR (x0..x7) and FP/SIMD (s0..s7 / d0..d7 / q0..q7) argument registers.
     for range 0 ‥ call_args.length() let aidx {
-        let int k ← ap.kinds[aidx]
+        let signed k ← ap.kinds[aidx]
 
         if k ≡ 1 {
             let string aty ← callee_ptys[aidx]
 
             if lir.is_v128_ty(aty) then fe.load_frame_q(ap.locs[aidx], plan.val_stack[call_args[aidx]])
             else {
-                let int r ← val_in_reg(mut fe, plan, call_args[aidx], SCRATCH0)
+                let signed r ← val_in_reg(mut fe, plan, call_args[aidx], SCRATCH0)
                 fe.fmov_from_gpr(aty ≡ "f64", ap.locs[aidx], r)
             }
         }
@@ -1486,8 +1486,8 @@ fn load_call_args_darwin(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ca
 }
 
 fn store_call_results_darwin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void {
-    mut int next_gpr ← 0
-    mut int next_fp ← 0
+    mut signed next_gpr ← 0
+    mut signed next_fp ← 0
 
     for range 0 ‥ inst.res_names.length() let ridx {
         let string rv ← inst.res_names[ridx]
@@ -1502,7 +1502,7 @@ fn store_call_results_darwin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst
             next_gpr ← next_gpr + 2
         }
         elif lir.is_float_ty(rty) {
-            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.fmov_to_gpr(rty ≡ "f64", dst, next_fp)
             store_if_spilled(mut fe, plan, rv, dst)
             next_fp ↑
@@ -1514,7 +1514,7 @@ fn store_call_results_darwin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst
     }
 }
 
-fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, int delta) → void {
+fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, signed delta) → void {
     if delta ≼ 0 then return
 
     for from func.slots let sl {
@@ -1543,8 +1543,8 @@ fn lower_float_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) →
     if ¬ lir.is_float_ty(ty) then throw "non-float type in float op: " + ty
 
     let bool is64 ← ty ≡ "f64"
-    let int r_lhs ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-    let int r_rhs ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+    let signed r_lhs ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let signed r_rhs ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
     fe.fmov_from_gpr(is64, FP_SCRATCH0, r_lhs)
     fe.fmov_from_gpr(is64, FP_SCRATCH1, r_rhs)
 
@@ -1556,12 +1556,12 @@ fn lower_float_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) →
         default then throw "unsupported float op in AArch64: " + inst.subop
     }
 
-    let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+    let signed dst ← dest_reg_or(plan, rv, SCRATCH2)
     fe.fmov_to_gpr(is64, dst, FP_SCRATCH2)
     store_if_spilled(mut fe, plan, rv, dst)
 }
 
-fn arm_float_cmp_cond(string op) → int ⇥ string {
+fn arm_float_cmp_cond(string op) → signed ⇥ string {
     switch op {
         case "feq" then return COND_EQ
         case "fne" then return COND_NE
@@ -1580,18 +1580,18 @@ fn lower_float_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) →
     if ¬ lir.is_float_ty(ty) then throw "non-float operand in float cmp: " + ty
 
     let bool is64 ← ty ≡ "f64"
-    let int r_lhs ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-    let int r_rhs ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+    let signed r_lhs ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let signed r_rhs ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
     fe.fmov_from_gpr(is64, FP_SCRATCH0, r_lhs)
     fe.fmov_from_gpr(is64, FP_SCRATCH1, r_rhs)
     fe.fcmp(is64, FP_SCRATCH0, FP_SCRATCH1)
-    let int cond ← arm_float_cmp_cond(inst.subop)
-    let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+    let signed cond ← arm_float_cmp_cond(inst.subop)
+    let signed dst ← dest_reg_or(plan, rv, SCRATCH2)
     fe.cset(dst, cond)
     store_if_spilled(mut fe, plan, rv, dst)
 }
 
-fn emit_trap_call(mut FuncEmitter fe, int base_byte_off, string kind_name, int site) → void {
+fn emit_trap_call(mut FuncEmitter fe, signed base_byte_off, string kind_name, signed site) → void {
     fe.mov_imm64(0, 0)
     fe.mov_imm64(1, lir.trap_code(kind_name))
     fe.mov_imm64(2, site)
@@ -1599,22 +1599,22 @@ fn emit_trap_call(mut FuncEmitter fe, int base_byte_off, string kind_name, int s
     fe.brk(1)
 }
 
-fn mask_narrow(mut FuncEmitter fe, string ty, int r) → void {
+fn mask_narrow(mut FuncEmitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.uxtb(r, r)
     elif ty ≡ "i16" then fe.uxth(r, r)
 }
 
-fn sign_ext_narrow(mut FuncEmitter fe, string ty, int r) → void {
+fn sign_ext_narrow(mut FuncEmitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.sxtb(r, r)
     elif ty ≡ "i16" then fe.sxth(r, r)
 }
 
-fn zero_ext_narrow(mut FuncEmitter fe, string ty, int r) → void {
+fn zero_ext_narrow(mut FuncEmitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.uxtb(r, r)
     elif ty ≡ "i16" then fe.uxth(r, r)
 }
 
-fn sign_ext_to_64(mut FuncEmitter fe, string ty, int r) → void {
+fn sign_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
     switch ty {
         case "i8" then fe.sxtb(r, r)
         case "i16" then fe.sxth(r, r)
@@ -1622,7 +1622,7 @@ fn sign_ext_to_64(mut FuncEmitter fe, string ty, int r) → void {
     }
 }
 
-fn zero_ext_to_64(mut FuncEmitter fe, string ty, int r) → void {
+fn zero_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
     switch ty {
         case "i8" then fe.uxtb(r, r)
         case "i16" then fe.uxth(r, r)
@@ -1633,8 +1633,8 @@ fn zero_ext_to_64(mut FuncEmitter fe, string ty, int r) → void {
 fn lower_int_sat(mut FuncEmitter fe, string subop, string ty) → void ⇥ string {
     if ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" {
         if subop ≡ "sadd.sat" or subop ≡ "ssub.sat" {
-            mut int min_v ← -2147483648
-            mut int max_v ← 2147483647
+            mut signed min_v ← -2147483648
+            mut signed max_v ← 2147483647
 
             if ty ≡ "i8" {
                 min_v ← -128
@@ -1665,7 +1665,7 @@ fn lower_int_sat(mut FuncEmitter fe, string subop, string ty) → void ⇥ strin
         }
 
         if subop ≡ "uadd.sat" or subop ≡ "usub.sat" {
-            mut int max_v ← 0xFFFFFFFF
+            mut signed max_v ← 0xFFFFFFFF
 
             if ty ≡ "i8" then max_v ← 0xFF
             elif ty ≡ "i16" then max_v ← 0xFFFF
@@ -1724,7 +1724,7 @@ fn lower_int_sat(mut FuncEmitter fe, string subop, string ty) → void ⇥ strin
     throw "unsupported int.sat op in AArch64: " + subop + " (" + ty + ")"
 }
 
-fn lower_float_to_int(mut FuncEmitter fe, int base_byte_off, string src_ty, string dst_ty, string mode, bool signed) → void ⇥ string {
+fn lower_float_to_int(mut FuncEmitter fe, signed base_byte_off, string src_ty, string dst_ty, string mode, bool signed) → void ⇥ string {
     if src_ty ≡ "f32" {
         fe.fmov_from_gpr(false, FP_SCRATCH0, SCRATCH0)
         fe.fcvt_s_to_d(FP_SCRATCH0, FP_SCRATCH0)
@@ -1743,7 +1743,7 @@ fn lower_float_to_int(mut FuncEmitter fe, int base_byte_off, string src_ty, stri
     }
 
     let lir.FloatIntBounds bounds ← lir.float_to_int_bounds(dst_ty, signed)
-    let int seq ← fe.words.length()
+    let signed seq ← fe.words.length()
     let string l_ok_lo ← "Lf2i_ok_lo_§"(seq)
     let string l_ok_hi ← "Lf2i_ok_hi_§"(seq)
     let string l_trap ← "Lf2i_trap_§"(seq)
@@ -1758,7 +1758,7 @@ fn lower_float_to_int(mut FuncEmitter fe, int base_byte_off, string src_ty, stri
     fe.mov_imm64(SCRATCH1, bounds.max_bits)
     fe.fmov_from_gpr(true, FP_SCRATCH1, SCRATCH1)
     fe.fcmp(true, FP_SCRATCH0, FP_SCRATCH1)
-    let int upper_cond ← when bounds.upper_excl then COND_MI else COND_LS
+    let signed upper_cond ← when bounds.upper_excl then COND_MI else COND_LS
     fe.b_cond_label(upper_cond, l_ok_hi)
 
     fe.bind(l_trap)
@@ -1776,28 +1776,28 @@ fn lower_float_to_int(mut FuncEmitter fe, int base_byte_off, string src_ty, stri
     }
 }
 
-fn load_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, int r_lo, int r_hi) → void {
-    let int off ← plan.val_stack[v]
+fn load_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
+    let signed off ← plan.val_stack[v]
     fe.load_frame_u64(r_lo, off)
     fe.load_frame_u64(r_hi, off + 8)
 }
 
-fn store_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, int r_lo, int r_hi) → void {
-    let int off ← plan.val_stack[v]
+fn store_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
+    let signed off ← plan.val_stack[v]
     fe.store_frame_u64(r_lo, off)
     fe.store_frame_u64(r_hi, off + 8)
 }
 
-fn emit_i128_neg(mut FuncEmitter fe, int r_lo, int r_hi) → void {
+fn emit_i128_neg(mut FuncEmitter fe, signed r_lo, signed r_hi) → void {
     fe.subs_reg(1, r_lo, XZR, r_lo)
     fe.sbc_reg(r_hi, XZR, r_hi)
 }
 
-fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, int base_byte_off) → void {
+fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void {
     let string rv ← inst.res_names[0]
     let bool is_signed ← inst.subop ≡ "sdiv.floor" or inst.subop ≡ "srem.floor"
     let bool is_rem ← inst.subop ≡ "urem" or inst.subop ≡ "srem.floor"
-    let int seq ← fe.words.length()
+    let signed seq ← fe.words.length()
     let string l_nz ← "Li128div_nz_§"(seq)
     let string l_not_min ← "Li128div_notmin_§"(seq)
     let string l_pos_a ← "Li128div_posa_§"(seq)
@@ -1808,15 +1808,15 @@ fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     let string l_store ← "Li128div_store_§"(seq)
 
     # Scratch registers (never in reg_pool): x9..x17.
-    let int q_lo ← SCRATCH0
-    let int q_hi ← SCRATCH1
-    let int d_lo ← SCRATCH2
-    let int d_hi ← SCRATCH3
-    let int r_lo ← SCRATCH4
-    let int r_hi ← ADDR_SCRATCH0
-    let int cnt ← ADDR_SCRATCH1
-    let int t0 ← 16
-    let int t1 ← 17
+    let signed q_lo ← SCRATCH0
+    let signed q_hi ← SCRATCH1
+    let signed d_lo ← SCRATCH2
+    let signed d_hi ← SCRATCH3
+    let signed r_lo ← SCRATCH4
+    let signed r_hi ← ADDR_SCRATCH0
+    let signed cnt ← ADDR_SCRATCH1
+    let signed t0 ← 16
+    let signed t1 ← 17
 
     load_i128(mut fe, plan, inst.a, q_lo, q_hi)
     load_i128(mut fe, plan, inst.b, d_lo, d_hi)
@@ -1916,7 +1916,7 @@ fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     store_i128(mut fe, plan, rv, q_lo, q_hi)
 }
 
-fn lower_i128_int_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, int base_byte_off) → void ⇥ string {
+fn lower_i128_int_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
     let string rv ← inst.res_names[0]
 
     switch inst.subop {
@@ -2015,7 +2015,7 @@ fn lower_i128_ovf(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
             store_val(mut fe, plan, r1, 17)
         }
         case "smul.ovf" {
-            let int seq ← fe.words.length()
+            let signed seq ← fe.words.length()
             let string l_sa_ok ← "Lsmul128_sa_§"(seq)
             let string l_sb_ok ← "Lsmul128_sb_§"(seq)
 
@@ -2069,7 +2069,7 @@ fn lower_i128_ovf(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
 
 fn lower_i128_sat(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
-    let int seq ← fe.words.length()
+    let signed seq ← fe.words.length()
     let string l_done ← "Li128sat_done_§"(seq)
     let string l_min ← "Li128sat_min_§"(seq)
     load_i128(mut fe, plan, inst.a, SCRATCH0, SCRATCH1)
@@ -2152,7 +2152,7 @@ fn lower_i128_bit(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
         return
     }
 
-    let int seq ← fe.words.length()
+    let signed seq ← fe.words.length()
     let string l_ge64 ← "Li128sh_ge64_§"(seq)
     let string l_done ← "Li128sh_done_§"(seq)
     fe.load_frame_u64(SCRATCH2, plan.val_stack[inst.b])
@@ -2209,7 +2209,7 @@ fn lower_i128_bit(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
 
 fn lower_i128_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
-    let int dst ← dest_reg_or(plan, rv, SCRATCH4)
+    let signed dst ← dest_reg_or(plan, rv, SCRATCH4)
     load_i128(mut fe, plan, inst.a, SCRATCH0, SCRATCH1)
     load_i128(mut fe, plan, inst.b, SCRATCH2, SCRATCH3)
 
@@ -2223,8 +2223,8 @@ fn lower_i128_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
         return
     }
 
-    mut int hi_cond ← COND_LT
-    mut int lo_cond ← COND_CC
+    mut signed hi_cond ← COND_LT
+    mut signed lo_cond ← COND_CC
 
     switch inst.subop {
         case "slt" {
@@ -2262,7 +2262,7 @@ fn lower_i128_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
         default then throw "unsupported i128 cmp op in AArch64: " + inst.subop
     }
 
-    let int seq ← fe.words.length()
+    let signed seq ← fe.words.length()
     let string l_lo ← "Li128cmp_lo_§"(seq)
     let string l_done ← "Li128cmp_done_§"(seq)
     fe.cmp_reg(1, SCRATCH1, SCRATCH3)
@@ -2276,7 +2276,7 @@ fn lower_i128_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
     store_if_spilled(mut fe, plan, rv, dst)
 }
 
-fn lower_float_to_i128(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, int base_byte_off, string mode, bool signed) → void ⇥ string {
+fn lower_float_to_i128(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off, string mode, bool signed) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string src_ty ← plan.val_types[inst.a]
     load_val(mut fe, plan, inst.a, SCRATCH0)
@@ -2297,7 +2297,7 @@ fn lower_float_to_i128(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst,
     }
 
     let lir.FloatIntBounds bounds ← lir.float_to_int_bounds("i128", signed)
-    let int seq ← fe.words.length()
+    let signed seq ← fe.words.length()
     let string l_ok_lo ← "Lf2i128_ok_lo_§"(seq)
     let string l_ok_hi ← "Lf2i128_ok_hi_§"(seq)
     let string l_trap ← "Lf2i128_trap_§"(seq)
@@ -2381,7 +2381,7 @@ fn lower_i128_to_float(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst,
 
     if ¬ lir.is_float_ty(dst_ty) then throw "non-float destination in i128-to-float: " + dst_ty
 
-    let int seq ← fe.words.length()
+    let signed seq ← fe.words.length()
     let string l_pos_in ← "Li128f_posin_§"(seq)
     let string l_no_sticky ← "Li128f_nosticky_§"(seq)
     let string l_pos_out ← "Li128f_posout_§"(seq)
@@ -2426,7 +2426,7 @@ fn lower_i128_to_float(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst,
     store_val(mut fe, plan, rv, SCRATCH0)
 }
 
-fn lower_convert_inst(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, int base_byte_off) → void ⇥ string {
+fn lower_convert_inst(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string src_ty ← plan.val_types[inst.a]
     let string dst_ty ← inst.ty
@@ -2575,7 +2575,7 @@ fn lower_convert_inst(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     store_val(mut fe, plan, rv, SCRATCH0)
 }
 
-fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, int base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
+fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
             let string rv ← inst.res_names[0]
@@ -2589,8 +2589,8 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 return
             }
 
-            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
-            mut int bits ← inst.imm
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
+            mut signed bits ← inst.imm
 
             switch inst.subop {
                 case "i8" then bits ← bits ∧ 0xFF
@@ -2606,7 +2606,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
             if rv ∈ plan.promoted_addr_of then return
 
-            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.add_offset(dst, SP, plan.slot_stack[inst.a], ADDR_SCRATCH0)
             store_if_spilled(mut fe, plan, rv, dst)
         }
@@ -2614,7 +2614,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             if ¬ (inst.a ∈ data_sym_map) then throw "unknown data object: " + inst.a
 
             let string rv ← inst.res_names[0]
-            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.adrp_add_symbol(base_byte_off, dst, data_sym_map[inst.a])
             store_if_spilled(mut fe, plan, rv, dst)
         }
@@ -2622,7 +2622,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             if ¬ (inst.a ∈ fn_sym_map) then throw "unknown function address target: " + inst.a
 
             let string rv ← inst.res_names[0]
-            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.adrp_add_symbol(base_byte_off, dst, fn_sym_map[inst.a])
             store_if_spilled(mut fe, plan, rv, dst)
         }
@@ -2632,8 +2632,8 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             if rv ∈ plan.slot_load_alias then return
 
             if inst.a ∈ plan.promoted_addr_of {
-                let int sreg ← plan.slot_reg[plan.promoted_addr_of[inst.a]]
-                let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+                let signed sreg ← plan.slot_reg[plan.promoted_addr_of[inst.a]]
+                let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
 
                 switch inst.ty {
                     case "i8" then fe.uxtb(dst, sreg)
@@ -2649,14 +2649,14 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             }
 
             if lir.is_v128_ty(inst.ty) {
-                let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
+                let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
                 fe.load_mem_q(VEC_SCRATCH0, r_addr, inst.disp)
                 fe.store_frame_q(VEC_SCRATCH0, plan.val_stack[rv])
                 return
             }
 
             if lir.is_i128_ty(inst.ty) {
-                let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+                let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
                 fe.mov_imm64(SCRATCH3, inst.disp)
                 fe.add_reg(1, SCRATCH3, r_addr, SCRATCH3)
                 fe.ldr_uoff(8, SCRATCH0, SCRATCH3, 0)
@@ -2665,9 +2665,9 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 return
             }
 
-            let int sz ← lir.ty_byte_size(inst.ty)
-            let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
-            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            let signed sz ← lir.ty_byte_size(inst.ty)
+            let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.load_mem(sz, dst, r_addr, inst.disp)
             store_if_spilled(mut fe, plan, rv, dst)
         }
@@ -2676,14 +2676,14 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
             if lir.is_v128_ty(vty) {
                 fe.load_frame_q(VEC_SCRATCH0, plan.val_stack[inst.b])
-                let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
+                let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
                 fe.store_mem_q(VEC_SCRATCH0, r_addr, inst.disp)
                 return
             }
 
             if lir.is_i128_ty(vty) {
                 load_i128(mut fe, plan, inst.b, SCRATCH0, SCRATCH1)
-                let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+                let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
                 fe.mov_imm64(SCRATCH3, inst.disp)
                 fe.add_reg(1, SCRATCH3, r_addr, SCRATCH3)
                 fe.str_uoff(8, SCRATCH0, SCRATCH3, 0)
@@ -2692,8 +2692,8 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             }
 
             if inst.a ∈ plan.promoted_addr_of {
-                let int sreg ← plan.slot_reg[plan.promoted_addr_of[inst.a]]
-                let int rv ← val_in_reg(mut fe, plan, inst.b, SCRATCH0)
+                let signed sreg ← plan.slot_reg[plan.promoted_addr_of[inst.a]]
+                let signed rv ← val_in_reg(mut fe, plan, inst.b, SCRATCH0)
 
                 switch vty {
                     case "i8" then fe.uxtb(sreg, rv)
@@ -2709,9 +2709,9 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 return
             }
 
-            let int sz ← lir.ty_byte_size(vty)
-            let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
-            let int r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH0)
+            let signed sz ← lir.ty_byte_size(vty)
+            let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
+            let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH0)
             fe.store_mem(sz, r_val, r_addr, inst.disp)
         }
         case "fence" {
@@ -2719,7 +2719,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             elif inst.ty ≡ "release" or inst.ty ≡ "acq-rel" or inst.ty ≡ "seq-cst" then fe.dmb_ish()
         }
         case "memcpy" {
-            let int seq ← fe.words.length()
+            let signed seq ← fe.words.length()
             let string l_loop ← "Lmemcpy_loop_§"(seq)
             let string l_done ← "Lmemcpy_done_§"(seq)
             load_val(mut fe, plan, inst.a, SCRATCH0)
@@ -2735,7 +2735,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             fe.bind(l_done)
         }
         case "memzero" {
-            let int seq ← fe.words.length()
+            let signed seq ← fe.words.length()
             let string l_loop ← "Lmemzero_loop_§"(seq)
             let string l_done ← "Lmemzero_done_§"(seq)
             load_val(mut fe, plan, inst.a, SCRATCH0)
@@ -2757,10 +2757,10 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 return
             }
 
-            let int sf ← when lir.ty_is64(ty) then 1 else 0
+            let signed sf ← when lir.ty_is64(ty) then 1 else 0
 
             if inst.subop ≡ "add" or inst.subop ≡ "sub" or inst.subop ≡ "mul" {
-                let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+                let signed dst ← dest_reg_or(plan, rv, SCRATCH2)
                 emit_int_add_sub_mul(mut fe, plan, imm_consts, inst.subop, sf, inst.a, inst.b, dst)
                 mask_narrow(mut fe, ty, dst)
                 store_if_spilled(mut fe, plan, rv, dst)
@@ -2774,7 +2774,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 fe.cbnz(sf, SCRATCH1, l_ok)
                 emit_trap_call(mut fe, base_byte_off, "div-by-zero", 0)
                 fe.bind(l_ok)
-                let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+                let signed dst ← dest_reg_or(plan, rv, SCRATCH2)
 
                 if inst.subop ≡ "udiv" then fe.udiv(sf, dst, SCRATCH0, SCRATCH1)
                 else {
@@ -2790,7 +2790,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 load_val(mut fe, plan, inst.b, SCRATCH1)
                 sign_ext_narrow(mut fe, ty, SCRATCH0)
                 sign_ext_narrow(mut fe, ty, SCRATCH1)
-                let int seq ← fe.words.length()
+                let signed seq ← fe.words.length()
                 let string l_nz ← "Lsdiv_nz_§"(seq)
                 fe.cbnz(sf, SCRATCH1, l_nz)
                 emit_trap_call(mut fe, base_byte_off, "div-by-zero", 0)
@@ -2798,7 +2798,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
                 if inst.subop ≡ "sdiv.floor" {
                     let string l_norm ← "Lsdiv_norm_§"(seq)
-                    mut int min_v ← lir.SIGN_BIT_I64
+                    mut signed min_v ← lir.SIGN_BIT_I64
 
                     switch ty {
                         case "i8" then min_v ← -128
@@ -2851,10 +2851,10 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             }
 
             if (ty ≡ "i32" or ty ≡ "i64") and is_supported_ovf_subop(inst.subop) {
-                let int sf ← when lir.ty_is64(ty) then 1 else 0
-                let int r_lhs ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-                let int dst0 ← dest_reg_or(plan, r0, SCRATCH2)
-                let int dst1 ← dest_reg_or(plan, r1, SCRATCH3)
+                let signed sf ← when lir.ty_is64(ty) then 1 else 0
+                let signed r_lhs ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+                let signed dst0 ← dest_reg_or(plan, r0, SCRATCH2)
+                let signed dst1 ← dest_reg_or(plan, r1, SCRATCH3)
                 mut bool used_imm ← false
 
                 if inst.b ∈ imm_consts {
@@ -2873,7 +2873,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 }
 
                 if ¬ used_imm {
-                    let int r_rhs ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+                    let signed r_rhs ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
 
                     switch inst.subop {
                         case "sadd.ovf" then fe.adds_reg(sf, dst0, r_lhs, r_rhs)
@@ -2985,10 +2985,10 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 return
             }
 
-            let int sf ← when lir.ty_is64(ty) then 1 else 0
+            let signed sf ← when lir.ty_is64(ty) then 1 else 0
             let bool narrow ← ty ≡ "i8" or ty ≡ "i16"
-            mut int r_lhs ← SCRATCH0
-            mut int r_rhs ← SCRATCH1
+            mut signed r_lhs ← SCRATCH0
+            mut signed r_rhs ← SCRATCH1
 
             if narrow {
                 load_val(mut fe, plan, inst.a, SCRATCH0)
@@ -3006,7 +3006,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 }
 
                 if inst.subop ≡ "shl" or inst.subop ≡ "lshr" or inst.subop ≡ "ashr" {
-                    let int mask ← when ty ≡ "i8" then 7 else 15
+                    let signed mask ← when ty ≡ "i8" then 7 else 15
                     fe.movz(SCRATCH2, mask, 0)
                     fe.and_reg(0, SCRATCH1, SCRATCH1, SCRATCH2)
                 }
@@ -3016,7 +3016,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 r_rhs ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
             }
 
-            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
 
             switch inst.subop {
                 case "and" then fe.and_reg(sf, dst, r_lhs, r_rhs)
@@ -3047,9 +3047,9 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 return
             }
 
-            let int sf ← when lir.ty_is64(ty) then 1 else 0
-            let int r_src ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            let signed sf ← when lir.ty_is64(ty) then 1 else 0
+            let signed r_src ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.mvn_reg(sf, dst, r_src)
 
             switch ty {
@@ -3069,17 +3069,17 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             }
             else {
                 let string rv ← inst.res_names[0]
-                let int cond ← emit_int_cmp(mut fe, plan, imm_consts, inst.subop, inst.a, inst.b)
-                let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+                let signed cond ← emit_int_cmp(mut fe, plan, imm_consts, inst.subop, inst.a, inst.b)
+                let signed dst ← dest_reg_or(plan, rv, SCRATCH2)
                 fe.cset(dst, cond)
                 store_if_spilled(mut fe, plan, rv, dst)
             }
         }
         case "ptr.add" {
             let string rv ← inst.res_names[0]
-            let int rb ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-            let int ro ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-            let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+            let signed rb ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+            let signed ro ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH2)
             fe.add_reg(1, dst, rb, ro)
             store_if_spilled(mut fe, plan, rv, dst)
         }
@@ -3087,14 +3087,14 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             let string rv ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
             let bool is64 ← ty ≡ "f64"
-            let int ra ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+            let signed ra ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
             fe.fmov_from_gpr(is64, FP_SCRATCH0, ra)
-            let int rb ← val_in_reg(mut fe, plan, inst.b, SCRATCH0)
+            let signed rb ← val_in_reg(mut fe, plan, inst.b, SCRATCH0)
             fe.fmov_from_gpr(is64, FP_SCRATCH1, rb)
-            let int rc ← val_in_reg(mut fe, plan, inst.c, SCRATCH0)
+            let signed rc ← val_in_reg(mut fe, plan, inst.c, SCRATCH0)
             fe.fmov_from_gpr(is64, FP_SCRATCH2, rc)
             fe.fmadd(is64, FP_SCRATCH0, FP_SCRATCH0, FP_SCRATCH1, FP_SCRATCH2)
-            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.fmov_to_gpr(is64, dst, FP_SCRATCH0)
             store_if_spilled(mut fe, plan, rv, dst)
         }
@@ -3110,9 +3110,9 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
                     if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
 
-                    let int sz ← lir.ty_byte_size(ty)
-                    let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-                    let int dst ← dest_reg_or(plan, rv, SCRATCH1)
+                    let signed sz ← lir.ty_byte_size(ty)
+                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+                    let signed dst ← dest_reg_or(plan, rv, SCRATCH1)
 
                     if ord ≡ "relaxed" then fe.ldr_uoff(sz, dst, r_addr, 0)
                     else then fe.ldar(sz, dst, r_addr)
@@ -3124,9 +3124,9 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
                     if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
 
-                    let int sz ← lir.ty_byte_size(ty)
-                    let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-                    let int r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+                    let signed sz ← lir.ty_byte_size(ty)
+                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+                    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
 
                     if ord ≡ "relaxed" then fe.str_uoff(sz, r_val, r_addr, 0)
                     else then fe.stlr(sz, r_val, r_addr)
@@ -3137,10 +3137,10 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
                     if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
 
-                    let int sz ← lir.ty_byte_size(ty)
-                    let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
-                    let int r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-                    let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+                    let signed sz ← lir.ty_byte_size(ty)
+                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+                    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+                    let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
                     fe.ldadd(sz, acq, rel, r_val, dst, r_addr)
                     store_if_spilled(mut fe, plan, rv, dst)
                 }
@@ -3150,10 +3150,10 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
                     if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
 
-                    let int sz ← lir.ty_byte_size(ty)
-                    let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
-                    let int r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-                    let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+                    let signed sz ← lir.ty_byte_size(ty)
+                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+                    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+                    let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
                     fe.swp(sz, acq, rel, r_val, dst, r_addr)
                     store_if_spilled(mut fe, plan, rv, dst)
                 }
@@ -3163,7 +3163,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
                     if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
 
-                    let int sz ← lir.ty_byte_size(ty)
+                    let signed sz ← lir.ty_byte_size(ty)
                     load_val(mut fe, plan, inst.c, SCRATCH0)
                     load_val(mut fe, plan, inst.b, SCRATCH1)
                     load_val(mut fe, plan, inst.a, SCRATCH2)
@@ -3179,7 +3179,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             let string ty ← inst.res_tys[0]
 
             if lir.is_wide128_ty(ty) {
-                let int seq ← fe.words.length()
+                let signed seq ← fe.words.length()
                 let string l_false ← "Lvsel_false_§"(seq)
                 let string l_done ← "Lvsel_done_§"(seq)
                 load_val(mut fe, plan, inst.a, SCRATCH0)
@@ -3194,13 +3194,13 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 return
             }
 
-            let int sf ← when lir.ty_is64(ty) then 1 else 0
+            let signed sf ← when lir.ty_is64(ty) then 1 else 0
             load_val(mut fe, plan, inst.a, SCRATCH0)
-            let int r_t ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-            let int r_f ← val_in_reg(mut fe, plan, inst.c, SCRATCH2)
+            let signed r_t ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+            let signed r_f ← val_in_reg(mut fe, plan, inst.c, SCRATCH2)
             fe.uxtb(SCRATCH0, SCRATCH0)
             fe.cmp_reg(0, SCRATCH0, XZR)
-            let int dst ← dest_reg_or(plan, rv, SCRATCH3)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH3)
             fe.csel(sf, dst, r_t, r_f, COND_NE)
             store_if_spilled(mut fe, plan, rv, dst)
         }
@@ -3236,7 +3236,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
     }
 }
 
-fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map, mut list<int> all_words, mut list<macho.TextReloc> all_relocs) → void ⇥ string {
+fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map, mut list<signed> all_words, mut list<macho.TextReloc> all_relocs) → void ⇥ string {
     lir.check_scalar_int_func(func)
 
     if func.ret_tys.length() ≻ 2 then throw "more than 2 returns not supported in AArch64"
@@ -3246,7 +3246,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         cse_non_imm12_consts(mut func)
     }
 
-    let list<int> block_order ← lir.order_blocks(func)
+    let list<signed> block_order ← lir.order_blocks(func)
     mut map<string, Imm12> imm_consts ← {}
     mut map<string, bool> elided_vals ← {}
 
@@ -3266,10 +3266,10 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
     }
 
     mut opt.AllocPlan plan ← when opt_basic then allocate_aarch64(func, block_order, elided_vals) else opt.allocate_baseline(func)
-    let int outgoing_arg_bytes ← max_outgoing_arg_bytes(func, fn_param_tys_map)
+    let signed outgoing_arg_bytes ← max_outgoing_arg_bytes(func, fn_param_tys_map)
     shift_alloc_plan_stack(mut plan, func, outgoing_arg_bytes)
 
-    mut map<string, int> block_pos ← {}
+    mut map<string, signed> block_pos ← {}
 
     for exclusive block_order.length() let pos {
         block_pos[func.blocks[block_order[pos]].id] ← pos
@@ -3287,7 +3287,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
     }
 
-    mut map<string, int> block_idx ← {}
+    mut map<string, signed> block_idx ← {}
 
     for range 0 ‥ func.blocks.length() let bi {
         block_idx[func.blocks[bi].id] ← bi
@@ -3297,11 +3297,11 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
 
     fe.stp_fp_lr_pre()
     fe.mov_fp_sp()
-    mut int ci ← 0
+    mut signed ci ← 0
 
     for ∞ while ci ≺ plan.used_callee_saved.length() {
-        let int r1 ← plan.used_callee_saved[ci]
-        let int r2 ← when ci + 1 ≺ plan.used_callee_saved.length() then plan.used_callee_saved[ci + 1] else XZR
+        let signed r1 ← plan.used_callee_saved[ci]
+        let signed r2 ← when ci + 1 ≺ plan.used_callee_saved.length() then plan.used_callee_saved[ci + 1] else XZR
         fe.stp_pair_pre(r1, r2)
         ci ← ci + 2
     }
@@ -3310,7 +3310,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
 
     if plan.slots_region_bytes ≻ 0 {
         if plan.slots_region_bytes ≼ 128 {
-            mut int zoff ← 0
+            mut signed zoff ← 0
 
             for ∞ while zoff ≺ plan.slots_region_bytes {
                 fe.store_frame_u64(XZR, outgoing_arg_bytes + zoff)
@@ -3332,14 +3332,14 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         if sl.id ∈ plan.slot_reg then fe.movz(plan.slot_reg[sl.id], 0, 0)
     }
 
-    let int entry_bi ← when "bb0" ∈ block_idx then block_idx["bb0"] else -1
+    let signed entry_bi ← when "bb0" ∈ block_idx then block_idx["bb0"] else -1
 
     if entry_bi ≽ 0 {
         let lir.LirBlock eb ← func.blocks[entry_bi]
         let DarwinArgPlan entry_ap ← compute_darwin_args(func.param_tys)
 
         for range 0 ‥ eb.param_names.length() let pidx {
-            let int k ← entry_ap.kinds[pidx]
+            let signed k ← entry_ap.kinds[pidx]
             let string pn ← eb.param_names[pidx]
 
             if k ≡ 1 {
@@ -3366,7 +3366,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     store_i128(mut fe, plan, pn, SCRATCH0, SCRATCH1)
                 }
                 else {
-                    let int sz ← lir.ty_byte_size(pty)
+                    let signed sz ← lir.ty_byte_size(pty)
                     fe.load_mem(sz, SCRATCH0, FP, 16 + entry_ap.locs[pidx])
                     store_val(mut fe, plan, pn, SCRATCH0)
                 }
@@ -3374,10 +3374,10 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
     }
 
-    mut int edge_seq ← 0
+    mut signed edge_seq ← 0
 
     for exclusive block_order.length() let ord_idx {
-        let int bi ← block_order[ord_idx]
+        let signed bi ← block_order[ord_idx]
         let lir.LirBlock blk ← func.blocks[bi]
         let string next_bb ← when ord_idx + 1 ≺ block_order.length() then func.blocks[block_order[ord_idx + 1]].id else ""
 
@@ -3386,11 +3386,11 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         fe.bind("L_" + blk.id)
 
         # Check fused branch on the last instruction.
-        mut int fused_kind ← 0
-        mut int inst_count ← blk.insts.length()
+        mut signed fused_kind ← 0
+        mut signed inst_count ← blk.insts.length()
 
         if opt_basic and blk.term_op ≡ "br" and blk.term_a1.length() ≡ 0 and blk.term_a2.length() ≡ 0 and inst_count ≻ 0 {
-            let int cuc ← when blk.term_cond ∈ plan.val_use_counts then plan.val_use_counts[blk.term_cond] else 0
+            let signed cuc ← when blk.term_cond ∈ plan.val_use_counts then plan.val_use_counts[blk.term_cond] else 0
 
             if cuc ≡ 1 {
                 let lir.LirInst last ← blk.insts[inst_count - 1]
@@ -3406,7 +3406,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             }
         }
 
-        mut int ii ← 0
+        mut signed ii ← 0
 
         for ∞ while ii ≺ inst_count {
             if opt_basic {
@@ -3419,14 +3419,14 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     if s_inst.op ≡ "int" and s_inst.subop ≡ "sub" and (s_inst.res_tys[0] ≡ "i32" or s_inst.res_tys[0] ≡ "i64") and c_inst.op ≡ "cmp" and (c_inst.subop ≡ "uge" or c_inst.subop ≡ "ult") and c_inst.a ≡ s_inst.a and c_inst.b ≡ s_inst.b and sel_inst.op ≡ "select" {
                         let string sub_v ← s_inst.res_names[0]
                         let string cmp_v ← c_inst.res_names[0]
-                        let int sub_uc ← when sub_v ∈ plan.val_use_counts then plan.val_use_counts[sub_v] else 0
-                        let int cmp_uc ← when cmp_v ∈ plan.val_use_counts then plan.val_use_counts[cmp_v] else 0
+                        let signed sub_uc ← when sub_v ∈ plan.val_use_counts then plan.val_use_counts[sub_v] else 0
+                        let signed cmp_uc ← when cmp_v ∈ plan.val_use_counts then plan.val_use_counts[cmp_v] else 0
 
                         if sub_uc ≡ 1 and cmp_uc ≡ 1 and sel_inst.a ≡ cmp_v and ((sel_inst.b ≡ sub_v and sel_inst.c ≢ sub_v) or (sel_inst.c ≡ sub_v and sel_inst.b ≢ sub_v)) {
-                            let int cmp_cond ← when c_inst.subop ≡ "ult" then COND_CC else COND_CS
+                            let signed cmp_cond ← when c_inst.subop ≡ "ult" then COND_CC else COND_CS
                             let string sel_v ← sel_inst.res_names[0]
                             let string sel_ty ← sel_inst.res_tys[0]
-                            let int coal ← coalesced_promoted_store_dst(blk.insts, ii + 3, inst_count, sel_v, plan)
+                            let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 3, inst_count, sel_v, plan)
                             emit_fused_bin_select(mut fe, plan, imm_consts, "usub.ovf", s_inst.a, s_inst.b, sub_v, cmp_cond, sel_v, sel_ty, sel_inst.b, sel_inst.c, coal)
                             ii ← ii + (when coal ≽ 0 then 4 else 3)
                             continue
@@ -3442,18 +3442,18 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     if o_inst.op ≡ "int.ovf" and is_supported_ovf_subop(o_inst.subop) and o_inst.res_names.length() ≡ 2 and (o_inst.res_tys[0] ≡ "i32" or o_inst.res_tys[0] ≡ "i64") and sel_inst.op ≡ "select" {
                         let string res_v ← o_inst.res_names[0]
                         let string ovf_v ← o_inst.res_names[1]
-                        let int res_uc ← when res_v ∈ plan.val_use_counts then plan.val_use_counts[res_v] else 0
-                        let int ovf_uc ← when ovf_v ∈ plan.val_use_counts then plan.val_use_counts[ovf_v] else 0
+                        let signed res_uc ← when res_v ∈ plan.val_use_counts then plan.val_use_counts[res_v] else 0
+                        let signed ovf_uc ← when ovf_v ∈ plan.val_use_counts then plan.val_use_counts[ovf_v] else 0
 
                         if res_uc ≡ 1 and ovf_uc ≡ 1 and sel_inst.a ≡ ovf_v and ((sel_inst.b ≡ res_v and sel_inst.c ≢ res_v) or (sel_inst.c ≡ res_v and sel_inst.b ≢ res_v)) {
-                            mut int ovf_cond ← COND_VS
+                            mut signed ovf_cond ← COND_VS
 
                             if o_inst.subop ≡ "uadd.ovf" then ovf_cond ← COND_CS
                             elif o_inst.subop ≡ "usub.ovf" then ovf_cond ← COND_CC
 
                             let string sel_v ← sel_inst.res_names[0]
                             let string sel_ty ← sel_inst.res_tys[0]
-                            let int coal ← coalesced_promoted_store_dst(blk.insts, ii + 2, inst_count, sel_v, plan)
+                            let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 2, inst_count, sel_v, plan)
                             emit_fused_bin_select(mut fe, plan, imm_consts, o_inst.subop, o_inst.a, o_inst.b, res_v, ovf_cond, sel_v, sel_ty, sel_inst.b, sel_inst.c, coal)
                             ii ← ii + (when coal ≽ 0 then 3 else 2)
                             continue
@@ -3468,12 +3468,12 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
 
                     if c_inst.op ≡ "cmp" and ¬ lir.is_float_cmp_op(c_inst.subop) and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_wide128_ty(sel_inst.res_tys[0]) and ¬ lir.is_i128_ty(plan.val_types[c_inst.a]) {
                         let string cmp_v ← c_inst.res_names[0]
-                        let int cmp_uc ← when cmp_v ∈ plan.val_use_counts then plan.val_use_counts[cmp_v] else 0
+                        let signed cmp_uc ← when cmp_v ∈ plan.val_use_counts then plan.val_use_counts[cmp_v] else 0
 
                         if cmp_uc ≡ 1 and sel_inst.a ≡ cmp_v {
                             let string sel_v ← sel_inst.res_names[0]
                             let string sel_ty ← sel_inst.res_tys[0]
-                            let int coal ← coalesced_promoted_store_dst(blk.insts, ii + 2, inst_count, sel_v, plan)
+                            let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 2, inst_count, sel_v, plan)
                             emit_fused_cmp_select(mut fe, plan, imm_consts, c_inst.subop, c_inst.a, c_inst.b, sel_v, sel_ty, sel_inst.b, sel_inst.c, coal)
                             ii ← ii + (when coal ≽ 0 then 3 else 2)
                             continue
@@ -3487,10 +3487,10 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
 
                     if b_inst.op ≡ "int" and (b_inst.subop ≡ "add" or b_inst.subop ≡ "sub" or b_inst.subop ≡ "mul") and (b_inst.res_tys[0] ≡ "i32" or b_inst.res_tys[0] ≡ "i64") {
                         let string rv ← b_inst.res_names[0]
-                        let int coal ← coalesced_promoted_store_dst(blk.insts, ii + 1, inst_count, rv, plan)
+                        let signed coal ← coalesced_promoted_store_dst(blk.insts, ii + 1, inst_count, rv, plan)
 
                         if coal ≽ 0 {
-                            let int sf ← when lir.ty_is64(b_inst.res_tys[0]) then 1 else 0
+                            let signed sf ← when lir.ty_is64(b_inst.res_tys[0]) then 1 else 0
                             emit_int_add_sub_mul(mut fe, plan, imm_consts, b_inst.subop, sf, b_inst.a, b_inst.b, coal)
                             ii ← ii + 2
                             continue
@@ -3506,9 +3506,9 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         if fused_kind ≡ 1 {
             let lir.LirInst last ← blk.insts[inst_count]
             let string r0 ← last.res_names[0]
-            let int sf ← when lir.ty_is64(last.res_tys[0]) then 1 else 0
-            let int r_lhs ← val_in_reg(mut fe, plan, last.a, SCRATCH0)
-            let int r_dst ← dest_reg_or(plan, r0, SCRATCH2)
+            let signed sf ← when lir.ty_is64(last.res_tys[0]) then 1 else 0
+            let signed r_lhs ← val_in_reg(mut fe, plan, last.a, SCRATCH0)
+            let signed r_dst ← dest_reg_or(plan, r0, SCRATCH2)
             mut bool used_imm ← false
 
             if last.b ∈ imm_consts {
@@ -3523,14 +3523,14 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             }
 
             if ¬ used_imm {
-                let int r_rhs ← val_in_reg(mut fe, plan, last.b, SCRATCH1)
+                let signed r_rhs ← val_in_reg(mut fe, plan, last.b, SCRATCH1)
 
                 if last.subop ≡ "sadd.ovf" or last.subop ≡ "uadd.ovf" then fe.adds_reg(sf, r_dst, r_lhs, r_rhs)
                 else then fe.subs_reg(sf, r_dst, r_lhs, r_rhs)
             }
 
             store_if_spilled(mut fe, plan, r0, r_dst)
-            mut int br_cond ← COND_VS
+            mut signed br_cond ← COND_VS
 
             if last.subop ≡ "uadd.ovf" then br_cond ← COND_CS
             elif last.subop ≡ "usub.ovf" then br_cond ← COND_CC
@@ -3541,7 +3541,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
         elif fused_kind ≡ 2 {
             let lir.LirInst last ← blk.insts[inst_count]
-            let int cond ← emit_int_cmp(mut fe, plan, imm_consts, last.subop, last.a, last.b)
+            let signed cond ← emit_int_cmp(mut fe, plan, imm_consts, last.subop, last.a, last.b)
             let string then_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t1)
             let string else_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t2)
             emit_cond_branch_with_fallthrough(mut fe, cond, then_bb, else_bb, next_bb)
@@ -3567,7 +3567,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 fe.cbnz_w32(SCRATCH0, edge_lbl)
 
                 if blk.term_a2.length() ≻ 0 {
-                    let int ebi ← block_idx[blk.term_t2]
+                    let signed ebi ← block_idx[blk.term_t2]
                     emit_block_arg_copies(mut fe, plan, func.blocks[ebi].param_names, blk.term_a2)
                 }
 
@@ -3576,7 +3576,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 fe.bind(edge_lbl)
 
                 if blk.term_a1.length() ≻ 0 {
-                    let int tbi ← block_idx[blk.term_t1]
+                    let signed tbi ← block_idx[blk.term_t1]
                     emit_block_arg_copies(mut fe, plan, func.blocks[tbi].param_names, blk.term_a1)
                 }
 
@@ -3587,7 +3587,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
         elif blk.term_op ≡ "jmp" {
             if blk.term_a1.length() ≻ 0 {
-                let int tbi ← block_idx[blk.term_t1]
+                let signed tbi ← block_idx[blk.term_t1]
                 emit_block_arg_copies(mut fe, plan, func.blocks[tbi].param_names, blk.term_a1)
 
                 if ¬ opt_basic or blk.term_t1 ≢ next_bb then fe.b_label("L_" + blk.term_t1)
@@ -3602,7 +3602,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             let string sw_ty ← plan.val_types[blk.term_cond]
             load_val(mut fe, plan, blk.term_cond, SCRATCH0)
             sign_ext_to_64(mut fe, sw_ty, SCRATCH0)
-            mut list<int> tramp_idxs ← []
+            mut list<signed> tramp_idxs ← []
             mut list<string> tramp_lbls ← []
 
             for range 0 ‥ blk.term_cases.length() let ci {
@@ -3638,7 +3638,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             }
 
             if blk.term_a1.length() ≻ 0 {
-                let int dbi ← block_idx[blk.term_t1]
+                let signed dbi ← block_idx[blk.term_t1]
                 emit_block_arg_copies(mut fe, plan, func.blocks[dbi].param_names, blk.term_a1)
             }
 
@@ -3649,7 +3649,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             for range 0 ‥ tramp_idxs.length() let ti {
                 let lir.LirSwitchCase sc ← blk.term_cases[tramp_idxs[ti]]
                 fe.bind(tramp_lbls[ti])
-                let int cbi ← block_idx[sc.target]
+                let signed cbi ← block_idx[sc.target]
                 emit_block_arg_copies(mut fe, plan, func.blocks[cbi].param_names, sc.args)
 
                 if ti + 1 ≺ tramp_idxs.length() or ¬ opt_basic or sc.target ≢ next_bb then fe.b_label("L_" + sc.target)
@@ -3661,8 +3661,8 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             # internal-only and not C-ABI compatible; see README.md.
             if blk.term_vals.length() ≻ 2 then throw "more than 2 return values not supported in AArch64"
 
-            mut int next_gpr ← 0
-            mut int next_fp ← 0
+            mut signed next_gpr ← 0
+            mut signed next_fp ← 0
 
             for range 0 ‥ blk.term_vals.length() let ridx {
                 let string rv ← blk.term_vals[ridx]
@@ -3677,7 +3677,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     next_gpr ← next_gpr + 2
                 }
                 elif lir.is_float_ty(rty) {
-                    let int r ← val_in_reg(mut fe, plan, rv, SCRATCH0)
+                    let signed r ← val_in_reg(mut fe, plan, rv, SCRATCH0)
                     fe.fmov_from_gpr(rty ≡ "f64", next_fp, r)
                     next_fp ↑
                 }
@@ -3689,12 +3689,12 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
 
             if plan.frame_size ≻ 0 then fe.add_sp(plan.frame_size, ADDR_SCRATCH0)
 
-            mut int pairs ← (plan.used_callee_saved.length() + 1) / 2
-            mut int pi ← pairs - 1
+            mut signed pairs ← (plan.used_callee_saved.length() + 1) / 2
+            mut signed pi ← pairs - 1
 
             for ∞ while pi ≽ 0 {
-                let int r1 ← plan.used_callee_saved[pi * 2]
-                let int r2 ← when pi * 2 + 1 ≺ plan.used_callee_saved.length() then plan.used_callee_saved[pi * 2 + 1] else XZR
+                let signed r1 ← plan.used_callee_saved[pi * 2]
+                let signed r2 ← when pi * 2 + 1 ≺ plan.used_callee_saved.length() then plan.used_callee_saved[pi * 2 + 1] else XZR
                 fe.ldp_pair_post(r1, r2)
                 pi ↓
             }
@@ -3726,8 +3726,8 @@ const string SET_DISPLAY_TOKENS_SYM = "___faber_clif_v1_set_display_tokens"
 const string RUNTIME_TRAP_SYM = "___faber_clif_v1_trap"
 const string MAIN_EXIT_TRAP_MSG = "main exit code outside 0..255"
 
-fn emit_bytes_to_stack(mut FuncEmitter fe, list<int> bytes, int off) → void {
-    let list<int> chunks ← lir.pack_u32_le_chunks(bytes)
+fn emit_bytes_to_stack(mut FuncEmitter fe, list<signed> bytes, signed off) → void {
+    let list<signed> chunks ← lir.pack_u32_le_chunks(bytes)
 
     for range 0 ‥ chunks.length() let ci {
         fe.mov_imm64(SCRATCH0, chunks[ci])
@@ -3735,7 +3735,7 @@ fn emit_bytes_to_stack(mut FuncEmitter fe, list<int> bytes, int off) → void {
     }
 }
 
-fn emit_token_ptr_len(mut FuncEmitter fe, int ptr_reg, int len_reg, int off, int byte_len) → void {
+fn emit_token_ptr_len(mut FuncEmitter fe, signed ptr_reg, signed len_reg, signed off, signed byte_len) → void {
     if byte_len ≡ 0 {
         fe.movz(ptr_reg, 0, 0)
         fe.movz(len_reg, 0, 0)
@@ -3746,7 +3746,7 @@ fn emit_token_ptr_len(mut FuncEmitter fe, int ptr_reg, int len_reg, int off, int
     }
 }
 
-fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayTokens tokens, int base_byte_off, mut list<int> all_words, mut list<macho.TextReloc> all_relocs) → void ⇥ string {
+fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayTokens tokens, signed base_byte_off, mut list<signed> all_words, mut list<macho.TextReloc> all_relocs) → void ⇥ string {
     let bool takes_arena ← main_func.param_tys.length() ≡ 1
 
     if main_func.param_tys.length() ≻ 1 or (takes_arena and main_func.param_tys[0] ≢ "ptr") then throw "unsupported main entry parameter signature"
@@ -3761,35 +3761,35 @@ fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayToke
         if ret_ty ≢ "i64" and ret_ty ≢ "i32" then throw "unsupported main entry return type: " + ret_ty
     }
 
-    let list<int> b_true ← lir.utf8_bytes(tokens.true_tok)
-    let list<int> b_false ← lir.utf8_bytes(tokens.false_tok)
-    let list<int> b_none ← lir.utf8_bytes(tokens.none_tok)
-    let list<int> b_tuple ← lir.utf8_bytes(tokens.tuple_tok)
-    let list<int> b_trap ← lir.utf8_bytes(MAIN_EXIT_TRAP_MSG)
+    let list<signed> b_true ← lir.utf8_bytes(tokens.true_tok)
+    let list<signed> b_false ← lir.utf8_bytes(tokens.false_tok)
+    let list<signed> b_none ← lir.utf8_bytes(tokens.none_tok)
+    let list<signed> b_tuple ← lir.utf8_bytes(tokens.tuple_tok)
+    let list<signed> b_trap ← lir.utf8_bytes(MAIN_EXIT_TRAP_MSG)
 
     # Reserve 16 bytes at [sp, #0] for the 9th AAPCS64 stack argument (`tuple_len`).
-    mut int cursor ← 16
-    let int off_true ← cursor
+    mut signed cursor ← 16
+    let signed off_true ← cursor
 
     if b_true.length() ≻ 0 then cursor ← cursor + lir.align_up(b_true.length(), 4)
 
-    let int off_false ← cursor
+    let signed off_false ← cursor
 
     if b_false.length() ≻ 0 then cursor ← cursor + lir.align_up(b_false.length(), 4)
 
-    let int off_none ← cursor
+    let signed off_none ← cursor
 
     if b_none.length() ≻ 0 then cursor ← cursor + lir.align_up(b_none.length(), 4)
 
-    let int off_tuple ← cursor
+    let signed off_tuple ← cursor
 
     if b_tuple.length() ≻ 0 then cursor ← cursor + lir.align_up(b_tuple.length(), 4)
 
-    let int off_trap ← cursor
+    let signed off_trap ← cursor
 
     if ret_ty.length() ≻ 0 then cursor ← cursor + lir.align_up(b_trap.length(), 4)
 
-    let int frame_size ← lir.align_up(cursor, 16)
+    let signed frame_size ← lir.align_up(cursor, 16)
 
     if frame_size ≽ 16384 then throw "display tokens exceed entry adapter stack frame limit"
 
@@ -3859,7 +3859,7 @@ fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayToke
     }
 }
 
-fn bytes_all_zero(list<int> bytes) → bool {
+fn bytes_all_zero(list<signed> bytes) → bool {
     for from bytes let b {
         if (b ∧ 0xFF) ≢ 0 ∴ false
     }
@@ -3868,23 +3868,23 @@ fn bytes_all_zero(list<int> bytes) → bool {
 }
 
 class DataLayout {
-    mut list<int> const_data
-    mut int const_align
-    mut list<int> rw_data
-    mut int rw_data_align
-    mut int bss_size
-    mut int bss_align
+    mut list<signed> const_data
+    mut signed const_align
+    mut list<signed> rw_data
+    mut signed rw_data_align
+    mut signed bss_size
+    mut signed bss_align
     mut map<string, string> data_sym_map
 }
 
-fn append_padded_bytes(mut list<int> buf, list<int> src, int align) → int {
-    let int padded ← lir.align_up(buf.length(), align)
+fn append_padded_bytes(mut list<signed> buf, list<signed> src, signed align) → signed {
+    let signed padded ← lir.align_up(buf.length(), align)
 
     for ∞ while buf.length() ≺ padded {
         buf.append(0)
     }
 
-    let int offset ← buf.length()
+    let signed offset ← buf.length()
 
     for from src let b {
         buf.append(b ∧ 0xFF)
@@ -3897,27 +3897,27 @@ fn layout_data_objects(list<lir.LirData> data_objs, mut list<macho.DefinedSym> d
     mut DataLayout out ← DataLayout { const_data ← [], const_align ← 8, rw_data ← [], rw_data_align ← 8, bss_size ← 0, bss_align ← 8, data_sym_map ← {} }
 
     for from data_objs let d {
-        let int align ← when d.align ≻ 1 then d.align else 1
+        let signed align ← when d.align ≻ 1 then d.align else 1
         let string sym ← "Lfaber_" + d.id
         out.data_sym_map[d.id] ← sym
 
         if d.readonly {
             if align ≻ out.const_align then out.const_align ← align
 
-            let int offset ← append_padded_bytes(mut out.const_data, d.bytes, align)
+            let signed offset ← append_padded_bytes(mut out.const_data, d.bytes, align)
             defined.append(macho.DefinedSym { name ← sym, section ← macho.SectionKind.Const, offset ← offset, global ← false })
         }
         elif bytes_all_zero(d.bytes) {
             if align ≻ out.bss_align then out.bss_align ← align
 
-            let int offset ← lir.align_up(out.bss_size, align)
+            let signed offset ← lir.align_up(out.bss_size, align)
             out.bss_size ← offset + d.bytes.length()
             defined.append(macho.DefinedSym { name ← sym, section ← macho.SectionKind.Bss, offset ← offset, global ← false })
         }
         else {
             if align ≻ out.rw_data_align then out.rw_data_align ← align
 
-            let int offset ← append_padded_bytes(mut out.rw_data, d.bytes, align)
+            let signed offset ← append_padded_bytes(mut out.rw_data, d.bytes, align)
             defined.append(macho.DefinedSym { name ← sym, section ← macho.SectionKind.Data, offset ← offset, global ← false })
         }
     }
@@ -3926,16 +3926,16 @@ fn layout_data_objects(list<lir.LirData> data_objs, mut list<macho.DefinedSym> d
 }
 
 @ public
-fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.DisplayTokens tokens) → list<int> ⇥ string {
+fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
     mut lir.LirProgram prog ← lir.parse_program_sexp(payload)
-    let int main_idx ← lir.find_main_entry_idx(prog)
+    let signed main_idx ← lir.find_main_entry_idx(prog)
     let string main_fid ← when main_idx ≽ 0 then prog.entry_fids[main_idx] else ""
     let bool has_main ← main_idx ≽ 0
     let bool has_explicit_exports ← ¬ has_main and prog.entry_names.length() ≻ 0
     mut map<string, string> fn_sym_map ← {}
     mut map<string, list<string>> fn_param_tys_map ← {}
     mut map<string, bool> fn_is_global ← {}
-    mut map<string, int> used_names ← {}
+    mut map<string, signed> used_names ← {}
     mut map<string, bool> used_syms ← {}
     mut map<string, bool> import_syms ← {}
     mut map<string, bool> export_pairs ← {}
@@ -3951,7 +3951,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
     mut string entry_body_key ← "__faber_entry_body"
 
     if has_main {
-        mut int entry_disambig ← 0
+        mut signed entry_disambig ← 0
 
         for ∞ while entry_body_key ∈ import_syms {
             entry_disambig ↑
@@ -4002,7 +4002,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
             base ← "faber_fn_" + raw_base
         }
 
-        let int cnt ← when base ∈ used_names then used_names[base] else 0
+        let signed cnt ← when base ∈ used_names then used_names[base] else 0
         mut string cand ← when cnt ≡ 0 then base else base + "_" + f.id
         used_names[base] ← cnt + 1
         mut bool disambiguated ← false
@@ -4012,7 +4012,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
             cand ← raw_base
         }
         else {
-            mut int disambig ← 0
+            mut signed disambig ← 0
 
             for ∞ while cand ∈ import_syms or cand ∈ used_syms {
                 disambiguated ← true
@@ -4048,12 +4048,12 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
     mut list<macho.DefinedSym> defined ← []
     let DataLayout dlayout ← layout_data_objects(prog.data, mut defined)
 
-    mut list<int> all_words ← []
+    mut list<signed> all_words ← []
     mut list<macho.TextReloc> all_relocs ← []
-    mut map<string, int> fn_offsets ← {}
+    mut map<string, signed> fn_offsets ← {}
 
     for range 0 ‥ prog.funcs.length() let idx {
-        let int base_off ← all_words.length() * 4
+        let signed base_off ← all_words.length() * 4
         mut lir.LirFunc f ← prog.funcs[idx]
         let string sym ← fn_sym_map[f.id]
         fn_offsets[f.id] ← base_off
@@ -4077,8 +4077,8 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
     }
 
     if main_idx ≽ 0 {
-        let int main_fidx ← lir.find_func_idx_by_id(prog, main_fid)
-        let int adapter_off ← all_words.length() * 4
+        let signed main_fidx ← lir.find_func_idx_by_id(prog, main_fid)
+        let signed adapter_off ← all_words.length() * 4
         emit_entry_adapter(prog.funcs[main_fidx], entry_body_sym, tokens, adapter_off, mut all_words, mut all_relocs)
         defined.append(macho.DefinedSym { name ← PROGRAM_ENTRY_SYM, section ← macho.SectionKind.Text, offset ← adapter_off, global ← true })
     }
@@ -4088,4 +4088,4 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
 }
 
 @ public
-fn compile_lir_sexp_to_macho(string payload, bool opt_basic) → list<int> ⇥ string ∴ compile_lir_sexp_to_macho_with_tokens(payload, opt_basic, lir.default_display_tokens())
+fn compile_lir_sexp_to_macho(string payload, bool opt_basic) → list<signed> ⇥ string ∴ compile_lir_sexp_to_macho_with_tokens(payload, opt_basic, lir.default_display_tokens())

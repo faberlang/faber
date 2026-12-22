@@ -51,7 +51,8 @@ impl KeywordSurface for ExprTestSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
         match kind {
             TypeBindingKind::Primitive(Primitive::None) => "nihil",
-            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
+            TypeBindingKind::Primitive(Primitive::Int) => "signatus",
             TypeBindingKind::Primitive(Primitive::Float) => "fractus",
             TypeBindingKind::Primitive(Primitive::String) => "textus",
             TypeBindingKind::Primitive(Primitive::Bool) => "bivalens",
@@ -508,7 +509,7 @@ fn verte_constructors_emit_struct_spread_template_and_ascription() {
             entries: None,
         },
     );
-    assert_eq!(render(&codegen, &ascription, &names), "(1 + 2) ∷ numerus");
+    assert_eq!(render(&codegen, &ascription, &names), "(1 + 2) ∷ signatus");
 }
 
 #[test]
@@ -537,7 +538,7 @@ fn explicit_conversio_and_postfix_chains_preserve_hints_defaults_and_delimiters(
     );
     assert_eq!(
         render(&codegen, &conv, &names),
-        "x ↦ numerus via trunca ⊥ 0"
+        "x ↦ signatus via trunca ⊥ 0"
     );
 
     let opt_chain = expr(

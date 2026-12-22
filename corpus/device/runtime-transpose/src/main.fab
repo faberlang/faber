@@ -12,11 +12,11 @@ kernel flip<size R, size C>(tensor<f32, [R, C]> a) → tensor<f32, [C, R]> {
 }
 
 @ cli { name = "runtime-transpose" }
-@ operand { type = int, binding = rows }
-@ operand { type = int, binding = cols }
+@ operand { type = signed, binding = rows }
+@ operand { type = signed, binding = cols }
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
+    let signed rows ← args.rows
+    let signed cols ← args.cols
     let size R ← rows
     let size C ← cols
     mut tensor<f32, [size R, size C]> a ← tf32[size R, size C] {}

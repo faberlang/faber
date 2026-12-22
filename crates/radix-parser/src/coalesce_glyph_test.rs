@@ -227,10 +227,10 @@ fn ascii_question_pair_fails_closed_with_e1851() {
     assert!(result.program.is_none(), "a lex error yields no tree");
 }
 
-/// `s ↦ int ⁇ 0` is refused: a conversion default is `⊥`, not the coalesce tier.
+/// `s ↦ signed ⁇ 0` is refused: a conversion default is `⊥`, not the coalesce tier.
 #[test]
 fn conversion_tail_refuses_glyph_coalesce() {
-    let result = parse_program_la("sit _ n ← s ↦ numerus ⁇ 0");
+    let result = parse_program_la("sit _ n ← s ↦ signatus ⁇ 0");
     assert!(
         result
             .errors

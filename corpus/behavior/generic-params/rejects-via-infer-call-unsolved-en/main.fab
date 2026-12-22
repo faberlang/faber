@@ -3,5 +3,5 @@ locale = "en"
 diagnostics = ["E0706"]
 
 +++ faber
-fn tag<via V>(int x) → int { return x }
-main { let int y ← tag<via _>(7) }
+fn tag<via V>(signed x) → signed { return x }
+main { let signed y ← tag<via _>(7) }

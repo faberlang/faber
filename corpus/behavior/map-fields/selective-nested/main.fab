@@ -14,7 +14,7 @@ fn outer<T>(T value) → T {
 }
 
 main {
-    let record<a: record<x: int>, b: record<y: bool>, c: record<x: int>> r ← record<a: record<x: int>, b: record<y: bool>, c: record<x: int>> { a = record<x: int> { x = 3 }, b = record<y: bool> { y = true }, c = record<x: int> { x = 7 } }
+    let record<a: record<x: signed>, b: record<y: bool>, c: record<x: signed>> r ← record<a: record<x: signed>, b: record<y: bool>, c: record<x: signed>> { a = record<x: signed> { x = 3 }, b = record<y: bool> { y = true }, c = record<x: signed> { x = 7 } }
     console.out ⇇ "§\n"(outer(r))
 }
 

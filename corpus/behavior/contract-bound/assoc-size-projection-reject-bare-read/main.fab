@@ -4,4 +4,4 @@ diagnostics = ["E0505"]
 
 +++ faber
 interface Shape { const size D }
-fn f<M implements Shape>() → int { return M.D }
+fn f<M implements Shape>() → signed { return M.D }

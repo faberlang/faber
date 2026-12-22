@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia lista<numerus> headers ← []
+    varia lista<signatus> headers ← []
     headers.appende(1)
     sit valor packed ← headers ↦ valor
     console.out ⇇ "§\n"(packed)

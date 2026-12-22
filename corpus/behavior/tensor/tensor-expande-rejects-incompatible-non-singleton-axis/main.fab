@@ -7,7 +7,7 @@ diagnostics = ["E0899"]
 importa ex "norma:console"
 
 incipit {
-  sit tensor<numerus, [2, 3]> grid ← vacua
-  sit tensor<numerus, [4, 3]> invalid ← grid.expande([4, 3])
+  sit tensor<signatus, [2, 3]> grid ← vacua
+  sit tensor<signatus, [4, 3]> invalid ← grid.expande([4, 3])
   console.out ⇇ "§\n"(invalid.longitudo())
 }

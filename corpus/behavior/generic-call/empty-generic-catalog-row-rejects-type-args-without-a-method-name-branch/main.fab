@@ -5,6 +5,6 @@ diagnostics = ["E1181"]
 
 +++ faber
 incipit {
-    sit lista<numerus> xs ← [1, 2, 3]
+    sit lista<signatus> xs ← [1, 2, 3]
     varia _ ok ← xs.continet<textus>(1)
 }

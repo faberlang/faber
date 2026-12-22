@@ -6,4 +6,4 @@ diagnostics = ["E0708"]
 check_only = true
 
 +++ faber
-type Bad = rational<int>
+type Bad = rational<signed>

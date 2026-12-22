@@ -4,8 +4,8 @@ use crate::test_support::analyze_source_la;
 fn payload_binding_modes_are_recorded_without_admitting_mutability() {
     let fixture = analyze_source_la(
         r"discretio Eventum {
-    Ictus { numerus vis },
-    Tactus { numerus vis }
+    Ictus { signatus vis },
+    Tactus { signatus vis }
 }
 functio probe(Eventum e) → vacuum {
     discerne e {
@@ -34,7 +34,7 @@ functio probe(Eventum e) → vacuum {
 #[test]
 fn payload_binding_modes_exclude_family_patterns() {
     let fixture = analyze_source_la(
-        r"functio probe(ratio<x: numerus> ∪ numerus input) → vacuum {
+        r"functio probe(ratio<x: signatus> ∪ signatus input) → vacuum {
     discerne input {
         casu ratio varia r { tacet }
         casu _ { tacet }
@@ -54,9 +54,9 @@ fn payload_binding_modes_exclude_family_patterns() {
 #[test]
 fn payload_binding_modes_record_type_tests_and_ignore_wildcards() {
     let fixture = analyze_source_la(
-        r"functio probe(numerus ∪ textus input) → vacuum {
+        r"functio probe(signatus ∪ textus input) → vacuum {
     discerne input {
-        casu numerus varia n { tacet }
+        casu signatus varia n { tacet }
         casu textus sit ? { tacet }
         casu _ { tacet }
     }
@@ -83,9 +83,9 @@ fn payload_binding_modes_record_type_tests_and_ignore_wildcards() {
 #[test]
 fn payload_binding_modes_mix_type_test_alias_and_mutable_binding() {
     let fixture = analyze_source_la(
-        r"functio probe(numerus ∪ textus input) → vacuum {
+        r"functio probe(signatus ∪ textus input) → vacuum {
     discerne input {
-        casu numerus ut n aut textus varia n { tacet }
+        casu signatus ut n aut textus varia n { tacet }
         casu _ { tacet }
     }
 }",
@@ -123,7 +123,7 @@ fn mixed_payload_modes_report_or_pattern_mismatch_before_mutability_gate() {
         "Eventum.Ictus varia vis aut Eventum.Tactus sit other",
     ] {
         let source = format!(
-            "discretio Eventum {{ Ictus {{ numerus vis }}, Tactus {{ numerus vis }} }}\n\
+            "discretio Eventum {{ Ictus {{ signatus vis }}, Tactus {{ signatus vis }} }}\n\
              functio probe(Eventum e) → vacuum {{ discerne e {{ casu {pattern} {{ tacet }} casu _ {{ tacet }} }} }}"
         );
         let fixture = analyze_source_la(&source);
@@ -146,13 +146,13 @@ fn mixed_payload_modes_report_or_pattern_mismatch_before_mutability_gate() {
 #[test]
 fn matching_immutable_payload_modes_do_not_report_mismatch() {
     let fixture = analyze_source_la(
-        "discretio Eventum { Ictus { numerus vis }, Tactus { numerus vis } }\n\
+        "discretio Eventum { Ictus { signatus vis }, Tactus { signatus vis } }\n\
          functio probe(Eventum e) → vacuum { discerne e { casu Eventum.Ictus sit vis aut Eventum.Tactus sit vis { tacet } casu _ { tacet } } }",
     );
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
 
     let mutable = analyze_source_la(
-        "discretio Eventum { Ictus { numerus vis }, Tactus { numerus vis } }\n\
+        "discretio Eventum { Ictus { signatus vis }, Tactus { signatus vis } }\n\
          functio probe(Eventum e) → vacuum { discerne e { casu Eventum.Ictus varia vis aut Eventum.Tactus varia vis { tacet } casu _ { tacet } } }",
     );
     assert!(mutable.diagnostics.iter().any(|d| {

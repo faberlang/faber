@@ -16,6 +16,6 @@ importa ex "norma:console"
 # abort.
 incipit {
     sit inf one ← 1
-    varia numerus n ← 4000000000
+    varia signatus n ← 4000000000
     console.out ⇇ "§\n"(one ⇐ n)
 }

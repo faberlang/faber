@@ -13,7 +13,7 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn f(list<int> a, list<int> b) → void {
+fn f(list<signed> a, list<signed> b) → void {
     for from a and b let x and y {
         console.out ⇇ "§\n"(x)
     }

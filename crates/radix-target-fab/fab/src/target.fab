@@ -164,7 +164,7 @@ fn target_import_words() → list<string> {
     return words
 }
 
-fn abs_diff(int a, int b) → int {
+fn abs_diff(signed a, signed b) → signed {
     if a ≽ b {
         return a - b
     }
@@ -173,7 +173,7 @@ fn abs_diff(int a, int b) → int {
 }
 
 @ public
-fn edit_distance(string left, string right) → int {
+fn edit_distance(string left, string right) → signed {
     mut list<char> left_chars ← []
 
     for from left let ch {
@@ -186,15 +186,15 @@ fn edit_distance(string left, string right) → int {
         right_chars.append(ch)
     }
 
-    let int left_len ← left_chars.length()
-    let int right_len ← right_chars.length()
-    mut list<int> previous ← []
+    let signed left_len ← left_chars.length()
+    let signed right_len ← right_chars.length()
+    mut list<signed> previous ← []
 
     for inclusive right_len let j {
         previous.append(j)
     }
 
-    mut list<int> current ← []
+    mut list<signed> current ← []
 
     for inclusive right_len let ? {
         current.append(0)
@@ -206,16 +206,16 @@ fn edit_distance(string left, string right) → int {
 
         for exclusive right_len let j {
             let char r ← right_chars[j]
-            mut int cost ← 1
+            mut signed cost ← 1
 
             if l ≡ r {
                 cost ← 0
             }
 
-            let int substitution ← previous[j] + cost
-            let int insertion ← current[j] + 1
-            let int deletion ← previous[j + 1] + 1
-            mut int best ← substitution
+            let signed substitution ← previous[j] + cost
+            let signed insertion ← current[j] + 1
+            let signed deletion ← previous[j + 1] + 1
+            mut signed best ← substitution
 
             if insertion ≺ best {
                 best ← insertion
@@ -228,7 +228,7 @@ fn edit_distance(string left, string right) → int {
             current[j + 1] ← best
         }
 
-        let list<int> swap ← copy previous
+        let list<signed> swap ← copy previous
         previous ← copy current
         current ← swap
     }
@@ -238,8 +238,8 @@ fn edit_distance(string left, string right) → int {
 
 @ public
 fn target_nearest_import_word(string word) → string ∪ none {
-    let int word_len ← word.length()
-    mut int best_distance ← 3
+    let signed word_len ← word.length()
+    mut signed best_distance ← 3
     mut string ∪ none best_candidate ← null
 
     for from target_import_words() let candidate {
@@ -247,7 +247,7 @@ fn target_nearest_import_word(string word) → string ∪ none {
             continue
         }
 
-        let int distance ← edit_distance(word, candidate)
+        let signed distance ← edit_distance(word, candidate)
 
         if distance ≼ 2 and distance ≺ best_distance {
             best_distance ← distance

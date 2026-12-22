@@ -130,7 +130,7 @@ function f0 -> ty#1 {
   temps:
     %0: ty#1
   bb0:
-    _0 = const int 1 + const int 2: ty#1
+    _0 = const signed 1 + const signed 2: ty#1
     return _0
 }
 "
@@ -305,8 +305,8 @@ function f0 -> ty#1 {
     let _0: ty#0
     let _1: ty#1
   bb0:
-    _0 = construct struct def#7: ty#0 {sym#11: const string sym#12, sym#13: const int 36}
-    _1 = construct map: ty#1 {const string sym#14 => const int 1}
+    _0 = construct struct def#7: ty#0 {sym#11: const string sym#12, sym#13: const signed 36}
+    _1 = construct map: ty#1 {const string sym#14 => const signed 1}
     return _1[const string sym#14]
 }
 "
@@ -524,7 +524,7 @@ function f0 -> ty#0 {
   bb0:
     call f1(const string sym#20)
     _0 = runtime format_string template sym#21(const string sym#22) -> ty#0
-    _1 = runtime convert runtime ty#1 -> ty#1 recovery const int 0(_0) -> ty#1
+    _1 = runtime convert runtime ty#1 -> ty#1 recovery const signed 0(_0) -> ty#1
     _1 = runtime collection length(_0) -> ty#1
     _0 = runtime provider sym#30/sym#31::sym#32() -> ty#0
     return _0

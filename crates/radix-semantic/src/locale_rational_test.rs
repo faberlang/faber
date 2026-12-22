@@ -210,14 +210,14 @@ fn unused_rational_bindings_do_not_materialize() {
         radix_types::Type::Rational
     ));
     for (locale, source) in [
-        ("en", "fn ordinary(int value) → int { return value }"),
+        ("en", "fn ordinary(signed value) → signed { return value }"),
         (
             "la",
-            "functio simplex(numerus valor) → numerus { redde valor }",
+            "functio simplex(signatus valor) → signatus { redde valor }",
         ),
         (
             "la",
-            "functio simplex(ratio<n: numerus> valor) → vacuum { }",
+            "functio simplex(ratio<n: signatus> valor) → vacuum { }",
         ),
     ] {
         let mut pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap();

@@ -177,7 +177,7 @@ fn the_compile_refusal_is_detected_by_its_closing_line() {
     assert!(!refused_at_compile(&exited(
         70,
         "before\n",
-        "error: numerus index outside the list\n"
+        "error: signatus index outside the list\n"
     )));
     // A program that prints the sentinel or an ENGINE-looking line is not a refusal.
     assert!(!refused_at_compile(&exited(0, "", "compilation failed\n")));
@@ -319,7 +319,7 @@ fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
             "#!/bin/sh\nif [ \"$1\" = test ]; then printf '%s\\n' \"$*\" > \"$PWD/test-argv\"; echo '{\"passed\":1,\"failed\":0,\"skipped\":0,\"blocked\":1,\"cases\":[{\"name\":\"draws\",\"status\":\"blocked\",\"reason\":\"refused by name\"}]}'; exit 1; fi\necho hello\nexit 0\n"
         }
         "runtime-exit-with-code" => {
-            "#!/bin/sh\necho E0555\necho 'error: numerus index outside the list' >&2\nexit 70\n"
+            "#!/bin/sh\necho E0555\necho 'error: signatus index outside the list' >&2\nexit 70\n"
         }
         "builtin-shadow" => {
             "#!/bin/sh\necho 'error[E0555]: builtin conversion row shadowed' >&2\necho 'compilation failed' >&2\nexit 65\n"

@@ -23,7 +23,7 @@ fn rank_one_literal_dim(index: IndexId, types: &TypeTable) -> Option<i64> {
 pub fn is_numeric_element(ty: TypeId, types: &TypeTable) -> bool {
     matches!(
         normalized_type(ty, types),
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
             | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
     )
 }

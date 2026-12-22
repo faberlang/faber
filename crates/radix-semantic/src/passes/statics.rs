@@ -850,7 +850,7 @@ fn int_slot_spelling(types: &TypeTable, mut ty: TypeId) -> String {
         ty = types.peel_access_marker(ty).1;
         match types.get(ty) {
             Type::Alias(_, inner) => ty = *inner,
-            Type::Primitive(Primitive::Int) => return "int".to_owned(),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => return "signed".to_owned(),
             Type::SizedNumeric(Primitive::Int, width) => {
                 return format!("{width:?}").to_lowercase();
             }
@@ -1298,11 +1298,18 @@ impl Evaluator<'_> {
             ty = self.types.peel_access_marker(ty).1;
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::Primitive(Primitive::Int) => {
+                Type::Primitive(Primitive::Int | Primitive::Signed) => {
                     return Some(Class::Int {
                         policy: IntPolicy::Trapping,
                         lo: i128::from(i64::MIN),
                         hi: i128::from(i64::MAX),
+                    });
+                }
+                Type::Primitive(Primitive::Unsigned) => {
+                    return Some(Class::Int {
+                        policy: IntPolicy::Trapping,
+                        lo: 0,
+                        hi: i128::from(u64::MAX),
                     });
                 }
                 Type::SizedNumeric(Primitive::Int, width) => {

@@ -265,14 +265,14 @@ fn mir_package_preserves_diagnostics_and_links_provider_documents() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(provider.join("src")).unwrap();
     std::fs::write(root.join("faber.toml"), "[package]\nname = \"consumer\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[locale]\nlocale = \"en\"\n").unwrap();
-    std::fs::write(root.join("main.fab"), "import from \"./local\" local\nimport from \"miremitterfixture:tools\" tools\nmain {\n    let int unused ← 1\n    print tools.plus_one(local.count())\n}\n").unwrap();
+    std::fs::write(root.join("main.fab"), "import from \"./local\" local\nimport from \"miremitterfixture:tools\" tools\nmain {\n    let signed unused ← 1\n    print tools.plus_one(local.count())\n}\n").unwrap();
     std::fs::write(
         root.join("local.fab"),
-        "@ public\nfn count() → int { return 42 }\n",
+        "@ public\nfn count() → signed { return 42 }\n",
     )
     .unwrap();
     std::fs::write(provider.join("faber.toml"), "[package]\nname = \"miremitterfixture\"\nversion = \"0.1.0\"\n[library]\nprovider = \"miremitterfixture\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n").unwrap();
-    std::fs::write(provider.join("src/tools.fab"), "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn plus_one(int x) → int { return x + 1 }\n").unwrap();
+    std::fs::write(provider.join("src/tools.fab"), "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn plus_one(signed x) → signed { return x + 1 }\n").unwrap();
     let caps = schema_fixture(
         r#"{"protocol_version":1,"target":"providerpkg","input_tiers":[{"tier":"mir","schema_version":PACKAGE_MIR_SCHEMA_FIXTURE}],"supports_package":true,"supports_build":true,"output_extension":"out"}"#,
     );
@@ -384,7 +384,7 @@ fn cli_hir_and_validated_mir_travel_together_for_single_and_package() {
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("faber.toml"), "[package]\nname = \"cli-package\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[locale]\nlocale = \"en\"\n").unwrap();
     let source = dir.path().join("single.fab");
-    let fixture = "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ cli \"tool\"\n@ option count short \"c\" long \"count\" type int coalesce 2\nmain args args { print args.count }\n";
+    let fixture = "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ cli \"tool\"\n@ option count short \"c\" long \"count\" type signed coalesce 2\nmain args args { print args.count }\n";
     std::fs::write(&source, fixture).unwrap();
     std::fs::write(root.join("main.fab"), fixture).unwrap();
     let caps = schema_fixture(

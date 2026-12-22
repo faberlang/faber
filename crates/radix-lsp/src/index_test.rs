@@ -28,17 +28,17 @@ locale = \"en\"
 
 # Two-dimensional point.
 class Point {
-    let int x
-    let int y
+    let signed x
+    let signed y
 
     # Sum both coordinates.
-    fn sum() → int {
+    fn sum() → signed {
         return self.x + self.y
     }
 }
 
 # Add two integers.
-fn add(int a, int b) → int {
+fn add(signed a, signed b) → signed {
     return a + b
 }
 
@@ -47,14 +47,14 @@ enum Color {
     Blue
 }
 
-type Score = int
+type Score = signed
 
-const int LIMIT = 10
+const signed LIMIT = 10
 
 main {
     let _ p ← Point { x ← 1, y ← 2 }
     let _ total ← add(p.x, p.sum())
-    let int ? ← total + LIMIT
+    let signed ? ← total + LIMIT
 }
 ";
 
@@ -118,7 +118,7 @@ main {
         .hover(source, total_decl_pos)
         .expect("hover on inferred local");
     assert!(
-        total_hover.contents.value.contains("let int total"),
+        total_hover.contents.value.contains("let signed total"),
         "expected inferred type in hover, got:\n{}",
         total_hover.contents.value
     );
@@ -132,7 +132,7 @@ main {
         add_hover
             .contents
             .value
-            .contains("fn add(int a, int b) → int"),
+            .contains("fn add(signed a, signed b) → signed"),
         "expected signature in hover, got:\n{}",
         add_hover.contents.value
     );
@@ -168,7 +168,7 @@ main {
         line: px_pos.line,
         character: px_pos.character + 2,
     };
-    let field_x_decl = pos_of(source, "let int x", 0);
+    let field_x_decl = pos_of(source, "let signed x", 0);
     let field_x_loc = index
         .definition(uri, source, field_x_use)
         .expect("definition for field p.x");
@@ -200,13 +200,13 @@ fn hover_renders_types_and_keywords_in_active_file_locale() {
 +++
 locale = \"la\"
 +++
-functio adde(numerus a, numerus b) → numerus {
+functio adde(signatus a, signatus b) → signatus {
     redde a + b
 }
 
 incipit {
     sit _ summa ← adde(1, 2)
-    sit numerus ? ← summa
+    sit signatus ? ← summa
 }
 ";
     let (diagnostics, index) = inspect_document(uri, source, &Config::default(), None);
@@ -220,7 +220,7 @@ incipit {
         .hover(source, summa_pos)
         .expect("hover on Latin local");
     assert!(
-        hover.contents.value.contains("sit numerus summa"),
+        hover.contents.value.contains("sit signatus summa"),
         "expected full Latin keyword + type spelling in Latin file hover, got:\n{}",
         hover.contents.value
     );
@@ -233,7 +233,7 @@ incipit {
         fn_hover
             .contents
             .value
-            .contains("functio adde(numerus a, numerus b) → numerus"),
+            .contains("functio adde(signatus a, signatus b) → signatus"),
         "expected Latin function keyword and parameter types in hover, got:\n{}",
         fn_hover.contents.value
     );
@@ -244,7 +244,7 @@ fn partial_analysis_and_ast_fallback_preserve_symbols_and_hover() {
     // 1. Typecheck error in `main` still retains HIR for `helper` and `val`.
     let uri_type_err = "file:///virtual/type_err.fab";
     let type_err_source = "\
-fn helper(int n) → int {
+fn helper(signed n) → signed {
     return n + 1
 }
 
@@ -263,7 +263,7 @@ main {
         .expect("hover should still resolve despite later type error");
     assert!(
         val_hover.contents.value.contains("int"),
-        "expected inferred int on val, got:\n{}",
+        "expected inferred signed on val, got:\n{}",
         val_hover.contents.value
     );
 
@@ -272,10 +272,10 @@ main {
     let uri_ast = "file:///virtual/unresolved.fab";
     let ast_source = "\
 class Box {
-    let int value
+    let signed value
 }
 
-fn broken() → int {
+fn broken() → signed {
     return does_not_exist
 }
 ";
@@ -296,7 +296,7 @@ fn type_annotations_variants_annotations_loops_and_catch_navigate_precisely() {
     let uri = "file:///virtual/edge_cases.fab";
     let source = "\
 class Point {
-    let int x
+    let signed x
 }
 
 enum Color {
@@ -306,7 +306,7 @@ enum Color {
 
 @ faber deprecated { note = \"bump\" }
 fn bump(Point p, list<Point> pts) → Color {
-    mut int acc ← p.x
+    mut signed acc ← p.x
     for from pts let item {
         acc ← acc + item.x
     }
@@ -316,7 +316,7 @@ fn bump(Point p, list<Point> pts) → Color {
     return Color.Blue
 }
 
-fn risky(int n) → int ⇥ string {
+fn risky(signed n) → signed ⇥ string {
     if n ≺ 0 {
         throw \"neg\"
     }
@@ -326,7 +326,7 @@ fn risky(int n) → int ⇥ string {
 main {
     let _ p ← Point { x ← 3 }
     let Color picked ← bump(p, [p])
-    mut int score ← 0
+    mut signed score ← 0
     match picked {
         case Color.Red {
             score ← 1
@@ -336,11 +336,11 @@ main {
         }
     }
     do {
-        let int ? ← risky(-1)
+        let signed ? ← risky(-1)
     } catch err {
         let string ? ← err
     }
-    let int ? ← score
+    let signed ? ← score
 }
 ";
 
@@ -523,12 +523,12 @@ fn semantic_cache_digest_is_location_free_and_fails_closed_on_warnings() {
 
     let base_src = "\
 @ public
-fn alpha(int x) → int {
+fn alpha(signed x) → signed {
     return x + 1
 }
 
 @ public
-fn beta(int y) → int {
+fn beta(signed y) → signed {
     return y * 2
 }
 ";
@@ -536,33 +536,33 @@ fn beta(int y) → int {
 # Reordered with extra comments and blank lines.
 
 @ public
-fn beta(int y) → int {
+fn beta(signed y) → signed {
     return y + y
 }
 
 
 # Different body below.
 @ public
-fn alpha(int x) → int {
-    let int tmp ← x
+fn alpha(signed x) → signed {
+    let signed tmp ← x
     return tmp + 1
 }
 ";
     let sig_changed_src = "\
 @ public
-fn alpha(int x, int delta) → int {
+fn alpha(signed x, signed delta) → signed {
     return x + delta
 }
 
 @ public
-fn beta(int y) → int {
+fn beta(signed y) → signed {
     return y * 2
 }
 ";
     let warning_src = "\
 @ public
-fn alpha(int x) → int {
-    let int unused ← 0
+fn alpha(signed x) → signed {
+    let signed unused ← 0
     return x + 1
 }
 ";

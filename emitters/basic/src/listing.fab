@@ -11,35 +11,35 @@ locale = "en"
 # <= 63999 and logical line length <= 80 characters).
 
 @ public
-const int FIRST_LINE = 10
+const signed FIRST_LINE = 10
 
 @ public
-const int LINE_STEP = 10
+const signed LINE_STEP = 10
 
 @ public
-const int MAX_LINE = 63999
+const signed MAX_LINE = 63999
 
 @ public
-const int MAX_LINE_TEXT = 80
+const signed MAX_LINE_TEXT = 80
 
-const int ITEM_LABEL = 1
-const int ITEM_TEXT = 2
-const int ITEM_JUMP = 3
+const signed ITEM_LABEL = 1
+const signed ITEM_TEXT = 2
+const signed ITEM_JUMP = 3
 
 @ public
 class Item {
-    let int kind
+    let signed kind
     let string text
     let string target
 }
 
 @ public
-fn fn_label(int fid) → string {
+fn fn_label(signed fid) → string {
     return "F:§"(fid)
 }
 
 @ public
-fn block_label(int fid, int bid) → string {
+fn block_label(signed fid, signed bid) → string {
     return "B:§:§"(fid, bid)
 }
 
@@ -82,7 +82,7 @@ class Listing {
         }
 
         mut list<Item> rebuilt ← []
-        let int at ← when self.items.length() ≺ 1 then self.items.length() else 1
+        let signed at ← when self.items.length() ≺ 1 then self.items.length() else 1
 
         for range 0 ‥ at let i {
             rebuilt.append(self.items[i])
@@ -100,9 +100,9 @@ class Listing {
     }
 
     fn render() → string {
-        mut map<string, int> numbers ← {}
+        mut map<string, signed> numbers ← {}
         mut list<string> pending ← []
-        mut int number ← FIRST_LINE
+        mut signed number ← FIRST_LINE
 
         for from self.items let item {
             if item.kind ≡ ITEM_LABEL {
@@ -125,7 +125,7 @@ class Listing {
         }
 
         mut list<string> out ← []
-        mut int line_num ← FIRST_LINE
+        mut signed line_num ← FIRST_LINE
 
         for from self.items let item {
             if item.kind ≡ ITEM_LABEL {

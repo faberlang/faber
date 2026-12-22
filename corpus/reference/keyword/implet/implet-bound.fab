@@ -37,21 +37,21 @@ import from "norma:console"
 #   heavier chest: 9
 
 interface Weighable<T> {
-    fn weigh(T other) → int
+    fn weigh(T other) → signed
 }
 
 class Box implements Weighable<Box> {
-    mut int weight = 0
+    mut signed weight = 0
 
-    fn weigh(Box other) → int {
+    fn weigh(Box other) → signed {
         return self.weight - other.weight
     }
 }
 
 class Chest implements Weighable<Chest> {
-    mut int load = 0
+    mut signed load = 0
 
-    fn weigh(Chest other) → int {
+    fn weigh(Chest other) → signed {
         return self.load - other.load
     }
 }

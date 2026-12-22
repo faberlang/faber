@@ -21,7 +21,7 @@ import from "norma:console"
 # and the sort has no body.
 class Person {
     mut string name
-    mut int age
+    mut signed age
 }
 
 main {

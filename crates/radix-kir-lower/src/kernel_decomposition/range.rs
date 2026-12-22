@@ -410,7 +410,7 @@ fn fold(
             let (min, max) = width.integer_range()?;
             (min, max, width.is_unsigned_int())
         }
-        Type::Primitive(radix_types::Primitive::Int) => {
+        Type::Primitive(radix_types::Primitive::Int | radix_types::Primitive::Signed) => {
             (i128::from(i64::MIN), i128::from(i64::MAX), false)
         }
         _ => return None,

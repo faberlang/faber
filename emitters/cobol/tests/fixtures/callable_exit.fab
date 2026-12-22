@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn status() → int {
+fn status() → signed {
     return 3
 }
 

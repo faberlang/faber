@@ -12,7 +12,7 @@ const OBJECT_HOLE_CELL: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let _ a
 const LIST_HOLE_CELL: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let _ a ← []\n    print a\n}\n";
 const OBJECT_NO_CELL: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    print {}\n}\n";
 const LIST_NO_CELL: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    print []\n}\n";
-const TYPED_CELLS: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let json j ← {}\n    let map<string, int> m ← {}\n    let list<int> xs ← []\n    print j\n    print m\n    print xs\n}\n";
+const TYPED_CELLS: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let json j ← {}\n    let map<string, int> m ← {}\n    let list<signed> xs ← []\n    print j\n    print m\n    print xs\n}\n";
 
 #[test]
 fn empty_object_with_hole_cell_is_named_error() {

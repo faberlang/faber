@@ -30,7 +30,7 @@ import from "norma:console"
 
 class Holder {
     mut f64 x = 0.0
-    mut list<int> marks = []
+    mut list<signed> marks = []
 }
 
 main {

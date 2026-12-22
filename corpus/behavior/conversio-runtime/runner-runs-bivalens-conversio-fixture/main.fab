@@ -19,7 +19,7 @@ incipit {
     console.out ⇇ "§\n"(b3)
     console.out ⇇ "§\n"(b4)
 
-    sit _ habet ← ("123" ↦ numerus ⊥ 0) ↦ bivalens
+    sit _ habet ← ("123" ↦ signatus ⊥ 0) ↦ bivalens
     console.out ⇇ "§\n"(habet)
 }
 

@@ -18,10 +18,10 @@ import from "norma:json" let json_codec
 # CONSTANTS
 # =============================================================================
 @ public
-const int PROTOCOL_MAJOR = 1
+const signed PROTOCOL_MAJOR = 1
 
 @ public
-const int TEST_EMISSION_VERSION_V1 = 1
+const signed TEST_EMISSION_VERSION_V1 = 1
 
 @ public
 const string TEST_LAYOUT_INLINE = "inline"
@@ -31,37 +31,37 @@ const string TEST_LAYOUT_COMPANION = "companion"
 
 # POSIX sysexits.h-style exit codes matching `crates/faber-emitter-protocol`.
 @ public
-const int EXIT_OK = 0
+const signed EXIT_OK = 0
 
 @ public
-const int EXIT_UNSUPPORTED = 2
+const signed EXIT_UNSUPPORTED = 2
 
 @ public
-const int EXIT_USAGE = 64
+const signed EXIT_USAGE = 64
 
 @ public
-const int EXIT_DATA_ERROR = 65
+const signed EXIT_DATA_ERROR = 65
 
 @ public
-const int EXIT_REFUSAL = 65
+const signed EXIT_REFUSAL = 65
 
 @ public
-const int EXIT_NO_INPUT = 66
+const signed EXIT_NO_INPUT = 66
 
 @ public
-const int EXIT_IO_ERROR = 66
+const signed EXIT_IO_ERROR = 66
 
 @ public
-const int EXIT_UNAVAILABLE = 69
+const signed EXIT_UNAVAILABLE = 69
 
 @ public
-const int EXIT_SOFTWARE = 70
+const signed EXIT_SOFTWARE = 70
 
 @ public
-const int EXIT_CANT_CREATE = 73
+const signed EXIT_CANT_CREATE = 73
 
 @ public
-const int EXIT_CONFIG = 78
+const signed EXIT_CONFIG = 78
 
 # =============================================================================
 # TYPES
@@ -69,12 +69,12 @@ const int EXIT_CONFIG = 78
 @ public
 class TierRequest {
     let string tier
-    let int schema_version
+    let signed schema_version
 }
 
 @ public
 class TestEmissionCapabilities {
-    let int version = 1
+    let signed version = 1
     let bool supported = false
     let list<string> layouts = empty
     let bool supports_entryless_library = false
@@ -84,7 +84,7 @@ class TestEmissionCapabilities {
 
 @ public
 class Capabilities {
-    let int protocol_version = 1
+    let signed protocol_version = 1
     let string target
     let string description = ""
     let string output_extension = ""
@@ -95,7 +95,7 @@ class Capabilities {
     let bool package_files_v1 = false
     let bool package_omit_local_providers = false
     let bool package_compact_hir = false
-    let list<int> package_bfab_versions = empty
+    let list<signed> package_bfab_versions = empty
     let bool package_module_digests = false
     let string ∪ none library_output_extension = null
     let bool supports_emit_library = false
@@ -119,8 +119,8 @@ class Refusal {
     let string message
     let string file = ""
     let string span_text = ""
-    let int span_start = -1
-    let int span_end = -1
+    let signed span_start = -1
+    let signed span_end = -1
 }
 
 # =============================================================================
@@ -142,7 +142,7 @@ fn ascii_lower(string text) → string {
     mut list<string> parts ← empty
 
     for from bytes at [i] let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≽ 65 and b ≼ 90 {
             parts.append(lowers[b - 65])
@@ -157,10 +157,10 @@ fn ascii_lower(string text) → string {
 
 fn has_safe_manifest_segments(string name) → bool {
     let list<b8> bytes ↤ name
-    mut int segment_len ← 0
+    mut signed segment_len ← 0
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≡ 46 {
             if segment_len ≡ 0 then return false
@@ -291,11 +291,11 @@ fn validate_capabilities(Capabilities caps) → void ⇥ string {
 }
 
 @ public
-fn valid_exit_status(int code) → bool {
+fn valid_exit_status(signed code) → bool {
     return code ≡ EXIT_OK or code ≡ EXIT_UNSUPPORTED or code ≡ EXIT_USAGE or code ≡ EXIT_DATA_ERROR or code ≡ EXIT_NO_INPUT or code ≡ EXIT_UNAVAILABLE or code ≡ EXIT_SOFTWARE or code ≡ EXIT_CANT_CREATE or code ≡ EXIT_CONFIG
 }
 
-fn is_safe_ext_byte(int b) → bool {
+fn is_safe_ext_byte(signed b) → bool {
     return (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ≡ 95 or b ≡ 45
 }
 
@@ -312,7 +312,7 @@ fn safe_extension(string ext) → bool {
     let list<b8> bytes ↤ stripped
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if ¬ is_safe_ext_byte(b) then return false
     }
@@ -336,7 +336,7 @@ fn not_yet(string target, string item, string message) → Refusal {
 }
 
 @ public
-fn refusal_with_span(string category, string code, string message, string file, int span_start, int span_end, string item coalesce "") → Refusal {
+fn refusal_with_span(string category, string code, string message, string file, signed span_start, signed span_end, string item coalesce "") → Refusal {
     return Refusal { kind ← "refusal", category ← category, code ← code, message ← message, item ← item, file ← file, span_start ← span_start, span_end ← span_end }
 }
 

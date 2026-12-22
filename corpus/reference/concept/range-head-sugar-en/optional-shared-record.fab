@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Pair { mut int x }
+class Pair { mut signed x }
 
 fn wrap(Pair p) → Pair ∪ none {
     return p
@@ -34,12 +34,12 @@ fn make() → Pair ∪ none {
     return Pair { x = 77 }
 }
 
-fn bump(mut Pair p) → int {
+fn bump(mut Pair p) → signed {
     p.x ← 99
     return 1
 }
 
-fn see(copy Pair p, int n) → int {
+fn see(copy Pair p, signed n) → signed {
     return p.x
 }
 

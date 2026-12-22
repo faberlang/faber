@@ -38,10 +38,10 @@ import from "norma:console"
 
 class Failure {
     let string reason
-    let int code
+    let signed code
 }
 
-fn check_int(int n) → int ⇥ int {
+fn check_int(signed n) → signed ⇥ signed {
     if n ≺ 0 {
         throw n * 100
     }
@@ -49,7 +49,7 @@ fn check_int(int n) → int ⇥ int {
     return n + 1
 }
 
-fn check_bool(int n) → int ⇥ bool {
+fn check_bool(signed n) → signed ⇥ bool {
     if n ≡ 0 {
         throw true
     }
@@ -57,7 +57,7 @@ fn check_bool(int n) → int ⇥ bool {
     return 10 / n
 }
 
-fn check_class(int n) → int ⇥ Failure {
+fn check_class(signed n) → signed ⇥ Failure {
     if n ≻ 5 {
         throw Failure { reason ← "too big", code ← n }
     }

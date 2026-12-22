@@ -46,7 +46,7 @@ import from "norma:console"
 
 import from "./constantia"
 
-const int D = constantia.BASE * 2
+const signed D = constantia.BASE * 2
 
 main {
     console.out ⇇ "§\n"(D)

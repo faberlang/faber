@@ -6,8 +6,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(textus ∪ numerus u) → numerus {
-    si u ⊨ numerus ergo redde u + 1
+functio f(textus ∪ signatus u) → signatus {
+    si u ⊨ signatus ergo redde u + 1
 
     redde 0
 }

@@ -59,8 +59,8 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let int n ← 0
-    mut int walked ← 0
+    let signed n ← 0
+    mut signed walked ← 0
 
     for reverse 2 … 5 let k {
         walked ← walked + k

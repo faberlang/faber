@@ -16,10 +16,10 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Inner { mut int value }
+class Inner { mut signed value }
 class Outer { let Inner ∪ none item }
 class MutableOuter { mut Inner ∪ none item }
-class Totals { mut int ∪ none best }
+class Totals { mut signed ∪ none best }
 
 fn cloned(copy Outer value) → Outer {
     return value

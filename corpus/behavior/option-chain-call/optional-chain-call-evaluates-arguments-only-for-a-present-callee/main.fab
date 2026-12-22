@@ -8,18 +8,18 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-type Op = (int) → int
+type Op = (signed) → signed
 
-fn shout(int x) → int {
+fn shout(signed x) → signed {
     return x + 100
 }
 
-fn arg() → int {
+fn arg() → signed {
     console.out ⇇ "§\n"("arg")
     return 5
 }
 
-fn idx() → int {
+fn idx() → signed {
     console.out ⇇ "§\n"("idx")
     return 1
 }
@@ -29,9 +29,9 @@ main {
     console.out ⇇ "§\n"(absent?(arg()))
     let Op ∪ none named ← shout
     console.out ⇇ "§\n"(named?(arg()))
-    let list<int> ∪ none gone ← null
+    let list<signed> ∪ none gone ← null
     console.out ⇇ "§\n"(gone?[idx()])
-    let list<int> ∪ none here ← [10, 20]
+    let list<signed> ∪ none here ← [10, 20]
     console.out ⇇ "§\n"(here?[idx()])
 }
 

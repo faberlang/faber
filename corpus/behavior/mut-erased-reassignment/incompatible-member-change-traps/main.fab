@@ -18,11 +18,11 @@ import from "norma:console"
 type Figura = Circ ∪ Sq
 
 class Circ {
-    mut int r = 1
+    mut signed r = 1
 }
 
 class Sq {
-    mut int s = 10
+    mut signed s = 10
 }
 
 fn replacement() → Figura {

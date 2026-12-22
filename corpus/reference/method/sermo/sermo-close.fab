@@ -48,24 +48,24 @@ importa ex "norma:console"
 # =============================================================================
 
 @ ad 'numeri:bis'
-functio bis(numerus n) → numerus {
+functio bis(signatus n) → signatus {
     redde n * 2
 }
 
 @ ad 'numeri:numera'
-functio numera(numerus n) fiunt → numerus {
+functio numera(signatus n) fiunt → signatus {
     itera ante n sit i {
         cede i
     }
 }
 
 @ ad 'numeri:defice'
-functio defice(numerus n) → numerus ⇥ textus {
+functio defice(signatus n) → signatus ⇥ textus {
     iace "defecit §"(n)
 }
 
-functio summa(lista<numerus> partes) → numerus {
-    varia numerus totum ← 0
+functio summa(lista<signatus> partes) → signatus {
+    varia signatus totum ← 0
 
     itera ex partes sit pars {
         totum ← totum + pars
@@ -76,7 +76,7 @@ functio summa(lista<numerus> partes) → numerus {
 
 incipit {
     # Four conversations finish at once; their handles wait in the pool.
-    varia tabula<numerus, sermo> piscina ← vacua
+    varia tabula<signatus, sermo> piscina ← vacua
 
     itera ante 4 sit i {
         piscina[i] ← aperi 'numeri:bis' (i)
@@ -86,15 +86,15 @@ incipit {
     sit sermo longus ← aperi 'numeri:numera' (5)
 
     itera ante 4 sit i {
-        console.out ⇇ "§\n"(piscina[i] ↦ numerus)
+        console.out ⇇ "§\n"(piscina[i] ↦ signatus)
     }
 
-    console.out ⇇ "§\n"(summa(longus ↦ lista<numerus>))
+    console.out ⇇ "§\n"(summa(longus ↦ lista<signatus>))
 
     # Reading waits for the handler (a failed read defaults to 0); close()
     # then reports the error the conversation ended with.
     sit sermo fractus ← aperi 'numeri:defice' (7)
-    console.out ⇇ "§\n"(fractus ↦ numerus ⊥ 0)
+    console.out ⇇ "§\n"(fractus ↦ signatus ⊥ 0)
 
     fac {
         sit bivalens clausa ← fractus.close()

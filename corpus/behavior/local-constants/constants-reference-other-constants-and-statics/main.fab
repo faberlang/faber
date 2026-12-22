@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-fixum numerus BASIS = 10
+fixum signatus BASIS = 10
 
-functio f() → numerus {
-    fixum numerus a = BASIS * 2
-    fixum numerus b = a + 1
+functio f() → signatus {
+    fixum signatus a = BASIS * 2
+    fixum signatus b = a + 1
     redde b
 }

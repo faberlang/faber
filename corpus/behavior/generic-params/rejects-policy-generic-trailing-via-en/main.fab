@@ -3,10 +3,10 @@ locale = "en"
 diagnostics = ["E0377"]
 
 +++ faber
-fn tag<via V>(int x) → int {
+fn tag<via V>(signed x) → signed {
     return x
 }
 
 main {
-    let int x ← tag(1) via sum
+    let signed x ← tag(1) via sum
 }

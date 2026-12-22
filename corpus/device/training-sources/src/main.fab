@@ -51,7 +51,7 @@ main {
     drifts.append(ta2)
     let tensor<f32, [4, 4]> tb2 ← b2 ↦ tensor<f32, [4, 4]>
     offsets.append(tb2)
-    let int steps ← drifts.length()
+    let signed steps ← drifts.length()
 
     do eligible {
         for exclusive steps let s {

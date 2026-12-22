@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio risky(numerus n) → numerus ⇥ textus {
+functio risky(signatus n) → signatus ⇥ textus {
     si n ≺ 0 {
         iace "negative input"
     }
@@ -22,7 +22,7 @@ functio risky(numerus n) → numerus ⇥ textus {
 
 incipit {
     console.out ⇇ "§\n"(risky(1))
-    sit numerus x ← risky(-1)
+    sit signatus x ← risky(-1)
     console.out ⇇ "§\n"(x)
 }
 

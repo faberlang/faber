@@ -11,8 +11,8 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 incipit {
-    sit lista<numerus> a ← [9223372036854775807, 1]
-    varia numerus s ← 0
+    sit lista<signatus> a ← [9223372036854775807, 1]
+    varia signatus s ← 0
     s ← a.summa()
     console.out ⇇ "§\n"(s)
 }

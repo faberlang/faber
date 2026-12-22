@@ -62,7 +62,7 @@ check.
 +++ faber
 import from "norma:console"
 
-fn offset(trapping<i32, -2 ‥ 3> dy) → int {
+fn offset(trapping<i32, -2 ‥ 3> dy) → signed {
     return dy
 }
 
@@ -85,7 +85,7 @@ main {
     console.out ⇇ "§\n"(top)
     let trapping<u8, 0 ‥ 20> larger ← grow(7)
     console.out ⇇ "§\n"(larger)
-    let list<int> xs ← [10, 20, 30, 40]
+    let list<signed> xs ← [10, 20, 30, 40]
     let trapping<u8, 0 ‥ 4> ix ← 2
     console.out ⇇ "§\n"(xs[ix])
     let trapping<u8, 0 … 255> same ← 200

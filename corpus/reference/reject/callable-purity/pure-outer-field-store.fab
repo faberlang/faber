@@ -17,12 +17,12 @@ check_only = true
 
 +++ faber
 class Holder {
-    mut int value
+    mut signed value
 }
 
 main {
     mut Holder c ← Holder { value = 10 }
-    let () capture pure → int read ← fn () capture pure → int {
+    let () capture pure → signed read ← fn () capture pure → signed {
         c.value ← 11
         return c.value
     }

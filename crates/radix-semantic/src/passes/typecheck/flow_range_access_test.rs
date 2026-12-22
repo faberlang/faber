@@ -63,8 +63,8 @@ fn rejected(source: &str) {
 /// A function over `params` whose body is `body`, returning the counter `n`.
 fn int_fn(params: &str, body: &str) -> String {
     format!(
-        "functio g(numerus a) → numerus {{ redde a }}\n\
-         functio f({params}) → numerus {{\n    varia numerus n ← 0\n{body}\n    redde n\n}}"
+        "functio g(signatus a) → signatus {{ redde a }}\n\
+         functio f({params}) → signatus {{\n    varia signatus n ← 0\n{body}\n    redde n\n}}"
     )
 }
 
@@ -73,9 +73,9 @@ fn int_fn(params: &str, body: &str) -> String {
 #[test]
 fn english_mutation_after_a_proven_read_requires_a_handler_again() {
     final_at_needs_handler_in_en(
-        "fn pick(mut list<int> xs, int i) → int {\n\
+        "fn pick(mut list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i ≺ xs.length() {\n\
-             let int first ← xs.at(i)\n\
+             let signed first ← xs.at(i)\n\
              xs.append(first)\n\
              return xs.at(i)\n\
          }\n\
@@ -87,11 +87,11 @@ fn english_mutation_after_a_proven_read_requires_a_handler_again() {
 #[test]
 fn english_user_call_after_a_proven_read_requires_a_handler_again() {
     final_at_needs_handler_in_en(
-        "fn echo(int n) → int { return n }\n\
-         fn pick(list<int> xs, int i) → int {\n\
+        "fn echo(signed n) → signed { return n }\n\
+         fn pick(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i ≺ xs.length() {\n\
-             let int first ← xs.at(i)\n\
-             let int echoed ← echo(first)\n\
+             let signed first ← xs.at(i)\n\
+             let signed echoed ← echo(first)\n\
              return xs.at(i)\n\
          }\n\
          return 0\n\
@@ -102,8 +102,8 @@ fn english_user_call_after_a_proven_read_requires_a_handler_again() {
 #[test]
 fn english_loop_prescan_does_not_exempt_a_mutating_intrinsic() {
     final_at_needs_handler_in_en(
-        "fn total(mut list<int> xs) → int {\n\
-         mut int s ← 0\n\
+        "fn total(mut list<signed> xs) → signed {\n\
+         mut signed s ← 0\n\
          for range 0 ‥ xs.length() let i {\n\
              s ← s + xs.at(i)\n\
              xs.append(1)\n\
@@ -116,7 +116,7 @@ fn english_loop_prescan_does_not_exempt_a_mutating_intrinsic() {
 #[test]
 fn at_inside_a_range_loop_over_the_length_is_proven() {
     accepted(&int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 0‥xs.longitudo() sit i { n ← xs.apud(i) }",
     ));
 }
@@ -124,7 +124,7 @@ fn at_inside_a_range_loop_over_the_length_is_proven() {
 #[test]
 fn at_inside_a_list_coordinate_loop_is_proven() {
     accepted(&int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ex xs apud [i] sit v { n ← xs.apud(i) }",
     ));
 }
@@ -132,7 +132,7 @@ fn at_inside_a_list_coordinate_loop_is_proven() {
 #[test]
 fn at_behind_a_two_sided_guard_is_proven() {
     accepted(&int_fn(
-        "lista<numerus> xs, numerus i",
+        "lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() { n ← xs.apud(i) }",
     ));
 }
@@ -140,7 +140,7 @@ fn at_behind_a_two_sided_guard_is_proven() {
 #[test]
 fn at_through_a_value_preserving_integer_conversion_is_proven() {
     accepted(&int_fn(
-        "lista<numerus> xs, u8 i",
+        "lista<signatus> xs, u8 i",
         "    si i ≺ xs.longitudo() {\n        sit u16 converted ← i ↦ u16\n        n ← xs.apud(converted)\n    }",
     ));
 }
@@ -148,7 +148,7 @@ fn at_through_a_value_preserving_integer_conversion_is_proven() {
 #[test]
 fn a_defaulted_conversion_does_not_retain_the_source_length_bound() {
     rejected(&int_fn(
-        "lista<numerus> xs, numerus i",
+        "lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {\n        sit u8 converted ← i ↦ u8 ⊥ 0\n        n ← xs.apud(converted)\n    }",
     ));
 }
@@ -157,7 +157,7 @@ fn a_defaulted_conversion_does_not_retain_the_source_length_bound() {
 fn wrapping_and_saturating_conversions_do_not_retain_source_bounds() {
     for target in ["modulus<u8>", "saturatus<u8>"] {
         rejected(&int_fn(
-            "lista<numerus> xs, numerus i",
+            "lista<signatus> xs, signatus i",
             &format!(
                 "    si i ≽ 0 et i ≺ xs.longitudo() {{\n        n ← xs.apud(i ↦ {target})\n    }}"
             ),
@@ -168,27 +168,27 @@ fn wrapping_and_saturating_conversions_do_not_retain_source_bounds() {
 #[test]
 fn at_without_a_fact_keeps_the_handler() {
     rejected(&int_fn(
-        "lista<numerus> xs, numerus i",
+        "lista<signatus> xs, signatus i",
         "    n ← xs.apud(i)",
     ));
-    rejected(&int_fn("lista<numerus> xs", "    n ← xs.apud(0)"));
+    rejected(&int_fn("lista<signatus> xs", "    n ← xs.apud(0)"));
 }
 
 #[test]
 fn at_with_half_a_proof_keeps_the_handler() {
     // No lower bound.
     rejected(&int_fn(
-        "lista<numerus> xs, numerus i",
+        "lista<signatus> xs, signatus i",
         "    si i ≺ xs.longitudo() { n ← xs.apud(i) }",
     ));
     // No upper bound.
     rejected(&int_fn(
-        "lista<numerus> xs, numerus i",
+        "lista<signatus> xs, signatus i",
         "    si i ≽ 0 { n ← xs.apud(i) }",
     ));
     // The index may equal the length.
     rejected(&int_fn(
-        "lista<numerus> xs, numerus i",
+        "lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≼ xs.longitudo() { n ← xs.apud(i) }",
     ));
 }
@@ -196,7 +196,7 @@ fn at_with_half_a_proof_keeps_the_handler() {
 #[test]
 fn at_one_past_the_length_keeps_the_handler() {
     rejected(&int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 0‥xs.longitudo() sit i { n ← xs.apud(i + 1) }",
     ));
 }
@@ -204,7 +204,7 @@ fn at_one_past_the_length_keeps_the_handler() {
 #[test]
 fn at_a_length_proven_for_another_list_keeps_the_handler() {
     rejected(&int_fn(
-        "lista<numerus> xs, lista<numerus> ys",
+        "lista<signatus> xs, lista<signatus> ys",
         "    itera ab 0‥xs.longitudo() sit i { n ← ys.apud(i) }",
     ));
 }
@@ -212,7 +212,7 @@ fn at_a_length_proven_for_another_list_keeps_the_handler() {
 #[test]
 fn a_provably_out_of_range_at_keeps_the_handler() {
     rejected(&int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 1…5 sit i { n ← xs.apud(i - 10) }",
     ));
 }
@@ -220,7 +220,7 @@ fn a_provably_out_of_range_at_keeps_the_handler() {
 #[test]
 fn a_default_on_a_proven_at_is_still_accepted() {
     accepted(&int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 0‥xs.longitudo() sit i { n ← xs.apud(i) ⊥ 0 }",
     ));
 }
@@ -228,7 +228,7 @@ fn a_default_on_a_proven_at_is_still_accepted() {
 #[test]
 fn a_catch_handler_on_a_proven_at_is_still_accepted() {
     accepted(&int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 0‥xs.longitudo() sit i {\n        fac {\n            n ← xs.apud(i)\n        } cape err {\n            n ← 9\n        }\n    }",
     ));
 }
@@ -238,7 +238,7 @@ fn a_catch_handler_on_a_proven_at_is_still_accepted() {
 #[test]
 fn at_on_a_mutable_list_with_a_live_fact_is_proven() {
     accepted(&int_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() { n ← xs.apud(i) }",
     ));
 }
@@ -246,7 +246,7 @@ fn at_on_a_mutable_list_with_a_live_fact_is_proven() {
 #[test]
 fn append_before_the_access_kills_the_length_fact() {
     rejected(&int_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.apud(i)\n    }",
     ));
 }
@@ -254,7 +254,7 @@ fn append_before_the_access_kills_the_length_fact() {
 #[test]
 fn a_call_before_the_access_kills_the_length_fact() {
     rejected(&int_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {\n        n ← g(1)\n        n ← xs.apud(i)\n    }",
     ));
 }
@@ -262,7 +262,7 @@ fn a_call_before_the_access_kills_the_length_fact() {
 #[test]
 fn a_mutating_call_inside_the_loop_body_keeps_the_handler() {
     rejected(&int_fn(
-        "varia lista<numerus> xs",
+        "varia lista<signatus> xs",
         "    itera ab 0‥xs.longitudo() sit i {\n        n ← xs.apud(i)\n        xs.detrahe()\n    }",
     ));
 }
@@ -272,7 +272,7 @@ fn a_mutating_call_inside_the_loop_body_keeps_the_handler() {
 #[test]
 fn the_unit_slice_loop_over_a_list_is_proven() {
     accepted(&int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 0‥xs.longitudo() sit i { n ← xs.sectio(i, i + 1).longitudo() }",
     ));
 }
@@ -281,7 +281,7 @@ fn the_unit_slice_loop_over_a_list_is_proven() {
 fn the_whole_and_the_tail_windows_are_proven() {
     accepted("functio f(textus s) → textus {\n    redde s.sectio(0, s.longitudo())\n}");
     accepted(&int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 0…xs.longitudo() sit i { n ← xs.sectio(i, xs.longitudo()).longitudo() }",
     ));
 }
@@ -289,7 +289,7 @@ fn the_whole_and_the_tail_windows_are_proven() {
 #[test]
 fn a_variable_addend_proves_nothing() {
     rejected(&int_fn(
-        "lista<numerus> xs, numerus b",
+        "lista<signatus> xs, signatus b",
         "    itera ab 0‥xs.longitudo() sit i { n ← xs.sectio(i, i + b).longitudo() }",
     ));
 }
@@ -297,7 +297,7 @@ fn a_variable_addend_proves_nothing() {
 #[test]
 fn a_window_between_unrelated_bindings_keeps_the_handler() {
     rejected(&int_fn(
-        "lista<numerus> xs, numerus a, numerus b",
+        "lista<signatus> xs, signatus a, signatus b",
         "    si a ≽ 0 et b ≽ 0 et a ≺ xs.longitudo() et b ≺ xs.longitudo() {\n        n ← xs.sectio(a, b).longitudo()\n    }",
     ));
 }
@@ -305,7 +305,7 @@ fn a_window_between_unrelated_bindings_keeps_the_handler() {
 #[test]
 fn unknown_endpoints_keep_the_handler() {
     rejected(&int_fn(
-        "lista<numerus> xs, numerus a, numerus b",
+        "lista<signatus> xs, signatus a, signatus b",
         "    n ← xs.sectio(a, b).longitudo()",
     ));
 }
@@ -313,11 +313,11 @@ fn unknown_endpoints_keep_the_handler() {
 #[test]
 fn a_slice_on_a_mutable_list_after_append_keeps_the_handler() {
     accepted(&int_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() { n ← xs.sectio(i, i + 1).longitudo() }",
     ));
     rejected(&int_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.sectio(i, i + 1).longitudo()\n    }",
     ));
 }
@@ -325,7 +325,7 @@ fn a_slice_on_a_mutable_list_after_append_keeps_the_handler() {
 #[test]
 fn a_provably_out_of_range_slice_keeps_the_handler() {
     rejected(&int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ab 5…9 sit i { n ← xs.sectio(i, i - 3).longitudo() }",
     ));
 }
@@ -335,8 +335,8 @@ fn a_provably_out_of_range_slice_keeps_the_handler() {
 #[test]
 fn a_while_walk_with_only_the_upper_bound_keeps_the_handler() {
     rejected(&int_fn(
-        "lista<numerus> xs",
-        "    varia numerus i ← 0\n    itera ∞ dum i ≺ xs.longitudo() {\n        n ← n + xs.sectio(i, i + 1).longitudo()\n        i ← i + 1\n    }",
+        "lista<signatus> xs",
+        "    varia signatus i ← 0\n    itera ∞ dum i ≺ xs.longitudo() {\n        n ← n + xs.sectio(i, i + 1).longitudo()\n        i ← i + 1\n    }",
     ));
 }
 
@@ -365,10 +365,10 @@ fn accepted_in_en(source: &str) {
 #[test]
 fn pure_user_call_preserves_at_proof_in_english() {
     accepted_in_en(
-        "fn bump(int x) pure → int { return x + 1 }\n\
-         fn f(list<int> xs, int i) → int {\n\
+        "fn bump(signed x) pure → signed { return x + 1 }\n\
+         fn f(list<signed> xs, signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int ? ← bump(i)\n\
+                 let signed ? ← bump(i)\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
@@ -379,12 +379,12 @@ fn pure_user_call_preserves_at_proof_in_english() {
 #[test]
 fn pure_user_call_preserves_mutable_index_and_list_length() {
     accepted_in_en(
-        "fn bump(int x) pure → int { return x + 1 }\n\
-         fn peek_len(list<int> ys) pure → int { return ys.length() }\n\
-         fn f(mut list<int> xs, mut int i) → int {\n\
+        "fn bump(signed x) pure → signed { return x + 1 }\n\
+         fn peek_len(list<signed> ys) pure → signed { return ys.length() }\n\
+         fn f(mut list<signed> xs, mut signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int ? ← bump(i)\n\
-                 let int ? ← peek_len(xs)\n\
+                 let signed ? ← bump(i)\n\
+                 let signed ? ← peek_len(xs)\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
@@ -395,9 +395,9 @@ fn pure_user_call_preserves_mutable_index_and_list_length() {
 #[test]
 fn loop_calling_pure_helper_preserves_at_proof() {
     accepted_in_en(
-        "fn bump(int x) pure → int { return x + 1 }\n\
-         fn total(mut list<int> xs) → int {\n\
-             mut int s ← 0\n\
+        "fn bump(signed x) pure → signed { return x + 1 }\n\
+         fn total(mut list<signed> xs) → signed {\n\
+             mut signed s ← 0\n\
              for range 0 ‥ xs.length() let i {\n\
                  s ← s + bump(xs.at(i))\n\
              }\n\
@@ -409,8 +409,8 @@ fn loop_calling_pure_helper_preserves_at_proof() {
 #[test]
 fn short_circuit_guard_with_pure_call_preserves_at_proof() {
     accepted_in_en(
-        "fn positive(int x) pure → bool { return x ≻ 0 }\n\
-         fn f(list<int> xs, int i) → int {\n\
+        "fn positive(signed x) pure → bool { return x ≻ 0 }\n\
+         fn f(list<signed> xs, signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() and positive(i) {\n\
                  return xs.at(i)\n\
              }\n\
@@ -423,18 +423,18 @@ fn short_circuit_guard_with_pure_call_preserves_at_proof() {
 fn pure_readonly_method_preserves_at_proof_straight_line_and_loop() {
     accepted_in_en(
         "class Offset {\n\
-             let int delta\n\
-             fn shift(int x) pure readonly → int { return x + self.delta }\n\
+             let signed delta\n\
+             fn shift(signed x) pure readonly → signed { return x + self.delta }\n\
          }\n\
-         fn pick(Offset o, mut list<int> xs, int i) → int {\n\
+         fn pick(Offset o, mut list<signed> xs, signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int ? ← o.shift(i)\n\
+                 let signed ? ← o.shift(i)\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
          }\n\
-         fn total(Offset o, mut list<int> xs) → int {\n\
-             mut int s ← 0\n\
+         fn total(Offset o, mut list<signed> xs) → signed {\n\
+             mut signed s ← 0\n\
              for range 0 ‥ xs.length() let i {\n\
                  s ← s + o.shift(xs.at(i))\n\
              }\n\
@@ -446,19 +446,19 @@ fn pure_readonly_method_preserves_at_proof_straight_line_and_loop() {
 #[test]
 fn pure_function_value_preserves_at_proof_and_impure_invalidates() {
     accepted_in_en(
-        "fn pick(list<int> xs, int i, (int) pure → int step) → int {\n\
+        "fn pick(list<signed> xs, signed i, (signed) pure → signed step) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int ? ← step(i)\n\
+                 let signed ? ← step(i)\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
          }",
     );
     final_at_needs_handler_in_en(
-        "fn pick(list<int> xs, int i, (int) → int step) → int {\n\
+        "fn pick(list<signed> xs, signed i, (signed) → signed step) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int first ← xs.at(i)\n\
-                 let int ? ← step(first)\n\
+                 let signed first ← xs.at(i)\n\
+                 let signed ? ← step(first)\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
@@ -470,17 +470,17 @@ fn pure_function_value_preserves_at_proof_and_impure_invalidates() {
 fn pure_non_readonly_method_invalidates_at_proof() {
     final_at_needs_handler_in_en(
         "class Holder {\n\
-             mut list<int> items\n\
-             fn grow() pure → int {\n\
+             mut list<signed> items\n\
+             fn grow() pure → signed {\n\
                  self.items.append(1)\n\
                  return 0\n\
              }\n\
          }\n\
-         fn pick(mut Holder h, int i) → int {\n\
-             let list<int> xs ← h.items\n\
+         fn pick(mut Holder h, signed i) → signed {\n\
+             let list<signed> xs ← h.items\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int first ← xs.at(i)\n\
-                 let int ? ← h.grow()\n\
+                 let signed first ← xs.at(i)\n\
+                 let signed ? ← h.grow()\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
@@ -491,10 +491,10 @@ fn pure_non_readonly_method_invalidates_at_proof() {
 #[test]
 fn pure_call_with_mut_list_param_invalidates_at_proof() {
     final_at_needs_handler_in_en(
-        "fn push_pure(mut list<int> ys) pure → void { ys.append(1) }\n\
-         fn pick(mut list<int> xs, int i) → int {\n\
+        "fn push_pure(mut list<signed> ys) pure → void { ys.append(1) }\n\
+         fn pick(mut list<signed> xs, signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int first ← xs.at(i)\n\
+                 let signed first ← xs.at(i)\n\
                  push_pure(mut xs)\n\
                  return xs.at(i)\n\
              }\n\
@@ -502,9 +502,9 @@ fn pure_call_with_mut_list_param_invalidates_at_proof() {
          }",
     );
     final_at_needs_handler_in_en(
-        "fn push_pure(mut list<int> ys) pure → void { ys.append(1) }\n\
-         fn total(mut list<int> xs) → int {\n\
-             mut int s ← 0\n\
+        "fn push_pure(mut list<signed> ys) pure → void { ys.append(1) }\n\
+         fn total(mut list<signed> xs) → signed {\n\
+             mut signed s ← 0\n\
              for range 0 ‥ xs.length() let i {\n\
                  s ← s + xs.at(i)\n\
                  push_pure(mut xs)\n\
@@ -517,10 +517,10 @@ fn pure_call_with_mut_list_param_invalidates_at_proof() {
 #[test]
 fn pure_call_with_mut_index_param_invalidates_at_proof() {
     final_at_needs_handler_in_en(
-        "fn inc(mut int x) pure → void { x ↑ }\n\
-         fn pick(list<int> xs, mut int i) → int {\n\
+        "fn inc(mut signed x) pure → void { x ↑ }\n\
+         fn pick(list<signed> xs, mut signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int first ← xs.at(i)\n\
+                 let signed first ← xs.at(i)\n\
                  inc(mut i)\n\
                  return xs.at(i)\n\
              }\n\
@@ -532,11 +532,11 @@ fn pure_call_with_mut_index_param_invalidates_at_proof() {
 #[test]
 fn pure_call_with_own_list_param_invalidates_at_proof() {
     final_at_needs_handler_in_en(
-        "fn consume(own list<int> ys) pure → void { ys.append(1) }\n\
-         fn pick(mut list<int> xs, int i) → int {\n\
-             mut list<int> alias ← xs\n\
+        "fn consume(own list<signed> ys) pure → void { ys.append(1) }\n\
+         fn pick(mut list<signed> xs, signed i) → signed {\n\
+             mut list<signed> alias ← xs\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int first ← xs.at(i)\n\
+                 let signed first ← xs.at(i)\n\
                  consume(own alias)\n\
                  return xs.at(i)\n\
              }\n\
@@ -548,31 +548,31 @@ fn pure_call_with_own_list_param_invalidates_at_proof() {
 #[test]
 fn pure_call_with_impure_argument_invalidates_at_proof() {
     final_at_needs_handler_in_en(
-        "fn bump(int x) pure → int { return x + 1 }\n\
-         fn impure_push(mut list<int> ys) → int {\n\
+        "fn bump(signed x) pure → signed { return x + 1 }\n\
+         fn impure_push(mut list<signed> ys) → signed {\n\
              ys.append(1)\n\
              return 0\n\
          }\n\
-         fn pick(mut list<int> xs, int i) → int {\n\
+         fn pick(mut list<signed> xs, signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int first ← xs.at(i)\n\
-                 let int ? ← bump(impure_push(mut xs))\n\
+                 let signed first ← xs.at(i)\n\
+                 let signed ? ← bump(impure_push(mut xs))\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
          }",
     );
     final_at_needs_handler_in_en(
-        "fn bump(int x) pure → int { return x + 1 }\n\
-         fn impure_push(mut list<int> ys) → int {\n\
+        "fn bump(signed x) pure → signed { return x + 1 }\n\
+         fn impure_push(mut list<signed> ys) → signed {\n\
              ys.append(1)\n\
              return 0\n\
          }\n\
-         fn total(mut list<int> xs) → int {\n\
-             mut int s ← 0\n\
+         fn total(mut list<signed> xs) → signed {\n\
+             mut signed s ← 0\n\
              for range 0 ‥ xs.length() let i {\n\
                  s ← s + xs.at(i)\n\
-                 let int ? ← bump(impure_push(mut xs))\n\
+                 let signed ? ← bump(impure_push(mut xs))\n\
              }\n\
              return s\n\
          }",
@@ -582,11 +582,11 @@ fn pure_call_with_impure_argument_invalidates_at_proof() {
 #[test]
 fn loop_calling_impure_helper_invalidates_at_proof() {
     final_at_needs_handler_in_en(
-        "fn echo(int x) → int { return x }\n\
-         fn total(list<int> xs) → int {\n\
-             mut int s ← 0\n\
+        "fn echo(signed x) → signed { return x }\n\
+         fn total(list<signed> xs) → signed {\n\
+             mut signed s ← 0\n\
              for range 0 ‥ xs.length() let i {\n\
-                 let int ? ← echo(i)\n\
+                 let signed ? ← echo(i)\n\
                  s ← s + xs.at(i)\n\
              }\n\
              return s\n\
@@ -598,13 +598,13 @@ fn loop_calling_impure_helper_invalidates_at_proof() {
 fn pure_capturing_closure_and_callable_field_preserve_at_proof() {
     accepted_in_en(
         "class Hooks {\n\
-             let (int) pure → int cb\n\
+             let (signed) pure → signed cb\n\
          }\n\
-         fn pick(Hooks h, mut list<int> xs, int i, int k) → int {\n\
-             let (int) capture pure → int step ← fn (int x) capture pure → int ∴ x + k\n\
+         fn pick(Hooks h, mut list<signed> xs, signed i, signed k) → signed {\n\
+             let (signed) capture pure → signed step ← fn (signed x) capture pure → signed ∴ x + k\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int ? ← step(i)\n\
-                 let int ? ← h.cb(i)\n\
+                 let signed ? ← step(i)\n\
+                 let signed ? ← h.cb(i)\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
@@ -612,12 +612,12 @@ fn pure_capturing_closure_and_callable_field_preserve_at_proof() {
     );
     final_at_needs_handler_in_en(
         "class Hooks {\n\
-             let (int) → int cb\n\
+             let (signed) → signed cb\n\
          }\n\
-         fn pick(Hooks h, list<int> xs, int i) → int {\n\
+         fn pick(Hooks h, list<signed> xs, signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int first ← xs.at(i)\n\
-                 let int ? ← h.cb(first)\n\
+                 let signed first ← xs.at(i)\n\
+                 let signed ? ← h.cb(first)\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
@@ -629,11 +629,11 @@ fn pure_capturing_closure_and_callable_field_preserve_at_proof() {
 fn pure_readonly_interface_method_preserves_and_pure_non_readonly_invalidates() {
     accepted_in_en(
         "interface Reader {\n\
-             fn map(int x) pure readonly → int\n\
+             fn map(signed x) pure readonly → signed\n\
          }\n\
-         fn pick(Reader r, mut list<int> xs, int i) → int {\n\
+         fn pick(Reader r, mut list<signed> xs, signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int ? ← r.map(i)\n\
+                 let signed ? ← r.map(i)\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
@@ -641,12 +641,12 @@ fn pure_readonly_interface_method_preserves_and_pure_non_readonly_invalidates() 
     );
     final_at_needs_handler_in_en(
         "interface Mutator {\n\
-             fn step(int x) pure → int\n\
+             fn step(signed x) pure → signed\n\
          }\n\
-         fn pick(Mutator m, list<int> xs, int i) → int {\n\
+         fn pick(Mutator m, list<signed> xs, signed i) → signed {\n\
              if i ≽ 0 and i ≺ xs.length() {\n\
-                 let int first ← xs.at(i)\n\
-                 let int ? ← m.step(first)\n\
+                 let signed first ← xs.at(i)\n\
+                 let signed ? ← m.step(first)\n\
                  return xs.at(i)\n\
              }\n\
              return 0\n\
@@ -692,12 +692,12 @@ fn string_and_ascii_literals_and_consts_seed_exact_length() {
 #[test]
 fn slice_output_length_seeding_proves_nested_slice_and_length_call() {
     accepted(
-        "functio f(textus s, numerus i) → textus {\n\
+        "functio f(textus s, signatus i) → textus {\n\
              si s.longitudo() ≽ 5 {\n\
                  sit textus sub ← s.sectio(0, 3)\n\
                  sit textus inner ← sub.sectio(0, 3)\n\
                  sit textus[1] ch ← sub.apud(2)\n\
-                 sit numerus n ← s.sectio(0, 3).longitudo()\n\
+                 sit signatus n ← s.sectio(0, 3).longitudo()\n\
                  sit textus exact ← s.sectio(0, n)\n\
                  si i ≽ 0 et i + 2 ≼ s.longitudo() {\n\
                      sit textus win ← s.sectio(i, i + 2)\n\
@@ -786,7 +786,7 @@ fn find_non_null_guard_proves_before_and_after_slices() {
              }\n\
              return s.slice(0, idx) + s.slice(idx + 2, s.length())\n\
          }\n\
-         fn split_from(string s, int off) → string {\n\
+         fn split_from(string s, signed off) → string {\n\
              let _ idx ← s.find(\"::\", off)\n\
              if idx ≢ null {\n\
                  return s.slice(0, idx) + s.slice(idx + 2, s.length())\n\
@@ -818,7 +818,7 @@ fn find_non_null_guard_proves_before_and_after_slices() {
 
 #[test]
 fn shape_obligations_record_proven_slices_ats_and_suffix_slices() {
-    let source = "functio f(textus s, numerus k) → textus {\n\
+    let source = "functio f(textus s, signatus k) → textus {\n\
                       si s.initium(\"::\") {\n\
                           sit textus head ← s.sectio(0, 2)\n\
                           sit textus tail ← s.sectio(2, s.longitudo())\n\

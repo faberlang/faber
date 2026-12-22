@@ -16,9 +16,9 @@ main {
     let list<d64> a ← [1.0, 2.0]
     mut list<d64> left ← copy a
     left.append(3.0)
-    let int f ← 1
+    let signed f ← 1
     console.out ⇇ "§\n"(left[f])
-    let int g ← 2
+    let signed g ← 2
     console.out ⇇ "§\n"(left[g])
 }
 

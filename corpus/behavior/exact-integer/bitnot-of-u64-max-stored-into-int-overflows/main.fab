@@ -15,7 +15,7 @@ importa ex "norma:console"
 incipit {
     varia u64 u ← 18446744073709551615
     console.out ⇇ "§\n"("a")
-    sit numerus y ← ∼ u
+    sit signatus y ← ∼ u
     console.out ⇇ "§\n"(y)
 }
 

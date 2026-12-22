@@ -36,7 +36,7 @@ fn portable_hir_package_refuses_source_less_ir_but_keeps_authored_source() {
 
     let digest = "a".repeat(64);
     let source = format!(
-        "+++ faber\n@ public\nfn item_value() → int {{ return 1 }}\n\nmain {{ print item_value() }}\n\n+++ faber test\ntest \"t\" {{}}\n\n+++ sexp hir sha256:{digest}\n(not-an-artifact)\n"
+        "+++ faber\n@ public\nfn item_value() → signed {{ return 1 }}\n\nmain {{ print item_value() }}\n\n+++ faber test\ntest \"t\" {{}}\n\n+++ sexp hir sha256:{digest}\n(not-an-artifact)\n"
     );
     fs::write(&entry, &source).expect("write authored document");
     let spec = discover_package(&entry).expect("discover");
@@ -180,7 +180,7 @@ fn portable_hir_package_selects_standalone_before_source_frontend() {
     let original = analyze_source_forced(
         &session,
         "main.fab",
-        "fn square(int x) → int { return x * x }\nmain { square(7) }\n",
+        "fn square(signed x) → signed { return x * x }\nmain { square(7) }\n",
         AnalyzeRequest::default(),
     )
     .unwrap();
@@ -227,7 +227,7 @@ fn portable_hir_package_loads_source_less_standalone_and_checks_integrity() {
     let dir = temp_root("portable-hir-source-less-entry");
     let entry = dir.join("main.fab");
     let neutral = Session::new(Config::default().with_target(Target::HirFhir));
-    let source = "fn square(int x) → int { return x * x }\nmain { print square(7) }\n";
+    let source = "fn square(signed x) → signed { return x * x }\nmain { print square(7) }\n";
     let original =
         analyze_source_forced(&neutral, "main.fab", source, AnalyzeRequest::default()).unwrap();
     assert!(!original.hir.items.is_empty());
@@ -268,7 +268,7 @@ fn portable_hir_package_loads_source_less_standalone_and_checks_integrity() {
     let public = analyze_source_forced(
         &neutral,
         "main.fab",
-        "@ public\nfn value() → int { return 1 }\nmain {}\n",
+        "@ public\nfn value() → signed { return 1 }\nmain {}\n",
         AnalyzeRequest::default(),
     )
     .unwrap();
@@ -408,12 +408,12 @@ fn portable_hir_carried_provider_rejects_real_node_identity_collision() {
     let entry = dir.join("main.fab");
     fs::write(
         dir.join("inner.fab"),
-        "@ public\nfn base() → int { return 20 }\n",
+        "@ public\nfn base() → signed { return 20 }\n",
     )
     .unwrap();
     fs::write(
         dir.join("outer.fab"),
-        "import from \"./inner\" inner\n@ public\nfn answer() → int { return inner.base() + 22 }\n",
+        "import from \"./inner\" inner\n@ public\nfn answer() → signed { return inner.base() + 22 }\n",
     )
     .unwrap();
     let source = "import from \"./outer\" outer\nmain { print outer.answer() }\n";
@@ -435,7 +435,7 @@ fn portable_hir_carried_provider_rejects_real_node_identity_collision() {
     fs::write(&entry, &document).unwrap();
     fs::write(
         dir.join("outer.fab"),
-        "@ public\nfn answer() → int { return 99 }\n",
+        "@ public\nfn answer() → signed { return 99 }\n",
     )
     .unwrap();
     let errors = match analyze_package(&clif_config, &dir, &test_seams()) {
@@ -496,7 +496,7 @@ fn portable_hir_section_warnings_are_reported_once() {
     let neutral = Session::new(config.clone());
     // A standalone unit: an entry and no exported surface, so the package may
     // select its portable artifact before parsing the authored body.
-    let body = "fn square(int x) → int { return x * x }\nmain { square(7) }\n";
+    let body = "fn square(signed x) → signed { return x * x }\nmain { square(7) }\n";
     let original = analyze_source_forced(&neutral, "main.fab", body, AnalyzeRequest::default())
         .expect("analyze standalone unit");
     assert!(radix_module::driver::portable_hir_has_standalone_graph(
@@ -581,7 +581,7 @@ fn portable_lir_section_is_classified_as_ignored_in_package_analysis() {
     // and ignores its payload during analysis of the authored program.
     let digest = "c".repeat(64);
     let source = format!(
-        "+++ faber\n@ public\nfn item_value() → int {{ return 7 }}\n\nmain {{ print item_value() }}\n\n+++ faber test\ntest \"t\" {{}}\n\n+++ sexp lir sha256:{digest}\n(not-valid-lir)\n"
+        "+++ faber\n@ public\nfn item_value() → signed {{ return 7 }}\n\nmain {{ print item_value() }}\n\n+++ faber test\ntest \"t\" {{}}\n\n+++ sexp lir sha256:{digest}\n(not-valid-lir)\n"
     );
     fs::write(&entry, &source).expect("write dual lir");
     let spec = discover_package(&entry).expect("discover");
@@ -638,7 +638,7 @@ fn portable_standalone_error_uses_source_scopes() {
     let original = analyze_source_forced(
         &session,
         "main.fab",
-        "fn square(int x) → int { return x * x }\nmain { square(7) }\n",
+        "fn square(signed x) → signed { return x * x }\nmain { square(7) }\n",
         AnalyzeRequest::default(),
     )
     .unwrap();
@@ -652,7 +652,7 @@ fn portable_standalone_error_uses_source_scopes() {
         ("deny", Some(Severity::Error)),
     ] {
         let body = format!(
-            "@ faber deprecated \"use v2\"\nfn old_fn() → int {{ return 1 }}\n\n@ faber {level}(deprecated)\nfn caller() → int {{\n    let int x ← old_fn()\n    return \"not an int\"\n}}\n"
+            "@ faber deprecated \"use v2\"\nfn old_fn() → signed {{ return 1 }}\n\n@ faber {level}(deprecated)\nfn caller() → signed {{\n    let signed x ← old_fn()\n    return \"not an int\"\n}}\n"
         );
         let stamp = portable_hir_freshness_stamp(&body, &[]);
         let document = format!("+++ faber\n{body}+++ sexp hir sha256:{stamp}\n{payload}");
@@ -697,7 +697,7 @@ fn imported_entry_leaves_no_dangling_hir_in_transport() {
     let entry = dir.join("main.fab");
     fs::write(
         dir.join("helper.fab"),
-        "@ public\nfn twice(int x) → int { return x + x }\nmain { let int n ← twice(3)\n twice(n) }\n",
+        "@ public\nfn twice(signed x) → signed { return x + x }\nmain { let signed n ← twice(3)\n twice(n) }\n",
     )
     .unwrap();
     fs::write(

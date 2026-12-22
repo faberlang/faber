@@ -7,16 +7,16 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn union_error(bool fail) → int ⇥ string ∪ int {
+fn union_error(bool fail) → signed ⇥ string ∪ signed {
     if fail {
-        let string ∪ int error ← 17
+        let string ∪ signed error ← 17
         throw error
     }
 
     return 0
 }
 
-fn text_error() → int ⇥ string {
+fn text_error() → signed ⇥ string {
     throw "member"
 }
 
@@ -30,7 +30,7 @@ fn report(bool first) → void {
             case string let text {
                 console.out ⇇ "§\n"(text)
             }
-            case int let number {
+            case signed let number {
                 console.out ⇇ "§\n"(number)
             }
         }

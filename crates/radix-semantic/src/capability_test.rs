@@ -359,7 +359,7 @@ fn option_propagates_trivial_copy_and_structural_equality_but_not_ordering() {
     ] {
         assert!(
             queries.type_capability(opt, kind).proof().is_some(),
-            "{kind:?} should be proven for option<numerus>"
+            "{kind:?} should be proven for option<signatus>"
         );
     }
     // Option ordering is not a settled language law.
@@ -531,10 +531,10 @@ fn nominal_struct_equality_follows_field_laws() {
     let (queries, hir, _types) = source_queries(
         r"
 genus Mixtum {
-    varia numerus n
-    varia lista<numerus> items
+    varia signatus n
+    varia lista<signatus> items
 }
-functio clare(Mixtum m) → numerus {
+functio clare(Mixtum m) → signatus {
     redde 1
 }
 incipit { }
@@ -558,7 +558,7 @@ fn collection_equality_distinguishes_float_reflexivity() {
 genus Mixtum {
     varia lista<f32> items
 }
-functio clare(Mixtum m) → numerus { redde 1 }
+functio clare(Mixtum m) → signatus { redde 1 }
 incipit { }
 ",
     );
@@ -584,7 +584,7 @@ fn nominal_struct_reflexivity_rejects_float_fields() {
 genus Vivum {
     varia f32 v
 }
-functio clare(Vivum v) → numerus {
+functio clare(Vivum v) → signatus {
     redde 1
 }
 incipit { }
@@ -613,7 +613,7 @@ fn recursive_nominal_shape_fails_closed_as_unsupported_recursion() {
 genus Catena {
     varia de Catena cauda
 }
-functio pingam(de Catena c) → numerus {
+functio pingam(de Catena c) → signatus {
     redde 1
 }
 incipit { }
@@ -650,7 +650,7 @@ fn first_param_type(hir: &radix_hir::HirModule) -> TypeId {
 fn parameter_access_posture_is_proven_in_declaration_order() {
     let (queries, hir, _types) = source_queries(
         r"
-functio mistura(numerus plena, de lista<numerus> lecta, varia numerus mutata) → numerus {
+functio mistura(signatus plena, de lista<signatus> lecta, varia signatus mutata) → signatus {
     redde plena
 }
 incipit { }
@@ -677,11 +677,11 @@ incipit { }
 fn capture_posture_proves_empty_for_ordinary_functions_and_rows_for_captures() {
     let (queries, hir, _types) = source_queries(
         r"
-functio plana() → numerus {
+functio plana() → signatus {
     redde 1
 }
-functio facit() → numerus {
-    sit _ duplo ← functio (numerus value) → numerus ∴ value + plana()
+functio facit() → signatus {
+    sit _ duplo ← functio (signatus value) → signatus ∴ value + plana()
     redde duplo(3)
 }
 incipit { }
@@ -718,10 +718,10 @@ fn effects_posture_consumes_failable_async_and_alternate_exit_facts() {
 functio cadit() → vacuum ⇥ textus {
     iace "nope"
 }
-functio laborat() fiet → numerus {
+functio laborat() fiet → signatus {
     redde 1
 }
-functio stabilis() → numerus {
+functio stabilis() → signatus {
     redde 2
 }
 incipit { }
@@ -759,7 +759,7 @@ incipit { }
 fn exported_visibility_consumes_the_supplied_tier_view_and_fails_closed_without_it() {
     let (queries_raw, hir, types) = source_queries(
         r"
-functio aperta() → numerus {
+functio aperta() → signatus {
     redde 1
 }
 incipit { }
@@ -799,7 +799,7 @@ incipit { }
 fn region_and_provenance_rows_fail_closed_without_a_durable_summary() {
     let (queries, hir, _types) = source_queries(
         r"
-functio f() → numerus {
+functio f() → signatus {
     redde 1
 }
 incipit { }
@@ -824,7 +824,7 @@ fn durable_provenance_answers_the_region_rows_through_the_application() {
     // AnalyzedApplication — never by re-running region inference.
     let lex = radix_lexer::lex_with_locale_pack(
         r"
-functio eadem(de lista<numerus> xs) → de lista<numerus> {
+functio eadem(de lista<signatus> xs) → de lista<signatus> {
     redde xs
 }
 incipit { }
@@ -898,8 +898,8 @@ fn own_transfer_site_proves_move_and_dead_liveness() {
     let (queries, hir, _types) = source_queries(
         r"
 incipit {
-    sit lista<numerus> source ← own [1, 2, 3]
-    sit lista<numerus> destination ← own source
+    sit lista<signatus> source ← own [1, 2, 3]
+    sit lista<signatus> destination ← own source
 }
 ",
     );
@@ -920,8 +920,8 @@ fn plain_scalar_use_proves_read_move_and_live_liveness() {
     let (queries, hir, _types) = source_queries(
         r"
 incipit {
-    sit numerus x ← 5
-    sit numerus y ← x
+    sit signatus x ← 5
+    sit signatus y ← x
 }
 ",
     );
@@ -959,7 +959,7 @@ incipit {
 fn mut_marker_param_use_proves_mutable_place_laws() {
     let (queries, hir, _types) = source_queries(
         r"
-functio mutat(varia numerus cella) → numerus {
+functio mutat(varia signatus cella) → signatus {
     redde cella
 }
 incipit { }
@@ -1006,7 +1006,7 @@ fn non_path_and_unknown_place_queries_fail_closed() {
     let (queries, hir, _types) = source_queries(
         r"
 incipit {
-    sit numerus x ← 1 + 2
+    sit signatus x ← 1 + 2
 }
 ",
     );
@@ -1032,7 +1032,7 @@ incipit {
 fn derived_queries_implement_the_combined_interface_and_attach_regions() {
     fn accepts_combined<T: CapabilityQueries>(_: &T) {}
 
-    let (queries, hir, types) = source_queries("incipit { sit numerus x ← 1 }");
+    let (queries, hir, types) = source_queries("incipit { sit signatus x ← 1 }");
     accepts_combined(&*queries.queries);
     assert!(!queries.has_regions());
 

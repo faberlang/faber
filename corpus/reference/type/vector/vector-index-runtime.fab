@@ -42,7 +42,7 @@ import from "norma:console"
 #   vector-index-runtime.expected
 # =============================================================================
 
-fn lane(vector<f32, [3]> v, int i) → f32 {
+fn lane(vector<f32, [3]> v, signed i) → f32 {
     return v[i]
 }
 
@@ -55,7 +55,7 @@ main {
     }
 
     console.out ⇇ "§\n"(sum)
-    let int k ← 2
+    let signed k ← 2
     console.out ⇇ "§\n"(v[k])
     console.out ⇇ "§\n"(lane(v, 1))
     mut vector<f32, [3]> w ← [0.0, 0.0, 0.0] ↦ vector<f32, [3]>

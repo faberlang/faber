@@ -10,6 +10,6 @@ genus C<T> {
     varia T value
 }
 
-functio facere() → C<numerus> {
-    redde C { value = 1 } ∷ C<numerus>
+functio facere() → C<signatus> {
+    redde C { value = 1 } ∷ C<signatus>
 }

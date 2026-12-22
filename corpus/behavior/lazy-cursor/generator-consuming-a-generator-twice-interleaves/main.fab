@@ -8,12 +8,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn pair() generator → int {
+fn pair() generator → signed {
     yield 1
     yield 2
 }
 
-fn twice() generator → int {
+fn twice() generator → signed {
     for from pair() let n {
         yield n
     }

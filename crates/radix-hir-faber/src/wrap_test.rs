@@ -143,7 +143,7 @@ fn wrap_faber_source_keeps_annotation_sugar_on_one_line() {
 
 #[test]
 fn wrap_faber_source_keeps_schema_columns_on_their_own_lines() {
-    let source = "schema Persona {\n    columna textus nomen : alias_longum_nomen\n    columna numerus aetas : alias_aetatis\n}\n";
+    let source = "schema Persona {\n    columna textus nomen : alias_longum_nomen\n    columna signatus aetas : alias_aetatis\n}\n";
     let wrapped = wrap(source, 12);
     assert_eq!(wrapped, source);
 }
@@ -214,7 +214,7 @@ fn wrap_faber_source_keeps_statement_lists_on_one_line() {
 
 #[test]
 fn wrap_faber_source_keeps_the_conversion_hint_on_its_line() {
-    let source = "functio f() {\n    varia numerus n ← valor_longus_nomine ↦ u32 via hex\n}\n";
+    let source = "functio f() {\n    varia signatus n ← valor_longus_nomine ↦ u32 via hex\n}\n";
     let wrapped = wrap(source, 10);
     assert_same_tokens(source, &wrapped);
     assert!(
@@ -231,7 +231,7 @@ fn wrap_faber_source_keeps_the_conversion_hint_on_its_line() {
 
 #[test]
 fn wrap_faber_source_keeps_the_first_three_tokens_of_a_line_together() {
-    let source = "functio f() {\n    varia mappa<textus, numerus> nomen ← novum\n}\n";
+    let source = "functio f() {\n    varia mappa<textus, signatus> nomen ← novum\n}\n";
     let wrapped = wrap(source, 10);
     assert_same_tokens(source, &wrapped);
     assert!(

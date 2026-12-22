@@ -24,7 +24,7 @@ class Options {
     mut list<string> roots = []
     mut list<string> includes = []
     mut string target = ""
-    mut int pointer_width = 0
+    mut signed pointer_width = 0
     mut string overflow_checks = "on"
     mut string mir_stage = "elaborated"
     mut string features = ""
@@ -35,7 +35,7 @@ class Options {
     mut string release_url = provenance.DEFAULT_CHARON_RELEASE_URL
 }
 
-fn die(string message, int code) → never {
+fn die(string message, signed code) → never {
     do {
         console.warn_line("charon-extract: §"(message))
     }
@@ -50,13 +50,13 @@ fn usage() → never {
     die("usage: extract.fab --crate-dir <dir> --out-llbc <path> --out-record <path> [--root <pat>]... [--include <pat>]... [--target <triple>] [--pointer-width <bits>] [--overflow-checks <on|off>] [--features <csv>] [--no-code-duplication] [--notice-origin <text>] [--source-id <id>]", 64)
 }
 
-fn need_value(list<string> args, int i, string flag) → string {
+fn need_value(list<string> args, signed i, string flag) → string {
     if i + 1 ≽ args.length() then die("missing value for §"(flag), 64)
 
     return args[i + 1]
 }
 
-fn apply_core_flag(mut Options opts, string arg, list<string> args, int i) → int {
+fn apply_core_flag(mut Options opts, string arg, list<string> args, signed i) → signed {
     if arg ≡ "--crate-dir" {
         opts.crate_dir ← need_value(args, i, arg)
         return i + 2
@@ -85,7 +85,7 @@ fn apply_core_flag(mut Options opts, string arg, list<string> args, int i) → i
     return -1
 }
 
-fn apply_config_flag(mut Options opts, string arg, list<string> args, int i) → int {
+fn apply_config_flag(mut Options opts, string arg, list<string> args, signed i) → signed {
     if arg ≡ "--target" {
         opts.target ← need_value(args, i, arg)
         return i + 2
@@ -93,7 +93,7 @@ fn apply_config_flag(mut Options opts, string arg, list<string> args, int i) →
 
     if arg ≡ "--pointer-width" {
         let string raw ← need_value(args, i, arg)
-        let int width ↤ raw ⊥ 0
+        let signed width ↤ raw ⊥ 0
 
         if width ≼ 0 then die("invalid --pointer-width: §"(raw), 64)
 
@@ -123,7 +123,7 @@ fn apply_config_flag(mut Options opts, string arg, list<string> args, int i) →
     return -1
 }
 
-fn apply_meta_flag(mut Options opts, string arg, list<string> args, int i) → int {
+fn apply_meta_flag(mut Options opts, string arg, list<string> args, signed i) → signed {
     if arg ≡ "--mir" {
         let string raw ← need_value(args, i, arg)
 
@@ -158,11 +158,11 @@ fn apply_meta_flag(mut Options opts, string arg, list<string> args, int i) → i
 
 fn parse_args(list<string> args) → Options {
     mut Options opts ← Options {}
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]
-        mut int next_i ← apply_core_flag(mut opts, arg, args, i)
+        mut signed next_i ← apply_core_flag(mut opts, arg, args, i)
 
         if next_i ≺ 0 then next_i ← apply_config_flag(mut opts, arg, args, i)
 
@@ -179,7 +179,7 @@ fn parse_args(list<string> args) → Options {
 fn capture_stdout(list<string> argv) → string {
     do {
         let value res ← process.capture(argv)
-        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let signed status ← value.get(res, "status") ↦ signed ⊥ -1
         let string stdout ← value.get(res, "stdout") ↦ string ⊥ ""
         let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
 
@@ -314,7 +314,7 @@ main {
     do {
         let process.CaptureOptions cap_opts ← process.CaptureOptions { cwd ← crate_dir, env ← env_map }
         let value res ← process.capture_with(argv, cap_opts)
-        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let signed status ← value.get(res, "status") ↦ signed ⊥ -1
 
         if status ≢ 0 {
             let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
@@ -329,7 +329,7 @@ main {
 
     mut string raw_json ← ""
     mut string raw_sha256 ← ""
-    mut int raw_bytes_len ← 0
+    mut signed raw_bytes_len ← 0
 
     do {
         let list<b8> raw_bytes ← fs.read_bytes(raw_llbc_path)
@@ -348,7 +348,7 @@ main {
 
     mut normalize.NormalizeResult norm
     mut string replay_sha256 ← ""
-    mut int replay_bytes_len ← 0
+    mut signed replay_bytes_len ← 0
 
     do {
         norm ← normalize.normalize_llbc(raw_json, rules)
@@ -364,7 +364,7 @@ main {
     cleanup_dir(work_dir)
 
     let string effective_target ← when opts.target.length() ≻ 0 then opts.target else norm.detected_target
-    mut int effective_pointer_width ← provenance.infer_pointer_width(effective_target)
+    mut signed effective_pointer_width ← provenance.infer_pointer_width(effective_target)
 
     if opts.pointer_width ≻ 0 {
         effective_pointer_width ← opts.pointer_width

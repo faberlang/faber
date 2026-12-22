@@ -10,7 +10,7 @@ importa ex "norma:console"
 
 # The vector literal is the vector member; the surrounding return widens
 # it into the option, present and absent alike.
-functio normalis(numerus codex) → vector<f32, [3]> ∪ nihil {
+functio normalis(signatus codex) → vector<f32, [3]> ∪ nihil {
     si codex ≡ 1 ergo redde [-1.0, 0.0, 0.0] ↦ vector<f32, [3]>
 
     redde nulla

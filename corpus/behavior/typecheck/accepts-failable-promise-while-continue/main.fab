@@ -5,22 +5,22 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio fetch() fiet → numerus ⇥ textus { iace "bad" }
-functio consume(fiet<numerus ⇥ textus> p) → bivalens { redde consume(p) }
+functio fetch() fiet → signatus ⇥ textus { iace "bad" }
+functio consume(fiet<signatus ⇥ textus> p) → bivalens { redde consume(p) }
 functio test() {
-    varia fiet<numerus ⇥ textus> pending ← fetch()
+    varia fiet<signatus ⇥ textus> pending ← fetch()
 
     itera ∞ dum consume(pending) {
-        sit fiet<numerus ⇥ textus> other ← (pending ← fetch())
+        sit fiet<signatus ⇥ textus> other ← (pending ← fetch())
         consume(other)
         perge
     }
 }
 functio mixed(bivalens flag) {
-    varia fiet<numerus ⇥ textus> pending ← fetch()
+    varia fiet<signatus ⇥ textus> pending ← fetch()
 
     itera ∞ dum consume(pending) {
-        sit fiet<numerus ⇥ textus> other ← (pending ← fetch())
+        sit fiet<signatus ⇥ textus> other ← (pending ← fetch())
         consume(other)
 
         si flag { perge }

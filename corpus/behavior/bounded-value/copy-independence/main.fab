@@ -10,8 +10,8 @@ import from "norma:console"
 # A bounded list is an explicit inline value: `copy a` takes an independent
 # deep copy, so writing through `b` never reaches `a`.
 main {
-    mut list<int, [4]> a ← [1, 2, 3, 4]
-    mut list<int, [4]> b ← copy a
+    mut list<signed, [4]> a ← [1, 2, 3, 4]
+    mut list<signed, [4]> b ← copy a
     b[0] ← 9
     console.out ⇇ "§\n"(a[0])
     console.out ⇇ "§\n"(b[0])

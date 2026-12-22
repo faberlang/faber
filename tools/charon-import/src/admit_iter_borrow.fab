@@ -103,13 +103,13 @@ const string REASON_MISSING_DEFINITION = "missing_definition"
 
 @ public
 class ClassifiedBorrow {
-    let int borrow_local_id
-    let int origin_local_id
+    let signed borrow_local_id
+    let signed origin_local_id
     let string origin_place
     let string borrow_kind
     let string callee_id
     let string callee_path
-    let int release_stmt_index
+    let signed release_stmt_index
 }
 
 @ public
@@ -132,14 +132,14 @@ class IterBorrowReport {
 }
 
 class ActiveBorrow {
-    let int borrow_local_id
+    let signed borrow_local_id
     let string borrow_local_label
-    let int origin_local_id
+    let signed origin_local_id
     let string origin_place
     let string ref_kind
     let bool is_mut
     let string origin_kind
-    let int created_stmt_index
+    let signed created_stmt_index
     mut bool consumed
     mut string classified_kind
     mut string callee_id
@@ -176,12 +176,12 @@ class FnBorrowCtx {
     let string item_id
     let string item_path
     let diagnostic.SourceLocation ∪ none item_source
-    let int arg_count
+    let signed arg_count
     let DeclTables tables
     let index.DeclIndex decl_index
     let map<string, value> local_tys
     let map<string, string> local_names
-    mut int stmt_seq = 0
+    mut signed stmt_seq = 0
     mut map<string, bool> seen_classified = empty
     mut list<ClassifiedBorrow> classified = []
     mut map<string, bool> seen_refusals = empty
@@ -212,7 +212,7 @@ fn map_first_key(value node) → string ∪ none {
 fn extract_name_nodes(value name_val) → list<value> {
     mut list<value> reversed ← []
     mut value current ← unwrap_untagged(name_val)
-    mut int guard_count ← 0
+    mut signed guard_count ← 0
 
     for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
         let value elem ← value.get(current, "elem")
@@ -229,7 +229,7 @@ fn extract_name_nodes(value name_val) → list<value> {
     }
 
     mut list<value> ordered ← []
-    mut int i ← reversed.length() - 1
+    mut signed i ← reversed.length() - 1
 
     for ∞ while i ≽ 0 {
         ordered.append(reversed[i])
@@ -317,12 +317,12 @@ fn build_file_table(value translated) → map<string, string> {
     if files_val ⊭ list<value> then return files
 
     let list<value> items ↤ files_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -342,14 +342,14 @@ fn collect_raw_section(value translated, string field_name, string kind, mut map
     if decls_val ⊭ list<value> then return
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int slot ← 0
+    mut signed slot ← 0
 
     for from items let entry {
         let value ok_val ← value.get(entry, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
-            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ slot else slot
             let string tid ← index.format_typed_id(kind, did)
 
             if ¬ out.has(tid) {
@@ -368,14 +368,14 @@ fn build_plain_name_map(value translated, string field_name) → map<string, str
     if decls_val ⊭ list<value> then return out
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int slot ← 0
+    mut signed slot ← 0
 
     for from items let entry {
         let value ok_val ← value.get(entry, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
-            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ slot else slot
             let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
             let string plain ← format_plain_name_path(name_val)
 
@@ -390,7 +390,7 @@ fn build_plain_name_map(value translated, string field_name) → map<string, str
     return out
 }
 
-fn ref_parts_contain_ref(list<value> parts, bool mut_only, int depth) → bool {
+fn ref_parts_contain_ref(list<value> parts, bool mut_only, signed depth) → bool {
     if ¬ mut_only then return true
 
     if parts.length() ≽ 3 and parts[2] ⊨ string {
@@ -404,7 +404,7 @@ fn ref_parts_contain_ref(list<value> parts, bool mut_only, int depth) → bool {
     return false
 }
 
-fn adt_contains_ref_kind(value adt_val, bool mut_only, int depth) → bool {
+fn adt_contains_ref_kind(value adt_val, bool mut_only, signed depth) → bool {
     let value types_val ← value.get(value.get(adt_val, "generics"), "types")
 
     if types_val ⊭ list<value> then return false
@@ -418,7 +418,7 @@ fn adt_contains_ref_kind(value adt_val, bool mut_only, int depth) → bool {
     return false
 }
 
-fn type_contains_ref_kind(value ty_val, bool mut_only, int depth) → bool {
+fn type_contains_ref_kind(value ty_val, bool mut_only, signed depth) → bool {
     if depth ≻ 32 then return true
 
     let value raw ← unwrap_untagged(ty_val)
@@ -539,13 +539,13 @@ fn extract_node_source(value node, map<string, string> files) → diagnostic.Sou
 
     if beg_val ⊭ map<string, value> then return null
 
-    let int line ← value.get(beg_val, "line") ↦ int ⊥ 0
-    let int col ← value.get(beg_val, "col") ↦ int ⊥ 0
+    let signed line ← value.get(beg_val, "line") ↦ signed ⊥ 0
+    let signed col ← value.get(beg_val, "col") ↦ signed ⊥ 0
     let value file_id_val ← value.get(data_val, "file_id")
     mut string file_name ← ""
 
-    if file_id_val ⊨ int {
-        let string fid ← "§"(file_id_val ↦ int ⊥ -1)
+    if file_id_val ⊨ signed {
+        let string fid ← "§"(file_id_val ↦ signed ⊥ -1)
         let string ∪ none resolved ← files.get(fid)
         file_name ← when resolved ≢ null then resolved else "file:§"(fid)
     }
@@ -553,7 +553,7 @@ fn extract_node_source(value node, map<string, string> files) → diagnostic.Sou
     return diagnostic.source_location(file_name, line, col)
 }
 
-fn format_local_label(int lid, map<string, string> local_names) → string {
+fn format_local_label(signed lid, map<string, string> local_names) → string {
     let string key ← "§"(lid)
     let string ∪ none name ← local_names.get(key)
 
@@ -564,7 +564,7 @@ fn format_local_label(int lid, map<string, string> local_names) → string {
     return "local:§"(lid)
 }
 
-fn root_local_id(value place) → int ∪ none {
+fn root_local_id(value place) → signed ∪ none {
     if place ⊭ map<string, value> then return null
 
     let value kind_val ← value.get(place, "kind")
@@ -573,7 +573,7 @@ fn root_local_id(value place) → int ∪ none {
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊨ int then return local_val ↦ int ⊥ -1
+    if local_val ⊨ signed then return local_val ↦ signed ⊥ -1
 
     let value proj_val ← value.get(kind_val, "Projection")
 
@@ -595,7 +595,7 @@ fn field_proj_suffix(value elem) → string ∪ none {
 
     let list<value> fp ↤ field_val ⊥ []
 
-    if fp.length() ≽ 2 and fp[1] ⊨ int then return "§"(fp[1] ↦ int ⊥ 0)
+    if fp.length() ≽ 2 and fp[1] ⊨ signed then return "§"(fp[1] ↦ signed ⊥ 0)
 
     return null
 }
@@ -609,7 +609,7 @@ fn place_move_key(value place) → string ∪ none {
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊨ int then return "local:§"(local_val ↦ int ⊥ -1)
+    if local_val ⊨ signed then return "local:§"(local_val ↦ signed ⊥ -1)
 
     let value proj_val ← value.get(kind_val, "Projection")
 
@@ -647,11 +647,11 @@ fn is_direct_local(value place) → bool {
 
     if kind_val ⊭ map<string, value> then return false
 
-    return value.get(kind_val, "Local") ⊨ int
+    return value.get(kind_val, "Local") ⊨ signed
 }
 
 fn is_direct_return_local(value place) → bool {
-    let int ∪ none lid ← root_local_id(place)
+    let signed ∪ none lid ← root_local_id(place)
     return is_direct_local(place) and lid ≢ null and lid ≡ 0
 }
 
@@ -673,14 +673,14 @@ fn format_place_label(value place, map<string, string> local_names) → string {
     if kind_val ⊨ map<string, value> {
         let value gval ← value.get(kind_val, "Global")
 
-        if gval ⊨ int then return "global:§"(gval ↦ int ⊥ -1)
+        if gval ⊨ signed then return "global:§"(gval ↦ signed ⊥ -1)
 
         let value sval ← value.get(kind_val, "Static")
 
-        if sval ⊨ int then return "static:§"(sval ↦ int ⊥ -1)
+        if sval ⊨ signed then return "static:§"(sval ↦ signed ⊥ -1)
     }
 
-    let int ∪ none lid ← root_local_id(place)
+    let signed ∪ none lid ← root_local_id(place)
 
     if lid ≢ null then return format_local_label(lid, local_names)
 
@@ -755,9 +755,9 @@ fn type_is_chars_iter(value ty_val, DeclTables tables) → bool {
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int then return false
+    if id_val ⊭ signed then return false
 
-    let string tid ← "§"(id_val ↦ int ⊥ -1)
+    let string tid ← "§"(id_val ↦ signed ⊥ -1)
     let string ∪ none path ← tables.type_paths.get(tid)
 
     if path ≡ null then return false
@@ -794,9 +794,9 @@ fn type_is_option_char(value ty_val, DeclTables tables) → bool {
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int then return false
+    if id_val ⊭ signed then return false
 
-    let string tid ← "§"(id_val ↦ int ⊥ -1)
+    let string tid ← "§"(id_val ↦ signed ⊥ -1)
     let string ∪ none path ← tables.type_paths.get(tid)
 
     if path ≡ null or path ≢ "core::option::Option" then return false
@@ -870,7 +870,7 @@ fn type_is_shared_char_ref(value ty_val) → bool {
     return type_is_char(ref_pointee_type(ty_val))
 }
 
-fn tuple_is_pure_scalar(value adt_val, int depth) → bool {
+fn tuple_is_pure_scalar(value adt_val, signed depth) → bool {
     let value builtin_val ← value.get(adt_val, "builtin")
 
     if builtin_val ⊭ string or builtin_val ↦ string ⊥ "" ≢ "Tuple" then return false
@@ -888,7 +888,7 @@ fn tuple_is_pure_scalar(value adt_val, int depth) → bool {
     return true
 }
 
-fn is_pure_scalar_type(value ty_val, int depth) → bool {
+fn is_pure_scalar_type(value ty_val, signed depth) → bool {
     if depth ≻ 16 then return false
 
     let value raw ← unwrap_untagged(ty_val)
@@ -980,8 +980,8 @@ fn name_has_trait_impl_for(value name_val, DeclTables tables, string expected_tr
             let value target ← when skip ⊭ none then skip else impl_trait
             let value tid_val ← value.get(target, "id")
 
-            if tid_val ⊨ int {
-                let string tid ← "§"(tid_val ↦ int ⊥ -1)
+            if tid_val ⊨ signed {
+                let string tid ← "§"(tid_val ↦ signed ⊥ -1)
                 let string ∪ none tpath ← tables.trait_paths.get(tid)
 
                 if tpath ≢ null and tpath ≡ expected_trait {
@@ -1162,7 +1162,7 @@ fn record_refusal(mut FnBorrowCtx ctx, string originating_place, string borrow_l
     ctx.refusals.append(BorrowRefusal { item_id ← ctx.item_id, item_path ← ctx.item_path, originating_place ← originating_place, borrow_local ← borrow_local, reason ← reason, message ← message, source ← loc })
 }
 
-fn record_classified(mut FnBorrowCtx ctx, ActiveBorrow b, int release_idx) → void {
+fn record_classified(mut FnBorrowCtx ctx, ActiveBorrow b, signed release_idx) → void {
     let string dedup ← "§\t§\t§\t§\t§"(ctx.item_id, b.borrow_local_id, b.origin_local_id, b.callee_id, b.created_stmt_index)
 
     if ctx.seen_classified.has(dedup) then return
@@ -1176,7 +1176,7 @@ fn resolve_place_type(value place, FnBorrowCtx ctx) → value {
 
     if direct ⊭ none then return direct
 
-    let int ∪ none lid ← root_local_id(place)
+    let signed ∪ none lid ← root_local_id(place)
 
     if lid ≢ null and ¬ is_projected_place(place) {
         let string key ← "§"(lid)
@@ -1208,11 +1208,11 @@ fn extract_copy_or_move_place(value op) → value {
     return null
 }
 
-fn check_adt_type_safety(value adt_val, mut FnBorrowCtx ctx, string place_label, diagnostic.SourceLocation ∪ none source, int depth) → void {
+fn check_adt_type_safety(value adt_val, mut FnBorrowCtx ctx, string place_label, diagnostic.SourceLocation ∪ none source, signed depth) → void {
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊨ int {
-        let string tkey ← "§"(id_val ↦ int ⊥ -1)
+    if id_val ⊨ signed {
+        let string tkey ← "§"(id_val ↦ signed ⊥ -1)
         let string ∪ none tpath ← ctx.tables.type_paths.get(tkey)
 
         if tpath ≢ null and is_interior_mutability_path(tpath) {
@@ -1242,7 +1242,7 @@ fn is_moved(FlowState st, string key) → bool {
     return st.moved.has(key) and st.moved[key]
 }
 
-fn check_type_safety(value ty_val, mut FnBorrowCtx ctx, string place_label, diagnostic.SourceLocation ∪ none source, int depth) → void {
+fn check_type_safety(value ty_val, mut FnBorrowCtx ctx, string place_label, diagnostic.SourceLocation ∪ none source, signed depth) → void {
     if depth ≻ 32 {
         record_refusal(mut ctx, place_label, "", REASON_UNSUPPORTED_TYPE, "type nesting exceeds admission depth limit at §"(place_label), source)
         return
@@ -1305,7 +1305,7 @@ fn check_type_safety(value ty_val, mut FnBorrowCtx ctx, string place_label, diag
     }
 }
 
-fn check_active_origin_conflict(FlowState st, int target_lid, bool require_mut_only, mut FnBorrowCtx ctx, string reason, string detail, diagnostic.SourceLocation ∪ none source) → void {
+fn check_active_origin_conflict(FlowState st, signed target_lid, bool require_mut_only, mut FnBorrowCtx ctx, string reason, string detail, diagnostic.SourceLocation ∪ none source) → void {
     let list<string> akeys ← sort via asc from st.active.keys()
 
     for from akeys let bk {
@@ -1325,7 +1325,7 @@ fn check_operand_general(value op, mut FlowState st, mut FnBorrowCtx ctx, bool d
     if place ⊨ none then return
 
     let string plabel ← format_place_label(place, ctx.local_names)
-    let int ∪ none lid ← root_local_id(place)
+    let signed ∪ none lid ← root_local_id(place)
 
     if lid ≢ null {
         let string lkey ← "§"(lid)
@@ -1363,8 +1363,8 @@ fn is_matching_ptr_metadata_read(value read_place, value borrowed_place) → boo
 
     if parts[1] ↦ string ⊥ "" ≢ "PtrMetadata" then return false
 
-    let int ∪ none meta_lid ← root_local_id(parts[0])
-    let int ∪ none base_lid ← root_local_id(borrowed_place)
+    let signed ∪ none meta_lid ← root_local_id(parts[0])
+    let signed ∪ none base_lid ← root_local_id(borrowed_place)
     return meta_lid ≢ null and base_lid ≢ null and meta_lid ≡ base_lid
 }
 
@@ -1424,7 +1424,7 @@ fn classify_ref_origin_kind(value borrowed_place, FnBorrowCtx ctx) → string {
     return classify_deref_origin(value.get(value.get(borrowed_place, "kind"), "Projection"), ctx)
 }
 
-fn validate_ref_origin(value borrowed_place, int origin_lid, bool is_mut, FlowState st, mut FnBorrowCtx ctx, string origin_place, string borrow_label, diagnostic.SourceLocation ∪ none source) → string ∪ none {
+fn validate_ref_origin(value borrowed_place, signed origin_lid, bool is_mut, FlowState st, mut FnBorrowCtx ctx, string origin_place, string borrow_label, diagnostic.SourceLocation ∪ none source) → string ∪ none {
     let string origin_kind ← classify_ref_origin_kind(borrowed_place, ctx)
 
     if origin_kind ≡ "raw_deref" {
@@ -1470,11 +1470,11 @@ fn validate_ref_kind(value kind_val, mut FnBorrowCtx ctx, string origin_place, s
     return null
 }
 
-fn ref_lhs_escapes(value lhs_place, int ∪ none lhs_lid) → bool {
+fn ref_lhs_escapes(value lhs_place, signed ∪ none lhs_lid) → bool {
     return is_direct_return_local(lhs_place) or is_projected_place(lhs_place) or is_global_place(lhs_place) or lhs_lid ≡ null
 }
 
-fn record_validated_ref(value ref_val, value borrowed_place, int lhs_lid, int origin_lid, string ref_kind, mut FlowState st, mut FnBorrowCtx ctx, string origin_place, string borrow_label, int stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
+fn record_validated_ref(value ref_val, value borrowed_place, signed lhs_lid, signed origin_lid, string ref_kind, mut FlowState st, mut FnBorrowCtx ctx, string origin_place, string borrow_label, signed stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
     let bool is_mut ← ref_kind ≡ "Mut" or ref_kind ≡ "TwoPhaseMut"
     let string ∪ none origin_kind ← validate_ref_origin(borrowed_place, origin_lid, is_mut, st, mut ctx, origin_place, borrow_label, source)
 
@@ -1487,7 +1487,7 @@ fn record_validated_ref(value ref_val, value borrowed_place, int lhs_lid, int or
     st.active["§"(lhs_lid)] ← ActiveBorrow { borrow_local_id ← lhs_lid, borrow_local_label ← borrow_label, origin_local_id ← origin_lid, origin_place ← origin_place, ref_kind ← ref_kind, is_mut ← is_mut, origin_kind ← norm_origin, created_stmt_index ← stmt_idx, consumed ← false, classified_kind ← "", callee_id ← "", callee_path ← "" }
 }
 
-fn handle_ref_rvalue(value ref_val, value lhs_place, mut FlowState st, mut FnBorrowCtx ctx, int stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
+fn handle_ref_rvalue(value ref_val, value lhs_place, mut FlowState st, mut FnBorrowCtx ctx, signed stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
     if ref_val ⊭ map<string, value> {
         record_refusal(mut ctx, "unknown", "", REASON_UNKNOWN_OPERATION, "invalid `Ref` rvalue encoding", source)
         return
@@ -1495,8 +1495,8 @@ fn handle_ref_rvalue(value ref_val, value lhs_place, mut FlowState st, mut FnBor
 
     let value borrowed_place ← value.get(ref_val, "place")
     let string origin_place ← format_place_label(borrowed_place, ctx.local_names)
-    let int ∪ none origin_lid ← root_local_id(borrowed_place)
-    let int ∪ none lhs_lid ← root_local_id(lhs_place)
+    let signed ∪ none origin_lid ← root_local_id(borrowed_place)
+    let signed ∪ none lhs_lid ← root_local_id(lhs_place)
     let string borrow_label ← when lhs_lid ≢ null then format_local_label(lhs_lid, ctx.local_names) else format_place_label(lhs_place, ctx.local_names)
 
     if ref_lhs_escapes(lhs_place, lhs_lid) or lhs_lid ≡ null {
@@ -1524,7 +1524,7 @@ fn check_aggregate_rvalue(value agg_val, string lhs_label, mut FlowState st, mut
     if parts.length() ≺ 2 then return
 
     let bool is_closure ← parts[0] ⊨ map<string, value> and value.get(parts[0], "Closure") ⊭ none
-    mut int op_count ← 0
+    mut signed op_count ← 0
 
     if parts[1] ⊨ list<value> {
         let list<value> ops ↤ parts[1] ⊥ []
@@ -1561,7 +1561,7 @@ fn check_use_rvalue(value use_val, mut FlowState st, mut FnBorrowCtx ctx, diagno
     check_operand_general(op, mut st, mut ctx, true, source)
 }
 
-fn check_op_list_rvalue(value list_val, string op_name, string lhs_label, int min_len, int start_idx, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
+fn check_op_list_rvalue(value list_val, string op_name, string lhs_label, signed min_len, signed start_idx, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
     if list_val ⊭ list<value> {
         record_refusal(mut ctx, lhs_label, "", REASON_UNKNOWN_OPERATION, "invalid `§` rvalue encoding"(op_name), source)
         return
@@ -1574,7 +1574,7 @@ fn check_op_list_rvalue(value list_val, string op_name, string lhs_label, int mi
         return
     }
 
-    mut int i ← start_idx
+    mut signed i ← start_idx
 
     for ∞ while i ≺ parts.length() {
         check_operand_general(parts[i], mut st, mut ctx, true, source)
@@ -1583,7 +1583,7 @@ fn check_op_list_rvalue(value list_val, string op_name, string lhs_label, int mi
 }
 
 fn check_place_read_rvalue(value place, string op_name, FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
-    let int ∪ none plid ← root_local_id(place)
+    let signed ∪ none plid ← root_local_id(place)
 
     if plid ≡ null then return
 
@@ -1612,7 +1612,7 @@ fn check_op_rvalue_variant(string k, value rhs, string lhs_label, mut FlowState 
     }
 }
 
-fn check_assign_rvalue(value rhs, value lhs, mut FlowState st, mut FnBorrowCtx ctx, int stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
+fn check_assign_rvalue(value rhs, value lhs, mut FlowState st, mut FnBorrowCtx ctx, signed stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
     let string lhs_label ← format_place_label(lhs, ctx.local_names)
 
     if rhs ⊭ map<string, value> {
@@ -1647,7 +1647,7 @@ fn check_assign_rvalue(value rhs, value lhs, mut FlowState st, mut FnBorrowCtx c
     }
 }
 
-fn check_assign_stmt(value assign_val, mut FlowState st, mut FnBorrowCtx ctx, int stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
+fn check_assign_stmt(value assign_val, mut FlowState st, mut FnBorrowCtx ctx, signed stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
     if assign_val ⊭ list<value> {
         record_refusal(mut ctx, "unknown", "", REASON_UNKNOWN_OPERATION, "invalid `Assign` statement encoding", source)
         return
@@ -1665,7 +1665,7 @@ fn check_assign_stmt(value assign_val, mut FlowState st, mut FnBorrowCtx ctx, in
         record_refusal(mut ctx, lhs_label, "", REASON_SHARED_MUTATION, "write to global/static place `§` is not admitted"(lhs_label), source)
     }
 
-    let int ∪ none lhs_lid ← root_local_id(lhs)
+    let signed ∪ none lhs_lid ← root_local_id(lhs)
 
     if lhs_lid ≢ null {
         let string lhs_key ← "§"(lhs_lid)
@@ -1704,7 +1704,7 @@ fn check_drop_stmt(value drop_val, FlowState st, mut FnBorrowCtx ctx, diagnostic
     }
 
     let string plabel ← format_place_label(place, ctx.local_names)
-    let int ∪ none lid ← root_local_id(place)
+    let signed ∪ none lid ← root_local_id(place)
 
     if lid ≢ null {
         check_active_origin_conflict(st, lid, false, mut ctx, REASON_INTERVENING_MUTATION, "drop of borrowed place `§`"(plabel), source)
@@ -1800,8 +1800,8 @@ fn resolve_call_target(value raw_func, FnBorrowCtx ctx) → CalleeMatch {
     let value reg_kind ← value.get(value.get(func, "Regular"), "kind")
     let value fun_val ← value.get(reg_kind, "Fun")
 
-    if fun_val ⊨ int {
-        let string tid ← index.format_typed_id(index.KIND_FUN, fun_val ↦ int ⊥ -1)
+    if fun_val ⊨ signed {
+        let string tid ← index.format_typed_id(index.KIND_FUN, fun_val ↦ signed ⊥ -1)
         return classify_callee_decl(tid, ctx.tables, ctx.decl_index)
     }
 
@@ -1812,7 +1812,7 @@ fn resolve_call_target(value raw_func, FnBorrowCtx ctx) → CalleeMatch {
     return CalleeMatch { kind ← "", callee_id ← "unknown", callee_path ← "unknown" }
 }
 
-fn borrow_matches_callee(ActiveBorrow b, CalleeMatch target, int arg_count) → bool {
+fn borrow_matches_callee(ActiveBorrow b, CalleeMatch target, signed arg_count) → bool {
     if target.kind ≡ KIND_STR_VIEW and arg_count ≡ 1 then return ¬ b.is_mut and b.origin_kind ≡ "str"
 
     if target.kind ≡ KIND_ITER_NEXT_MUT and arg_count ≡ 1 then return b.is_mut and b.origin_kind ≡ "chars"
@@ -1822,7 +1822,7 @@ fn borrow_matches_callee(ActiveBorrow b, CalleeMatch target, int arg_count) → 
     return false
 }
 
-fn consume_borrow_arg(mut ActiveBorrow b, CalleeMatch target, int arg_count, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
+fn consume_borrow_arg(mut ActiveBorrow b, CalleeMatch target, signed arg_count, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
     if b.consumed {
         record_refusal(mut ctx, b.origin_place, b.borrow_local_label, REASON_ESCAPING_BORROW, "borrow `§` of `§` passed to multiple call sites or arguments"(b.borrow_local_label, b.origin_place), source)
         return
@@ -1840,12 +1840,12 @@ fn consume_borrow_arg(mut ActiveBorrow b, CalleeMatch target, int arg_count, mut
     record_refusal(mut ctx, b.origin_place, b.borrow_local_label, REASON_UNKNOWN_BORROW_CALLEE, "borrow `§` of `§` passed to non-whitelisted callee `§`"(b.borrow_local_label, b.origin_place, target.callee_path), source)
 }
 
-fn check_call_arg(value arg, CalleeMatch target, int arg_count, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
+fn check_call_arg(value arg, CalleeMatch target, signed arg_count, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
     let value op_place ← extract_copy_or_move_place(arg)
     mut bool is_active_borrow ← false
 
     if op_place ⊨ map<string, value> {
-        let int ∪ none alid ← root_local_id(op_place)
+        let signed ∪ none alid ← root_local_id(op_place)
         let string alabel ← format_place_label(op_place, ctx.local_names)
 
         if alid ≢ null and st.active.has("§"(alid)) {
@@ -1872,7 +1872,7 @@ fn check_call_arg(value arg, CalleeMatch target, int arg_count, mut FlowState st
 }
 
 fn check_call_dest(value dest, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
-    let int ∪ none dlid ← root_local_id(dest)
+    let signed ∪ none dlid ← root_local_id(dest)
     let string dlabel ← format_place_label(dest, ctx.local_names)
 
     if is_global_place(dest) {
@@ -1927,9 +1927,9 @@ fn check_call_stmt(value call_payload, mut FlowState st, mut FnBorrowCtx ctx, di
 }
 
 fn handle_storage_live(value lid_val, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
-    if lid_val ⊭ int then return
+    if lid_val ⊭ signed then return
 
-    let int lid ← lid_val ↦ int ⊥ -1
+    let signed lid ← lid_val ↦ signed ⊥ -1
     let string lkey ← "§"(lid)
 
     if st.active.has(lkey) {
@@ -1944,10 +1944,10 @@ fn handle_storage_live(value lid_val, mut FlowState st, mut FnBorrowCtx ctx, dia
     }
 }
 
-fn handle_storage_dead(value lid_val, mut FlowState st, mut FnBorrowCtx ctx, int stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
-    if lid_val ⊭ int then return
+fn handle_storage_dead(value lid_val, mut FlowState st, mut FnBorrowCtx ctx, signed stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
+    if lid_val ⊭ signed then return
 
-    let int lid ← lid_val ↦ int ⊥ -1
+    let signed lid ← lid_val ↦ signed ⊥ -1
     let string lkey ← "§"(lid)
 
     if st.active.has(lkey) {
@@ -2224,7 +2224,7 @@ fn check_set_discriminant_stmt(value sd_val, FlowState st, mut FnBorrowCtx ctx, 
         record_refusal(mut ctx, tlabel, "", REASON_SHARED_MUTATION, "discriminant write to global/static place `§` is not admitted"(tlabel), source)
     }
 
-    let int ∪ none tlid ← root_local_id(target)
+    let signed ∪ none tlid ← root_local_id(target)
 
     if tlid ≢ null {
         check_active_origin_conflict(st, tlid, false, mut ctx, REASON_INTERVENING_MUTATION, "SetDiscriminant write to `§`"(tlabel), source)
@@ -2263,7 +2263,7 @@ fn check_stmt_terminator_map(string k, mut FlowState st, mut FnBorrowCtx ctx, di
     return k ≡ "PlaceMention" or k ≡ "Nop"
 }
 
-fn check_stmt_map(string k, value kind_val, mut FlowState st, mut FnBorrowCtx ctx, int stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
+fn check_stmt_map(string k, value kind_val, mut FlowState st, mut FnBorrowCtx ctx, signed stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
     if k ≡ "StorageLive" {
         handle_storage_live(value.get(kind_val, "StorageLive"), mut st, mut ctx, source)
     }
@@ -2329,7 +2329,7 @@ fn check_stmt_string(string sk, mut FlowState st, mut FnBorrowCtx ctx, diagnosti
 fn check_single_stmt(value stmt, mut FlowState st, mut FnBorrowCtx ctx) → void {
     if stmt ⊭ map<string, value> then return
 
-    let int stmt_idx ← ctx.stmt_seq
+    let signed stmt_idx ← ctx.stmt_seq
     ctx.stmt_seq ↑
     let diagnostic.SourceLocation ∪ none stmt_src ← extract_node_source(stmt, ctx.tables.files)
     let value kind_val ← value.get(stmt, "kind")
@@ -2384,12 +2384,12 @@ fn build_local_maps(value structured) → LocalMaps {
     if list_val ⊭ list<value> then return LocalMaps { tys ← tys, names ← names }
 
     let list<value> items ↤ list_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let loc {
         if loc ⊨ map<string, value> {
             let value id_val ← value.get(loc, "index")
-            let int lid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed lid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string key ← "§"(lid)
             let value ty_val ← value.get(loc, "ty")
 
@@ -2419,7 +2419,7 @@ fn check_fun_io_types(value sig_val, string item_path, mut FnBorrowCtx ctx) → 
 
     if inputs_val ⊨ list<value> {
         let list<value> inputs ↤ inputs_val ⊥ []
-        mut int pidx ← 1
+        mut signed pidx ← 1
 
         for from inputs let inp {
             let string plabel ← format_local_label(pidx, ctx.local_names)
@@ -2501,7 +2501,7 @@ fn check_fun_node(value ok_val, bool is_whitelisted_callee, mut FnBorrowCtx ctx)
     let list<string> lkeys ← sort via asc from ctx.local_tys.keys()
 
     for from lkeys let lk {
-        let int lid ↤ lk ⊥ -1
+        let signed lid ↤ lk ⊥ -1
         let string plabel ← format_local_label(lid, ctx.local_names)
         check_type_safety(ctx.local_tys[lk], mut ctx, plabel, null, 0)
     }
@@ -2569,7 +2569,7 @@ fn new_fn_ctx(reach.ReachNode rnode, DeclTables tables, index.DeclIndex decl_ind
         item_path ← entry.path
     }
 
-    mut int arg_count ← 0
+    mut signed arg_count ← 0
     mut map<string, value> local_tys ← empty
     mut map<string, string> local_names ← empty
 
@@ -2594,7 +2594,7 @@ fn new_fn_ctx(reach.ReachNode rnode, DeclTables tables, index.DeclIndex decl_ind
     return FnBorrowCtx { item_id ← rnode.typed_id, item_path ← item_path, item_source ← item_source, arg_count ← arg_count, tables ← tables, decl_index ← decl_index, local_tys ← local_tys, local_names ← local_names }
 }
 
-fn pad_num(int n) → string {
+fn pad_num(signed n) → string {
     let string digits ← when n ≺ 0 then "0" else "§"(n)
     mut string zeros ← ""
 

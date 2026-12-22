@@ -10,12 +10,12 @@ check_only = true
 import from "norma:console"
 
 # Effectful bounds are admitted, but an effectful reduction body is refused.
-fn left() → int {
+fn left() → signed {
     console.out ⇇ "§\n"("left")
     return 2
 }
 
-fn right() → int {
+fn right() → signed {
     console.out ⇇ "§\n"("right")
     return 2
 }

@@ -29,14 +29,14 @@ import from "norma:console"
 # See also: genus
 # =============================================================================
 
-type Quad = list<int, [4]>
+type Quad = list<signed, [4]>
 
 class Block {
-    let list<int, [4]> qs
+    let list<signed, [4]> qs
     let Quad aliased
     let list<u8, [2]> bytes
-    let list<int, [2]> ∪ none maybe
-    let list<int, [2]> fallback = [7, 8]
+    let list<signed, [2]> ∪ none maybe
+    let list<signed, [2]> fallback = [7, 8]
 }
 
 main {

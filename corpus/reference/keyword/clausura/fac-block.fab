@@ -42,8 +42,8 @@ import from "norma:console"
 #   fac-block.expected — the doubled, shifted value.
 
 main {
-    let (int) → int f ← fn (int x) → int {
-        let int y ← x + 1
+    let (signed) → signed f ← fn (signed x) → signed {
+        let signed y ← x + 1
         return y * 2
     }
     console.out ⇇ "§\n"(f(5))

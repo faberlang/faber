@@ -3,16 +3,16 @@ locale = "en"
 
 +++ faber
 main {
-    let int below ← -2 ⊔ 0 ⊓ 10
-    let int inside ← 5 ⊔ 0 ⊓ 10
-    let int above ← 12 ⊔ 0 ⊓ 10
-    let range<int> half ← 0 ‥ 10
-    let int exclusive ← half.clamp(12)
-    let int inclusive_lower ← 0 ⊔ 0 ⊓ 10
-    let int inclusive_upper ← 10 ⊔ 0 ⊓ 10
-    let int exclusive_lower ← half.clamp(-1)
-    let int exclusive_upper ← half.clamp(10)
-    let int singleton ← 12 ⊔ 7 ⊓ 7
+    let signed below ← -2 ⊔ 0 ⊓ 10
+    let signed inside ← 5 ⊔ 0 ⊓ 10
+    let signed above ← 12 ⊔ 0 ⊓ 10
+    let range<signed> half ← 0 ‥ 10
+    let signed exclusive ← half.clamp(12)
+    let signed inclusive_lower ← 0 ⊔ 0 ⊓ 10
+    let signed inclusive_upper ← 10 ⊔ 0 ⊓ 10
+    let signed exclusive_lower ← half.clamp(-1)
+    let signed exclusive_upper ← half.clamp(10)
+    let signed singleton ← 12 ⊔ 7 ⊓ 7
     assert below ≡ 0
     assert inside ≡ 5
     assert above ≡ 10
@@ -23,24 +23,24 @@ main {
     assert exclusive_upper ≡ 9
     assert singleton ≡ 7
 
-    let list<int> half_list ← 0 ‥ 10 ↦ list<int>
-    let list<int> closed_list ← 0 … 3 ↦ list<int>
-    let tensor<int, [10]> half_tensor ← 0 ‥ 10 ↦ tensor<int, [10]>
-    let tensor<int, [4]> closed_tensor ← 0 … 3 ↦ tensor<int, [4]>
+    let list<signed> half_list ← 0 ‥ 10 ↦ list<signed>
+    let list<signed> closed_list ← 0 … 3 ↦ list<signed>
+    let tensor<signed, [10]> half_tensor ← 0 ‥ 10 ↦ tensor<signed, [10]>
+    let tensor<signed, [4]> closed_tensor ← 0 … 3 ↦ tensor<signed, [4]>
     assert half_list.length() ≡ 10
     assert closed_list.length() ≡ 4
     assert half_tensor.flatten().length() ≡ 10
     assert closed_tensor.flatten().length() ≡ 4
 
-    let range<int> wide ← 0 ‥ 100
-    let range<int> half_clamped ← wide.clamp(0 ‥ 10)
-    let range<int> closed_clamped ← wide.clamp(0 … 10)
+    let range<signed> wide ← 0 ‥ 100
+    let range<signed> half_clamped ← wide.clamp(0 ‥ 10)
+    let range<signed> closed_clamped ← wide.clamp(0 … 10)
     assert half_clamped.length() ≡ 10
     assert half_clamped.contains(-1) ≡ false
     assert half_clamped.contains(0)
     assert half_clamped.contains(9)
     assert half_clamped.contains(10) ≡ false
     assert closed_clamped.contains(10)
-    let range<int> narrow ← wide.clamp(10 … 50)
+    let range<signed> narrow ← wide.clamp(10 … 50)
     assert narrow.length() ≡ 41
 }

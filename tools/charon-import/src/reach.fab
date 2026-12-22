@@ -89,16 +89,16 @@ class BoundaryRef {
 
 @ public
 class ReachCounts {
-    let int body_count
-    let int external_obligation_count
-    let int intrinsic_count
-    let int missing_definition_count
-    let int unsupported_reference_count
-    let int blocker_count
-    let int node_count
-    let int edge_count
-    let int boundary_count = 0
-    let int boundary_unmapped_count = 0
+    let signed body_count
+    let signed external_obligation_count
+    let signed intrinsic_count
+    let signed missing_definition_count
+    let signed unsupported_reference_count
+    let signed blocker_count
+    let signed node_count
+    let signed edge_count
+    let signed boundary_count = 0
+    let signed boundary_unmapped_count = 0
 }
 
 @ public
@@ -125,7 +125,7 @@ class SyntheticNodeInfo {
 
 class ScanContext {
     let string from_id
-    mut int indirect_seq = 0
+    mut signed indirect_seq = 0
     mut list<ReachEdge> edges = []
     mut map<string, SyntheticNodeInfo> synthetics = empty
 }
@@ -141,14 +141,14 @@ class NodeClass {
 }
 
 class CountAcc {
-    mut int body_count = 0
-    mut int external_obligation_count = 0
-    mut int intrinsic_count = 0
-    mut int missing_definition_count = 0
-    mut int unsupported_reference_count = 0
-    mut int boundary_count = 0
-    mut int boundary_unmapped_count = 0
-    mut int blocker_count = 0
+    mut signed body_count = 0
+    mut signed external_obligation_count = 0
+    mut signed intrinsic_count = 0
+    mut signed missing_definition_count = 0
+    mut signed unsupported_reference_count = 0
+    mut signed boundary_count = 0
+    mut signed boundary_unmapped_count = 0
+    mut signed blocker_count = 0
 }
 
 fn unwrap_untagged(value node) → value {
@@ -188,7 +188,7 @@ fn kind_from_typed_id(string typed_id) → string {
     return "indirect"
 }
 
-fn kind_rank(string kind) → int {
+fn kind_rank(string kind) → signed {
     if kind ≡ index.KIND_FUN then return 0
 
     if kind ≡ index.KIND_TYPE then return 1
@@ -200,7 +200,7 @@ fn kind_rank(string kind) → int {
     return 4
 }
 
-fn zero_pad_20(int count) → string {
+fn zero_pad_20(signed count) → string {
     if count ≼ 0 then return ""
 
     if count ≡ 1 then return "0"
@@ -242,7 +242,7 @@ fn zero_pad_20(int count) → string {
     return "0000000000000000000"
 }
 
-fn pad_sort_num(int n) → string {
+fn pad_sort_num(signed n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
     let string zeros ← zero_pad_20(20 - digits.length())
 
@@ -253,7 +253,7 @@ fn pad_sort_num(int n) → string {
     return "1§§"(zeros, digits)
 }
 
-fn parse_id_suffix(string typed_id) → int ∪ none {
+fn parse_id_suffix(string typed_id) → signed ∪ none {
     let list<string> parts ← typed_id.split(":")
 
     if parts.length() ≺ 2 then return null
@@ -263,7 +263,7 @@ fn parse_id_suffix(string typed_id) → int ∪ none {
     if tail.length() ≡ 0 then return null
 
     do {
-        let int parsed ↤ tail
+        let signed parsed ↤ tail
         return parsed
     }
     catch err {
@@ -274,7 +274,7 @@ fn parse_id_suffix(string typed_id) → int ∪ none {
 
 fn typed_id_sort_key(string typed_id) → string {
     let string kind ← kind_from_typed_id(typed_id)
-    let int ∪ none maybe_id ← parse_id_suffix(typed_id)
+    let signed ∪ none maybe_id ← parse_id_suffix(typed_id)
 
     if maybe_id ≢ null {
         return "§|§|§"(kind_rank(kind), pad_sort_num(maybe_id), typed_id)
@@ -308,14 +308,14 @@ fn collect_raw_decls_section(value translated, string field_name, string kind, m
     if decls_val ⊭ list<value> then return
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int slot ← 0
+    mut signed slot ← 0
 
     for from items let entry {
         let value ok_val ← value.get(entry, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
-            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ slot else slot
             let string tid ← index.format_typed_id(kind, did)
 
             if ¬ raw_by_id.has(tid) {
@@ -339,13 +339,13 @@ fn build_raw_decl_map(value llbc_tree) → map<string, value> {
     return raw_by_id
 }
 
-fn extract_int_id(value v) → int ∪ none {
-    if v ⊨ int then return v ↦ int ⊥ -1
+fn extract_int_id(value v) → signed ∪ none {
+    if v ⊨ signed then return v ↦ signed ⊥ -1
 
     if v ⊨ map<string, value> {
         let value id_val ← value.get(v, "id")
 
-        if id_val ⊨ int then return id_val ↦ int ⊥ -1
+        if id_val ⊨ signed then return id_val ↦ signed ⊥ -1
     }
 
     return null
@@ -381,8 +381,8 @@ fn record_generic_ref(string key, value v, mut ScanContext ctx, string adt_edge_
     if key ≡ "Adt" and v ⊨ map<string, value> {
         let value id_val ← value.get(v, "id")
 
-        if id_val ⊨ int {
-            let string target ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+        if id_val ⊨ signed {
+            let string target ← index.format_typed_id(index.KIND_TYPE, id_val ↦ signed ⊥ -1)
             ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← target, edge_kind ← adt_edge_kind, detail ← adt_detail })
         }
 
@@ -390,7 +390,7 @@ fn record_generic_ref(string key, value v, mut ScanContext ctx, string adt_edge_
     }
 
     if key ≡ "Fun" {
-        let int ∪ none fid ← extract_int_id(v)
+        let signed ∪ none fid ← extract_int_id(v)
 
         if fid ≢ null {
             ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_FUN, fid), edge_kind ← fun_edge_kind, detail ← fun_detail })
@@ -400,7 +400,7 @@ fn record_generic_ref(string key, value v, mut ScanContext ctx, string adt_edge_
     }
 
     if key ≡ "Global" {
-        let int ∪ none gid ← extract_int_id(v)
+        let signed ∪ none gid ← extract_int_id(v)
 
         if gid ≢ null {
             ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_GLOBAL, gid), edge_kind ← EDGE_GLOBAL, detail ← global_detail })
@@ -442,7 +442,7 @@ fn scan_regular_call_func(value reg_val, mut ScanContext ctx, string detail) →
         let value fun_val ← value.get(kind_val, "Fun")
 
         if fun_val ⊭ none {
-            let int ∪ none fid ← extract_int_id(fun_val)
+            let signed ∪ none fid ← extract_int_id(fun_val)
 
             if fid ≢ null {
                 ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_FUN, fid), edge_kind ← EDGE_CALL, detail ← detail })
@@ -727,7 +727,7 @@ fn scan_declaration(index.DeclEntry entry, value ok_val, mut ScanContext ctx) �
     walk_generic_refs(value.get(ok_val, "ty"), mut ctx, EDGE_TYPE, "global_type", EDGE_SIGNATURE, "global_fun", "global_ref")
     walk_generic_refs(value.get(ok_val, "generics"), mut ctx, EDGE_TYPE, "generic_type", EDGE_SIGNATURE, "global_fun", "global_ref")
     let index.SignatureSummary ∪ none sig ← entry.signature
-    mut int ∪ none init_fid ← null
+    mut signed ∪ none init_fid ← null
 
     if sig ≢ null {
         init_fid ← sig.global_init_fun_id
@@ -736,11 +736,11 @@ fn scan_declaration(index.DeclEntry entry, value ok_val, mut ScanContext ctx) �
         let value init_val ← value.get(ok_val, "init")
         let value body_val ← value.get(ok_val, "body")
 
-        if init_val ⊨ int {
-            init_fid ← init_val ↦ int ⊥ 0
+        if init_val ⊨ signed {
+            init_fid ← init_val ↦ signed ⊥ 0
         }
-        elif body_val ⊨ int {
-            init_fid ← body_val ↦ int ⊥ 0
+        elif body_val ⊨ signed {
+            init_fid ← body_val ↦ signed ⊥ 0
         }
     }
 
@@ -995,20 +995,20 @@ fn finalize_reach_graph(list<string> roots, ReachState state) → ReachGraph {
 }
 
 class CachedDedupRefs {
-    let list<int> adt_ids
-    let list<int> fun_ids
-    let list<int> global_ids
+    let list<signed> adt_ids
+    let list<signed> fun_ids
+    let list<signed> global_ids
 }
 
 class TapeReachCtx {
     mut list<json_tape.JsonTape> scratch_tapes = []
-    mut int scratch_depth = 0
+    mut signed scratch_depth = 0
     mut map<string, CachedDedupRefs> dedup_cache = empty
     mut map<string, bool> in_progress = empty
 }
 
-fn acquire_reach_tape(mut TapeReachCtx tctx) → int {
-    let int idx ← tctx.scratch_depth
+fn acquire_reach_tape(mut TapeReachCtx tctx) → signed {
+    let signed idx ← tctx.scratch_depth
     tctx.scratch_depth ← idx + 1
 
     if idx ≽ tctx.scratch_tapes.length() {
@@ -1024,7 +1024,7 @@ fn release_reach_tape(mut TapeReachCtx tctx) → void {
     }
 }
 
-fn parse_decl_tape(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, string typed_id) → int {
+fn parse_decl_tape(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, string typed_id) → signed {
     let string ∪ none full ← decl_table.ensure_cached_text(mut tbl)
 
     if full ≢ null {
@@ -1042,7 +1042,7 @@ fn parse_decl_tape(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, strin
     return json_tape.parse_into(mut t, slice, true)
 }
 
-fn parse_dedup_tape(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, int ns_id, int did) → int {
+fn parse_dedup_tape(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, signed ns_id, signed did) → signed {
     let string ∪ none full ← decl_table.ensure_cached_text(mut tbl)
 
     if full ≢ null {
@@ -1060,22 +1060,22 @@ fn parse_dedup_tape(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, int 
     return json_tape.parse_into(mut t, slice, true)
 }
 
-fn tape_unwrap_untagged(json_tape.JsonTape t, int raw_node) → int {
-    mut int cur ← raw_node
+fn tape_unwrap_untagged(json_tape.JsonTape t, signed raw_node) → signed {
+    mut signed cur ← raw_node
 
     for exclusive 16 {
         if cur ≺ 0 or ¬ json_tape.is_obj(t, cur) or json_tape.obj_len(t, cur) ≢ 1 {
             return cur
         }
 
-        let int u ← json_tape.obj_get(t, cur, "Untagged")
+        let signed u ← json_tape.obj_get(t, cur, "Untagged")
 
         if u ≽ 0 {
             cur ← u
             continue
         }
 
-        let int v ← json_tape.obj_get(t, cur, "Value")
+        let signed v ← json_tape.obj_get(t, cur, "Value")
 
         if v ≽ 0 and json_tape.is_arr(t, v) and json_tape.arr_len(t, v) ≡ 2 {
             cur ← json_tape.arr_get(t, v, 1)
@@ -1088,15 +1088,15 @@ fn tape_unwrap_untagged(json_tape.JsonTape t, int raw_node) → int {
     return cur
 }
 
-fn tape_extract_int_id(json_tape.JsonTape t, int raw_node) → int ∪ none {
-    let int n ← tape_unwrap_untagged(t, raw_node)
+fn tape_extract_int_id(json_tape.JsonTape t, signed raw_node) → signed ∪ none {
+    let signed n ← tape_unwrap_untagged(t, raw_node)
 
     if n ≺ 0 then return null
 
     if json_tape.is_num(t, n) then return json_tape.as_int(t, n, -1)
 
     if json_tape.is_obj(t, n) {
-        let int id_n ← json_tape.obj_get(t, n, "id")
+        let signed id_n ← json_tape.obj_get(t, n, "id")
 
         if id_n ≽ 0 and json_tape.is_num(t, id_n) then return json_tape.as_int(t, id_n, -1)
     }
@@ -1104,50 +1104,50 @@ fn tape_extract_int_id(json_tape.JsonTape t, int raw_node) → int ∪ none {
     return null
 }
 
-const int RK_OTHER = 0
+const signed RK_OTHER = 0
 
-const int RK_SKIP = 1
+const signed RK_SKIP = 1
 
-const int RK_ADT = 2
+const signed RK_ADT = 2
 
-const int RK_FUN = 3
+const signed RK_FUN = 3
 
-const int RK_GLOBAL = 4
+const signed RK_GLOBAL = 4
 
-const int RK_TY = 5
+const signed RK_TY = 5
 
-const int RK_DATA = 6
+const signed RK_DATA = 6
 
-const int RK_SKIP_BINDER = 7
+const signed RK_SKIP_BINDER = 7
 
-const int RK_ARRAY = 8
+const signed RK_ARRAY = 8
 
-const int RK_REF = 9
+const signed RK_REF = 9
 
-const int RK_RAW_PTR = 10
+const signed RK_RAW_PTR = 10
 
-const int RK_TYPE_NS = 11
+const signed RK_TYPE_NS = 11
 
-const int RK_TDR_NS = 12
+const signed RK_TDR_NS = 12
 
-const int RK_TREF_NS = 13
+const signed RK_TREF_NS = 13
 
-const int RK_CONST_NS = 14
+const signed RK_CONST_NS = 14
 
-const int RK_LAYOUT_NS = 15
+const signed RK_LAYOUT_NS = 15
 
-const int RK_BOOL_NS = 16
+const signed RK_BOOL_NS = 16
 
-const int RK_VALUE = 17
+const signed RK_VALUE = 17
 
-const int RK_BRANCHES = 18
+const signed RK_BRANCHES = 18
 
-const int RK_NAME = 19
+const signed RK_NAME = 19
 
-const int RK_SPAN = 20
+const signed RK_SPAN = 20
 
-fn classify_reach_key(json_tape.JsonTape t, int kid) → int {
-    let int n ← json_tape.key_len(t, kid)
+fn classify_reach_key(json_tape.JsonTape t, signed kid) → signed {
+    let signed n ← json_tape.key_len(t, kid)
 
     if n ≡ 2 {
         if json_tape.key_is(t, kid, "ty") or json_tape.key_is(t, kid, "Ty") then return RK_TY
@@ -1294,7 +1294,7 @@ fn classify_reach_key(json_tape.JsonTape t, int kid) → int {
     return RK_OTHER
 }
 
-fn child_ns_for_rtag(int parent_tag, int key_tag, int fallback_ns) → int {
+fn child_ns_for_rtag(signed parent_tag, signed key_tag, signed fallback_ns) → signed {
     if key_tag ≡ RK_NAME then return dedup.NS_ID_NAME
 
     if key_tag ≡ RK_SPAN then return dedup.NS_ID_SPAN
@@ -1330,7 +1330,7 @@ fn child_ns_for_rtag(int parent_tag, int key_tag, int fallback_ns) → int {
     return fallback_ns
 }
 
-fn child_ns_for_arr_rtag(int parent_tag, int arr_idx, int fallback_ns) → int {
+fn child_ns_for_arr_rtag(signed parent_tag, signed arr_idx, signed fallback_ns) → signed {
     if parent_tag ≡ RK_ARRAY {
         if fallback_ns ≡ dedup.NS_ID_CONST_EXPR then return dedup.NS_ID_CONST_EXPR
 
@@ -1346,7 +1346,7 @@ fn child_ns_for_arr_rtag(int parent_tag, int arr_idx, int fallback_ns) → int {
     return fallback_ns
 }
 
-fn collect_dedup_refs(mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, int ns_id, int did) → CachedDedupRefs {
+fn collect_dedup_refs(mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, signed ns_id, signed did) → CachedDedupRefs {
     if ns_id ≡ dedup.NS_ID_SPAN or ns_id ≡ dedup.NS_ID_NAME or ns_id ≡ dedup.NS_ID_GENERIC {
         return CachedDedupRefs { adt_ids ← [], fun_ids ← [], global_ids ← [] }
     }
@@ -1359,12 +1359,12 @@ fn collect_dedup_refs(mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, int n
         return CachedDedupRefs { adt_ids ← [], fun_ids ← [], global_ids ← [] }
     }
 
-    mut list<int> adt_ids ← []
-    mut list<int> fun_ids ← []
-    mut list<int> global_ids ← []
-    let int tidx ← acquire_reach_tape(mut tctx)
+    mut list<signed> adt_ids ← []
+    mut list<signed> fun_ids ← []
+    mut list<signed> global_ids ← []
+    let signed tidx ← acquire_reach_tape(mut tctx)
     mut json_tape.JsonTape dt ← tctx.scratch_tapes[tidx]
-    let int root ← parse_dedup_tape(mut dt, mut tbl, ns_id, did)
+    let signed root ← parse_dedup_tape(mut dt, mut tbl, ns_id, did)
     tctx.scratch_tapes[tidx] ← dt
 
     if root ≽ 0 {
@@ -1379,15 +1379,15 @@ fn collect_dedup_refs(mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, int n
     return res
 }
 
-fn collect_refs_node_tape(json_tape.JsonTape t, int node, int parent_tag, int ns_id, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut list<int> adt_ids, mut list<int> fun_ids, mut list<int> global_ids) → void {
+fn collect_refs_node_tape(json_tape.JsonTape t, signed node, signed parent_tag, signed ns_id, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut list<signed> adt_ids, mut list<signed> fun_ids, mut list<signed> global_ids) → void {
     if node ≺ 0 then return
 
     if json_tape.is_arr(t, node) {
-        mut int cur ← json_tape.arr_first(t, node)
-        mut int i ← 0
+        mut signed cur ← json_tape.arr_first(t, node)
+        mut signed i ← 0
 
         for ∞ while cur ≽ 0 {
-            let int child_ns ← child_ns_for_arr_rtag(parent_tag, i, ns_id)
+            let signed child_ns ← child_ns_for_arr_rtag(parent_tag, i, ns_id)
             collect_refs_node_tape(t, cur, parent_tag, child_ns, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
             cur ← json_tape.elem_next(t, cur)
             i ↑
@@ -1399,10 +1399,10 @@ fn collect_refs_node_tape(json_tape.JsonTape t, int node, int parent_tag, int ns
     if ¬ json_tape.is_obj(t, node) then return
 
     if json_tape.obj_len(t, node) ≡ 1 {
-        let int dedup_n ← json_tape.obj_get(t, node, "Deduplicated")
+        let signed dedup_n ← json_tape.obj_get(t, node, "Deduplicated")
 
         if dedup_n ≽ 0 {
-            let int did ← json_tape.as_int(t, dedup_n, -1)
+            let signed did ← json_tape.as_int(t, dedup_n, -1)
 
             if did ≽ 0 {
                 let CachedDedupRefs sub ← collect_dedup_refs(mut tctx, mut tbl, ns_id, did)
@@ -1423,14 +1423,14 @@ fn collect_refs_node_tape(json_tape.JsonTape t, int node, int parent_tag, int ns
             return
         }
 
-        let int untag_n ← json_tape.obj_get(t, node, "Untagged")
+        let signed untag_n ← json_tape.obj_get(t, node, "Untagged")
 
         if untag_n ≽ 0 {
             collect_refs_node_tape(t, untag_n, parent_tag, ns_id, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
             return
         }
 
-        let int val_n ← json_tape.obj_get(t, node, "Value")
+        let signed val_n ← json_tape.obj_get(t, node, "Value")
 
         if val_n ≽ 0 and json_tape.is_arr(t, val_n) and json_tape.arr_len(t, val_n) ≡ 2 {
             collect_refs_node_tape(t, json_tape.arr_get(t, val_n, 1), parent_tag, ns_id, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
@@ -1438,22 +1438,22 @@ fn collect_refs_node_tape(json_tape.JsonTape t, int node, int parent_tag, int ns
         }
     }
 
-    mut int kid ← json_tape.obj_first_key_id(t, node)
+    mut signed kid ← json_tape.obj_first_key_id(t, node)
 
     for ∞ while kid ≽ 0 {
-        let int ktag ← classify_reach_key(t, kid)
-        let int val_id ← json_tape.obj_pair_val(t, kid)
+        let signed ktag ← classify_reach_key(t, kid)
+        let signed val_id ← json_tape.obj_pair_val(t, kid)
         kid ← json_tape.obj_pair_next(t, kid)
 
         if ktag ≡ RK_SKIP or ktag ≡ RK_SPAN or ktag ≡ RK_NAME then continue
 
-        let int child_ns ← child_ns_for_rtag(parent_tag, ktag, ns_id)
+        let signed child_ns ← child_ns_for_rtag(parent_tag, ktag, ns_id)
 
         if ktag ≡ RK_ADT {
-            let int vu ← tape_unwrap_untagged(t, val_id)
+            let signed vu ← tape_unwrap_untagged(t, val_id)
 
             if vu ≽ 0 and json_tape.is_obj(t, vu) {
-                let int id_n ← json_tape.obj_get(t, vu, "id")
+                let signed id_n ← json_tape.obj_get(t, vu, "id")
 
                 if id_n ≽ 0 and json_tape.is_num(t, id_n) {
                     adt_ids.append(json_tape.as_int(t, id_n, -1))
@@ -1461,14 +1461,14 @@ fn collect_refs_node_tape(json_tape.JsonTape t, int node, int parent_tag, int ns
             }
         }
         elif ktag ≡ RK_FUN {
-            let int ∪ none fid ← tape_extract_int_id(t, val_id)
+            let signed ∪ none fid ← tape_extract_int_id(t, val_id)
 
             if fid ≢ null {
                 fun_ids.append(fid)
             }
         }
         elif ktag ≡ RK_GLOBAL {
-            let int ∪ none gid ← tape_extract_int_id(t, val_id)
+            let signed ∪ none gid ← tape_extract_int_id(t, val_id)
 
             if gid ≢ null {
                 global_ids.append(gid)
@@ -1479,19 +1479,19 @@ fn collect_refs_node_tape(json_tape.JsonTape t, int node, int parent_tag, int ns
     }
 }
 
-fn walk_generic_refs_tape(json_tape.JsonTape t, int node, int parent_tag, int ns_id, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string adt_edge_kind, string adt_detail, string fun_edge_kind, string fun_detail, string global_detail) → void {
+fn walk_generic_refs_tape(json_tape.JsonTape t, signed node, signed parent_tag, signed ns_id, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string adt_edge_kind, string adt_detail, string fun_edge_kind, string fun_detail, string global_detail) → void {
     if node ≺ 0 then return
 
-    mut list<int> adt_ids ← []
-    mut list<int> fun_ids ← []
-    mut list<int> global_ids ← []
+    mut list<signed> adt_ids ← []
+    mut list<signed> fun_ids ← []
+    mut list<signed> global_ids ← []
     collect_refs_node_tape(t, node, parent_tag, ns_id, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
 
     if adt_ids.length() ≡ 1 {
         ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_TYPE, adt_ids[0]), edge_kind ← adt_edge_kind, detail ← adt_detail })
     }
     elif adt_ids.length() ≻ 1 {
-        mut map<int, bool> seen_a ← empty
+        mut map<signed, bool> seen_a ← empty
 
         for from adt_ids let aid {
             if ¬ seen_a.has(aid) {
@@ -1505,7 +1505,7 @@ fn walk_generic_refs_tape(json_tape.JsonTape t, int node, int parent_tag, int ns
         ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_FUN, fun_ids[0]), edge_kind ← fun_edge_kind, detail ← fun_detail })
     }
     elif fun_ids.length() ≻ 1 {
-        mut map<int, bool> seen_f ← empty
+        mut map<signed, bool> seen_f ← empty
 
         for from fun_ids let fid {
             if ¬ seen_f.has(fid) {
@@ -1519,7 +1519,7 @@ fn walk_generic_refs_tape(json_tape.JsonTape t, int node, int parent_tag, int ns
         ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_GLOBAL, global_ids[0]), edge_kind ← EDGE_GLOBAL, detail ← global_detail })
     }
     elif global_ids.length() ≻ 1 {
-        mut map<int, bool> seen_g ← empty
+        mut map<signed, bool> seen_g ← empty
 
         for from global_ids let gid {
             if ¬ seen_g.has(gid) {
@@ -1530,8 +1530,8 @@ fn walk_generic_refs_tape(json_tape.JsonTape t, int node, int parent_tag, int ns
     }
 }
 
-fn register_builtin_intrinsic_tape(json_tape.JsonTape t, int builtin_node, mut ScanContext ctx, string detail) → void {
-    let int bu ← tape_unwrap_untagged(t, builtin_node)
+fn register_builtin_intrinsic_tape(json_tape.JsonTape t, signed builtin_node, mut ScanContext ctx, string detail) → void {
+    let signed bu ← tape_unwrap_untagged(t, builtin_node)
     mut string bname ← "unknown"
 
     if bu ≽ 0 {
@@ -1552,20 +1552,20 @@ fn register_builtin_intrinsic_tape(json_tape.JsonTape t, int builtin_node, mut S
     ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← synth_id, edge_kind ← EDGE_CALL, detail ← detail })
 }
 
-fn scan_regular_call_func_tape(json_tape.JsonTape t, int reg_node, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string detail) → void {
-    let int gens ← json_tape.obj_get(t, reg_node, "generics")
+fn scan_regular_call_func_tape(json_tape.JsonTape t, signed reg_node, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string detail) → void {
+    let signed gens ← json_tape.obj_get(t, reg_node, "generics")
 
     if gens ≽ 0 {
         walk_generic_refs_tape(t, gens, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_generic_type", EDGE_CALL, "call_generic_fun", "call_generic_global")
     }
 
-    let int kind_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, reg_node, "kind"))
+    let signed kind_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, reg_node, "kind"))
 
     if kind_n ≽ 0 and json_tape.is_obj(t, kind_n) {
-        let int fun_n ← json_tape.obj_get(t, kind_n, "Fun")
+        let signed fun_n ← json_tape.obj_get(t, kind_n, "Fun")
 
         if fun_n ≽ 0 {
-            let int ∪ none fid ← tape_extract_int_id(t, fun_n)
+            let signed ∪ none fid ← tape_extract_int_id(t, fun_n)
 
             if fid ≢ null {
                 ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_FUN, fid), edge_kind ← EDGE_CALL, detail ← detail })
@@ -1577,7 +1577,7 @@ fn scan_regular_call_func_tape(json_tape.JsonTape t, int reg_node, mut TapeReach
             return
         }
 
-        let int bi_n ← json_tape.obj_get(t, kind_n, "Builtin")
+        let signed bi_n ← json_tape.obj_get(t, kind_n, "Builtin")
 
         if bi_n ≽ 0 {
             register_builtin_intrinsic_tape(t, bi_n, mut ctx, "builtin")
@@ -1585,7 +1585,7 @@ fn scan_regular_call_func_tape(json_tape.JsonTape t, int reg_node, mut TapeReach
             return
         }
 
-        let int tm_n ← json_tape.obj_get(t, kind_n, "TraitMethod")
+        let signed tm_n ← json_tape.obj_get(t, kind_n, "TraitMethod")
 
         if tm_n ≽ 0 {
             register_unsupported(mut ctx, "TraitMethod", "unsupported_trait_call", detail)
@@ -1603,8 +1603,8 @@ fn scan_regular_call_func_tape(json_tape.JsonTape t, int reg_node, mut TapeReach
     register_unsupported(mut ctx, "Regular", "unknown_callable_form:Regular", detail)
 }
 
-fn scan_call_func_tape(json_tape.JsonTape t, int raw_func, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string detail) → void {
-    let int func ← tape_unwrap_untagged(t, raw_func)
+fn scan_call_func_tape(json_tape.JsonTape t, signed raw_func, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string detail) → void {
+    let signed func ← tape_unwrap_untagged(t, raw_func)
 
     if func ≺ 0 or ¬ json_tape.is_obj(t, func) {
         let string label ← when func ≽ 0 and json_tape.is_str(t, func) then json_tape.as_str(t, func, "unknown") else "unknown"
@@ -1612,14 +1612,14 @@ fn scan_call_func_tape(json_tape.JsonTape t, int raw_func, mut TapeReachCtx tctx
         return
     }
 
-    let int reg_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, func, "Regular"))
+    let signed reg_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, func, "Regular"))
 
     if reg_n ≽ 0 and json_tape.is_obj(t, reg_n) {
         scan_regular_call_func_tape(t, reg_n, mut tctx, mut tbl, mut ctx, detail)
         return
     }
 
-    let int bi_n ← json_tape.obj_get(t, func, "Builtin")
+    let signed bi_n ← json_tape.obj_get(t, func, "Builtin")
 
     if bi_n ≽ 0 {
         register_builtin_intrinsic_tape(t, bi_n, mut ctx, "builtin")
@@ -1627,7 +1627,7 @@ fn scan_call_func_tape(json_tape.JsonTape t, int raw_func, mut TapeReachCtx tctx
         return
     }
 
-    let int fp_n ← json_tape.obj_get(t, func, "FnPtr")
+    let signed fp_n ← json_tape.obj_get(t, func, "FnPtr")
 
     if fp_n ≽ 0 {
         register_unsupported(mut ctx, "FnPtr", "indirect_fn_ptr", "fn_ptr")
@@ -1635,7 +1635,7 @@ fn scan_call_func_tape(json_tape.JsonTape t, int raw_func, mut TapeReachCtx tctx
         return
     }
 
-    let int dyn_n ← json_tape.obj_get(t, func, "Dynamic")
+    let signed dyn_n ← json_tape.obj_get(t, func, "Dynamic")
 
     if dyn_n ≽ 0 {
         register_unsupported(mut ctx, "Dynamic", "indirect_dynamic_call", "dynamic")
@@ -1643,7 +1643,7 @@ fn scan_call_func_tape(json_tape.JsonTape t, int raw_func, mut TapeReachCtx tctx
         return
     }
 
-    let int cl_n ← json_tape.obj_get(t, func, "Closure")
+    let signed cl_n ← json_tape.obj_get(t, func, "Closure")
 
     if cl_n ≽ 0 {
         register_unsupported(mut ctx, "Closure", "indirect_closure_call", "closure")
@@ -1651,7 +1651,7 @@ fn scan_call_func_tape(json_tape.JsonTape t, int raw_func, mut TapeReachCtx tctx
         return
     }
 
-    let int tr_n ← json_tape.obj_get(t, func, "Trait")
+    let signed tr_n ← json_tape.obj_get(t, func, "Trait")
 
     if tr_n ≽ 0 {
         register_unsupported(mut ctx, "Trait", "unsupported_trait_call", "trait")
@@ -1665,28 +1665,28 @@ fn scan_call_func_tape(json_tape.JsonTape t, int raw_func, mut TapeReachCtx tctx
     walk_generic_refs_tape(t, func, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_type", EDGE_CALL, "call_fun_ref", "call_global")
 }
 
-fn scan_call_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string detail) → void {
+fn scan_call_payload_tape(json_tape.JsonTape t, signed payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string detail) → void {
     if payload ≺ 0 or ¬ json_tape.is_obj(t, payload) then return
 
-    let int inner_call ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "call"))
-    let int call_obj ← when inner_call ≽ 0 and json_tape.is_obj(t, inner_call) then inner_call else payload
+    let signed inner_call ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "call"))
+    let signed call_obj ← when inner_call ≽ 0 and json_tape.is_obj(t, inner_call) then inner_call else payload
     scan_call_func_tape(t, json_tape.obj_get(t, call_obj, "func"), mut tctx, mut tbl, mut ctx, detail)
     walk_generic_refs_tape(t, json_tape.obj_get(t, call_obj, "args"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_arg_type", EDGE_CALL, "call_arg_fun", "call_arg_global")
     walk_generic_refs_tape(t, json_tape.obj_get(t, payload, "dest"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_dest_type", EDGE_CALL, "call_dest_fun", "call_dest_global")
 
-    let int on_unwind ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "on_unwind"))
+    let signed on_unwind ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "on_unwind"))
 
     if on_unwind ≽ 0 and json_tape.is_obj(t, on_unwind) {
         scan_block_tape(t, on_unwind, mut tctx, mut tbl, mut ctx)
     }
 }
 
-fn scan_assert_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+fn scan_assert_payload_tape(json_tape.JsonTape t, signed payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
     if payload ≺ 0 or ¬ json_tape.is_obj(t, payload) then return
 
-    let int inner ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "assert"))
-    let int assert_obj ← when inner ≽ 0 and json_tape.is_obj(t, inner) then inner else payload
-    let int call_obj ← tape_unwrap_untagged(t, json_tape.obj_get(t, assert_obj, "call"))
+    let signed inner ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "assert"))
+    let signed assert_obj ← when inner ≽ 0 and json_tape.is_obj(t, inner) then inner else payload
+    let signed call_obj ← tape_unwrap_untagged(t, json_tape.obj_get(t, assert_obj, "call"))
 
     if call_obj ≽ 0 and json_tape.is_obj(t, call_obj) {
         scan_call_payload_tape(t, call_obj, mut tctx, mut tbl, mut ctx, "assert")
@@ -1695,23 +1695,23 @@ fn scan_assert_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx 
     walk_generic_refs_tape(t, json_tape.obj_get(t, assert_obj, "cond"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "assert_cond_type", EDGE_CALL, "assert_cond_fun", "assert_cond_global")
     walk_generic_refs_tape(t, json_tape.obj_get(t, assert_obj, "check_kind"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "assert_check_type", EDGE_CALL, "assert_check_fun", "assert_check_global")
 
-    let int on_unwind ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "on_unwind"))
+    let signed on_unwind ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "on_unwind"))
 
     if on_unwind ≽ 0 and json_tape.is_obj(t, on_unwind) {
         scan_block_tape(t, on_unwind, mut tctx, mut tbl, mut ctx)
     }
 }
 
-fn scan_switch_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+fn scan_switch_payload_tape(json_tape.JsonTape t, signed payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
     if payload ≺ 0 or ¬ json_tape.is_obj(t, payload) then return
 
     walk_generic_refs_tape(t, json_tape.obj_get(t, payload, "data"), RK_DATA, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "switch_type", EDGE_CALL, "switch_fun", "switch_global")
     walk_generic_refs_tape(t, json_tape.obj_get(t, payload, "scrutinee"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "switch_type", EDGE_CALL, "switch_fun", "switch_global")
     walk_generic_refs_tape(t, json_tape.obj_get(t, payload, "discriminant"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "switch_type", EDGE_CALL, "switch_fun", "switch_global")
-    let int branches_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "branches"))
+    let signed branches_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "branches"))
 
     if branches_n ≽ 0 and json_tape.is_arr(t, branches_n) {
-        mut int cur ← json_tape.arr_first(t, branches_n)
+        mut signed cur ← json_tape.arr_first(t, branches_n)
 
         for ∞ while cur ≽ 0 {
             scan_block_tape(t, cur, mut tctx, mut tbl, mut ctx)
@@ -1720,39 +1720,39 @@ fn scan_switch_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx 
     }
 }
 
-fn scan_stmt_kind_tape(json_tape.JsonTape t, int raw_kind, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
-    let int kind_n ← tape_unwrap_untagged(t, raw_kind)
+fn scan_stmt_kind_tape(json_tape.JsonTape t, signed raw_kind, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+    let signed kind_n ← tape_unwrap_untagged(t, raw_kind)
 
     if kind_n ≺ 0 or ¬ json_tape.is_obj(t, kind_n) then return
 
-    let int call_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Call"))
+    let signed call_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Call"))
 
     if call_n ≽ 0 and json_tape.is_obj(t, call_n) {
         scan_call_payload_tape(t, call_n, mut tctx, mut tbl, mut ctx, "regular")
         return
     }
 
-    let int assert_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Assert"))
+    let signed assert_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Assert"))
 
     if assert_n ≽ 0 and json_tape.is_obj(t, assert_n) {
         scan_assert_payload_tape(t, assert_n, mut tctx, mut tbl, mut ctx)
         return
     }
 
-    let int sw_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Switch"))
+    let signed sw_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Switch"))
 
     if sw_n ≽ 0 and json_tape.is_obj(t, sw_n) {
         scan_switch_payload_tape(t, sw_n, mut tctx, mut tbl, mut ctx)
         return
     }
 
-    let int loop_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Loop"))
+    let signed loop_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Loop"))
 
     if loop_n ≽ 0 {
-        let int lu ← tape_unwrap_untagged(t, loop_n)
+        let signed lu ← tape_unwrap_untagged(t, loop_n)
 
         if lu ≽ 0 and json_tape.is_obj(t, lu) {
-            let int body_n ← json_tape.obj_get(t, lu, "body")
+            let signed body_n ← json_tape.obj_get(t, lu, "body")
 
             if body_n ≽ 0 {
                 scan_block_tape(t, body_n, mut tctx, mut tbl, mut ctx)
@@ -1765,13 +1765,13 @@ fn scan_stmt_kind_tape(json_tape.JsonTape t, int raw_kind, mut TapeReachCtx tctx
         return
     }
 
-    let int seq_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Sequence"))
+    let signed seq_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Sequence"))
 
     if seq_n ≽ 0 {
-        let int su ← tape_unwrap_untagged(t, seq_n)
+        let signed su ← tape_unwrap_untagged(t, seq_n)
 
         if json_tape.is_arr(t, su) {
-            mut int cur ← json_tape.arr_first(t, su)
+            mut signed cur ← json_tape.arr_first(t, su)
 
             for ∞ while cur ≽ 0 {
                 scan_block_tape(t, cur, mut tctx, mut tbl, mut ctx)
@@ -1787,8 +1787,8 @@ fn scan_stmt_kind_tape(json_tape.JsonTape t, int raw_kind, mut TapeReachCtx tctx
                 return
             }
 
-            let int first_n ← json_tape.obj_get(t, su, "first")
-            let int second_n ← json_tape.obj_get(t, su, "second")
+            let signed first_n ← json_tape.obj_get(t, su, "first")
+            let signed second_n ← json_tape.obj_get(t, su, "second")
 
             if first_n ≽ 0 or second_n ≽ 0 {
                 scan_block_tape(t, first_n, mut tctx, mut tbl, mut ctx)
@@ -1805,13 +1805,13 @@ fn scan_stmt_kind_tape(json_tape.JsonTape t, int raw_kind, mut TapeReachCtx tctx
     walk_generic_refs_tape(t, kind_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "body_type", EDGE_CALL, "body_fun_ref", "body_global")
 }
 
-fn scan_block_tape(json_tape.JsonTape t, int raw_block, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
-    let int block_n ← tape_unwrap_untagged(t, raw_block)
+fn scan_block_tape(json_tape.JsonTape t, signed raw_block, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+    let signed block_n ← tape_unwrap_untagged(t, raw_block)
 
     if block_n ≺ 0 then return
 
     if json_tape.is_arr(t, block_n) {
-        mut int cur ← json_tape.arr_first(t, block_n)
+        mut signed cur ← json_tape.arr_first(t, block_n)
 
         for ∞ while cur ≽ 0 {
             scan_block_tape(t, cur, mut tctx, mut tbl, mut ctx)
@@ -1823,13 +1823,13 @@ fn scan_block_tape(json_tape.JsonTape t, int raw_block, mut TapeReachCtx tctx, m
 
     if ¬ json_tape.is_obj(t, block_n) then return
 
-    let int stmts_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, block_n, "statements"))
+    let signed stmts_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, block_n, "statements"))
 
     if stmts_n ≽ 0 and json_tape.is_arr(t, stmts_n) {
-        mut int scur ← json_tape.arr_first(t, stmts_n)
+        mut signed scur ← json_tape.arr_first(t, stmts_n)
 
         for ∞ while scur ≽ 0 {
-            let int su ← tape_unwrap_untagged(t, scur)
+            let signed su ← tape_unwrap_untagged(t, scur)
 
             if su ≽ 0 and json_tape.is_obj(t, su) {
                 scan_stmt_kind_tape(t, json_tape.obj_get(t, su, "kind"), mut tctx, mut tbl, mut ctx)
@@ -1840,12 +1840,12 @@ fn scan_block_tape(json_tape.JsonTape t, int raw_block, mut TapeReachCtx tctx, m
     }
 }
 
-fn scan_declaration_tape(index.DeclEntry entry, json_tape.JsonTape t, int ok_n, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+fn scan_declaration_tape(index.DeclEntry entry, json_tape.JsonTape t, signed ok_n, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
     if entry.kind ≡ index.KIND_FUN {
         walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "signature"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_SIGNATURE, "signature_type", EDGE_SIGNATURE, "signature_fun", "signature_global")
         walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "generics"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_SIGNATURE, "generic_type", EDGE_SIGNATURE, "generic_fun", "generic_global")
-        let int body_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, ok_n, "body"))
-        let int structured ← when body_n ≽ 0 and json_tape.is_obj(t, body_n) then tape_unwrap_untagged(t, json_tape.obj_get(t, body_n, "Structured")) else -1
+        let signed body_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, ok_n, "body"))
+        let signed structured ← when body_n ≽ 0 and json_tape.is_obj(t, body_n) then tape_unwrap_untagged(t, json_tape.obj_get(t, body_n, "Structured")) else -1
 
         if structured ≽ 0 and json_tape.is_obj(t, structured) {
             walk_generic_refs_tape(t, json_tape.obj_get(t, structured, "locals"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "local_type", EDGE_CALL, "local_fun_ref", "local_global")
@@ -1864,14 +1864,14 @@ fn scan_declaration_tape(index.DeclEntry entry, json_tape.JsonTape t, int ok_n, 
     walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "ty"), RK_TY, dedup.NS_ID_TYPE, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "global_type", EDGE_SIGNATURE, "global_fun", "global_ref")
     walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "generics"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "generic_type", EDGE_SIGNATURE, "global_fun", "global_ref")
     let index.SignatureSummary ∪ none sig ← entry.signature
-    mut int ∪ none init_fid ← null
+    mut signed ∪ none init_fid ← null
 
     if sig ≢ null {
         init_fid ← sig.global_init_fun_id
     }
     else {
-        let int init_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, ok_n, "init"))
-        let int body_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, ok_n, "body"))
+        let signed init_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, ok_n, "init"))
+        let signed body_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, ok_n, "body"))
 
         if init_n ≽ 0 and json_tape.is_num(t, init_n) {
             init_fid ← json_tape.as_int(t, init_n, 0)
@@ -1944,7 +1944,7 @@ fn trace_reachable_from_table(mut decl_table.DeclTable tbl, index.DeclIndex decl
 
     mut json_tape.JsonTape decl_tape ← json_tape.new_tape()
     mut TapeReachCtx tctx ← TapeReachCtx {}
-    mut int head ← 0
+    mut signed head ← 0
 
     for ∞ while head ≺ state.queue.length() {
         let string current_id ← state.queue[head]
@@ -1953,11 +1953,11 @@ fn trace_reachable_from_table(mut decl_table.DeclTable tbl, index.DeclIndex decl
 
         if entry ≡ null then continue
 
-        let int root_n ← parse_decl_tape(mut decl_tape, mut tbl, current_id)
+        let signed root_n ← parse_decl_tape(mut decl_tape, mut tbl, current_id)
 
         if root_n ≺ 0 then continue
 
-        let int ok_n ← tape_unwrap_untagged(decl_tape, json_tape.obj_get(decl_tape, root_n, "Ok"))
+        let signed ok_n ← tape_unwrap_untagged(decl_tape, json_tape.obj_get(decl_tape, root_n, "Ok"))
 
         if ok_n ≺ 0 or ¬ json_tape.is_obj(decl_tape, ok_n) then continue
 
@@ -1986,7 +1986,7 @@ fn trace_reachable_with_boundary(value llbc_tree, index.DeclIndex decl_index, li
         }
     }
 
-    mut int head ← 0
+    mut signed head ← 0
 
     for ∞ while head ≺ state.queue.length() {
         let string current_id ← state.queue[head]

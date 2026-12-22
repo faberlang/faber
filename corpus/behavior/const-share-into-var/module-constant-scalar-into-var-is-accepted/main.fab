@@ -11,10 +11,10 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-fixum numerus N = 2
+fixum signatus N = 2
 
 incipit {
-    varia numerus b ← N
+    varia signatus b ← N
     b ← b + 1
     console.out ⇇ "§\n"(b)
 }

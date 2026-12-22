@@ -8,17 +8,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn bound(int n) → int {
+fn bound(signed n) → signed {
     console.out ⇇ "§ §\n"("bound", n)
     return n
 }
-fn stride(int n) → int {
+fn stride(signed n) → signed {
     console.out ⇇ "§ §\n"("step", n)
     return n
 }
 main {
-    let int i ← 3
-    let int j ← 2
+    let signed i ← 3
+    let signed j ← 2
 
     for exclusive bound(i) step stride(j) with reverse bound(2) … 3 step stride(1) let i with j {
         console.out ⇇ "§ §\n"("§"(i), "§"(j))

@@ -118,7 +118,7 @@ fn unbounded_loop_dynamic_step_lowers_positive_step_trap_in_mir() {
     let source = r#"+++ toml
 locale = "en"
 +++ faber
-fn bad_step() → int {
+fn bad_step() → signed {
     return 0
 }
 main {

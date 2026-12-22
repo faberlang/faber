@@ -14,7 +14,7 @@ import from "norma:console"
 
 # A step computed negative before the walk traps before the body runs.
 main {
-    mut int s ← 2
+    mut signed s ← 2
     s ← s - 5
 
     for exclusive 2 step s let i {

@@ -17,12 +17,12 @@ check_only = true
 +++ faber
 # A name hole does not suppress the alternate-exit requirement of its initializer.
 
-fn may_fail() → int ⇥ string {
+fn may_fail() → signed ⇥ string {
     throw "failed"
 }
 
 fn discard() → void {
-    let int ? ← may_fail()
+    let signed ? ← may_fail()
 }
 
 main {

@@ -42,6 +42,6 @@ import from "norma:console"
 # This exemplum intentionally fails to compile.
 
 main {
-    let int n ← 42
+    let signed n ← 42
     console.out ⇇ "§\n"(n ¶ "%.2f")
 }

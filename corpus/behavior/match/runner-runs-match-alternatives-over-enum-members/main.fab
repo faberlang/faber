@@ -15,7 +15,7 @@ enum C {
     d
 }
 
-fn f(C x) → int {
+fn f(C x) → signed {
     match x {
         case C.a or C.b {
             return 10

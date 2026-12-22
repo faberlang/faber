@@ -11,7 +11,7 @@ import from "norma:console"
 # A text slice returned straight into a `string ∪ none` result: `text.slice` is
 # failable on `⇥`, so `⊥ null` converts an out-of-bounds window directly to
 # `none` while valid bounds widen cleanly into the nullable return type.
-fn element_tag(string text, int a, int b) → string ∪ none {
+fn element_tag(string text, signed a, signed b) → string ∪ none {
     return text.slice(a, b) ⊥ null
 }
 

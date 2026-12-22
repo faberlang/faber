@@ -46,24 +46,24 @@ checked where the function is called, against the concrete argument type.
 import from "norma:console"
 
 interface A {
-    fn a() → int
+    fn a() → signed
 }
 
 interface B {
-    fn b() → int
+    fn b() → signed
 }
 
 class C implements A, B {
-    fn a() → int {
+    fn a() → signed {
         return 1
     }
 
-    fn b() → int {
+    fn b() → signed {
         return 2
     }
 }
 
-fn both<T implements A ∩ B>(T x) → int {
+fn both<T implements A ∩ B>(T x) → signed {
     return x.a() + x.b()
 }
 

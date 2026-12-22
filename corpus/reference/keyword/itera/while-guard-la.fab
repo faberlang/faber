@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [3, -1, 5, 0, 9]
-    varia numerus summa ← 0
+    sit lista<signatus> xs ← [3, -1, 5, 0, 9]
+    varia signatus summa ← 0
 
     itera ex xs sit x dum x ≢ 0 si x ≻ 0 {
         summa ← summa + x
@@ -26,7 +26,7 @@ incipit {
 
     console.out ⇇ "§\n"(summa)
 
-    varia numerus n ← 0
+    varia signatus n ← 0
 
     itera ∞ dum n ≺ 3 {
         n ← n + 1
@@ -34,8 +34,8 @@ incipit {
 
     console.out ⇇ "§\n"(n)
 
-    sit lista<numerus> ys ← [10, 20, 30, 40, 50]
-    varia numerus paria ← 0
+    sit lista<signatus> ys ← [10, 20, 30, 40, 50]
+    varia signatus paria ← 0
 
     itera ex xs cum ys sit a cum b dum a ≢ 0 si a ≻ 0 {
         paria ← paria + a + b
@@ -43,8 +43,8 @@ incipit {
 
     console.out ⇇ "§\n"(paria)
 
-    varia numerus ∪ nihil cur ← 3
-    varia numerus dec ← 0
+    varia signatus ∪ nihil cur ← 3
+    varia signatus dec ← 0
 
     itera ∞ dum cur ≢ nulla {
         dec ← dec + cur

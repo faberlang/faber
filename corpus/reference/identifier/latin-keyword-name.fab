@@ -14,7 +14,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int functio ← 7
+    let signed functio ← 7
     console.out ⇇ "§\n"(functio)
 }
 

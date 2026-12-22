@@ -21,6 +21,6 @@ check_only = true
 # This exemplum intentionally fails to compile.
 
 main {
-    mut mut list<int> a ← [1, 2, 3]
-    let list<int> b ← own a
+    mut mut list<signed> a ← [1, 2, 3]
+    let list<signed> b ← own a
 }

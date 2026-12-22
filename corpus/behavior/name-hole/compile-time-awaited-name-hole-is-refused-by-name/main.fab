@@ -5,5 +5,5 @@ diagnostics = ["E0302"]
 
 +++ faber
 functio f() fiet {
-    fixum numerus ? ↢ future
+    fixum signatus ? ↢ future
 }

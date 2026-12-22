@@ -3,7 +3,7 @@ locale = "en"
 diagnostics = ["E1230"]
 
 +++ faber
-fn order<via Dir>(mut list<int> xs) {
+fn order<via Dir>(mut list<signed> xs) {
     xs.sort<via Dir>()
 }
 

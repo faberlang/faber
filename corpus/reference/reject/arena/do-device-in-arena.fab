@@ -15,7 +15,7 @@ diagnostics = ["E1976"]
 check_only = true
 
 +++ faber
-fn launch_in_arena() arena → int {
+fn launch_in_arena() arena → signed {
     do device {
         pass
     }

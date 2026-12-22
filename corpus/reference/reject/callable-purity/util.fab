@@ -19,7 +19,7 @@ import from "norma:console"
 
 @ public
 class Widget {
-    mut int value
+    mut signed value
 
     fn grow() pure → void { self.value ↑ }
 
@@ -30,9 +30,9 @@ class Widget {
 
     fn grow_via_alias() pure → void { self.grow_alias() }
 
-    fn read() pure → int { return self.value }
+    fn read() pure → signed { return self.value }
 
-    fn impure_method(int x) → int {
+    fn impure_method(signed x) → signed {
         console.out ⇇ "§\n"(x)
         return x + 1
     }

@@ -73,13 +73,13 @@ fn empty_error_channel_reemits_canonically_in_both_locales() {
     for (locale, source, expected) in [
         (
             "en",
-            "fn f(async<int ⇥ never> p) → int ⇥ never { return 1 }\n",
-            "async<int>",
+            "fn f(async<signed ⇥ never> p) → signed ⇥ never { return 1 }\n",
+            "async<signed>",
         ),
         (
             "la",
-            "functio f(fiet<numerus ⇥ numquam> p) → numerus ⇥ numquam { redde 1 }\n",
-            "fiet<numerus>",
+            "functio f(fiet<signatus ⇥ numquam> p) → signatus ⇥ numquam { redde 1 }\n",
+            "fiet<signatus>",
         ),
     ] {
         let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap();
@@ -156,10 +156,10 @@ fn empty_channel_strips_in_every_installed_locale() {
             (format!(" ⇥ {never}"), None),
             (format!(" ⇥ {text}"), Some(text)),
         ] {
-            let source = format!("{functio} f() → {int}{channel} {{ {redde} 1 }}\n");
+            let source = format!("{functio} f() → {signed}{channel} {{ {redde} 1 }}\n");
             let output = reemit(&source);
             assert!(
-                output.contains(&format!("→ {int} ")),
+                output.contains(&format!("→ {signed} ")),
                 "{locale}: expected the return type in\n{output}"
             );
             match kept {
@@ -180,7 +180,7 @@ fn empty_channel_strips_in_every_installed_locale() {
 #[test]
 fn empty_channel_format_keeps_nonempty_channels_and_comments() {
     let source = "# keep this comment\n\
-        fn f((int) → int ⇥ never cb, async<never> p) → int ⇥ string { return 1 }\n";
+        fn f((signed) → signed ⇥ never cb, async<never> p) → signed ⇥ string { return 1 }\n";
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
     let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
     assert!(parsed.success(), "{:?}", parsed.errors);
@@ -206,7 +206,7 @@ fn empty_channel_format_keeps_nonempty_channels_and_comments() {
 
 #[test]
 fn interface_empty_channel_strips_only_the_clause_on_roundtrip() {
-    let source = "interface Source {\n    # keep next to erased clause\n    fn read() → int ⇥ never\n    # keep inhabited clause\n    fn retry() → int ⇥ string\n}\n";
+    let source = "interface Source {\n    # keep next to erased clause\n    fn read() → signed ⇥ never\n    # keep inhabited clause\n    fn retry() → signed ⇥ string\n}\n";
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
     let mut config = radix_semantic::PassConfig::base();
     config.locale_pack = Some(pack);

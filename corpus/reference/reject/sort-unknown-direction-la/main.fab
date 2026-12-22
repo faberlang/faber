@@ -11,6 +11,6 @@ diagnostics = ["E1066"]
 check_only = true
 
 +++ faber
-functio ordered(lista<numerus> xs) → lista<numerus> {
+functio ordered(lista<signatus> xs) → lista<signatus> {
     redde ordinata via incognitum ex xs
 }

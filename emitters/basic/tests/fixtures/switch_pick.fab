@@ -7,7 +7,7 @@ import from "norma:console"
 
 # A multi-way branch on an integer: an IF chain on this target.
 
-fn pick(int n) → int {
+fn pick(signed n) → signed {
     switch n {
         case 1 {
             return 10

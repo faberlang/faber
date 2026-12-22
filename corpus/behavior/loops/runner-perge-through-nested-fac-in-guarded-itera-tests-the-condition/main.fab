@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia numerus n ← 0
+    varia signatus n ← 0
 
     varia bivalens first ← verum
 

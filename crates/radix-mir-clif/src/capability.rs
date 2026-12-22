@@ -1017,10 +1017,11 @@ impl<'a> ClifCapability<'a> {
             Type::ModularWord(_) => Some(gap_not_yet!("wrapping", "wrapping value")),
             Type::SaturatingWord(_) => Some(gap_not_yet!("saturating", "saturating value")),
             Type::PromiseFailable(_, _) => Some(gap_not_yet!("async_value", "async value")),
-            Type::Range(element, _) => {
-                (!matches!(self.types.get(*element), Type::Primitive(Primitive::Int)))
-                    .then(|| gap_not_yet!("interval", "interval value"))
-            }
+            Type::Range(element, _) => (!matches!(
+                self.types.get(*element),
+                Type::Primitive(Primitive::Int | Primitive::Signed)
+            ))
+            .then(|| gap_not_yet!("interval", "interval value")),
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
             // Register matrices are row-major lists addressed by literal cells; a shape that is
             // not two literal axes has no list extent to lower.
@@ -1436,7 +1437,7 @@ impl<'a> ClifCapability<'a> {
                     Type::Primitive(Primitive::Value)
                 ) && matches!(
                     self.types.get(self.resolve_alias(*to)),
-                    Type::Primitive(Primitive::Int)
+                    Type::Primitive(Primitive::Int | Primitive::Signed)
                 )
             }
             (Type::Map(from_key, from_value), Type::Map(to_key, to_value)) => {
@@ -1447,7 +1448,7 @@ impl<'a> ClifCapability<'a> {
                     )
                     && matches!(
                         self.types.get(self.resolve_alias(*to_value)),
-                        Type::Primitive(Primitive::Int)
+                        Type::Primitive(Primitive::Int | Primitive::Signed)
                     )
             }
             _ => false,
@@ -1726,7 +1727,7 @@ impl<'a> ClifCapability<'a> {
                                 self.types.get(self.resolve_alias(*element)),
                                 Type::Primitive(
                                     Primitive::Value
-                                        | Primitive::Int
+                                        | Primitive::Int | Primitive::Signed
                                         | Primitive::Float
                                         | Primitive::Bool
                                         | Primitive::String

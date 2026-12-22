@@ -527,7 +527,8 @@ fn rejected_call_head_does_not_keep_bindings_from_its_body() {
     // The compact call reading sees a binding named `nihil` but has no valid
     // tail. The prefix reading does not declare that binding. The bare spelling
     // in the next initializer must therefore still be diagnosed as retired.
-    let source = "si ubi(c) ergo sit numerus nihil ← 1 secus stray { tacet }\nsit _ result ← nihil";
+    let source =
+        "si ubi(c) ergo sit signatus nihil ← 1 secus stray { tacet }\nsit _ result ← nihil";
     let result = parse(lex_with_locale_pack(source, &LatinPack));
     let last = source.rfind("nihil").unwrap();
     assert!(

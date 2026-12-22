@@ -4,15 +4,15 @@ diagnostics = ["E1719"]
 
 +++ faber
 class Box<via V> {
-    mut int value
+    mut signed value
 }
 
-fn same<via V>(Box<via V> left, Box<via V> right) → int {
+fn same<via V>(Box<via V> left, Box<via V> right) → signed {
     return left.value + right.value
 }
 
 main {
     let Box<via full> a ← Box<via full> { value = 1 }
     let Box<via causal> b ← Box<via causal> { value = 2 }
-    let int c ← same<via _>(a, b)
+    let signed c ← same<via _>(a, b)
 }

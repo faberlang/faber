@@ -392,7 +392,7 @@ fn faber_takes_only_the_reserved_test_name() {
 fn the_twelve_section_conformance_examples_split_as_specified() {
     // 1. A plain library module, no markers: the whole file is the program.
     let split = split_frontmatter(
-        "# Text helpers shared by the quote service.\n\n@ public\nfn cents(int amount) → string {\n    return \"§.§\"(amount / 100, amount % 100)\n}\n",
+        "# Text helpers shared by the quote service.\n\n@ public\nfn cents(signed amount) → string {\n    return \"§.§\"(amount / 100, amount % 100)\n}\n",
     )
     .expect("example 1 splits");
     assert!(split.test.is_none());
@@ -423,7 +423,7 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
 
     // 5. Code and its tests in one file.
     let split = split_frontmatter(
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn double(int x) → int {\n    return x * 2\n}\n\nmain {\n    print double(21)\n}\n\n+++ faber test\ntest \"doubles\" {\n    assert double(21) ≡ 42\n}\n\n+++ text stdout\n42\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn double(signed x) → signed {\n    return x * 2\n}\n\nmain {\n    print double(21)\n}\n\n+++ faber test\ntest \"doubles\" {\n    assert double(21) ≡ 42\n}\n\n+++ text stdout\n42\n",
     )
     .expect("example 5 splits");
     assert!(split.body.contains("fn double"));
@@ -443,7 +443,7 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
 
     // 7. A Norma-style module with tests in a section and no main.
     let split = split_frontmatter(
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn clamp(int x, int lo, int hi) → int {\n    if x ≺ lo then return lo\n    if x ≻ hi then return hi\n    return x\n}\n\n+++ faber test\ntest \"inside the range is unchanged\" {\n    assert clamp(5, 0, 10) ≡ 5\n}\ntest \"below the range takes the floor\" {\n    assert clamp(-3, 0, 10) ≡ 0\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn clamp(signed x, signed lo, signed hi) → signed {\n    if x ≺ lo then return lo\n    if x ≻ hi then return hi\n    return x\n}\n\n+++ faber test\ntest \"inside the range is unchanged\" {\n    assert clamp(5, 0, 10) ≡ 5\n}\ntest \"below the range takes the floor\" {\n    assert clamp(-3, 0, 10) ≡ 0\n}\n",
     )
     .expect("example 7 splits");
     assert!(split.body.contains("fn clamp"));
@@ -453,7 +453,7 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
     // and the trap code are the contract, the stderr text documents the
     // reference wording (operator ruling 2026-11-04).
     let split = split_frontmatter(
-        "+++ toml\nlocale = \"en\"\nexit = 70\n\n+++ faber\nmain {\n    let list<int> xs ← [1, 2]\n    print xs[5]\n}\n\n+++ text stderr\nerror: array index out of bounds\n",
+        "+++ toml\nlocale = \"en\"\nexit = 70\n\n+++ faber\nmain {\n    let list<signed> xs ← [1, 2]\n    print xs[5]\n}\n\n+++ text stderr\nerror: array index out of bounds\n",
     )
     .expect("example 8 splits");
     assert_eq!(split.stream_sections()[0].stream, super::SectionStream::Stderr);
@@ -469,7 +469,7 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
 
     // 10. Latin: the header locale applies to every Faber section.
     let split = split_frontmatter(
-        "+++\nlocale = \"la\"\n+++\nfunctio par(numerus n) → bivalens {\n    redde n % 2 ≡ 0\n}\n\nincipit {\n    nota par(4)\n    nota par(7)\n}\n\n+++ text stdout\nverum\nfalsum\n",
+        "+++\nlocale = \"la\"\n+++\nfunctio par(signatus n) → bivalens {\n    redde n % 2 ≡ 0\n}\n\nincipit {\n    nota par(4)\n    nota par(7)\n}\n\n+++ text stdout\nverum\nfalsum\n",
     )
     .expect("example 10 splits");
     assert!(split.body.contains("functio par"));

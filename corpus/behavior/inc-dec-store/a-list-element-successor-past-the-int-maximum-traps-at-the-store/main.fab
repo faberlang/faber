@@ -14,7 +14,7 @@ import from "norma:console"
 
 main {
     console.out ⇇ "§\n"("a")
-    mut list<int> xs ← [9223372036854775807]
+    mut list<signed> xs ← [9223372036854775807]
     xs[0] ↑
     console.out ⇇ "§\n"("after")
 }

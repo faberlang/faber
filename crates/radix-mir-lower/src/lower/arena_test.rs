@@ -57,20 +57,20 @@ fn lower_arena_source(source: &str, locale: &str) -> (MirProgram, Interner) {
 fn lowers_is_arena_for_functions_and_genus_methods() {
     let source = r#"
 class Counter {
-    let int value
-    fn arena_method() arena → int {
+    let signed value
+    fn arena_method() arena → signed {
         return self.value
     }
-    fn plain_method() → int {
+    fn plain_method() → signed {
         return self.value
     }
 }
 
-fn arena_top(int x) arena → int {
+fn arena_top(signed x) arena → signed {
     return x
 }
 
-fn plain_top(int x) → int {
+fn plain_top(signed x) → signed {
     return x
 }
 "#;

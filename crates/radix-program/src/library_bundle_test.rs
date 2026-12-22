@@ -571,7 +571,7 @@ fn bundled_resource_identity_refuses_used_and_unused_imports() {
     let provider = home.join("prov");
     fs::create_dir_all(provider.join("src")).unwrap();
     fs::write(provider.join("faber.toml"), PROV_MANIFEST).unwrap();
-    fs::write(provider.join("src/math.fab"), "fn identity(channel s) → int ⇥ string { return s.resource_id(\"Connection\") }\n@ public\nfn one() → i32 { return 1 }\n").unwrap();
+    fs::write(provider.join("src/math.fab"), "fn identity(channel s) → signed ⇥ string { return s.resource_id(\"Connection\") }\n@ public\nfn one() → i32 { return 1 }\n").unwrap();
     let config = Config::default().with_library_home(home.clone());
     let bundle = build_provider_bundle(&config, &provider);
     let installed = home.join("installed");

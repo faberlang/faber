@@ -16,44 +16,44 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Item { mut int value }
+class Item { mut signed value }
 class FloatHolder { mut f32 ∪ none value }
 
-fn bump(mut Item item) → int {
+fn bump(mut Item item) → signed {
     item.value ← 8
     return 0
 }
 
 class Inspector {
-    fn read(copy Item item) → int {
+    fn read(copy Item item) → signed {
         return item.value
     }
 
-    fn read_with(copy Item item, int ignored) → int {
+    fn read_with(copy Item item, signed ignored) → signed {
         return item.value
     }
 }
 
 type MaybeItem = Item ∪ none
 
-fn inspect(copy Item item, int ignored) → int {
+fn inspect(copy Item item, signed ignored) → signed {
     return item.value
 }
 
-fn view(Item item, int ignored) → int {
+fn view(Item item, signed ignored) → signed {
     return item.value
 }
 
-fn apply((copy Item, int) → int reader, mut Item item) → int {
+fn apply((copy Item, signed) → signed reader, mut Item item) → signed {
     return reader(copy item, bump(mut item))
 }
 
-fn bump_list(mut list<int> values) → int {
+fn bump_list(mut list<signed> values) → signed {
     values[0] ← 8
     return 0
 }
 
-fn read_list(copy list<int> values, int ignored) → int {
+fn read_list(copy list<signed> values, signed ignored) → signed {
     return values[0]
 }
 
@@ -70,7 +70,7 @@ main {
     original.value ← 3
     console.out ⇇ "§\n"(apply(inspect, mut original))
     console.out ⇇ "§\n"(original.value)
-    mut list<int> numbers ← [3]
+    mut list<signed> numbers ← [3]
     console.out ⇇ "§\n"(read_list(copy numbers, bump_list(mut numbers)))
     console.out ⇇ "§\n"(numbers[0])
     let Inspector ∪ none missing ← null

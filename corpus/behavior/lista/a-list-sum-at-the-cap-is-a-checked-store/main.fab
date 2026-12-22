@@ -14,8 +14,8 @@ importa ex "norma:console"
 # The exact total above i64::MAX is a cap-typed value; storing it into `int`
 # is the checked store.
 incipit {
-    sit lista<numerus> a ← [9223372036854775807, 9223372036854775807]
-    sit numerus s ← a.summa()
+    sit lista<signatus> a ← [9223372036854775807, 9223372036854775807]
+    sit signatus s ← a.summa()
     console.out ⇇ "§\n"(s)
 }
 

@@ -12,13 +12,13 @@ use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
 
 const COUNTER: &str = r"
 genus Contador {
-    varia numerus n
+    varia signatus n
     functio cresce() → vacuum { ego.n ← ego.n + 1 }
     functio bis() → vacuum {
         ego.cresce()
         ego.cresce()
     }
-    functio lege() → numerus { redde ego.n }
+    functio lege() → signatus { redde ego.n }
 }
 ";
 
@@ -80,7 +80,7 @@ fn var_binding_accepts_mutating_method_call_and_field_write() {
 #[test]
 fn copy_parameter_rebound_to_var_accepts_mutation() {
     let _ = analyze_ok_la(&with_counter(
-        "functio f(copy Contador c) → numerus {\n varia Contador mine ← c\n mine.cresce()\n redde mine.lege()\n}\nincipit { }\n",
+        "functio f(copy Contador c) → signatus {\n varia Contador mine ← c\n mine.cresce()\n redde mine.lege()\n}\nincipit { }\n",
     ));
 }
 

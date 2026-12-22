@@ -215,12 +215,12 @@ fn location_shifts_and_comments_preserve_digest_while_updating_provenance() {
     let mod_id = module_id("demo", "1.0.0", "root", "src/math.fab");
     let source_a = r"@ publica
 genus Point {
-    varia numerus x
-    varia numerus y
+    varia signatus x
+    varia signatus y
 }
 
 @ publica
-functio add(numerus a, numerus b) → numerus {
+functio add(signatus a, signatus b) → signatus {
     redde a + b
 }
 ";
@@ -230,17 +230,17 @@ functio add(numerus a, numerus b) → numerus {
 @ publica
 genus Point {
     # comment inside struct
-    varia numerus x
+    varia signatus x
 
-    varia numerus y
+    varia signatus y
 }
 
 
 # comment before function
 @ publica
-functio add(numerus a, numerus b) → numerus {
+functio add(signatus a, signatus b) → signatus {
     # body-only refactor
-    sit numerus total ← a + b
+    sit signatus total ← a + b
     redde total
 }
 ";
@@ -299,40 +299,40 @@ functio add(numerus a, numerus b) → numerus {
 fn legal_top_level_declaration_reordering_preserves_digest_and_tracks_provenance() {
     let mod_id = module_id("demo", "1.0.0", "root", "src/order.fab");
     let source_a = r"@ publica
-fixum numerus LIMIT = 64
+fixum signatus LIMIT = 64
 
 @ publica
 genus Box {
-    varia numerus value
+    varia signatus value
 }
 
 @ publica
-functio alpha(numerus x) → numerus {
+functio alpha(signatus x) → signatus {
     redde x + 1
 }
 
 @ publica
-functio beta(numerus x) → numerus {
+functio beta(signatus x) → signatus {
     redde x * 2
 }
 ";
     let source_b = r"@ publica
-functio beta(numerus x) → numerus {
+functio beta(signatus x) → signatus {
     redde x * 2
 }
 
 @ publica
-functio alpha(numerus x) → numerus {
+functio alpha(signatus x) → signatus {
     redde x + 1
 }
 
 @ publica
 genus Box {
-    varia numerus value
+    varia signatus value
 }
 
 @ publica
-fixum numerus LIMIT = 64
+fixum signatus LIMIT = 64
 ";
 
     let exports = ["LIMIT", "Box", "alpha", "beta"];
@@ -575,7 +575,10 @@ fn semantic_mutations_invalidate_digest() {
         InterfaceTypeSnapshot::Primitive(Primitive::Float),
         InterfaceConstValue::Float(-0.0),
     );
-    assert_ne!(d_int_1, d_int_2, "folded int change must invalidate digest");
+    assert_ne!(
+        d_int_1, d_int_2,
+        "folded signed change must invalidate digest"
+    );
     assert_ne!(
         d_pos_zero, d_neg_zero,
         "IEEE-754 +0.0 vs -0.0 bits must invalidate digest"

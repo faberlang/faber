@@ -9,7 +9,7 @@ import from "norma:sexp"
 union WireError {
     Invalid {
         string reason
-        int node
+        signed node
     }
 }
 
@@ -17,7 +17,7 @@ union WireError {
 # The node id in every traversal error identifies the arena path endpoint;
 # callers can retain their sequence of checked child indices as a path.
 @ public
-fn node(sexp.Tree tree, int id) → sexp.SexpNode ⇥ WireError {
+fn node(sexp.Tree tree, signed id) → sexp.SexpNode ⇥ WireError {
     if id ≺ 0 or id ≽ tree.nodes.length() then throw variant Invalid { reason = "node out of range", node = id }
 
     return tree.nodes[id]
@@ -25,7 +25,7 @@ fn node(sexp.Tree tree, int id) → sexp.SexpNode ⇥ WireError {
 
 # Validate a list window without adding attacker-controlled integers.
 @ public
-fn arity(sexp.Tree tree, int id) → int ⇥ WireError {
+fn arity(sexp.Tree tree, signed id) → signed ⇥ WireError {
     let sexp.SexpNode current ← node(tree, id)
 
     match current {
@@ -41,8 +41,8 @@ fn arity(sexp.Tree tree, int id) → int ⇥ WireError {
 }
 
 @ public
-fn child(sexp.Tree tree, int id, int index) → int ⇥ WireError {
-    let int count ← arity(tree, id)
+fn child(sexp.Tree tree, signed id, signed index) → signed ⇥ WireError {
+    let signed count ← arity(tree, id)
 
     if index ≺ 0 or index ≽ count then throw variant Invalid { reason = "child out of range", node = id }
 
@@ -50,7 +50,7 @@ fn child(sexp.Tree tree, int id, int index) → int ⇥ WireError {
 
     match current {
         case List let first, ? {
-            let int result ← tree.kids[first + index]
+            let signed result ← tree.kids[first + index]
             node(tree, result)
             return result
         }
@@ -59,7 +59,7 @@ fn child(sexp.Tree tree, int id, int index) → int ⇥ WireError {
 }
 
 @ public
-fn symbol(sexp.Tree tree, int id) → string ⇥ WireError {
+fn symbol(sexp.Tree tree, signed id) → string ⇥ WireError {
     let sexp.SexpNode current ← node(tree, id)
 
     match current {
@@ -69,7 +69,7 @@ fn symbol(sexp.Tree tree, int id) → string ⇥ WireError {
 }
 
 @ public
-fn string_atom(sexp.Tree tree, int id) → string ⇥ WireError {
+fn string_atom(sexp.Tree tree, signed id) → string ⇥ WireError {
     let sexp.SexpNode current ← node(tree, id)
 
     match current {
@@ -79,13 +79,13 @@ fn string_atom(sexp.Tree tree, int id) → string ⇥ WireError {
 }
 
 @ public
-fn expect_arity(sexp.Tree tree, int id, int expected) → void ⇥ WireError {
+fn expect_arity(sexp.Tree tree, signed id, signed expected) → void ⇥ WireError {
     if expected ≺ 0 or arity(tree, id) ≢ expected then throw variant Invalid { reason = "wrong arity", node = id }
 }
 
 @ public
-fn expect_tag(sexp.Tree tree, int id, string expected) → void ⇥ WireError {
-    let int head ← child(tree, id, 0)
+fn expect_tag(sexp.Tree tree, signed id, string expected) → void ⇥ WireError {
+    let signed head ← child(tree, id, 0)
 
     if symbol(tree, head) ≢ expected then throw variant Invalid { reason = "wrong tag", node = id }
 }
@@ -93,23 +93,23 @@ fn expect_tag(sexp.Tree tree, int id, string expected) → void ⇥ WireError {
 # Fields are two-element lists whose first child is a symbol. Duplicate keys
 # are rejected even when the duplicate is not the requested field.
 @ public
-fn field(sexp.Tree tree, int id, string name, int max_fields) → int ⇥ WireError {
-    let int n ← arity(tree, id)
+fn field(sexp.Tree tree, signed id, string name, signed max_fields) → signed ⇥ WireError {
+    let signed n ← arity(tree, id)
 
     if max_fields ≺ 0 or n ≻ max_fields then throw variant Invalid { reason = "field limit exceeded", node = id }
 
-    mut map<string, int> seen ← empty
-    mut int found ← -1
+    mut map<string, signed> seen ← empty
+    mut signed found ← -1
 
     for exclusive n let i {
-        let int entry ← child(tree, id, i)
+        let signed entry ← child(tree, id, i)
         expect_arity(tree, entry, 2)
         let string key ← symbol(tree, child(tree, entry, 0))
 
         if seen.has(key) then throw variant Invalid { reason = "duplicate field", node = entry }
 
         seen.put(key, 1)
-        let int value ← child(tree, entry, 1)
+        let signed value ← child(tree, entry, 1)
 
         if key ≡ name then found ← value
     }
@@ -151,23 +151,23 @@ fn parse_mir(list<b8> raw, sexp.Limits limits) → sexp.Tree ⇥ sexp.SexpError 
 
 # Read fields with string keys (the KIR object-entry representation).
 @ public
-fn string_field(sexp.Tree tree, int id, int start, string name, int max_fields) → int ⇥ WireError {
-    let int n ← arity(tree, id)
+fn string_field(sexp.Tree tree, signed id, signed start, string name, signed max_fields) → signed ⇥ WireError {
+    let signed n ← arity(tree, id)
 
     if start ≺ 0 or start ≻ n or max_fields ≺ 0 or n - start ≻ max_fields then throw variant Invalid { reason = "field limit exceeded", node = id }
 
-    mut map<string, int> seen ← empty
-    mut int found ← -1
+    mut map<string, signed> seen ← empty
+    mut signed found ← -1
 
     for range start ‥ n let i {
-        let int entry ← child(tree, id, i)
+        let signed entry ← child(tree, id, i)
         expect_arity(tree, entry, 2)
         let string key ← string_atom(tree, child(tree, entry, 0))
 
         if seen.has(key) then throw variant Invalid { reason = "duplicate field", node = entry }
 
         seen.put(key, 1)
-        let int value ← child(tree, entry, 1)
+        let signed value ← child(tree, entry, 1)
 
         if key ≡ name then found ← value
     }
@@ -182,12 +182,12 @@ fn string_field(sexp.Tree tree, int id, int start, string name, int max_fields) 
 # The default cap bounds allocation for caller-constructed trees; callers that
 # admit longer leading-zero spellings can supply an explicit cap instead.
 @ public
-fn integer(sexp.Tree tree, int id, bool signed) → string ⇥ WireError {
+fn integer(sexp.Tree tree, signed id, bool signed) → string ⇥ WireError {
     return integer_bounded(tree, id, signed, 40)
 }
 
 @ public
-fn integer_bounded(sexp.Tree tree, int id, bool signed, int max_chars) → string ⇥ WireError {
+fn integer_bounded(sexp.Tree tree, signed id, bool signed, signed max_chars) → string ⇥ WireError {
     let string text ← symbol(tree, id)
 
     if tree.quoted_symbols.has(id) then throw variant Invalid { reason = "expected integer atom", node = id }
@@ -198,14 +198,14 @@ fn integer_bounded(sexp.Tree tree, int id, bool signed, int max_chars) → strin
     return decimal_integer(bytes, text, id, signed)
 }
 
-fn decimal_integer(list<b8> bytes, string text, int id, bool signed) → string ⇥ WireError {
-    let int n ← bytes.length()
+fn decimal_integer(list<b8> bytes, string text, signed id, bool signed) → string ⇥ WireError {
+    let signed n ← bytes.length()
 
     if n ≡ 0 then throw variant Invalid { reason = "expected integer", node = id }
 
-    mut int start ← 0
+    mut signed start ← 0
     mut bool negative ← false
-    let int first ↤ bytes[0] ↦ u8
+    let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 {
         start ← 1
@@ -214,20 +214,20 @@ fn decimal_integer(list<b8> bytes, string text, int id, bool signed) → string 
 
     if start ≡ n then throw variant Invalid { reason = "expected integer", node = id }
 
-    mut int significant ← start
+    mut signed significant ← start
 
-    for ∞ while significant ≺ n and (bytes[significant] ↦ u8) ↦ int ≡ 48 {
+    for ∞ while significant ≺ n and (bytes[significant] ↦ u8) ↦ signed ≡ 48 {
         significant ↑
     }
 
     for range start ‥ n let i {
-        let int c ↤ bytes[i] ↦ u8
+        let signed c ↤ bytes[i] ↦ u8
 
         if c ≺ 48 or c ≻ 57 then throw variant Invalid { reason = "expected integer", node = id }
     }
 
     let string magnitude ↤ bytes[significant ‥ n] ⊥ ""
-    let int digits ← n - significant
+    let signed digits ← n - significant
     let string u64max ← "18446744073709551615"
     let string i128max ← "170141183460469231731687303715884105727"
     let string i128min ← "170141183460469231731687303715884105728"
@@ -250,7 +250,7 @@ fn decimal_integer(list<b8> bytes, string text, int id, bool signed) → string 
 # Returns 0 for symbols, 1 for signed integers, 2 for unsigned integers,
 # 3 for booleans, 4 for short booleans, 5 for nil and 6 for float shapes.
 @ public
-fn hir_atom_kind(sexp.Tree tree, int id, int max_chars) → int ⇥ WireError {
+fn hir_atom_kind(sexp.Tree tree, signed id, signed max_chars) → signed ⇥ WireError {
     let string text ← symbol(tree, id)
 
     if max_chars ≺ 0 or text.length() ≻ max_chars then throw variant Invalid { reason = "atom too long", node = id }
@@ -266,28 +266,28 @@ fn hir_atom_kind(sexp.Tree tree, int id, int max_chars) → int ⇥ WireError {
     if text.starts_with("#") then throw variant Invalid { reason = "unknown hash atom", node = id }
 
     let list<b8> bytes ↤ text
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if n ≡ 0 then throw variant Invalid { reason = "empty bare atom", node = id }
 
     # Caller-constructed arenas need the same bare-token checks as handroll.
     for range 0 ‥ n let i {
-        let int c ↤ bytes[i] ↦ u8
+        let signed c ↤ bytes[i] ↦ u8
 
         if c ≼ 32 or c ≡ 127 or c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 124 then throw variant Invalid { reason = "invalid bare atom", node = id }
     }
 
     if hir_float_shape(bytes, text) then return 6
 
-    mut int start ← 0
-    let int first ↤ bytes[0] ↦ u8
+    mut signed start ← 0
+    let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 then start ← 1
 
     if start ≡ n then return 0
 
     for range start ‥ n let i {
-        let int c ↤ bytes[i] ↦ u8
+        let signed c ↤ bytes[i] ↦ u8
 
         if c ≺ 48 or c ≻ 57 then return 0
     }
@@ -297,13 +297,13 @@ fn hir_atom_kind(sexp.Tree tree, int id, int max_chars) → int ⇥ WireError {
         return 1
     }
 
-    mut int significant ← 0
+    mut signed significant ← 0
 
-    for ∞ while significant ≺ n and (bytes[significant] ↦ u8) ↦ int ≡ 48 {
+    for ∞ while significant ≺ n and (bytes[significant] ↦ u8) ↦ signed ≡ 48 {
         significant ↑
     }
 
-    let int digits ← n - significant
+    let signed digits ← n - significant
     let string magnitude ↤ bytes[significant ‥ n] ⊥ ""
 
     if digits ≺ 20 or (digits ≡ 20 and magnitude ≼ "18446744073709551615") {
@@ -320,18 +320,18 @@ fn hir_atom_kind(sexp.Tree tree, int id, int max_chars) → int ⇥ WireError {
 fn hir_float_shape(list<b8> bytes, string text) → bool {
     if text ≡ "+nan.0" or text ≡ "+inf.0" or text ≡ "-inf.0" then return true
 
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if n ≡ 23 and text.starts_with("+nan.0x") {
-        let int a ↤ bytes[7] ↦ u8
-        let int b ↤ bytes[8] ↦ u8
-        let int c ↤ bytes[9] ↦ u8
+        let signed a ↤ bytes[7] ↦ u8
+        let signed b ↤ bytes[8] ↦ u8
+        let signed c ↤ bytes[9] ↦ u8
         mut bool fraction ← false
 
         if (a ≢ 55 and a ≢ 102 and a ≢ 70) or (b ≢ 102 and b ≢ 70) or (c ≢ 102 and c ≢ 70) then return false
 
         for range 10 ‥ n let i {
-            let int digit ↤ bytes[i] ↦ u8
+            let signed digit ↤ bytes[i] ↦ u8
 
             if ¬ ((digit ≽ 48 and digit ≼ 57) or (digit ≽ 65 and digit ≼ 70) or (digit ≽ 97 and digit ≼ 102)) then return false
 
@@ -341,14 +341,14 @@ fn hir_float_shape(list<b8> bytes, string text) → bool {
         return fraction
     }
 
-    mut int pos ← 0
+    mut signed pos ← 0
 
-    if n ≻ 0 and ((bytes[0] ↦ u8) ↦ int ≡ 43 or (bytes[0] ↦ u8) ↦ int ≡ 45) then pos ← 1
+    if n ≻ 0 and ((bytes[0] ↦ u8) ↦ signed ≡ 43 or (bytes[0] ↦ u8) ↦ signed ≡ 45) then pos ← 1
 
-    let int whole ← pos
+    let signed whole ← pos
 
     for ∞ while pos ≺ n {
-        let int digit ↤ bytes[pos] ↦ u8
+        let signed digit ↤ bytes[pos] ↦ u8
 
         if digit ≺ 48 or digit ≻ 57 then break
 
@@ -360,12 +360,12 @@ fn hir_float_shape(list<b8> bytes, string text) → bool {
     mut bool dot ← false
     mut bool exponent ← false
 
-    if pos ≺ n and (bytes[pos] ↦ u8) ↦ int ≡ 46 {
+    if pos ≺ n and (bytes[pos] ↦ u8) ↦ signed ≡ 46 {
         dot ← true
         pos ↑
 
         for ∞ while pos ≺ n {
-            let int digit ↤ bytes[pos] ↦ u8
+            let signed digit ↤ bytes[pos] ↦ u8
 
             if digit ≺ 48 or digit ≻ 57 then break
 
@@ -373,16 +373,16 @@ fn hir_float_shape(list<b8> bytes, string text) → bool {
         }
     }
 
-    if pos ≺ n and ((bytes[pos] ↦ u8) ↦ int ≡ 101 or (bytes[pos] ↦ u8) ↦ int ≡ 69) {
+    if pos ≺ n and ((bytes[pos] ↦ u8) ↦ signed ≡ 101 or (bytes[pos] ↦ u8) ↦ signed ≡ 69) {
         exponent ← true
         pos ↑
 
-        if pos ≺ n and ((bytes[pos] ↦ u8) ↦ int ≡ 43 or (bytes[pos] ↦ u8) ↦ int ≡ 45) then pos ↑
+        if pos ≺ n and ((bytes[pos] ↦ u8) ↦ signed ≡ 43 or (bytes[pos] ↦ u8) ↦ signed ≡ 45) then pos ↑
 
-        let int first_digit ← pos
+        let signed first_digit ← pos
 
         for ∞ while pos ≺ n {
-            let int digit ↤ bytes[pos] ↦ u8
+            let signed digit ↤ bytes[pos] ↦ u8
 
             if digit ≺ 48 or digit ≻ 57 then break
 
@@ -398,25 +398,25 @@ fn hir_float_shape(list<b8> bytes, string text) → bool {
 # Decimal strings in KIR carry wide integer literals independently of the
 # host numeric range. Return the original spelling after syntax validation.
 @ public
-fn decimal_string(sexp.Tree tree, int id, int max_chars) → string ⇥ WireError {
+fn decimal_string(sexp.Tree tree, signed id, signed max_chars) → string ⇥ WireError {
     let string text ← string_atom(tree, id)
 
     if max_chars ≺ 0 or text.length() ≻ max_chars then throw variant Invalid { reason = "decimal too long", node = id }
 
     let list<b8> bytes ↤ text
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if n ≡ 0 then throw variant Invalid { reason = "expected decimal", node = id }
 
-    mut int start ← 0
-    let int first ↤ bytes[0] ↦ u8
+    mut signed start ← 0
+    let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 then start ← 1
 
     if start ≡ n then throw variant Invalid { reason = "expected decimal", node = id }
 
     for range start ‥ n let i {
-        let int c ↤ bytes[i] ↦ u8
+        let signed c ↤ bytes[i] ↦ u8
 
         if c ≺ 48 or c ≻ 57 then throw variant Invalid { reason = "expected decimal", node = id }
     }
@@ -425,10 +425,10 @@ fn decimal_string(sexp.Tree tree, int id, int max_chars) → string ⇥ WireErro
 }
 
 @ public
-fn signed_decimal_string(sexp.Tree tree, int id) → string ⇥ WireError {
+fn signed_decimal_string(sexp.Tree tree, signed id) → string ⇥ WireError {
     let string text ← decimal_string(tree, id, 40)
     let list<b8> bytes ↤ text
-    let int first ↤ bytes[0] ↦ u8
+    let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 then return decimal_integer(bytes, text, id, true)
 
@@ -443,7 +443,7 @@ fn signed_decimal_string(sexp.Tree tree, int id) → string ⇥ WireError {
 # also imposes serde JSON number range limits; callers must enforce those and
 # any field-specific range. No spelling goes through a host float here.
 @ public
-fn json_number(sexp.Tree tree, int id, int max_chars) → string ⇥ WireError {
+fn json_number(sexp.Tree tree, signed id, signed max_chars) → string ⇥ WireError {
     let string text ← symbol(tree, id)
 
     if tree.quoted_symbols.has(id) then throw variant Invalid { reason = "expected JSON number", node = id }
@@ -451,14 +451,14 @@ fn json_number(sexp.Tree tree, int id, int max_chars) → string ⇥ WireError {
     if max_chars ≺ 0 or text.length() ≻ max_chars then throw variant Invalid { reason = "number too long", node = id }
 
     let list<b8> bytes ↤ text
-    let int n ← bytes.length()
-    mut int pos ← 0
+    let signed n ← bytes.length()
+    mut signed pos ← 0
 
-    if pos ≺ n and (bytes[pos] ↦ u8) ↦ int ≡ 45 then pos ↑
+    if pos ≺ n and (bytes[pos] ↦ u8) ↦ signed ≡ 45 then pos ↑
 
     if pos ≡ n then throw variant Invalid { reason = "expected JSON number", node = id }
 
-    let int first ↤ bytes[pos] ↦ u8
+    let signed first ↤ bytes[pos] ↦ u8
 
     if first ≡ 48 {
         pos ↑
@@ -467,7 +467,7 @@ fn json_number(sexp.Tree tree, int id, int max_chars) → string ⇥ WireError {
         pos ↑
 
         for ∞ while pos ≺ n {
-            let int digit ↤ bytes[pos] ↦ u8
+            let signed digit ↤ bytes[pos] ↦ u8
 
             if digit ≺ 48 or digit ≻ 57 then break
 
@@ -478,12 +478,12 @@ fn json_number(sexp.Tree tree, int id, int max_chars) → string ⇥ WireError {
         throw variant Invalid { reason = "expected JSON number", node = id }
     }
 
-    if pos ≺ n and (bytes[pos] ↦ u8) ↦ int ≡ 46 {
+    if pos ≺ n and (bytes[pos] ↦ u8) ↦ signed ≡ 46 {
         pos ↑
-        let int first_digit ← pos
+        let signed first_digit ← pos
 
         for ∞ while pos ≺ n {
-            let int digit ↤ bytes[pos] ↦ u8
+            let signed digit ↤ bytes[pos] ↦ u8
 
             if digit ≺ 48 or digit ≻ 57 then break
 
@@ -493,15 +493,15 @@ fn json_number(sexp.Tree tree, int id, int max_chars) → string ⇥ WireError {
         if pos ≡ first_digit then throw variant Invalid { reason = "expected JSON fraction", node = id }
     }
 
-    if pos ≺ n and ((bytes[pos] ↦ u8) ↦ int ≡ 101 or (bytes[pos] ↦ u8) ↦ int ≡ 69) {
+    if pos ≺ n and ((bytes[pos] ↦ u8) ↦ signed ≡ 101 or (bytes[pos] ↦ u8) ↦ signed ≡ 69) {
         pos ↑
 
-        if pos ≺ n and ((bytes[pos] ↦ u8) ↦ int ≡ 43 or (bytes[pos] ↦ u8) ↦ int ≡ 45) then pos ↑
+        if pos ≺ n and ((bytes[pos] ↦ u8) ↦ signed ≡ 43 or (bytes[pos] ↦ u8) ↦ signed ≡ 45) then pos ↑
 
-        let int first_digit ← pos
+        let signed first_digit ← pos
 
         for ∞ while pos ≺ n {
-            let int digit ↤ bytes[pos] ↦ u8
+            let signed digit ↤ bytes[pos] ↦ u8
 
             if digit ≺ 48 or digit ≻ 57 then break
 
@@ -518,18 +518,18 @@ fn json_number(sexp.Tree tree, int id, int max_chars) → string ⇥ WireError {
 
 # JSON number token used for unsigned KIR bit patterns.
 @ public
-fn unsigned_bits(sexp.Tree tree, int id) → string ⇥ WireError {
+fn unsigned_bits(sexp.Tree tree, signed id) → string ⇥ WireError {
     let string text ← integer(tree, id, false)
     let list<b8> bytes ↤ text
 
-    if bytes.length() ≻ 1 and (bytes[0] ↦ u8) ↦ int ≡ 48 then throw variant Invalid { reason = "invalid JSON integer", node = id }
+    if bytes.length() ≻ 1 and (bytes[0] ↦ u8) ↦ signed ≡ 48 then throw variant Invalid { reason = "invalid JSON integer", node = id }
 
     return text
 }
 
 # The bits remain an unsigned decimal atom, never converted through float.
 @ public
-fn float_bits(sexp.Tree tree, int id) → string ⇥ WireError {
+fn float_bits(sexp.Tree tree, signed id) → string ⇥ WireError {
     expect_arity(tree, id, 2)
     expect_tag(tree, id, "f64-bits")
     return integer(tree, child(tree, id, 1), false)
@@ -562,9 +562,9 @@ describe "wire checked access" {
     test "valid fields and checked tags" {
         let sexp.Tree t ← tree("((a 12) (b \"yes\"))")
         do {
-            let int a ← wire.field(t, t.root, "a", 2)
+            let signed a ← wire.field(t, t.root, "a", 2)
             assert wire.symbol(t, a) ≡ "12"
-            let int b ← wire.field(t, t.root, "b", 2)
+            let signed b ← wire.field(t, t.root, "b", 2)
             assert wire.string_atom(t, b) ≡ "yes"
             wire.expect_tag(t, wire.child(t, t.root, 0), "a")
         }
@@ -712,10 +712,10 @@ describe "wire profiles and limits" {
         let sexp.Tree t ← kir("(object (\"n\" (string \"-170141183460469231731687303715884105728\")) (\"bits\" (number 18446744073709551615)))")
         do {
             wire.expect_tag(t, t.root, "object")
-            let int n ← wire.string_field(t, t.root, 1, "n", 2)
+            let signed n ← wire.string_field(t, t.root, 1, "n", 2)
             wire.expect_tag(t, n, "string")
             assert wire.signed_decimal_string(t, wire.child(t, n, 1)) ≡ "-170141183460469231731687303715884105728"
-            let int b ← wire.string_field(t, t.root, 1, "bits", 2)
+            let signed b ← wire.string_field(t, t.root, 1, "bits", 2)
             assert wire.unsigned_bits(t, wire.child(t, b, 1)) ≡ "18446744073709551615"
         }
         catch err { assert false }

@@ -17,10 +17,10 @@ fn own_and_copy_markers_carry_type_table_facts() {
     let result = analyze_ok_la(
         r"
 incipit {
-    sit lista<numerus> owned ← own [1]
-    sit lista<numerus> copied ← copy [2]
-    sit de lista<numerus> shared
-    varia in lista<numerus> exclusive
+    sit lista<signatus> owned ← own [1]
+    sit lista<signatus> copied ← copy [2]
+    sit de lista<signatus> shared
+    varia in lista<signatus> exclusive
 }
 ",
     );
@@ -49,8 +49,8 @@ fn own_and_copy_remain_identifier_bindings() {
     let _ = analyze_ok_la(
         r"
 incipit {
-    sit numerus own ← 1
-    sit numerus copy ← 2
+    sit signatus own ← 1
+    sit signatus copy ← 2
     nota own
     nota copy
 }
@@ -64,7 +64,7 @@ fn mut_list_locals_still_parse() {
     let _ = analyze_ok_la(
         r"
 incipit {
-    varia in lista<numerus> xs
+    varia in lista<signatus> xs
 }
 ",
     );
@@ -73,15 +73,15 @@ incipit {
 #[test]
 fn scalar_access_marker_rejects_at_the_marker() {
     assert_rejects_with_id_la(
-        "incipit { sit de numerus x ← 5 }",
+        "incipit { sit de signatus x ← 5 }",
         DiagnosticId::ScalarAccessMarker,
     );
     assert_rejects_with_id_la(
-        "incipit { varia in numerus x ← 5 }",
+        "incipit { varia in signatus x ← 5 }",
         DiagnosticId::ScalarAccessMarker,
     );
     assert_rejects_with_id_la(
-        "incipit { sit numerus x ← own 5 }",
+        "incipit { sit signatus x ← own 5 }",
         DiagnosticId::ScalarAccessMarker,
     );
     assert_rejects_with_id_la(
@@ -108,7 +108,7 @@ fn assert_rejects_with_id_en(source: &str, expected: DiagnosticId) {
 fn mixed_spelling_constant_ref_integer_must_reject() {
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(english_pack());
-    let result = analyze_source_with_config("fixum ref numerus a", config);
+    let result = analyze_source_with_config("fixum ref signatus a", config);
     assert!(
         !result.is_ok(),
         "mixed-spelling pack discipline must reject, got {:?}",
@@ -127,15 +127,15 @@ fn mixed_spelling_constant_ref_integer_must_reject() {
 #[test]
 fn scalar_ref_parameters_reject_across_signature_forms() {
     for source in [
-        "fn peek(ref int x) → void {} main {}",
+        "fn peek(ref signed x) → void {} main {}",
         "fn peek(ref vf32[3] x) → void {} main {}",
         "fn peek(ref mf32[2, 2] x) → void {} main {}",
-        "fn peek(ref int ∪ none x) → void {} main {}",
+        "fn peek(ref signed ∪ none x) → void {} main {}",
         "fn peek(ref vf32[3] ∪ none x) → void {} main {}",
         "fn peek(ref mf32[2, 2] ∪ none x) → void {} main {}",
-        "type Handler = (ref int) → void",
-        "main { let _ f ← fn (ref int x) → int ∴ x }",
-        "type Number = int\nfn peek(ref Number x) → void {} main {}",
+        "type Handler = (ref signed) → void",
+        "main { let _ f ← fn (ref signed x) → signed ∴ x }",
+        "type Number = signed\nfn peek(ref Number x) → void {} main {}",
     ] {
         assert_rejects_with_id_en(source, DiagnosticId::ScalarAccessMarker);
     }

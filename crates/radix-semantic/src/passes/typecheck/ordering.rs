@@ -164,7 +164,7 @@ impl TypeChecker<'_> {
         let returns_number = method.ret_ty.is_some_and(|ret| {
             matches!(
                 self.types.get(ret),
-                Type::Primitive(radix_types::Primitive::Int)
+                Type::Primitive(radix_types::Primitive::Int | radix_types::Primitive::Signed)
             )
         });
         // `err_ty.is_none()`: `compare` may not declare a failure channel —

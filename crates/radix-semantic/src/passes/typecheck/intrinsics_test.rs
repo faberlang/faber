@@ -51,21 +51,21 @@ fn list_ordering_gate_covers_bisect_both_sort_methods_and_selection_methods() {
 #[test]
 fn bisect_shares_sort_orderability_gate() {
     assert_rejects_with_id_la(
-        "incipit { sit lista<lista<numerus>> xss ← [[2, 1], [1]]\n nota xss.biseca([1]) }",
+        "incipit { sit lista<lista<signatus>> xss ← [[2, 1], [1]]\n nota xss.biseca([1]) }",
         DiagnosticId::SortSourceUnordered,
     );
-    let _ = analyze_ok_la("incipit { sit lista<numerus> xs ← [1, 2]\n nota xs.biseca(1) }");
+    let _ = analyze_ok_la("incipit { sit lista<signatus> xs ← [1, 2]\n nota xs.biseca(1) }");
 }
 
 #[test]
 fn selection_methods_share_sort_orderability_gate() {
     for source in [
-        "incipit { sit lista<lista<numerus>> xss ← [[2, 1], [1]]\n nota xss.argsort() }",
-        "incipit { sit lista<lista<numerus>> xss ← [[2, 1], [1]]\n sit [v, i] ← xss.topk(1)\n nota v }",
+        "incipit { sit lista<lista<signatus>> xss ← [[2, 1], [1]]\n nota xss.argsort() }",
+        "incipit { sit lista<lista<signatus>> xss ← [[2, 1], [1]]\n sit [v, i] ← xss.topk(1)\n nota v }",
     ] {
         assert_rejects_with_id_la(source, DiagnosticId::SortSourceUnordered);
     }
-    for elements in ["numerus", "f64", "textus", "bivalens"] {
+    for elements in ["signatus", "f64", "textus", "bivalens"] {
         let _ = analyze_ok_la(&format!(
             "incipit {{ sit lista<{elements}> xs ← []\n nota xs.argsort() }}"
         ));
@@ -104,8 +104,8 @@ fn selection_corpus_sources_report_ordering_diagnostic() {
 fn bisect_rejects_optional_elements() {
     for source in [
         "incipit { sit lista<f64 ∪ nihil> xs ← [1.0, nulla]\n nota xs.biseca(1.0) }",
-        "incipit { sit lista<lista<numerus> ∪ nihil> xs ← [[1], nulla]\n nota xs.biseca([1]) }",
-        "incipit { sit lista<numerus ∪ nihil> xs ← [1, nulla]\n nota xs.biseca(1) }",
+        "incipit { sit lista<lista<signatus> ∪ nihil> xs ← [[1], nulla]\n nota xs.biseca([1]) }",
+        "incipit { sit lista<signatus ∪ nihil> xs ← [1, nulla]\n nota xs.biseca(1) }",
     ] {
         assert_rejects_with_id_la(source, DiagnosticId::SortSourceUnordered);
     }
@@ -188,9 +188,9 @@ fn collection_mutation_error_channel_respects_receiver_bounds() {
 #[test]
 fn receiver_components_preserve_map_and_list_method_types() {
     let _ = analyze_ok_la(
-        "functio keys(tabula<textus, numerus> m) → lista<textus> { redde m.claves() }\n\
-         functio values(tabula<textus, numerus> m) → lista<numerus> { redde m.valores() }\n\
-         functio find(lista<numerus> xs) → vacuum { nota xs.biseca(1) }\nincipit {}",
+        "functio keys(tabula<textus, signatus> m) → lista<textus> { redde m.claves() }\n\
+         functio values(tabula<textus, signatus> m) → lista<signatus> { redde m.valores() }\n\
+         functio find(lista<signatus> xs) → vacuum { nota xs.biseca(1) }\nincipit {}",
     );
 }
 
@@ -199,8 +199,8 @@ fn collection_callback_recipes_preserve_result_carriers() {
     let _ = analyze_ok_la(
         "functio fold(lista<fractus> xs) → fractus { redde xs.reducta(functio (fractus a, fractus b) ∴ a + b, 0.0) }\n\
          functio scan(lista<fractus> xs) → lista<fractus> { redde xs.cumulata(functio (fractus a, fractus b) ∴ a + b, 0.0) }\n\
-         functio map(lista<numerus> xs) → lista<numerus> { redde xs.mappata(functio (numerus n) ∴ n + 1) }\n\
-         functio image(copia<numerus> xs) → copia<numerus> { redde xs.mappata(functio (numerus n) ∴ n + 1) }\nincipit {}",
+         functio map(lista<signatus> xs) → lista<signatus> { redde xs.mappata(functio (signatus n) ∴ n + 1) }\n\
+         functio image(copia<signatus> xs) → copia<signatus> { redde xs.mappata(functio (signatus n) ∴ n + 1) }\nincipit {}",
     );
     assert_rejects_with_id_la(
         "functio bad(lista<fractus> xs) → lista<bivalens> { redde xs.cumulata(functio (fractus a, fractus b) ∴ a + b, 0.0) }\nincipit {}",

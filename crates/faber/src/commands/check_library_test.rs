@@ -34,7 +34,7 @@ fn configured_home(path: &Path) -> ResolvedLibraryHome {
     }
 }
 
-const LIB_FAB: &str = "+++\nlocale = \"en\"\n+++\n@ public\nfn one() → int {\n    return 1\n}\n";
+const LIB_FAB: &str = "+++\nlocale = \"en\"\n+++\n@ public\nfn one() → signed {\n    return 1\n}\n";
 
 #[test]
 fn check_library_src_fallback_ignores_garbage_cista_toml() {
@@ -45,7 +45,7 @@ fn check_library_src_fallback_ignores_garbage_cista_toml() {
     );
     write_file(
         &root.path().join("norma/not-src/hidden.fab"),
-        "fn hidden() → int { return 0 }\n",
+        "fn hidden() → signed { return 0 }\n",
     );
     write_file(&root.path().join("norma/src/solum.fab"), LIB_FAB);
 
@@ -256,7 +256,7 @@ fn check_library_surfaces_base64_section_warnings_and_respects_deny_warnings() {
     write_file(
         &home.path().join("b64lib/src/line_warn.fab"),
         &format!(
-            "@ public\nfn one() → int {{ return 1 }}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
+            "@ public\nfn one() → signed {{ return 1 }}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
             handroll::sha256_hex(&long_bytes),
         ),
     );
@@ -265,7 +265,7 @@ fn check_library_surfaces_base64_section_warnings_and_respects_deny_warnings() {
     write_file(
         &home.path().join("b64lib/src/cap_warn.fab"),
         &format!(
-            "@ public\nfn two() → int {{ return 2 }}\n\n+++ base64 stdout sha256:{}\n{}\n",
+            "@ public\nfn two() → signed {{ return 2 }}\n\n+++ base64 stdout sha256:{}\n{}\n",
             handroll::sha256_hex(&big_bytes),
             handroll::base64::encode_wrapped(&big_bytes),
         ),

@@ -97,7 +97,7 @@ pub(super) fn witness_index_range_expr(
 pub(super) fn type_range(ty: TypeId, types: &TypeTable) -> Option<KernelValueRange> {
     let ty = numeric_scalar_type(ty, types);
     let width = match types.get(ty) {
-        Type::Primitive(Primitive::Int) => NumericWidth::I64,
+        Type::Primitive(Primitive::Int | Primitive::Signed) => NumericWidth::I64,
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width) => *width,
@@ -136,7 +136,7 @@ pub(super) fn integer_slot(
 ) -> Option<(NumericWidth, KernelValueRange, bool, bool)> {
     let ty = numeric_scalar_type(ty, types);
     let (width, wrapping, saturating) = match types.get(ty) {
-        Type::Primitive(Primitive::Int) => (NumericWidth::I64, false, false),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => (NumericWidth::I64, false, false),
         Type::SizedNumeric(Primitive::Int, width) => (*width, false, false),
         Type::ModularWord(width) => (*width, true, false),
         Type::SaturatingWord(width) => (*width, false, true),
@@ -207,7 +207,7 @@ pub(super) fn is_numeric_container(ty: TypeId, types: &TypeTable) -> bool {
 /// range-only value stored into such a slot stays range-only.
 pub(super) fn is_range_narrowable_type(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Int) => true,
+        Type::Primitive(Primitive::Int | Primitive::Signed) => true,
         Type::Tensor(element, _)
         | Type::Vector(element, _)
         | Type::Matrix(element, _)

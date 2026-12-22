@@ -6,75 +6,75 @@ import from "norma:console"
 
 class Item {
     let string label
-    let int value
+    let signed value
 }
 
-fn is_even(int x) → bool {
+fn is_even(signed x) → bool {
     return x % 2 ≡ 0
 }
 
-fn add_int(int acc, int x) → int {
+fn add_int(signed acc, signed x) → signed {
     return acc + x
 }
 
 main {
-    let list<int> xs ← [1, 2, 3, 4, 5]
-    let list<int> empty ← []
-    let int threshold ← 3
+    let list<signed> xs ← [1, 2, 3, 4, 5]
+    let list<signed> empty ← []
+    let signed threshold ← 3
 
     # Higher-order list methods with named functions and capturing closures.
-    let list<int> evens ← xs.filter(is_even)
-    let list<int> big ← xs.filter(fn (int x) capture → bool ∴ x ≻ threshold)
+    let list<signed> evens ← xs.filter(is_even)
+    let list<signed> big ← xs.filter(fn (signed x) capture → bool ∴ x ≻ threshold)
     console.out ⇇ "filter: § § §\n"(evens, big, empty.filter(is_even))
 
-    let list<int> doubled ← xs.map(fn (int x) ∴ x * 2)
-    let list<string> labels ← xs.map(fn (int x) ∴ «v§»(x))
-    let list<float> floats ← xs.map(fn (int x) ∴ (x ↦ float) + 0.5)
-    let list<int> lens ← labels.map(fn (string s) ∴ s.length())
+    let list<signed> doubled ← xs.map(fn (signed x) ∴ x * 2)
+    let list<string> labels ← xs.map(fn (signed x) ∴ «v§»(x))
+    let list<float> floats ← xs.map(fn (signed x) ∴ (x ↦ float) + 0.5)
+    let list<signed> lens ← labels.map(fn (string s) ∴ s.length())
     let list<Item> items ← [Item { label ← "a", value ← 10 }, Item { label ← "b", value ← 25 }]
-    let list<int> vals ← items.map(fn (Item it) ∴ it.value)
+    let list<signed> vals ← items.map(fn (Item it) ∴ it.value)
     console.out ⇇ "map: § § § § §\n"(doubled, labels, floats, lens, vals)
 
-    console.out ⇇ "all: § § §\n"(xs.all(fn (int x) ∴ x ≻ 0), xs.all(fn (int x) ∴ x ≺ 4), empty.all(fn (int x) ∴ x ≻ 100))
-    console.out ⇇ "any: § § §\n"(xs.any(fn (int x) ∴ x ≻ 4), xs.any(fn (int x) ∴ x ≻ 10), empty.any(fn (int x) ∴ x ≻ 0))
+    console.out ⇇ "all: § § §\n"(xs.all(fn (signed x) ∴ x ≻ 0), xs.all(fn (signed x) ∴ x ≺ 4), empty.all(fn (signed x) ∴ x ≻ 100))
+    console.out ⇇ "any: § § §\n"(xs.any(fn (signed x) ∴ x ≻ 4), xs.any(fn (signed x) ∴ x ≻ 10), empty.any(fn (signed x) ∴ x ≻ 0))
 
     let list<float> fs ← [1.25, 2.5, 3.75]
     let list<string> names ← ["alpha", "beta", "gamma"]
-    console.out ⇇ "find: § § § § § §\n"(xs.find(fn (int x) ∴ x ≻ 3), xs.find(fn (int x) ∴ x ≻ 10), empty.find(is_even), fs.find(fn (float f) ∴ f ≻ 2.0), fs.find(fn (float f) ∴ f ≻ 9.0), names.find(fn (string s) ∴ s ≡ "beta"))
-    console.out ⇇ "position: § § §\n"(xs.position(fn (int x) ∴ x ≻ 3), xs.position(fn (int x) ∴ x ≻ 10), empty.position(is_even))
+    console.out ⇇ "find: § § § § § §\n"(xs.find(fn (signed x) ∴ x ≻ 3), xs.find(fn (signed x) ∴ x ≻ 10), empty.find(is_even), fs.find(fn (float f) ∴ f ≻ 2.0), fs.find(fn (float f) ∴ f ≻ 9.0), names.find(fn (string s) ∴ s ≡ "beta"))
+    console.out ⇇ "position: § § §\n"(xs.position(fn (signed x) ∴ x ≻ 3), xs.position(fn (signed x) ∴ x ≻ 10), empty.position(is_even))
 
     # Short-circuit verification with mutable capturing counter.
-    mut int calls_all ← 0
-    let bool sc_all ← xs.all(fn (int x) capture → bool {
+    mut signed calls_all ← 0
+    let bool sc_all ← xs.all(fn (signed x) capture → bool {
         calls_all ← calls_all + 1
         return x ≺ 3
     })
-    mut int calls_any ← 0
-    let bool sc_any ← xs.any(fn (int x) capture → bool {
+    mut signed calls_any ← 0
+    let bool sc_any ← xs.any(fn (signed x) capture → bool {
         calls_any ← calls_any + 1
         return x ≡ 2
     })
-    mut int calls_find ← 0
-    let int ∪ none sc_find ← xs.find(fn (int x) capture → bool {
+    mut signed calls_find ← 0
+    let signed ∪ none sc_find ← xs.find(fn (signed x) capture → bool {
         calls_find ← calls_find + 1
         return x ≡ 2
     })
-    mut int calls_pos ← 0
-    let int ∪ none sc_pos ← xs.position(fn (int x) capture → bool {
+    mut signed calls_pos ← 0
+    let signed ∪ none sc_pos ← xs.position(fn (signed x) capture → bool {
         calls_pos ← calls_pos + 1
         return x ≡ 3
     })
     console.out ⇇ "short: §/§ §/§ §/§ §/§\n"(sc_all, calls_all, sc_any, calls_any, sc_find, calls_find, sc_pos, calls_pos)
 
-    let int bias ← 10
-    let int r_named ← xs.reduce(add_int, 0)
-    let int r_cap ← xs.reduce(fn (int acc, int x) capture → int ∴ acc + x + bias, 0)
-    let int r_empty ← empty.reduce(add_int, 42)
+    let signed bias ← 10
+    let signed r_named ← xs.reduce(add_int, 0)
+    let signed r_cap ← xs.reduce(fn (signed acc, signed x) capture → signed ∴ acc + x + bias, 0)
+    let signed r_empty ← empty.reduce(add_int, 42)
     let string r_str ← names.reduce(fn (string acc, string s) ∴ «§§»(acc, s), "")
     console.out ⇇ "reduce: § § § §\n"(r_named, r_cap, r_empty, r_str)
 
-    let list<int> c_sum ← xs.cumulate(add_int, 0)
-    let list<int> c_empty ← empty.cumulate(add_int, 99)
+    let list<signed> c_sum ← xs.cumulate(add_int, 0)
+    let list<signed> c_empty ← empty.cumulate(add_int, 99)
     let list<float> c_f ← fs.cumulate(fn (float acc, float v) ∴ acc + v, 0.0)
     console.out ⇇ "cumulate: § § §\n"(c_sum, c_empty, c_f)
 
@@ -99,29 +99,29 @@ main {
         reduce via min from 3 ‥ 3,
         reduce via first from 3 ‥ 3
     )
-    let int r_filt ← reduce via sum from 1 ‥ 6 let x if x % 2 ≡ 0 { return x * 10 }
-    let int r_early ← reduce via sum from 1 … 5 let x {
-        let int term ← when x ≡ 3 then 0 else x
+    let signed r_filt ← reduce via sum from 1 ‥ 6 let x if x % 2 ≡ 0 { return x * 10 }
+    let signed r_early ← reduce via sum from 1 … 5 let x {
+        let signed term ← when x ≡ 3 then 0 else x
         return term
     }
-    let int r_step ← reduce via sum from 1 … 9 step 2
-    let int ∪ none r_rev ← reduce via first from 5 … 1
-    let int r_exc ← reduce via sum exclusive 5
-    let int r_inc ← reduce via sum inclusive 4
-    let int ∪ none r_first_pred ← reduce via first from 1 … 5 let x { return x ≻ 3 }
-    let int r_count_pred ← reduce via count from 1 … 5 let x if x % 2 ≡ 1 { return x ≻ 2 }
+    let signed r_step ← reduce via sum from 1 … 9 step 2
+    let signed ∪ none r_rev ← reduce via first from 5 … 1
+    let signed r_exc ← reduce via sum exclusive 5
+    let signed r_inc ← reduce via sum inclusive 4
+    let signed ∪ none r_first_pred ← reduce via first from 1 … 5 let x { return x ≻ 3 }
+    let signed r_count_pred ← reduce via count from 1 … 5 let x if x % 2 ≡ 1 { return x ≻ 2 }
     console.out ⇇ "red-more: § § § § § § § §\n"(r_filt, r_early, r_step, r_rev, r_exc, r_inc, r_first_pred, r_count_pred)
 
     # Carried reductions with reduce-next, reduce-stop, inner for, nesting, and nullable carry.
-    let int c1 ← reduce from xs carry 0 as acc let x {
+    let signed c1 ← reduce from xs carry 0 as acc let x {
         if x % 2 ≡ 0 {
             return acc
         }
 
         return acc + x
     }
-    let int c2 ← reduce from [10, 20, -1, 40] carry 0 as acc let x {
-        let int cand ← acc + x
+    let signed c2 ← reduce from [10, 20, -1, 40] carry 0 as acc let x {
+        let signed cand ← acc + x
 
         if x ≺ 0 {
             stop
@@ -129,10 +129,10 @@ main {
 
         return cand
     }
-    let int c3 ← reduce from empty carry 77 as acc let x {
+    let signed c3 ← reduce from empty carry 77 as acc let x {
         return acc + x
     }
-    let int c4 ← reduce from [1, 2, 3] carry 0 as acc let x {
+    let signed c4 ← reduce from [1, 2, 3] carry 0 as acc let x {
         for from [1, 2, 3] let k {
             if x + k ≡ 5 {
                 stop
@@ -141,9 +141,9 @@ main {
 
         return acc + x
     }
-    let list<list<int>> rows ← [[2, 3, -1, 9], [4, -1, 8], [-1, 7], [100]]
-    let int c5 ← reduce from rows carry 0 as total let row {
-        let int row_sum ← reduce from row carry 0 as acc let x {
+    let list<list<signed>> rows ← [[2, 3, -1, 9], [4, -1, 8], [-1, 7], [100]]
+    let signed c5 ← reduce from rows carry 0 as total let row {
+        let signed row_sum ← reduce from row carry 0 as acc let x {
             if x ≺ 0 {
                 stop
             }
@@ -157,7 +157,7 @@ main {
 
         return total + row_sum
     }
-    let int ∪ none c6 ← reduce from xs carry null as acc let x {
+    let signed ∪ none c6 ← reduce from xs carry null as acc let x {
         if x ≻ 3 {
             return x
         }

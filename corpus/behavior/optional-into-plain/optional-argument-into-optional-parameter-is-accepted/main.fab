@@ -11,10 +11,10 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio take(numerus ∪ nihil v) → vacuum {
+functio take(signatus ∪ nihil v) → vacuum {
     console.out ⇇ "§\n"(v)
 }
 
-functio f(numerus ∪ nihil x) → vacuum {
+functio f(signatus ∪ nihil x) → vacuum {
     take(x)
 }

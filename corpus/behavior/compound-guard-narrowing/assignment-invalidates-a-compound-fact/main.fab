@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E0539"]
 
 +++ faber
-functio f(textus ∪ nihil x, textus ∪ nihil y, bivalens a) → numerus {
+functio f(textus ∪ nihil x, textus ∪ nihil y, bivalens a) → signatus {
     varia textus ∪ nihil v ← x
 
     si a et v ⊭ nihil {

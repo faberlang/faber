@@ -10,5 +10,5 @@ genus Something<A> {
 }
 
 incipit {
-    Something<numerus> {}
+    Something<signatus> {}
 }

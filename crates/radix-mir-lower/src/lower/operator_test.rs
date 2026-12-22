@@ -217,7 +217,7 @@ fn narrow_decimal_compared_with_integers_stays_on_cross_family_path() {
     for (idx, int_ty) in [i64_ty, signed_ty, unsigned_ty].into_iter().enumerate() {
         let int_op = builder
             .lower_expr_value(&path_expr(20 + idx as u32, DefId(2 + idx as u32), int_ty))
-            .expect("int operand");
+            .expect("signed operand");
         let before = builder.blocks[entry.0 as usize].statements.len();
         builder
             .lower_scalar_value_eq(

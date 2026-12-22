@@ -7,17 +7,17 @@ check_only = true
 +++ faber
 import from "./helpers" let { Box }
 
-fn take(Box b) → int {
+fn take(Box b) → signed {
     return b.v
 }
 
-fn guarded(Box ∪ none b) → int {
+fn guarded(Box ∪ none b) → signed {
     if b ⊨ none then return 0
 
     return take(b)
 }
 
-fn branch(Box ∪ none b) → int {
+fn branch(Box ∪ none b) → signed {
     if b ⊭ none { return take(b) }
 
     return 0

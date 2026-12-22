@@ -17,11 +17,11 @@ import from "norma:console"
 
 # Optional calls flatten nullable results, including nested chains.
 
-type Op = (int) → int ∪ none
+type Op = (signed) → signed ∪ none
 
 type Factory = () → Op ∪ none
 
-fn maybe(int x) → int ∪ none {
+fn maybe(signed x) → signed ∪ none {
     return null
 }
 

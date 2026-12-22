@@ -44,11 +44,11 @@ import from "norma:console"
 # =============================================================================
 
 class Cell {
-    mut int value
+    mut signed value
 }
 
 main {
-    let list<int> xs ← [10, 20, 30, 40, 50, 60]
+    let list<signed> xs ← [10, 20, 30, 40, 50, 60]
 
     # half-open: start at 1, stop before 3
     console.out ⇇ "§\n"(xs[1 ‥ 3])

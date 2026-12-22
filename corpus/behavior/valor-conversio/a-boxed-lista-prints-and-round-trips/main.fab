@@ -12,10 +12,10 @@ import from "norma:console"
 # unquoted) and extracts back to its list; a widening extraction re-boxes each
 # element, and a literal boxes in place.
 main {
-    let list<int> xs ← [1, 2]
+    let list<signed> xs ← [1, 2]
     let value v ← xs ↦ value
     console.out ⇇ "§\n"(v)
-    let list<int> back ← v ↦ list<int>
+    let list<signed> back ← v ↦ list<signed>
     console.out ⇇ "§\n"(back)
     let list<string> ss ← ["a", "b"]
     let value w ← ss ↦ value
@@ -26,10 +26,10 @@ main {
     console.out ⇇ "§\n"(widened)
     let value literal ← [3, 4] ↦ value
     console.out ⇇ "§\n"(literal)
-    let list<list<int>> nested ← [[1], [2, 3]]
+    let list<list<signed>> nested ← [[1], [2, 3]]
     let value nv ← nested ↦ value
     console.out ⇇ "§\n"(nv)
-    let list<list<int>> nb ← nv ↦ list<list<int>>
+    let list<list<signed>> nb ← nv ↦ list<list<signed>>
     console.out ⇇ "§\n"(nb)
 }
 

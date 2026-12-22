@@ -45,9 +45,9 @@ import from "norma:console"
 #   failable-method.expected — one line per print.
 
 class Acct {
-    mut int bal
+    mut signed bal
 
-    fn withdraw(int n) → int ⇥ string {
+    fn withdraw(signed n) → signed ⇥ string {
         if n ≻ self.bal {
             throw "insufficient"
         }

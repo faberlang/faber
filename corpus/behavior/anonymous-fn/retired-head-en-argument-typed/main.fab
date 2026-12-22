@@ -4,5 +4,5 @@ diagnostics = ["E1961"]
 
 +++ faber
 main {
-    let _ f ← apply(int x, int y capture ∴ x)
+    let _ f ← apply(signed x, signed y capture ∴ x)
 }

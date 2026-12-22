@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn pair() → string ∪ int {
+fn pair() → string ∪ signed {
     return 5
 }
 

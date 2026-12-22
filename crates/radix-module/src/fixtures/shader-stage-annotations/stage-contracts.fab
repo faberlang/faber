@@ -23,12 +23,12 @@ class Position {
 
 @ public
 class ZqTex {
-    mut int id
+    mut signed id
 }
 
 @ public
 class ZqSampler {
-    mut int id
+    mut signed id
 }
 
 @ public

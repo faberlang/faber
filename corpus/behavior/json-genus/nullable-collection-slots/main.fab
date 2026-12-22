@@ -9,7 +9,7 @@ import from "norma:console"
 
 @ json
 class Child {
-    mut int value
+    mut signed value
 }
 
 type MaybeChild = Child ∪ none

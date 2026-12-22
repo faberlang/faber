@@ -7,18 +7,18 @@ diagnostics = ["E1562"]
 import from "norma:console"
 
 class Box {
-    mut list<int> xs
+    mut list<signed> xs
 }
-fn eat(own list<int> xs) → void { console.out ⇇ "§\n"( xs.length()) }
-fn dup(copy list<int> xs) → void { console.out ⇇ "§\n"( xs.length()) }
-fn peek(list<int> xs) → void { console.out ⇇ "§\n"( xs.length()) }
-fn make() → list<int> { return [7, 8, 9] }
+fn eat(own list<signed> xs) → void { console.out ⇇ "§\n"( xs.length()) }
+fn dup(copy list<signed> xs) → void { console.out ⇇ "§\n"( xs.length()) }
+fn peek(list<signed> xs) → void { console.out ⇇ "§\n"( xs.length()) }
+fn make() → list<signed> { return [7, 8, 9] }
 class Sink {
-    fn take(own list<int> xs) → void { console.out ⇇ "§\n"( xs.length()) }
+    fn take(own list<signed> xs) → void { console.out ⇇ "§\n"( xs.length()) }
 }
-const list<int> K = [1, 2]
+const list<signed> K = [1, 2]
 main {
-    let list<list<int>> ll ← [[1], [2]]
+    let list<list<signed>> ll ← [[1], [2]]
 
     for from ll let x {
         eat(own x)

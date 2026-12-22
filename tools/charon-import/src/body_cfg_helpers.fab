@@ -13,7 +13,7 @@ import from "./type_lower"
 
 @ public
 class VariantWriteback {
-    let int field_idx
+    let signed field_idx
     let string local_name
 }
 
@@ -21,14 +21,14 @@ class VariantWriteback {
 fn format_lex_lt_expr(string a, string b, type_lower.FaberType ty) → string {
     if ty.kind ≡ "tuple" and ty.tuple_elems.length() ≻ 0 {
         mut list<string> parts ← []
-        mut int fi ← 0
+        mut signed fi ← 0
 
         for from ty.tuple_elems let et {
             let string fa ← "§.f§"(a, fi)
             let string fb ← "§.f§"(b, fi)
             let string lt_f ← format_lex_lt_expr(fa, fb, et)
             mut list<string> eq_prefix ← []
-            mut int ei ← 0
+            mut signed ei ← 0
 
             for ∞ while ei ≺ fi {
                 eq_prefix.append("§.f§ ≡ §.f§"(a, ei, b, ei))
@@ -52,10 +52,10 @@ fn format_lex_lt_expr(string a, string b, type_lower.FaberType ty) → string {
 }
 
 @ public
-fn block_always_exits(ir_decode.IrBlock blk, int guard_depth) → bool {
+fn block_always_exits(ir_decode.IrBlock blk, signed guard_depth) → bool {
     if guard_depth ≻ 8 then return false
 
-    mut int i ← blk.stmts.length() - 1
+    mut signed i ← blk.stmts.length() - 1
 
     for ∞ while i ≽ 0 {
         let ir_decode.IrStmt st ← blk.stmts[i]
@@ -88,7 +88,7 @@ fn block_always_exits(ir_decode.IrBlock blk, int guard_depth) → bool {
 }
 
 @ public
-fn has_jump_targeting_or_outer(ir_decode.IrBlock blk, int rel_depth) → bool {
+fn has_jump_targeting_or_outer(ir_decode.IrBlock blk, signed rel_depth) → bool {
     for from blk.stmts let st {
         if (st.kind ≡ "break" or st.kind ≡ "continue") and st.jump_depth ≽ rel_depth {
             return true
@@ -113,7 +113,7 @@ fn has_jump_targeting_or_outer(ir_decode.IrBlock blk, int rel_depth) → bool {
 }
 
 @ public
-fn has_jump_targeting_exact(ir_decode.IrBlock blk, int rel_depth) → bool {
+fn has_jump_targeting_exact(ir_decode.IrBlock blk, signed rel_depth) → bool {
     for from blk.stmts let st {
         if (st.kind ≡ "break" or st.kind ≡ "continue") and st.jump_depth ≡ rel_depth {
             return true
@@ -138,8 +138,8 @@ fn has_jump_targeting_exact(ir_decode.IrBlock blk, int rel_depth) → bool {
 }
 
 @ public
-fn find_single_shot_break_index(ir_decode.IrBlock body) → int {
-    mut int end_idx ← body.stmts.length() - 1
+fn find_single_shot_break_index(ir_decode.IrBlock body) → signed {
+    mut signed end_idx ← body.stmts.length() - 1
 
     for ∞ while end_idx ≽ 0 {
         let string k ← body.stmts[end_idx].kind
@@ -158,7 +158,7 @@ fn find_single_shot_break_index(ir_decode.IrBlock body) → int {
 
     if last.kind ≢ "break" or last.jump_depth ≢ 0 then return -1
 
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ end_idx {
         let ir_decode.IrStmt st ← body.stmts[i]
@@ -206,7 +206,7 @@ fn switch_has_variant_ref_fallthrough(ir_decode.IrStmt st) → bool {
 
     if st.fallback ≢ null and ¬ block_always_exits(st.fallback, 0) then return false
 
-    mut int ft ← 0
+    mut signed ft ← 0
     mut bool saw_vref ← false
 
     for from st.branches let br {
@@ -233,7 +233,7 @@ fn build_variant_writeback_lines(string sp, string subject, string case_prefix, 
     }
 
     mut list<string> finits ← []
-    mut int fi ← 0
+    mut signed fi ← 0
 
     for from v.fields let f {
         let string fkey ← "§"(fi)
@@ -255,7 +255,7 @@ fn append_lines_before_exit(mut list<string> out_lines, list<string> tlines, lis
         return
     }
 
-    mut int insert_at ← tlines.length()
+    mut signed insert_at ← tlines.length()
 
     for ∞ while insert_at ≻ 0 {
         let string tr ← tlines[insert_at - 1].trim()
@@ -268,7 +268,7 @@ fn append_lines_before_exit(mut list<string> out_lines, list<string> tlines, lis
         break
     }
 
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ insert_at {
         out_lines.append(tlines[i])
@@ -289,7 +289,7 @@ fn append_lines_before_exit(mut list<string> out_lines, list<string> tlines, lis
 fn switch_has_single_fallthrough(ir_decode.IrStmt st) → bool {
     if st.kind ≢ "switch" or st.branches.length() ≡ 0 then return false
 
-    mut int fallthrough_count ← 0
+    mut signed fallthrough_count ← 0
 
     for from st.branches let br {
         if ¬ block_always_exits(br.block, 0) {
@@ -317,7 +317,7 @@ fn block_is_only_meta(ir_decode.IrBlock blk) → bool {
 
 @ public
 fn block_always_terminates(ir_decode.IrBlock blk) → bool {
-    mut int i ← blk.stmts.length() - 1
+    mut signed i ← blk.stmts.length() - 1
 
     for ∞ while i ≽ 0 {
         let ir_decode.IrStmt s ← blk.stmts[i]
@@ -333,7 +333,7 @@ fn block_always_terminates(ir_decode.IrBlock blk) → bool {
     return false
 }
 
-fn place_reads_variant_for(ir_decode.IrPlace ∪ none p, int local_id) → bool {
+fn place_reads_variant_for(ir_decode.IrPlace ∪ none p, signed local_id) → bool {
     if p ≡ null or p.local_id ≢ local_id then return false
 
     for from p.projs let pr {
@@ -343,13 +343,13 @@ fn place_reads_variant_for(ir_decode.IrPlace ∪ none p, int local_id) → bool 
     return false
 }
 
-fn op_reads_variant_for(ir_decode.IrOperand ∪ none op, int local_id) → bool {
+fn op_reads_variant_for(ir_decode.IrOperand ∪ none op, signed local_id) → bool {
     if op ≡ null then return false
 
     return place_reads_variant_for(op.place, local_id)
 }
 
-fn stmt_reads_variant_for(ir_decode.IrStmt s, int local_id) → bool {
+fn stmt_reads_variant_for(ir_decode.IrStmt s, signed local_id) → bool {
     if place_reads_variant_for(s.lhs, local_id) or place_reads_variant_for(s.switch_place, local_id) or place_reads_variant_for(s.drop_place, local_id) or op_reads_variant_for(s.cond, local_id) then return true
 
     let ir_decode.IrRvalue ∪ none rv ← s.rhs
@@ -408,7 +408,7 @@ fn maybe_hoist_fallthrough_switch(ir_decode.IrStmt st, list<ir_decode.IrStmt> re
     # Only hoist fallthrough statements into an empty arm when the tail reads a variant
     # payload of the switched enum; otherwise hoisting a trailing `break` out of a unit-enum
     # switch trips definite-init (E1578) on post-loop `return`.
-    let int sw_local ← st.switch_place.local_id
+    let signed sw_local ← st.switch_place.local_id
     mut bool needs_variant_guard ← false
 
     for from rest let rs {
@@ -420,8 +420,8 @@ fn maybe_hoist_fallthrough_switch(ir_decode.IrStmt st, list<ir_decode.IrStmt> re
 
     if ¬ needs_variant_guard then return null
 
-    mut int empty_idx ← -1
-    mut int bi ← 0
+    mut signed empty_idx ← -1
+    mut signed bi ← 0
 
     for from st.branches let br {
         if block_is_only_meta(br.block) {
@@ -439,7 +439,7 @@ fn maybe_hoist_fallthrough_switch(ir_decode.IrStmt st, list<ir_decode.IrStmt> re
     if empty_idx ≺ 0 then return null
 
     mut list<ir_decode.IrSwitchBranch> next_brs ← []
-    mut int nj ← 0
+    mut signed nj ← 0
 
     for from st.branches let br {
         if nj ≡ empty_idx {
@@ -529,7 +529,7 @@ fn projs_guard_key(list<ir_decode.IrProj> projs) → string {
 }
 
 @ public
-fn bits_type_for_width(int bit_width) → string {
+fn bits_type_for_width(signed bit_width) → string {
     if bit_width ≡ 8 then return "b8"
 
     if bit_width ≡ 16 then return "b16"
@@ -546,7 +546,7 @@ fn bits_type_for_width(int bit_width) → string {
 @ public
 fn format_binop_expr(string bo, string lhs, string rhs, type_lower.FaberType ∪ none op_ty) → string ∪ none {
     let bool is_flt ← op_ty ≢ null and op_ty.is_float
-    let int bw ← when op_ty ≢ null and op_ty.bit_width ≻ 0 then op_ty.bit_width else 32
+    let signed bw ← when op_ty ≢ null and op_ty.bit_width ≻ 0 then op_ty.bit_width else 32
     let string bty ← bits_type_for_width(bw)
 
     if bo ≡ "Eq" then return "((§) ≡ (§))"(lhs, rhs)
@@ -629,7 +629,7 @@ fn format_unop_expr(string unop, string cast_kind, string operand, type_lower.Fa
             return "¬ (§)"(operand)
         }
 
-        let int bw ← when src_ty ≢ null and src_ty.bit_width ≻ 0 then src_ty.bit_width else 32
+        let signed bw ← when src_ty ≢ null and src_ty.bit_width ≻ 0 then src_ty.bit_width else 32
         let string bty ← bits_type_for_width(bw)
         let string ft ← when src_ty ≢ null then src_ty.faber_type else "u32"
         return "(∼ ((§) ↦ §)) ↦ §"(operand, bty, ft)

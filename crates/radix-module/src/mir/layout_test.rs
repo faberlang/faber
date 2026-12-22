@@ -26,7 +26,7 @@ fn layout_table_maps_default_and_sized_scalars() {
     assert_eq!(
         table
             .layout_for_type(MirType::semantic(numerus))
-            .expect("numerus layout")
+            .expect("signatus layout")
             .kind,
         MirLayoutKind::Scalar(MirScalarLayout::I64)
     );

@@ -21,12 +21,12 @@ fn before() → bool {
     return true
 }
 
-fn bound() → int {
+fn bound() → signed {
     console.out ⇇ "§\n"( "bound")
     return 3
 }
 
-fn identity(int n) → int {
+fn identity(signed n) → signed {
     return n
 }
 
@@ -37,12 +37,12 @@ class Checks {
 
 main {
     console.out ⇇ "§\n"( before() ≡ (reduce via all exclusive bound() let i { return i ≻ -1 }))
-    let int lo ← 3
-    let int hi ← 0
+    let signed lo ← 3
+    let signed hi ← 0
     console.out ⇇ "§\n"( false ≡ (reduce via any reverse hi … lo let i { return i ≡ 2 }))
-    let int negative ← -1
+    let signed negative ← -1
     console.out ⇇ "§\n"( true ≡ (reduce via all exclusive negative let i { return i ≻ 0 }))
-    mut int n ← 0
+    mut signed n ← 0
 
     mut bool first ← true
 
@@ -60,9 +60,9 @@ main {
         first = reduce via all exclusive bound() let i { return i ≻ -1 }
     }
     console.out ⇇ "§\n"( checks.first)
-    let int ∪ none count ← identity(reduce via count exclusive bound())
+    let signed ∪ none count ← identity(reduce via count exclusive bound())
     console.out ⇇ "§\n"( count)
-    let int ∪ none empty ← reduce via count exclusive negative
+    let signed ∪ none empty ← reduce via count exclusive negative
     console.out ⇇ "§\n"( empty)
 }
 

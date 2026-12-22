@@ -7,5 +7,5 @@ check_only = true
 
 +++ faber
 incipit {
-    sit lista<numerus> xs ← [1, 2, 3] ∷ lista<numerus>
+    sit lista<signatus> xs ← [1, 2, 3] ∷ lista<signatus>
 }

@@ -6,7 +6,7 @@ diagnostics = ["E1137"]
 +++ faber
 importa ex "norma:console"
 
-functio probe(lista<numerus, [8]> xs) → vacuum {
+functio probe(lista<signatus, [8]> xs) → vacuum {
     console.out ⇇ "§\n"(xs.sectio(0, 2))
 }
 

@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(textus s) → numerus {
+functio f(textus s) → signatus {
     redde s.longitudo()
 }

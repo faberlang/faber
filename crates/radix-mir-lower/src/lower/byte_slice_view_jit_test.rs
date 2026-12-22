@@ -561,7 +561,7 @@ fn observed_kinds() -> Vec<i64> {
 #[test]
 fn typed_calls_carry_ordinary_storage_and_constructed_windows_in_jit() {
     const SOURCE: &str = r#"
-fn len_of(ref list<b8, [4]> bytes) → int {
+fn len_of(ref list<b8, [4]> bytes) → signed {
     return bytes.length()
 }
 
@@ -636,7 +636,7 @@ fn byte_list_read_scalar_sign_extends_signed_window_decode() {
 #[test]
 fn forwarded_size_instantiations_each_execute_their_own_bounds_in_jit() {
     const SOURCE: &str = r#"
-fn first<size N>(list<b8> raw, int off) → u8 ⇥ string {
+fn first<size N>(list<b8> raw, signed off) → u8 ⇥ string {
     let ref list<b8, [N]> view ← raw.slice<size N>(off)
     return view[0] ↦ u8
 }
@@ -677,8 +677,8 @@ main {
     raw[1] ← 99
     let string first ← "§\n"(copy[0] ↦ u8)
     let string second ← "§\n"(copy[1] ↦ u8)
-    let int a ← copy.length()
-    let int b ← raw.length()
+    let signed a ← copy.length()
+    let signed b ← raw.length()
 }
 "#,
     );

@@ -7,7 +7,7 @@ diagnostics = ["E0547"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← vacua
-    sit _ bad ← xs.inventa(functio (numerus d) ∴ d ≻ 10)
+    sit lista<signatus> xs ← vacua
+    sit _ bad ← xs.inventa(functio (signatus d) ∴ d ≻ 10)
     console.out ⇇ "§\n"(bad)
 }

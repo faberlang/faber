@@ -6,7 +6,7 @@ fn assoc_size_owner_and_method_witness_ordinals() {
 interface Measured { const size N }
 class Box<T, size D> implements Measured {
     const size N = D
-    fn read<size E>(tensor<f32, [D]> owner_shape, tensor<f32, [E]> method_shape) → int {
+    fn read<size E>(tensor<f32, [D]> owner_shape, tensor<f32, [E]> method_shape) → signed {
         return Box.N
     }
 }

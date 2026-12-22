@@ -3,7 +3,7 @@ locale = "la"
 diagnostics = ["E0367"]
 
 +++ faber
-functio heads(numerus terminus_negativus) → vacuum {
+functio heads(signatus terminus_negativus) → vacuum {
     itera ante 2 sit i, usque terminus_negativus sit j {
         tacet
     }

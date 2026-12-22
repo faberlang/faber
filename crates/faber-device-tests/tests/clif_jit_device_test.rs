@@ -504,11 +504,11 @@ fn sm<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R, C]> {
 }
 
 @ cli "softmax-runtime"
-@ operand int rows
-@ operand int cols
+@ operand signed rows
+@ operand signed cols
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
+    let signed rows ← args.rows
+    let signed cols ← args.cols
     let size R ← rows
     let size C ← cols
     mut tensor<f32, [R, C]> x ← tf32[R, C] {}

@@ -32,9 +32,9 @@ fn assert_single_level_integer_optional(source: &str, local: usize) {
     assert!(
         matches!(
             unit.types.get(inner),
-            crate::Type::Primitive(Primitive::Int)
+            crate::Type::Primitive(Primitive::Signed)
         ),
-        "payload must be numerus, got {:?}",
+        "payload must be signatus, got {:?}",
         unit.types.get(inner)
     );
 }
@@ -43,7 +43,7 @@ fn assert_single_level_integer_optional(source: &str, local: usize) {
 fn list_get_over_optional_element_is_one_optional() {
     assert_single_level_integer_optional(
         r"incipit {
-    sit lista<numerus ∪ nihil> xs ← [1, nulla, 3]
+    sit lista<signatus ∪ nihil> xs ← [1, nulla, 3]
     sit _ found ← xs.accipe(0)
     nota found
 }",
@@ -55,7 +55,7 @@ fn list_get_over_optional_element_is_one_optional() {
 fn map_get_over_optional_value_is_one_optional() {
     assert_single_level_integer_optional(
         r#"incipit {
-    sit tabula<textus, numerus ∪ nihil> m ← { "a": 1 }
+    sit tabula<textus, signatus ∪ nihil> m ← { "a": 1 }
     sit _ found ← m.accipe("a")
     nota found
 }"#,
@@ -67,8 +67,8 @@ fn map_get_over_optional_value_is_one_optional() {
 fn list_get_over_optional_element_into_plain_cell_is_rejected_once() {
     let result = analyze_source_la(
         r"incipit {
-    sit lista<numerus ∪ nihil> xs ← [1, nulla, 3]
-    sit numerus a ← xs.accipe(0)
+    sit lista<signatus ∪ nihil> xs ← [1, nulla, 3]
+    sit signatus a ← xs.accipe(0)
     nota a
 }",
     );
@@ -84,7 +84,7 @@ fn list_get_over_optional_element_into_plain_cell_is_rejected_once() {
 fn list_get_over_plain_element_stays_one_optional() {
     assert_single_level_integer_optional(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3]
+    sit lista<signatus> xs ← [1, 2, 3]
     sit _ found ← xs.accipe(0)
     nota found
 }",

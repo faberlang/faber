@@ -63,7 +63,7 @@ fn or_rhs_narrows_nullable_binding_from_null_check() {
 #[test]
 fn or_rhs_chained_bounds_proves_at_access() {
     assert_accepts_en(
-        "fn out_of_bounds_or_zero(list<int> xs, int i) → bool {\n\
+        "fn out_of_bounds_or_zero(list<signed> xs, signed i) → bool {\n\
              return i ≺ 0 or i ≽ xs.length() or xs.at(i) ≡ 0\n\
          }",
     );
@@ -72,8 +72,8 @@ fn or_rhs_chained_bounds_proves_at_access() {
 #[test]
 fn or_rhs_narrows_union_member_from_negative_type_test() {
     assert_accepts_en(
-        "fn not_int_or_positive(int ∪ string x) → bool {\n\
-             return x ⊭ int or x + 1 ≻ 0\n\
+        "fn not_int_or_positive(signed ∪ string x) → bool {\n\
+             return x ⊭ signed or x + 1 ≻ 0\n\
          }",
     );
 }
@@ -96,7 +96,7 @@ fn or_rhs_narrows_field_paths_and_chained_nullable_box() {
 #[test]
 fn or_rhs_propagates_equal_length_fact_from_inequality() {
     assert_accepts_en(
-        "fn mismatch_or_zero(list<int> xs, list<int> ys, int i) → bool {\n\
+        "fn mismatch_or_zero(list<signed> xs, list<signed> ys, signed i) → bool {\n\
              return xs.length() ≢ ys.length() or i ≺ 0 or i ≽ xs.length() or ys.at(i) ≡ 0\n\
          }",
     );
@@ -136,7 +136,7 @@ fn or_rhs_rejects_nullable_field_when_lhs_tests_non_null() {
 #[test]
 fn or_rhs_rejects_unproven_at_when_lhs_polarity_is_inverted() {
     assert_rejects_with_id_en(
-        "fn bad(list<int> xs, int i) → bool {\n\
+        "fn bad(list<signed> xs, signed i) → bool {\n\
              return i ≽ 0 or xs.at(i) ≡ 0\n\
          }",
         DiagnosticId::FailableCallRequiresHandler,
@@ -146,7 +146,7 @@ fn or_rhs_rejects_unproven_at_when_lhs_polarity_is_inverted() {
 #[test]
 fn or_rhs_narrowing_does_not_leak_after_expression() {
     assert_rejects_with_id_en(
-        "fn bad(string ∪ none s) → int {\n\
+        "fn bad(string ∪ none s) → signed {\n\
              let bool ok ← s ≡ null or s.length() ≡ 0\n\
              if ok { return 0 }\n\
              return s.length()\n\
@@ -181,13 +181,13 @@ fn and_rhs_narrows_struct_field_and_chained_fields() {
 #[test]
 fn and_rhs_propagates_equal_length_facts_for_at_proof() {
     assert_accepts_en(
-        "fn same_len_zero(list<int> xs, list<int> ys, int i) → bool {\n\
+        "fn same_len_zero(list<signed> xs, list<signed> ys, signed i) → bool {\n\
              return xs.length() ≡ ys.length() and i ≽ 0 and i ≺ xs.length() and ys.at(i) ≡ 0\n\
          }\n\
-         fn reversed_order(list<int> xs, list<int> ys, int i) → bool {\n\
+         fn reversed_order(list<signed> xs, list<signed> ys, signed i) → bool {\n\
              return i ≽ 0 and i ≺ xs.length() and xs.length() ≡ ys.length() and ys.at(i) ≡ 0\n\
          }\n\
-         fn transitive_len(list<int> xs, list<int> ys, list<int> zs, int i) → bool {\n\
+         fn transitive_len(list<signed> xs, list<signed> ys, list<signed> zs, signed i) → bool {\n\
              return xs.length() ≡ ys.length() and ys.length() ≡ zs.length() and i ≽ 0 and i ≺ xs.length() and zs.at(i) ≡ 0\n\
          }",
     );
@@ -196,7 +196,7 @@ fn and_rhs_propagates_equal_length_facts_for_at_proof() {
 #[test]
 fn and_rhs_propagates_mutable_list_equal_length_when_unmutated() {
     assert_accepts_en(
-        "fn mut_same_len(mut list<int> xs, mut list<int> ys, int i) → bool {\n\
+        "fn mut_same_len(mut list<signed> xs, mut list<signed> ys, signed i) → bool {\n\
              return xs.length() ≡ ys.length() and i ≽ 0 and i ≺ xs.length() and ys.at(i) ≡ 0\n\
          }",
     );
@@ -268,22 +268,22 @@ fn and_rhs_invalidates_field_when_lhs_mutates_via_method_alias_or_root_rebind() 
 #[test]
 fn and_rhs_invalidates_equal_length_when_lhs_mutates_either_list() {
     assert_rejects_with_id_en(
-        "fn push_one(mut list<int> xs) → bool {\n\
+        "fn push_one(mut list<signed> xs) → bool {\n\
              xs.append(1)\n\
              return true\n\
          }\n\
-         fn bad_xs(mut list<int> xs, list<int> ys, int i) → bool {\n\
+         fn bad_xs(mut list<signed> xs, list<signed> ys, signed i) → bool {\n\
              return xs.length() ≡ ys.length() and push_one(mut xs) and i ≽ 0 and i ≺ xs.length() and ys.at(i) ≡ 0\n\
          }",
         DiagnosticId::FailableCallRequiresHandler,
     );
 
     assert_rejects_with_id_en(
-        "fn push_one(mut list<int> ys) → bool {\n\
+        "fn push_one(mut list<signed> ys) → bool {\n\
              ys.append(1)\n\
              return true\n\
          }\n\
-         fn bad_ys(list<int> xs, mut list<int> ys, int i) → bool {\n\
+         fn bad_ys(list<signed> xs, mut list<signed> ys, signed i) → bool {\n\
              return xs.length() ≡ ys.length() and i ≽ 0 and i ≺ xs.length() and push_one(mut ys) and ys.at(i) ≡ 0\n\
          }",
         DiagnosticId::FailableCallRequiresHandler,
@@ -296,7 +296,7 @@ fn and_rhs_field_and_equal_length_facts_do_not_leak_after_expression() {
         "class Box {\n\
              let string ∪ none s\n\
          }\n\
-         fn bad(Box b) → int {\n\
+         fn bad(Box b) → signed {\n\
              let bool ok ← b.s ≢ null and b.s.length() ≻ 0\n\
              if ok { return 0 }\n\
              return b.s.length()\n\
@@ -305,7 +305,7 @@ fn and_rhs_field_and_equal_length_facts_do_not_leak_after_expression() {
     );
 
     assert_rejects_with_id_en(
-        "fn bad(list<int> xs, list<int> ys, int i) → int {\n\
+        "fn bad(list<signed> xs, list<signed> ys, signed i) → signed {\n\
              let bool ok ← xs.length() ≡ ys.length() and true\n\
              if ok and i ≽ 0 and i ≺ xs.length() {\n\
                  return ys.at(i)\n\
@@ -322,7 +322,7 @@ fn and_rhs_field_and_equal_length_facts_do_not_leak_after_expression() {
 fn while_exit_narrows_nullable_binding_after_normal_exit() {
     assert_accepts_en(
         "fn get_str() → string ∪ none { return \"ok\" }\n\
-         fn wait_str() → int {\n\
+         fn wait_str() → signed {\n\
              mut string ∪ none s ← get_str()\n\
              while s ≡ null {\n\
                  s ← get_str()\n\
@@ -336,7 +336,7 @@ fn while_exit_narrows_nullable_binding_after_normal_exit() {
 fn while_exit_narrows_disjunction_condition_after_normal_exit() {
     assert_accepts_en(
         "fn get_str() → string ∪ none { return \"ok\" }\n\
-         fn wait_both() → int {\n\
+         fn wait_both() → signed {\n\
              mut string ∪ none a ← get_str()\n\
              mut string ∪ none b ← get_str()\n\
              while a ≡ null or b ≡ null {\n\
@@ -351,7 +351,7 @@ fn while_exit_narrows_disjunction_condition_after_normal_exit() {
 #[test]
 fn while_exit_propagates_negated_range_bound_for_bounds_proof() {
     assert_accepts_en(
-        "fn after_loop(list<int> xs, mut int i) → int {\n\
+        "fn after_loop(list<signed> xs, mut signed i) → signed {\n\
              while i ≺ 10 {\n\
                  i ← i + 1\n\
              }\n\
@@ -363,7 +363,7 @@ fn while_exit_propagates_negated_range_bound_for_bounds_proof() {
     );
 
     let seen = reads_en(
-        "fn after_loop(int n, mut int i) → int {\n\
+        "fn after_loop(signed n, mut signed i) → signed {\n\
              while i ≺ n {\n\
                  i ← i + 1\n\
              }\n\
@@ -391,8 +391,8 @@ fn while_exit_propagates_negated_range_bound_for_bounds_proof() {
 #[test]
 fn while_exit_narrows_immutable_union_type_test_after_normal_exit() {
     assert_accepts_en(
-        "fn ensure_int(int ∪ string x) → int {\n\
-             while x ⊭ int {\n\
+        "fn ensure_int(signed ∪ string x) → signed {\n\
+             while x ⊭ signed {\n\
                  return 0\n\
              }\n\
              return x + 1\n\
@@ -404,10 +404,10 @@ fn while_exit_narrows_immutable_union_type_test_after_normal_exit() {
 fn while_exit_inner_loop_or_do_break_does_not_suppress_outer_negation() {
     assert_accepts_en(
         "fn get_str() → string ∪ none { return \"ok\" }\n\
-         fn inner_while_break(bool stop) → int {\n\
+         fn inner_while_break(bool stop) → signed {\n\
              mut string ∪ none s ← get_str()\n\
              while s ≡ null {\n\
-                 mut int k ← 0\n\
+                 mut signed k ← 0\n\
                  while k ≺ 3 {\n\
                      if stop { break }\n\
                      k ← k + 1\n\
@@ -416,7 +416,7 @@ fn while_exit_inner_loop_or_do_break_does_not_suppress_outer_negation() {
              }\n\
              return s.length()\n\
          }\n\
-         fn inner_for_break(bool stop) → int {\n\
+         fn inner_for_break(bool stop) → signed {\n\
              mut string ∪ none s ← get_str()\n\
              while s ≡ null {\n\
                  for range 0 ‥ 3 let k {\n\
@@ -426,7 +426,7 @@ fn while_exit_inner_loop_or_do_break_does_not_suppress_outer_negation() {
              }\n\
              return s.length()\n\
          }\n\
-         fn inner_do_break(bool stop) → int {\n\
+         fn inner_do_break(bool stop) → signed {\n\
              mut string ∪ none s ← get_str()\n\
              while s ≡ null {\n\
                  do {\n\
@@ -443,7 +443,7 @@ fn while_exit_inner_loop_or_do_break_does_not_suppress_outer_negation() {
 fn while_exit_rejects_narrowing_when_body_can_break() {
     assert_rejects_with_id_en(
         "fn get_str() → string ∪ none { return \"ok\" }\n\
-         fn bad(bool stop) → int {\n\
+         fn bad(bool stop) → signed {\n\
              mut string ∪ none s ← get_str()\n\
              while s ≡ null {\n\
                  if stop { break }\n\
@@ -459,7 +459,7 @@ fn while_exit_rejects_narrowing_when_body_can_break() {
 fn while_exit_rejects_narrowing_when_catch_can_break_outer_while() {
     assert_rejects_with_id_en(
         "fn may_fail() → string ∪ none ⇥ string { return \"ok\" }\n\
-         fn bad() → int {\n\
+         fn bad() → signed {\n\
              mut string ∪ none s ← null\n\
              while s ≡ null {\n\
                  do {\n\
@@ -477,7 +477,7 @@ fn while_exit_rejects_narrowing_when_catch_can_break_outer_while() {
 #[test]
 fn while_exit_rejects_range_fact_when_body_can_break() {
     assert_rejects_with_id_en(
-        "fn bad(list<int> xs, mut int i, bool done) → int {\n\
+        "fn bad(list<signed> xs, mut signed i, bool done) → signed {\n\
              while i ≺ 10 {\n\
                  if done { break }\n\
                  i ← i + 1\n\
@@ -494,8 +494,8 @@ fn while_exit_rejects_range_fact_when_body_can_break() {
 #[test]
 fn while_exit_rejects_union_type_narrowing_when_body_can_break() {
     assert_rejects_with_id_en(
-        "fn bad(int ∪ string x, bool stop) → int {\n\
-             while x ⊭ int {\n\
+        "fn bad(signed ∪ string x, bool stop) → signed {\n\
+             while x ⊭ signed {\n\
                  if stop { break }\n\
                  return 0\n\
              }\n\
@@ -509,7 +509,7 @@ fn while_exit_rejects_union_type_narrowing_when_body_can_break() {
 fn while_exit_invalidates_fact_on_later_store_and_drops_preloop_fact_mutated_in_body() {
     assert_rejects_with_id_en(
         "fn get_str() → string ∪ none { return \"ok\" }\n\
-         fn bad_later_store() → int {\n\
+         fn bad_later_store() → signed {\n\
              mut string ∪ none s ← get_str()\n\
              while s ≡ null {\n\
                  s ← get_str()\n\
@@ -522,7 +522,7 @@ fn while_exit_invalidates_fact_on_later_store_and_drops_preloop_fact_mutated_in_
 
     assert_rejects_with_id_en(
         "fn get_str() → string ∪ none { return \"ok\" }\n\
-         fn bad_mutated_preloop(bool flag) → int {\n\
+         fn bad_mutated_preloop(bool flag) → signed {\n\
              mut string ∪ none s ← get_str()\n\
              if s ≢ null {\n\
                  while flag {\n\

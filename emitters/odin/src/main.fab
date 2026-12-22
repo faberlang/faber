@@ -137,7 +137,7 @@ main {
     # Shape check 1: the root must be an `(artifact ...)` list with a child
     # after the head symbol. A mismatch refuses under the `artifact` shape,
     # a fixed label consumers can match instead of parsing prose.
-    let list<int> root_kids ← sexp.kids_of(tree, tree.root)
+    let list<signed> root_kids ← sexp.kids_of(tree, tree.root)
 
     if root_kids.length() ≺ 2 or ¬sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
         protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
@@ -147,14 +147,14 @@ main {
     # HIR schema 167 moved the range direction and kind fields and removed
     # the legacy output expression. Refuse other schema versions before any
     # positional decoding so a future artifact cannot be miscompiled.
-    let int header_id ← hir.find_child_by_tag(tree, tree.root, "header")
+    let signed header_id ← hir.find_child_by_tag(tree, tree.root, "header")
 
     if header_id ≺ 0 {
         protocol.write_refusal("refusal", "schema", "odin_schema_error", "hir", "missing HIR schema header")
         process.exit_process(65)
     }
 
-    let list<int> header_kids ← sexp.kids_of(tree, header_id)
+    let list<signed> header_kids ← sexp.kids_of(tree, header_id)
 
     if header_kids.length() ≢ 3 or hir.parse_int_atom(tree, header_kids[1]) ≢ 169 {
         protocol.write_refusal("refusal", "schema", "odin_schema_error", "hir", "unsupported HIR schema version (expected 169)")
@@ -164,8 +164,8 @@ main {
     # Shape check 2: the artifact must carry both a `type-table` and a
     # `module`. `find_child_by_tag` scans child lists for a head symbol and
     # returns -1 instead of throwing, so `≺ 0` means "absent".
-    let int tt_id ← hir.find_child_by_tag(tree, tree.root, "type-table")
-    let int mod_id ← hir.find_child_by_tag(tree, tree.root, "module")
+    let signed tt_id ← hir.find_child_by_tag(tree, tree.root, "type-table")
+    let signed mod_id ← hir.find_child_by_tag(tree, tree.root, "module")
 
     if tt_id ≺ 0 or mod_id ≺ 0 {
         protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "missing type-table or module section in HIR artifact")
@@ -174,7 +174,7 @@ main {
 
     # Shape check 3: the type table must contain a `(types ...)` list. All
     # three shape refusals exit 65, "input data was not usable".
-    let int types_list_id ← hir.find_child_by_tag(tree, tt_id, "types")
+    let signed types_list_id ← hir.find_child_by_tag(tree, tt_id, "types")
 
     if types_list_id ≺ 0 {
         protocol.write_refusal("refusal", "schema", "odin_schema_error", "type-table", "missing (types ...) list in type-table")
@@ -186,8 +186,8 @@ main {
     # `1 ‥ n` is a half-open range — 1 inclusive, n exclusive — mirroring
     # the exclusive bound of `for range`. Type ids then index this list,
     # keeping id N aligned with the N-th declared type.
-    let list<int> raw_type_kids ← sexp.kids_of(tree, types_list_id)
-    mut list<int> type_nodes ← []
+    let list<signed> raw_type_kids ← sexp.kids_of(tree, types_list_id)
+    mut list<signed> type_nodes ← []
 
     for range 1 ‥ raw_type_kids.length() let ti {
         type_nodes.append(raw_type_kids[ti])

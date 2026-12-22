@@ -29,9 +29,9 @@ import from "./mir"
 
 import from "./protocol"
 
-const int HIR_SCHEMA = 169
+const signed HIR_SCHEMA = 169
 
-const int MIR_SCHEMA = 2
+const signed MIR_SCHEMA = 2
 
 main {
     let list<string> args ← process.argv()
@@ -110,38 +110,38 @@ main {
         process.exit_process(65)
     }
 
-    let list<int> hroot_kids ← sexp.kids_of(htree, htree.root)
+    let list<signed> hroot_kids ← sexp.kids_of(htree, htree.root)
 
     if hroot_kids.length() ≺ 2 or ¬sexp.is_symbol(htree, hroot_kids[0]) or sexp.text(htree, hroot_kids[0]) ≢ "artifact" {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
         process.exit_process(65)
     }
 
-    let int hheader ← mir.find_child_by_tag(htree, htree.root, "header")
-    let list<int> hheader_kids ← when hheader ≽ 0 then sexp.kids_of(htree, hheader) else []
+    let signed hheader ← mir.find_child_by_tag(htree, htree.root, "header")
+    let list<signed> hheader_kids ← when hheader ≽ 0 then sexp.kids_of(htree, hheader) else []
 
     if hheader ≺ 0 or hheader_kids.length() ≺ 2 or mir.parse_int_atom(htree, hheader_kids[1]) ≢ HIR_SCHEMA {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "hir-header", "expected HIR schema version §"(HIR_SCHEMA))
         process.exit_process(65)
     }
 
-    let int tt_id ← mir.find_child_by_tag(htree, htree.root, "type-table")
+    let signed tt_id ← mir.find_child_by_tag(htree, htree.root, "type-table")
 
     if tt_id ≺ 0 {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "artifact", "missing type-table section in HIR artifact")
         process.exit_process(65)
     }
 
-    let int types_list_id ← mir.find_child_by_tag(htree, tt_id, "types")
+    let signed types_list_id ← mir.find_child_by_tag(htree, tt_id, "types")
 
     if types_list_id ≺ 0 {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "type-table", "missing (types ...) list in type-table")
         process.exit_process(65)
     }
 
-    let int indices_list_id ← mir.find_child_by_tag(htree, tt_id, "indices")
-    let list<int> type_nodes ← mir.extract_list_tail(htree, types_list_id)
-    let list<int> index_nodes ← mir.extract_list_tail(htree, indices_list_id)
+    let signed indices_list_id ← mir.find_child_by_tag(htree, tt_id, "indices")
+    let list<signed> type_nodes ← mir.extract_list_tail(htree, types_list_id)
+    let list<signed> index_nodes ← mir.extract_list_tail(htree, indices_list_id)
     let list<string> interner ← mir.extract_interner(htree, htree.root)
     let list<string> display_tokens ← mir.extract_display_tokens(htree, htree.root)
 
@@ -156,36 +156,36 @@ main {
         process.exit_process(65)
     }
 
-    let list<int> mroot_kids ← sexp.kids_of(mtree, mtree.root)
+    let list<signed> mroot_kids ← sexp.kids_of(mtree, mtree.root)
 
     if mroot_kids.length() ≺ 2 or ¬sexp.is_symbol(mtree, mroot_kids[0]) or sexp.text(mtree, mroot_kids[0]) ≢ "mir" {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir", "expected top-level (mir ...) document")
         process.exit_process(65)
     }
 
-    let int mschema ← mir.find_child_by_tag(mtree, mtree.root, "schema")
-    let list<int> mschema_kids ← when mschema ≽ 0 then sexp.kids_of(mtree, mschema) else []
+    let signed mschema ← mir.find_child_by_tag(mtree, mtree.root, "schema")
+    let list<signed> mschema_kids ← when mschema ≽ 0 then sexp.kids_of(mtree, mschema) else []
 
     if mschema ≺ 0 or mschema_kids.length() ≺ 2 or mir.parse_int_atom(mtree, mschema_kids[1]) ≢ MIR_SCHEMA {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir-schema", "expected MIR schema version §"(MIR_SCHEMA))
         process.exit_process(65)
     }
 
-    let int prog_wrap ← mir.find_child_by_tag(mtree, mtree.root, "program")
+    let signed prog_wrap ← mir.find_child_by_tag(mtree, mtree.root, "program")
 
     if prog_wrap ≺ 0 {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir", "missing (program ...) section in MIR document")
         process.exit_process(65)
     }
 
-    let list<int> prog_kids ← sexp.kids_of(mtree, prog_wrap)
+    let list<signed> prog_kids ← sexp.kids_of(mtree, prog_wrap)
 
     if prog_kids.length() ≺ 2 {
         protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir", "malformed (program ...) section in MIR document")
         process.exit_process(65)
     }
 
-    let int program_node ← prog_kids[1]
+    let signed program_node ← prog_kids[1]
     let basic_emitter.BasicEmitter emitter_inst ← basic_emitter.new_emitter(htree, type_nodes, index_nodes, interner, display_tokens[0], display_tokens[1], mtree)
     let string code ← emitter_inst.emit_program(program_node)
 

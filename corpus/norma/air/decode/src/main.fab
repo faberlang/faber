@@ -168,7 +168,7 @@ main {
         assert ir.un_op_name(ir.UnOp.Neg) ≡ "neg"
         assert ir.bin_op_name(ir.BinOp.Add) ≡ "add"
         assert ir.tensor_op_name(variant ir.TensorOp.MatMul) ≡ "matmul"
-        let int ∪ none ar ← ir.tensor_op_fixed_arity(variant ir.TensorOp.MatMul)
+        let signed ∪ none ar ← ir.tensor_op_fixed_arity(variant ir.TensorOp.MatMul)
         assert ar ≢ null and ar ≡ 2
         assert ir.attention_policy_name(ir.AttentionPolicy.Causal) ≡ "causal"
         assert ir.scatter_policy_name(ir.ScatterPolicy.Sum) ≡ "sum"

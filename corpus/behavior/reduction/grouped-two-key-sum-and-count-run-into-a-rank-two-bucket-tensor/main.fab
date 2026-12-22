@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio buckets(tensor<f64, [5]> xs, tensor<numerus, [5]> rows, tensor<numerus, [5]> cols) → tensor<f64, [2, 3]> {
+functio buckets(tensor<f64, [5]> xs, tensor<signatus, [5]> rows, tensor<signatus, [5]> cols) → tensor<f64, [2, 3]> {
     redde reducta via summa ex xs apud [i] pro [rows[i], cols[i]] sit v {
         redde v
     }
 }
 
-functio counts(tensor<f64, [5]> xs, tensor<numerus, [5]> rows, tensor<numerus, [5]> cols) → tensor<numerus, [2, 3]> {
+functio counts(tensor<f64, [5]> xs, tensor<signatus, [5]> rows, tensor<signatus, [5]> cols) → tensor<signatus, [2, 3]> {
     redde reducta via numeratio ex xs apud [i] pro [rows[i], cols[i]] sit v {
         redde v ≻ 0.0
     }
@@ -23,13 +23,13 @@ functio counts(tensor<f64, [5]> xs, tensor<numerus, [5]> rows, tensor<numerus, [
 incipit {
     sit lista<f64> xs_data ← [1.0, 2.0, 4.0, 8.0, 16.0]
     sit tensor<f64, [5]> xs ← xs_data ↦ tensor<f64, [5]>
-    sit lista<numerus> rows_data ← [0, 1, 0, 1, 1]
-    sit tensor<numerus, [5]> rows ← rows_data ↦ tensor<numerus, [5]>
-    sit lista<numerus> cols_data ← [2, 0, 2, 1, 0]
-    sit tensor<numerus, [5]> cols ← cols_data ↦ tensor<numerus, [5]>
+    sit lista<signatus> rows_data ← [0, 1, 0, 1, 1]
+    sit tensor<signatus, [5]> rows ← rows_data ↦ tensor<signatus, [5]>
+    sit lista<signatus> cols_data ← [2, 0, 2, 1, 0]
+    sit tensor<signatus, [5]> cols ← cols_data ↦ tensor<signatus, [5]>
     sit tensor<f64, [2, 3]> grid ← buckets(xs, rows, cols)
     console.out ⇇ "§\n"(grid)
-    sit tensor<numerus, [2, 3]> tally ← counts(xs, rows, cols)
+    sit tensor<signatus, [2, 3]> tally ← counts(xs, rows, cols)
     console.out ⇇ "§\n"(tally)
 }
 

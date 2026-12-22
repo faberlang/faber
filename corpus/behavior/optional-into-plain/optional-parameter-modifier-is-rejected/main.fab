@@ -6,13 +6,13 @@ diagnostics = ["E1889"]
 +++ faber
 importa ex "norma:console"
 
-functio describe(numerus x sponte) → textus {
+functio describe(signatus x sponte) → textus {
     si x est nihil tunc redde "absens"
 
     redde "§"(x)
 }
 
-functio relay(numerus ∪ nihil y) → textus {
+functio relay(signatus ∪ nihil y) → textus {
     redde describe(y)
 }
 

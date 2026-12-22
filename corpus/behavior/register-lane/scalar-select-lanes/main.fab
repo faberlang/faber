@@ -9,7 +9,7 @@ import from "norma:console"
 
 main {
     let vector<bool, [4]> mask ← [false, true, false, true] ↦ vector<bool, [4]>
-    let vector<int, [4]> values ← [1, 2, 3, 4] ↦ vector<int, [4]>
+    let vector<signed, [4]> values ← [1, 2, 3, 4] ↦ vector<signed, [4]>
     console.out ⇇ "§\n"(when mask then 7 else 8)
     console.out ⇇ "§\n"(when mask then 7 else values)
     console.out ⇇ "§\n"(when mask then values else 8)

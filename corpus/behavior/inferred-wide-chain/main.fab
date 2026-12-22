@@ -10,76 +10,76 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn g(int x, int y, int frame, int seed) → u32 {
+fn g(signed x, signed y, signed frame, signed seed) → u32 {
     return (seed + frame * 31 + x * 17 + y * 7) ↦ u32 ⊥ 0
 }
 
-fn f(int frame, int width, int seed) → int {
+fn f(signed frame, signed width, signed seed) → signed {
     return (frame * 3 + seed) % width.maximum(8)
 }
 
-fn d(int a, int b, int c) → int {
+fn d(signed a, signed b, signed c) → signed {
     return (a * 3 + b) / c
 }
 
-fn r(int a, int b, int c) → int {
+fn r(signed a, signed b, signed c) → signed {
     return (a * 3 + b) % c
 }
 
-fn mask(int a, int b, int c) → int {
+fn mask(signed a, signed b, signed c) → signed {
     return (a * 3 + b) ∧ c
 }
 
-fn nested(int a, int b, int c) → int {
+fn nested(signed a, signed b, signed c) → signed {
     return ((a * 3 + b) / c + a) % c
 }
 
-fn xor_mask(int a, int b, int c) → int {
+fn xor_mask(signed a, signed b, signed c) → signed {
     return ((a * 3 + b) ⊻ c) ∧ 255
 }
 
-fn or_mask(int a, int b, int c) → int {
+fn or_mask(signed a, signed b, signed c) → signed {
     return ((a * 3 + b) ∨ c) ∧ 255
 }
 
-fn inverted(int a, int b, int c) → int {
+fn inverted(signed a, signed b, signed c) → signed {
     return (∼(a * 3 + b)) % c
 }
 
-fn shifted(int a, int b, int c) → int {
+fn shifted(signed a, signed b, signed c) → signed {
     return ((a * 3 + b) ⇐ 2) % c
 }
 
-fn shifted_right(int a, int b, int c) → int {
+fn shifted_right(signed a, signed b, signed c) → signed {
     return (a * 3 + b) ⇒ c
 }
 
-fn scaled(int a, int b, int c) → int {
+fn scaled(signed a, signed b, signed c) → signed {
     return ((a * b / (((c ∨ 1) % 256) + 512)) * 256) % 97
 }
 
-fn selected(int a, int b, int c) → int {
+fn selected(signed a, signed b, signed c) → signed {
     return ((when a ≺ 0 then b * 2 - 1 else b * 2 - 2) + b * 3) % c
 }
 
-fn chosen(bool pick, int a, int c) → int {
+fn chosen(bool pick, signed a, signed c) → signed {
     return (when pick then a * 2 + 1 else (a * 2 + 1) / c) % 11
 }
 
-fn flag(int a) → bool {
+fn flag(signed a) → bool {
     console.out ⇇ "§\n"(a)
     return a ≺ 0
 }
 
-fn selected_effect(int a, int b) → int {
+fn selected_effect(signed a, signed b) → signed {
     return (when flag(a) then b * 2 - 1 else b * 2 - 2) % 11
 }
 
-fn remainder_sign(int a, int b, int c) → int {
+fn remainder_sign(signed a, signed b, signed c) → signed {
     return ((c ∨ 1) % 2) * ((a.minimum(0) * b.minimum(0)) * -2)
 }
 
-fn bit_sign(int a, int b, int c) → int {
+fn bit_sign(signed a, signed b, signed c) → signed {
     return ((c % 2) ∨ 0) * ((a.minimum(0) * b.minimum(0)) * -2)
 }
 

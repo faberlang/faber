@@ -45,15 +45,15 @@ import from "norma:console"
 
 main {
     let float pi ← 3.7
-    let int truncated ← pi ↦ int via trunc
+    let signed truncated ← pi ↦ signed via trunc
     console.out ⇇ "§\n"(truncated)
     let bool fromFractus ← pi ↦ bool
     console.out ⇇ "§\n"(fromFractus)
-    let int count ← 42
+    let signed count ← 42
     let bool fromNumerus ← count ↦ bool
     console.out ⇇ "§\n"(fromNumerus)
     let bool flag ← true
-    let int asInt ← flag ↦ int
+    let signed asInt ← flag ↦ signed
     let float asFloat ← flag ↦ float
     console.out ⇇ "§\n"(asInt)
     console.out ⇇ "§\n"(asFloat)

@@ -138,9 +138,9 @@ fn malformed_ranges_are_refused_in_en() {
 
 #[test]
 fn a_range_does_not_displace_the_size_argument_of_other_heads() {
-    // `list<int, size 4>` style arguments stay types and sizes; only `lo‥hi` is a
+    // `list<signed, size 4>` style arguments stay types and sizes; only `lo‥hi` is a
     // range slot.
-    let result = parse_ok_la("sit lista<numerus> xs ← [1, 2]\n");
+    let result = parse_ok_la("sit lista<signatus> xs ← [1, 2]\n");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(decl) = &program.statements[0].kind else {
         panic!("expected a binding");
@@ -172,11 +172,11 @@ fn list_args(source: &str) -> Vec<GenericArgExpr> {
 fn a_range_after_size_is_a_sized_range_on_a_list() {
     for (source, kind) in [
         (
-            "sit lista<numerus, magnitudo 1…8> xs ← [1]\n",
+            "sit lista<signatus, magnitudo 1…8> xs ← [1]\n",
             RangeKind::Inclusive,
         ),
         (
-            "sit lista<numerus, magnitudo 1‥8> xs ← [1]\n",
+            "sit lista<signatus, magnitudo 1‥8> xs ← [1]\n",
             RangeKind::Exclusive,
         ),
     ] {
@@ -197,7 +197,7 @@ fn a_range_after_size_is_a_sized_range_on_a_list() {
 
 #[test]
 fn a_bare_range_on_a_list_is_not_sized() {
-    let args = list_args("sit lista<numerus, 1…8> xs ← [1]\n");
+    let args = list_args("sit lista<signatus, 1…8> xs ← [1]\n");
     let GenericArgExpr::Range(range) = &args[1] else {
         panic!("expected a range slot: {:?}", args[1]);
     };
@@ -206,7 +206,7 @@ fn a_bare_range_on_a_list_is_not_sized() {
 
 #[test]
 fn size_before_a_single_count_is_a_lift_not_a_range() {
-    let args = list_args("sit lista<numerus, magnitudo 4> xs ← [1]\n");
+    let args = list_args("sit lista<signatus, magnitudo 4> xs ← [1]\n");
     assert!(matches!(args[1], GenericArgExpr::Size(_)), "{:?}", args[1]);
 }
 
@@ -233,7 +233,7 @@ impl KeywordPack for EnRangePack {
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
         match text {
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             "list" => Some("lista"),
             "trapping" => Some("exactus"),
             "saturating" => Some("saturatus"),
@@ -364,19 +364,19 @@ fn spaced_and_tight_policy_ranges_parse_the_same_in_en() {
 fn spaced_and_tight_list_size_ranges_parse_the_same_in_la() {
     for (source, kind_want) in [
         (
-            "sit lista<numerus, magnitudo 1…8> xs ← [1]\n",
+            "sit lista<signatus, magnitudo 1…8> xs ← [1]\n",
             RangeKind::Inclusive,
         ),
         (
-            "sit lista<numerus, magnitudo 1 … 8> xs ← [1]\n",
+            "sit lista<signatus, magnitudo 1 … 8> xs ← [1]\n",
             RangeKind::Inclusive,
         ),
         (
-            "sit lista<numerus, magnitudo 1‥8> xs ← [1]\n",
+            "sit lista<signatus, magnitudo 1‥8> xs ← [1]\n",
             RangeKind::Exclusive,
         ),
         (
-            "sit lista<numerus, magnitudo 1 ‥ 8> xs ← [1]\n",
+            "sit lista<signatus, magnitudo 1 ‥ 8> xs ← [1]\n",
             RangeKind::Exclusive,
         ),
     ] {
@@ -397,10 +397,22 @@ fn spaced_and_tight_list_size_ranges_parse_the_same_in_la() {
 #[test]
 fn spaced_and_tight_list_size_ranges_parse_the_same_in_en() {
     for (source, kind_want) in [
-        ("let list<int, size 1…8> xs ← [1]\n", RangeKind::Inclusive),
-        ("let list<int, size 1 … 8> xs ← [1]\n", RangeKind::Inclusive),
-        ("let list<int, size 1‥8> xs ← [1]\n", RangeKind::Exclusive),
-        ("let list<int, size 1 ‥ 8> xs ← [1]\n", RangeKind::Exclusive),
+        (
+            "let list<signed, size 1…8> xs ← [1]\n",
+            RangeKind::Inclusive,
+        ),
+        (
+            "let list<signed, size 1 … 8> xs ← [1]\n",
+            RangeKind::Inclusive,
+        ),
+        (
+            "let list<signed, size 1‥8> xs ← [1]\n",
+            RangeKind::Exclusive,
+        ),
+        (
+            "let list<signed, size 1 ‥ 8> xs ← [1]\n",
+            RangeKind::Exclusive,
+        ),
     ] {
         let (lo, hi, kind) = policy_range(parse_en(source), source);
         assert_eq!(literal(&lo), 1, "{source}");

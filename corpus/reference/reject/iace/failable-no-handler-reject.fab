@@ -23,13 +23,13 @@ import from "norma:console"
 # with `do { } catch err { }`, uses a `⊥ default`, nor declares `⇥ E` — so the
 # checker rejects the file with SEM011:failable_call_requires_handler.
 
-fn f(int n) → int ⇥ string {
+fn f(signed n) → signed ⇥ string {
     if n ≡ 0 then throw "zero"
 
     return n
 }
 
-fn h() → int {
+fn h() → signed {
     return f(1)
 }
 

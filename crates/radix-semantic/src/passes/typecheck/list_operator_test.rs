@@ -14,8 +14,8 @@ fn numeric_list_multiplication_is_broadcast_not_repetition() {
     // count. A2 supplies the elementwise lowering; A1 only admits its type.
     let fixture = analyze_ok_la(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2]
-    sit lista<numerus> scaled ← xs * 3
+    sit lista<signatus> xs ← [1, 2]
+    sit lista<signatus> scaled ← xs * 3
     nota scaled
 }",
     );
@@ -65,7 +65,7 @@ fn numeric_list_operator_law_is_localized_in_en_and_la() {
 #[test]
 fn numeric_list_operator_law_uses_rust_semantic_pipeline() {
     let result = crate::test_support::analyze_source_for_target_la(
-        "functio addita(lista<numerus> a, lista<numerus> b) → lista<numerus> { redde a + b }",
+        "functio addita(lista<signatus> a, lista<signatus> b) → lista<signatus> { redde a + b }",
         Target::HirRust,
     );
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
@@ -144,7 +144,7 @@ fn list_bits_whole_equality_only_is_localized_in_en_and_la() {
 // never an `invalid MIR` failure at run time.
 #[test]
 fn approx_over_non_numeric_lists_is_a_named_check_error() {
-    for (element, glyph) in [("textus", "≈"), ("bivalens", "≉"), ("lista<numerus>", "≈")] {
+    for (element, glyph) in [("textus", "≈"), ("bivalens", "≉"), ("lista<signatus>", "≈")] {
         assert_rejects_with_id_la(
             &format!(
                 r"functio near(lista<{element}> a, lista<{element}> b) → bivalens {{
@@ -180,7 +180,7 @@ fn approx_requires_numeric_operands_is_localized_in_every_pack() {
 fn numeric_list_comparison_capacity_mismatch_adds_no_scalar_operand_diagnostic() {
     for glyph in ["≺", "≅"] {
         let source = format!(
-            "functio mismatched(lista<numerus, magnitudo 4> a, lista<numerus, magnitudo 8> b) → lista<bivalens, magnitudo 4> {{
+            "functio mismatched(lista<signatus, magnitudo 4> a, lista<signatus, magnitudo 8> b) → lista<bivalens, magnitudo 4> {{
     redde a {glyph} b
 }}"
         );

@@ -4,6 +4,6 @@ diagnostics = ["E1666"]
 
 +++ faber
 main {
-    let list<int, [4]> a ← [1]
-    let map<string, list<int, [4]>> m ← map<string, list<int, [4]>> { "k" = a }
+    let list<signed, [4]> a ← [1]
+    let map<string, list<signed, [4]>> m ← map<string, list<signed, [4]>> { "k" = a }
 }

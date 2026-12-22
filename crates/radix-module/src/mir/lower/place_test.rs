@@ -30,7 +30,7 @@ fn pick(tf32[4, 6] input, mut tf32[4, 6] output) → void {
 }
 "#,
     );
-    assert!(dump.contains("%4 = _3 * const int 6"), "missing row stride multiply: {dump}");
+    assert!(dump.contains("%4 = _3 * const signed 6"), "missing row stride multiply: {dump}");
     assert!(dump.contains("%5 = %4 + _4"), "missing column add: {dump}");
     assert!(dump.contains("_1[%5] = _5"), "access must use one linear index: {dump}");
     assert!(!dump.contains("runtime collection tensor_get"), "{dump}");
@@ -84,9 +84,9 @@ fn pick(tf32[2, 3, 5] input, mut tf32[2, 3, 5] output) → void {
 }
 "#,
     );
-    assert!(dump.contains("%7 = _3 * const int 3"), "missing axis-1 stride: {dump}");
+    assert!(dump.contains("%7 = _3 * const signed 3"), "missing axis-1 stride: {dump}");
     assert!(dump.contains("%8 = %7 + _4"), "missing axis-1 add: {dump}");
-    assert!(dump.contains("%9 = %8 * const int 5"), "missing axis-2 stride: {dump}");
+    assert!(dump.contains("%9 = %8 * const signed 5"), "missing axis-2 stride: {dump}");
     assert!(dump.contains("%10 = %9 + _5"), "missing axis-2 add: {dump}");
     assert!(dump.contains("_1[%10] = _6"), "access must use one linear index: {dump}");
 }
@@ -146,7 +146,7 @@ fn pick(tf32[2, _, 5] input, mut tf32[2, _, 5] output) → void {
         "missing output runtime axis-1 extent: {dump}"
     );
     assert!(dump.contains("extent _0 axis 1"), "missing input runtime axis-1 extent: {dump}");
-    assert!(dump.contains("%13 = %12 * const int 5"), "literal axis-2 stride: {dump}");
+    assert!(dump.contains("%13 = %12 * const signed 5"), "literal axis-2 stride: {dump}");
     assert!(dump.contains("_1[%14] = _6"), "mixed-shape store uses one linear index: {dump}");
 }
 
@@ -167,12 +167,12 @@ fn bump(tf32[_] input, mut tf32[_] output) → void {
     }
 }
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
 main {
-    let int n ← runtime_extent(3)
+    let signed n ← runtime_extent(3)
     let tf32[4] fixed ← tf32[4] {}
     mut tf32[4] fixed_out ← tf32[4] {}
     let tf32[size n] sized ← tf32[size n] {}

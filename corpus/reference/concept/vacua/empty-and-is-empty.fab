@@ -32,7 +32,7 @@ import from "norma:console"
 #   Smoke asserts exit 0 only.
 
 main {
-    mut list<int> xs ← empty
+    mut list<signed> xs ← empty
     let bool vacant ← xs.is_empty()
     xs.append(1)
     console.out ⇇ "§ § §\n"(vacant, xs.is_empty(), xs.length())

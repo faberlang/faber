@@ -7,20 +7,20 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn least(int n) → int ∪ none {
+fn least(signed n) → signed ∪ none {
     return reduce via min from n ‥ 3 let k {
         return 10 - k
     }
 }
 
-fn least_wide(int start, int value) → int ∪ none {
+fn least_wide(signed start, signed value) → signed ∪ none {
     return reduce via min from start ‥ 2 let k {
         return value + k
     }
 }
 
 main {
-    let int maximum ← 9223372036854775807
+    let signed maximum ← 9223372036854775807
     console.out ⇇ "§\n"(least(0))
     console.out ⇇ "§\n"(least(3))
     console.out ⇇ "§\n"(least_wide(0, maximum))

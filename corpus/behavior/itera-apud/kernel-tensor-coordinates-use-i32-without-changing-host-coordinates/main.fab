@@ -15,7 +15,7 @@ functio device(tensor<f32, [2, 3]> src, i32 row, i32 col) → vacuum {
     }
 }
 
-functio host(tensor<f32, [2, 3]> src, numerus row, numerus col) → vacuum {
+functio host(tensor<f32, [2, 3]> src, signatus row, signatus col) → vacuum {
     itera ex src apud [i, j] sit v {
         sit bivalens row_matches ← i ≡ row
         sit bivalens col_matches ← j ≡ col

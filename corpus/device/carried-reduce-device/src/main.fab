@@ -71,8 +71,8 @@ main {
     stop_fold(xs, mut out)
     console.out ⇇ "§\n"( out[0])
 
-    let int rows ← 2
-    let int cols ← 2
+    let signed rows ← 2
+    let signed cols ← 2
     let size R ← rows
     let size C ← cols
     mut tensor<f32, [size R, size C]> xs2 ← tf32[size R, size C] {}

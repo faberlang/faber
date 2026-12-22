@@ -15,7 +15,7 @@ importa ex "norma:console"
 
 # A set sorts into a list; the set itself is unchanged.
 incipit {
-    varia copia<numerus> s ← vacua
+    varia copia<signatus> s ← vacua
     s.adde(7)
     s.adde(3)
     s.adde(5)

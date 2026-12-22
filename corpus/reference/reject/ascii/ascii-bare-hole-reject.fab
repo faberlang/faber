@@ -23,7 +23,7 @@ import from "norma:console"
 # =============================================================================
 # This exemplum intentionally fails to compile.
 
-fn f(ascii<_> xs) → int {
+fn f(ascii<_> xs) → signed {
     return 0
 }
 

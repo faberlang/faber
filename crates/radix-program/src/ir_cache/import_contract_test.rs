@@ -182,16 +182,16 @@ locale = "en"
 module geom
 
 @ public
-fn area(int w, int h) → int {
+fn area(signed w, signed h) → signed {
     return w * h
 }
 
 @ internal
-fn scale_factor() → int {
+fn scale_factor() → signed {
     return 2
 }
 
-fn private_helper() → int {
+fn private_helper() → signed {
     return 42
 }
 "#,
@@ -326,10 +326,10 @@ locale = "en"
 +++ faber
 @ public
 class Token {
-    let int id
+    let signed id
 }
 
-fn secret() → int {
+fn secret() → signed {
     return 7
 }
 "#,
@@ -372,7 +372,7 @@ import from "./left"
 import from "./right"
 
 main {
-    let int ? ← left.make_left().id + right.make_right().id
+    let signed ? ← left.make_left().id + right.make_right().id
 }
 "#,
     );
@@ -470,11 +470,11 @@ locale = "en"
 +++ faber
 @ public
 class Token {
-    let int id
+    let signed id
 }
 
 @ public
-fn newly_exported() → int {
+fn newly_exported() → signed {
     return 7
 }
 "#,
@@ -488,12 +488,12 @@ locale = "en"
 import from "./shared"
 
 @ public
-fn make_left() → int {
+fn make_left() → signed {
     return shared.newly_exported()
 }
 
 @ public
-fn extra_left() → int {
+fn extra_left() → signed {
     return 9
 }
 "#,
@@ -542,11 +542,11 @@ fn ambiguous_binding_and_missing_target_rejected_deterministically() {
     write_file(&root.join("faber.toml"), BASE_MANIFEST);
     write_file(
         &root.join("src/a/helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn one() → int { return 1 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn one() → signed { return 1 }\n",
     );
     write_file(
         &root.join("src/b/helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn two() → int { return 2 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn two() → signed { return 2 }\n",
     );
     write_file(
         &root.join("src/main.fab"),
@@ -600,7 +600,7 @@ main {
     write_file(&root2.join("faber.toml"), BASE_MANIFEST);
     write_file(
         &root2.join("src/helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn ok() → int { return 1 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn ok() → signed { return 1 }\n",
     );
     write_file(
         &root2.join("src/main.fab"),
@@ -663,7 +663,7 @@ fn template_aliases_and_relative_aliases_resolve_to_exact_identities() {
     let ext_template_dir = parent.path().join("ext_shared");
     write_file(
         &ext_template_dir.join("util.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn from_tpl() → int { return 9 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn from_tpl() → signed { return 9 }\n",
     );
     write_file(
         &root.join("faber.toml"),
@@ -685,11 +685,11 @@ locale = "en"
     );
     write_file(
         &root.join("src/sub/helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn sub_fn() → int { return 1 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn sub_fn() → signed { return 1 }\n",
     );
     write_file(
         &root.join("src/other/helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn other_fn() → int { return 2 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn other_fn() → signed { return 2 }\n",
     );
     write_file(
         &root.join("src/sub/main.fab"),
@@ -758,19 +758,19 @@ fn repeated_dot_helper_under_distinct_directories_never_collapses() {
     write_file(&root.join("faber.toml"), BASE_MANIFEST);
     write_file(
         &root.join("src/alpha/helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn who() → int { return 1 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn who() → signed { return 1 }\n",
     );
     write_file(
         &root.join("src/alpha/use_helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./helper\"\n\n@ public\nfn call() → int { return helper.who() }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./helper\"\n\n@ public\nfn call() → signed { return helper.who() }\n",
     );
     write_file(
         &root.join("src/beta/helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn who() → int { return 2 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn who() → signed { return 2 }\n",
     );
     write_file(
         &root.join("src/beta/use_helper.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./helper\"\n\n@ public\nfn call() → int { return helper.who() }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./helper\"\n\n@ public\nfn call() → signed { return helper.who() }\n",
     );
     write_file(
         &root.join("src/main.fab"),
@@ -882,7 +882,7 @@ main {
     write_file(&root2.join("faber.toml"), BASE_MANIFEST);
     write_file(
         &root2.join("src/client.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nclass Seal { let int n }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nclass Seal { let signed n }\n",
     );
     write_file(
         &root2.join("src/commands.fab"),
@@ -924,7 +924,7 @@ locale = "en"
 
 +++ faber
 @ public
-fn add_one(int x) → int {
+fn add_one(signed x) → signed {
     return x + 1
 }
 
@@ -1017,7 +1017,7 @@ fn newly_shadowed_library_is_detected_and_rejected() {
         "norma",
         "1.0.0",
         "shadow_probe",
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn val() → int { return 1 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn val() → signed { return 1 }\n",
     );
     write_file(&root.join("faber.toml"), BASE_MANIFEST);
     write_file(
@@ -1050,7 +1050,7 @@ fn newly_shadowed_library_is_detected_and_rejected() {
         "norma",
         "1.0.0",
         "shadow_probe",
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn val() → int { return 999 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn val() → signed { return 999 }\n",
     );
     let resolver_after =
         LibraryResolver::with_optional_home(Some(higher_home.path().to_path_buf()))

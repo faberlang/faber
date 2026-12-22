@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1114"]
 
 +++ faber
-functio win(vector<f32, [4]> v, numerus lo) → vector<f32, [2]> {
+functio win(vector<f32, [4]> v, signatus lo) → vector<f32, [2]> {
     sit vector<f32, [2]> w ← v[lo ‥ 3]
     redde w
 }

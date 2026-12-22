@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 functio rows(tensor<f32, [2, 3]> g) → tensor<f32, [2]> {
-    sit numerus k ← 1
+    sit signatus k ← 1
     redde g.summa(axis 1)
 }

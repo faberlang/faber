@@ -131,7 +131,7 @@ Paths are under `corpus/` unless noted.
 | locale-sealed record imports | `reject/importa/braced-field-latin-reject.fab`, `reject/importa/braced-field-english-reject-la.fab` |
 | mixed template-hole warning | `existing-home/scriptum/template-mixed-holes.fab` |
 | callable console output | `keyword/importa/selective-import-console-print.fab` |
-| sized numerics (bare `i32`, `u8`, `f32`) | `keyword/numerus/sized-numerus.fab`; wrapper-hole reject `numerus<_>` in `reject/numerus/numerus-hole-error.fab` and `inf` rejects in `reject/inf/` |
+| sized numerics (bare `i32`, `u8`, `f32`) | `keyword/numerus/sized-numerus.fab`; wrapper-hole reject `float<_>` in `reject/numerus/numerus-hole-error.fab` and `inf` rejects in `reject/inf/` |
 | unbounded integer `inf` | `existing-home/lista/literal-reuse.fab`, `reject/inf/inf-literal-range-error.fab` |
 | conversions (`↦`, `↤`, `via` hint) | `operator-group/conversion/conversio.fab`, `conversio/via/via-hint.fab`, `operator-group/conversion-assign/conversio-assign.fab` |
 | float to integer rounding (`via floor\|ceil\|half_even\|trunc`) | `operator-group/conversion/float-to-int-via.fab` (reject: `reject/conversion/float-to-int-reject.fab`) |
@@ -153,7 +153,7 @@ Paths are under `corpus/` unless noted.
 | Directory | Purpose |
 | --------- | ------- |
 | `operator/`, `operator-group/` | comparison, bitwise, optional-chain, function-type, metadata and other operator families |
-| `method/`, `type/` | compiler-owned `set`, `string`, `int`, `float` method and type surfaces (`type/lista/` and `type/tabula/` cover the collections) |
+| `method/`, `type/` | compiler-owned `set`, `string`, `signed`, `float` method and type surfaces (`type/lista/` and `type/tabula/` cover the collections) |
 | `concept/integratio/` | multi-construct happy paths |
 | `conversio/`, `operator-group/conversion/`, `operator-group/conversion-assign/` | conversions, casts and conversion-directed assignment |
 | `operator-group/assign/` | assignment operators |

@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn choose(int ∪ none n coalesce null, int increment coalesce 1) → int {
+fn choose(signed ∪ none n coalesce null, signed increment coalesce 1) → signed {
     return (n coalesce 10) + increment
 }
 

@@ -15,23 +15,23 @@ enum BlockHint {
 
 @ public
 class ValBinding {
-    let int val
+    let signed val
     let types.Ty ty
 }
 
 @ public
 union Constant {
     I8 {
-        int value
+        signed value
     },
     I16 {
-        int value
+        signed value
     },
     I32 {
-        int value
+        signed value
     },
     I64 {
-        int value
+        signed value
     },
     I128 {
         string value
@@ -155,107 +155,107 @@ union Op {
     },
     IntBin {
         IntBinOp op
-        int lhs
-        int rhs
+        signed lhs
+        signed rhs
     },
     IntBinOvf {
         IntOvfOp op
-        int lhs
-        int rhs
+        signed lhs
+        signed rhs
     },
     IntBinSat {
         IntSatOp op
-        int lhs
-        int rhs
+        signed lhs
+        signed rhs
     },
     FloatBin {
         FloatBinOp op
-        int lhs
-        int rhs
+        signed lhs
+        signed rhs
     },
     Fma {
-        int a
-        int b
-        int c
+        signed a
+        signed b
+        signed c
     },
     Bit {
         BitOp op
-        int lhs
-        int rhs
+        signed lhs
+        signed rhs
     },
     BitNot {
-        int val
+        signed val
     },
     Cmp {
         CmpOp op
-        int lhs
-        int rhs
+        signed lhs
+        signed rhs
     },
     Select {
-        int cond
-        int when_true
-        int when_false
+        signed cond
+        signed when_true
+        signed when_false
     },
     Convert {
         ConvertOp op
-        int src
+        signed src
         types.Ty dst
     },
     StackAddr {
-        int slot
+        signed slot
     },
     DataAddr {
-        int data
+        signed data
     },
     FuncAddr {
-        int func
+        signed func
     },
     PtrAdd {
-        int base
-        int offset
+        signed base
+        signed offset
     },
     Load {
-        int addr
-        int offset
+        signed addr
+        signed offset
         types.Ty ty
         types.MemFlags flags
     },
     Store {
-        int addr
-        int offset
-        int val
+        signed addr
+        signed offset
+        signed val
         types.MemFlags flags
     },
     Fence {
         Ordering ordering
     },
     MemCopy {
-        int dst
-        int src
-        int len
+        signed dst
+        signed src
+        signed len
     },
     MemZero {
-        int dst
-        int len
+        signed dst
+        signed len
     },
     Call {
-        int func
-        list<int> args
+        signed func
+        list<signed> args
     },
     CallImport {
-        int import_id
-        list<int> args
+        signed import_id
+        list<signed> args
     },
     CallIndirect {
-        int callee
+        signed callee
         types.Sig sig
-        list<int> args
+        list<signed> args
     },
     Atomic {
         AtomicOp op
-        int addr
-        int ∪ none val
-        int ∪ none expected
+        signed addr
+        signed ∪ none val
+        signed ∪ none expected
         Ordering ordering
     }
 }
@@ -268,43 +268,43 @@ class Inst {
 
 @ public
 class SwitchCase {
-    let int value
-    let int target
-    let list<int> args
+    let signed value
+    let signed target
+    let list<signed> args
 }
 
 @ public
 union Term {
     Jump {
-        int target
-        list<int> args
+        signed target
+        list<signed> args
     },
     Branch {
-        int cond
-        int then_bb
-        list<int> then_args
-        int else_bb
-        list<int> else_args
+        signed cond
+        signed then_bb
+        list<signed> then_args
+        signed else_bb
+        list<signed> else_args
     },
     Switch {
-        int val
+        signed val
         list<SwitchCase> cases
-        int default_bb
-        list<int> default_args
+        signed default_bb
+        list<signed> default_args
     },
     Return {
-        list<int> vals
+        list<signed> vals
     },
     Trap {
         types.TrapKind kind
-        int site
+        signed site
     },
     Unreachable
 }
 
 @ public
 class Block {
-    let int id
+    let signed id
     let BlockHint hint
     let list<ValBinding> params
     let list<Inst> insts

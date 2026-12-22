@@ -16,8 +16,8 @@ diagnostics = ["E0085"]
 check_only = true
 
 +++ faber
-fn value() → int {
-    let int answer ← 1 + # unfinished expression
+fn value() → signed {
+    let signed answer ← 1 + # unfinished expression
         2
     return answer
 }

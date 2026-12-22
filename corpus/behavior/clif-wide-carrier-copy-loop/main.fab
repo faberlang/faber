@@ -7,8 +7,8 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn loop_value(int seed, int count) → int {
-    mut int x ← seed
+fn loop_value(signed seed, signed count) → signed {
+    mut signed x ← seed
 
     for exclusive count {
         x ← (x * 31 + 7) % 100003
@@ -17,15 +17,15 @@ fn loop_value(int seed, int count) → int {
     return x
 }
 
-fn recover(int x) → int {
-    mut int result ← 0
+fn recover(signed x) → signed {
+    mut signed result ← 0
     result ← (x + 1) % 7
     return result
 }
 
-fn authored_wide(int x) → int {
+fn authored_wide(signed x) → signed {
     let signed[128] wide ← 9223372036854775807
-    let int result ← (wide + x) - wide
+    let signed result ← (wide + x) - wide
     return result
 }
 

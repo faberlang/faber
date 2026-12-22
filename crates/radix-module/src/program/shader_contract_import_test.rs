@@ -9,14 +9,14 @@ fn imported_integer_contract_facts_and_refusals() {
 locale = "en"
 +++
 @ public
-const int LOCATION = 0
+const signed LOCATION = 0
 @ public
-const int FORMAT = 4
+const signed FORMAT = 4
 @ public
-const int BAD = 99
+const signed BAD = 99
 @ public
 @ shader_contract "fragment_output"
-fn fragment_output_matches(int location, int format, int role) → bool {
+fn fragment_output_matches(signed location, signed format, signed role) → bool {
     return true
 }
 "#,
@@ -54,7 +54,7 @@ fn fragment_output_matches(int location, int format, int role) → bool {
     );
     let c = &selective.graphics_source.shader_fragment_outputs[0];
     assert_eq!((a.location, a.format, a.role), (c.location, c.format, c.role));
-    let runtime = analyze("let int x ← 0\n    assert contract.fragment_output_matches(x, 4, 2)");
+    let runtime = analyze("let signed x ← 0\n    assert contract.fragment_output_matches(x, 4, 2)");
     assert!(
         runtime
             .diagnostics

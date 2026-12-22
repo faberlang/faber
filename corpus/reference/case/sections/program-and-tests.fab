@@ -13,7 +13,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 @ public
-fn double(int x) → int {
+fn double(signed x) → signed {
     return x * 2
 }
 

@@ -4,5 +4,5 @@ diagnostics = ["E1961"]
 
 +++ faber
 main {
-    let _ f ← (int x) capture readonly ⇥ int ∴ x
+    let _ f ← (signed x) capture readonly ⇥ signed ∴ x
 }

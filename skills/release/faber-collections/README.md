@@ -17,18 +17,18 @@ Every program that handles more than one value has to answer three questions abo
 | `range<T>` | a span of values | ascending | `a ‥ b` or `a … b`; carries its step in its type |
 | `string`, `ascii`, `string[N]`, `ascii[N]` | Unicode and ASCII text and exact-length slices | sequence | indexed by character, not by byte |
 
-An empty collection needs a type, because nothing else could say what it holds. Write `empty` where the destination supplies it: `mut map<string, int> counts ← empty`. With no destination type, `let _ xs ← []` has no element type to infer and is refused (`E1328`); a typed destination such as `let list<int> xs ← []` is fine.
+An empty collection needs a type, because nothing else could say what it holds. Write `empty` where the destination supplies it: `mut map<string, signed> counts ← empty`. With no destination type, `let _ xs ← []` has no element type to infer and is refused (`E1328`); a typed destination such as `let list<signed> xs ← []` is fine.
 
 ```fab
 import from "norma:console" let console
 
 main {
-    let list<int> xs ← [5, 3, 9, 1]
-    let list<int, [4]> fixed ← [1, 2, 3]
-    mut map<string, int> counts ← empty
+    let list<signed> xs ← [5, 3, 9, 1]
+    let list<signed, [4]> fixed ← [1, 2, 3]
+    mut map<string, signed> counts ← empty
     mut set<string> seen ← empty
-    mut ledger<string, int> journal ← empty
-    let range<int> window ← 2 ‥ 6
+    mut ledger<string, signed> journal ← empty
+    let range<signed> window ← 2 ‥ 6
 
     counts["a"] ← 1
     seen.add("x")
@@ -57,9 +57,9 @@ Use `xs[i]` only when the index is known to be valid, `get` when absence is an o
 import from "norma:console" let console
 
 main {
-    let list<int> xs ← [10, 20, 30]
+    let list<signed> xs ← [10, 20, 30]
     let string word ← "héj"
-    mut int far ← 2
+    mut signed far ← 2
     far ← far + 5
 
     # get: the element, or none; coalesce supplies the fallback for absence
@@ -71,7 +71,7 @@ main {
 
     mut string status ← "in range"
     do {
-        let int v ← xs.at(far)
+        let signed v ← xs.at(far)
         status ← "§"(v)
     }
     catch err {
@@ -91,17 +91,17 @@ A function that takes an index it cannot prove must say so in its signature, or 
 ```fab reject=E1137
 import from "norma:console" let console
 
-fn pick(list<int> xs, int i) → int {
+fn pick(list<signed> xs, signed i) → signed {
     return xs.at(i)
 }
 
 main {
-    let list<int> xs ← [1, 2, 3]
+    let list<signed> xs ← [1, 2, 3]
     console.print("§"(pick(xs, 1)))
 }
 ```
 
-Declaring `→ int ⇥ string` makes the function failable, and every caller then has to handle that. This is the intended pressure: a bounds question that cannot be answered locally travels to the code that can answer it.
+Declaring `→ signed ⇥ string` makes the function failable, and every caller then has to handle that. This is the intended pressure: a bounds question that cannot be answered locally travels to the code that can answer it.
 
 ## Ranges
 
@@ -111,7 +111,7 @@ $$\texttt{a ‥ b} = \{\, a,\, a+1,\, \dots,\, b-1 \,\}, \qquad \texttt{a … b}
 
 Counting the members gives $\lvert\texttt{a ‥ b}\rvert = b - a$ and $\lvert\texttt{a … b}\rvert = b - a + 1$ (for $a \le b$). The half-open `‥` is the right default for lengths and indexes, because adjacent ranges meet without overlapping (`0 ‥ 5` then `5 ‥ 10`). The closed `…` includes its end, which is what a human usually means by "1 to 6".
 
-A stored `range<int>` is ascending; building one whose start is above its end ends the run with `interval bounds must be monotonic`. A loop head is more permissive: `for range 5 ‥ 0` and `for range 3 … 0` count downward. A `step` is part of the range's type (`range<int, 3>`), and a loop can carry its own step. For the common zero-based walk, `for exclusive n` and `for inclusive n` start at $0$ and ascend.
+A stored `range<signed>` is ascending; building one whose start is above its end ends the run with `interval bounds must be monotonic`. A loop head is more permissive: `for range 5 ‥ 0` and `for range 3 … 0` count downward. A `step` is part of the range's type (`range<signed, 3>`), and a loop can carry its own step. For the common zero-based walk, `for exclusive n` and `for inclusive n` start at $0$ and ascend.
 
 A range supports membership (`x ∈ r`), `length()`, `contains`, algebra that may produce no result (`intersect` and `union` return `range ∪ none`), and the inclusion glyphs `⊂ ⊆ ⊃ ⊇`, which compare the sets of points the ranges represent. Two ranges are equal as point sets even when their endpoints are written differently: `1 ‥ 5` and `1 … 4` hold the same members.
 
@@ -119,15 +119,15 @@ A range supports membership (`x ∈ r`), `length()`, `contains`, algebra that ma
 import from "norma:console" let console
 
 main {
-    let range<int> morning ← 0 ‥ 6
-    let range<int> afternoon ← 4 ‥ 10
-    let range<int> shared ← morning.intersect(afternoon) coalesce 0 ‥ 0
+    let range<signed> morning ← 0 ‥ 6
+    let range<signed> afternoon ← 4 ‥ 10
+    let range<signed> shared ← morning.intersect(afternoon) coalesce 0 ‥ 0
     console.print("§ §"(shared, shared.length()))
     console.print("§ §"(5 ∈ morning, 6 ∈ morning))
     console.print("§"(2 … 4 ⊆ morning))
 
-    let range<int, 3> thirds ← 0 … 9 step 3
-    console.print("§"(thirds ↦ list<int>))
+    let range<signed, 3> thirds ← 0 … 9 step 3
+    console.print("§"(thirds ↦ list<signed>))
 
     for range 10 ‥ 0 step 4 let i {
         console.print("down §"(i))
@@ -156,13 +156,13 @@ A descending window (`xs[3 ‥ 1]`) is also fatal, for the same reason a stored 
 import from "norma:console" let console
 
 main {
-    let list<int> xs ← [10, 20, 30, 40, 50]
+    let list<signed> xs ← [10, 20, 30, 40, 50]
     let string text ← "hello world"
 
     console.print("§ §"(xs[1 ‥ 3], xs[1 … 3]))
     console.print("§ §"(text[0 ‥ 5], text[6 ‥ 11]))
 
-    mut int want ← 9
+    mut signed want ← 9
     want ← want - 3
     console.print("§"(xs.take_last(2) ⊥ []))
     console.print("§"(xs.take(want) ⊥ []))
@@ -195,23 +195,23 @@ import from "norma:console" let console
 
 class Entry {
     let string name
-    let int score
+    let signed score
 }
 
 main {
-    mut list<int> xs ← [5, 3, 9, 3, 1]
+    mut list<signed> xs ← [5, 3, 9, 3, 1]
     xs.append(7)
     xs.insert(0, 100)
     xs.swap(0, 1)
     console.print("§"(xs))
 
-    let list<int> ascending ← sort via asc from xs
-    let list<int> descending ← sort via desc from xs
+    let list<signed> ascending ← sort via asc from xs
+    let list<signed> descending ← sort via desc from xs
     console.print("§ §"(ascending, descending))
     console.print("§"(xs))
 
     console.print("§ §"(ascending.bisect(3), ascending.bisect<via upper>(3)))
-    console.print("§ §"(xs.position(fn (int x) → bool ∴ x ≡ 9), 9 ∈ xs))
+    console.print("§ §"(xs.position(fn (signed x) → bool ∴ x ≡ 9), 9 ∈ xs))
 
     let list<Entry> entries ← [Entry { name ← "b", score ← 30 }, Entry { name ← "a", score ← 25 }]
     let list<Entry> ranked ← sort via asc from entries let e {
@@ -221,7 +221,7 @@ main {
         console.print("§ §"(e.name, e.score))
     }
 
-    mut list<int, [3]> slots ← empty
+    mut list<signed, [3]> slots ← empty
     mut string outcome ← "all added"
     do {
         slots.append(1)
@@ -256,21 +256,21 @@ A `map` promises no iteration order. If output must be stable, walk `counts.keys
 ```fab
 import from "norma:console" let console
 
-fn sorted_of(set<int> members) → list<int> {
-    mut list<int> out ← members ↦ list<int>
+fn sorted_of(set<signed> members) → list<signed> {
+    mut list<signed> out ← members ↦ list<signed>
     out.sort()
     return out
 }
 
 main {
-    mut map<string, int> counts ← empty
+    mut map<string, signed> counts ← empty
     for from ["auth", "api", "auth", "db", "auth"] let service {
-        let int current ← counts.get(service) coalesce 0
+        let signed current ← counts.get(service) coalesce 0
         counts[service] ← current + 1
     }
     console.print("auth=§ db=§ cache=§"(counts.get("auth") coalesce 0, counts.get("db") coalesce 0, counts.get("cache") coalesce 0))
 
-    mut ledger<string, int> journal ← empty
+    mut ledger<string, signed> journal ← empty
     journal["z"] ← 1
     journal["a"] ← 2
     journal["z"] ← 3
@@ -278,8 +278,8 @@ main {
         console.print("§=§"(key, value))
     }
 
-    mut set<int> evens ← empty
-    mut set<int> small ← empty
+    mut set<signed> evens ← empty
+    mut set<signed> small ← empty
     for exclusive 6 let n {
         small.add(n)
         if n % 2 ≡ 0 {
@@ -311,7 +311,7 @@ main {
     let string line ← "héllo wörld"
     console.print("§ §"(line.length(), line.uppercase()))
 
-    mut int letters ← 0
+    mut signed letters ← 0
     for from line let c {
         if c.letter() {
             letters ← letters + 1
@@ -336,7 +336,7 @@ Walking a collection and changing its shape in the same loop is refused at compi
 
 ```fab reject=E1192
 main {
-    mut list<int> xs ← [1, 2, 3]
+    mut list<signed> xs ← [1, 2, 3]
     for from xs let x {
         xs.append(x)
     }

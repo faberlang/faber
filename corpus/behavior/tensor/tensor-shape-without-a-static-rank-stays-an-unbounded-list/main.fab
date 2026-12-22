@@ -11,8 +11,8 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio second_extent<magnitudo S>(tensor<f32, S> value) → numerus {
-    sit lista<numerus> dims ← value.shape()
+functio second_extent<magnitudo S>(tensor<f32, S> value) → signatus {
+    sit lista<signatus> dims ← value.shape()
     redde dims[1]
 }
 

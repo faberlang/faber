@@ -21,7 +21,7 @@ check_only = true
 # unchecked "developer knows best" form. Sort a copy with `xs.sorted(...)` when
 # the loop needs an ordered view.
 main {
-    mut list<int> xs ← [3, 1, 2]
+    mut list<signed> xs ← [3, 1, 2]
 
     for from xs let x {
         xs.sort()

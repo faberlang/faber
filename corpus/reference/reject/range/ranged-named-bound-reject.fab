@@ -32,7 +32,7 @@ import from "norma:console"
 #   • Writing the extent of a run-time buffer as an end (`0‥n`); declare
 #     `let size N ← n` and write `0‥N`, or spell a literal or static size end.
 
-fn bound(int n) → void {
+fn bound(signed n) → void {
     let saturating<u32, 0 ‥ n> x ← 1
     console.out ⇇ "§\n"(x)
 }

@@ -18,7 +18,7 @@ fn package(dir: &Path, scope: &str, sibling: bool) {
         format!("@ faber {scope}(deprecated)\n")
     };
     let sibling = if sibling {
-        "@ public\nfn sibling() → int { return old_fn() }\n"
+        "@ public\nfn sibling() → signed { return old_fn() }\n"
     } else {
         ""
     };
@@ -30,8 +30,8 @@ locale = "en"
 +++ faber
 @ public
 @ faber deprecated "use v2"
-fn old_fn() → int {{ return 1 }}
-{annotation}fn caller() → int {{ return old_fn() }}
+fn old_fn() → signed {{ return 1 }}
+{annotation}fn caller() → signed {{ return old_fn() }}
 {sibling}
 main {{ print caller() }}
 "#

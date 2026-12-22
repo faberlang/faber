@@ -29,7 +29,7 @@ import from "norma:console"
 # the same failure on the error channel instead.
 
 main {
-    mut list<int, [1 … 2]> xs ← [1]
+    mut list<signed, [1 … 2]> xs ← [1]
     xs ⇇ 2
     console.out ⇇ "§\n"(xs)
     xs ⇇ 3

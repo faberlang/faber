@@ -49,8 +49,8 @@ main {
     let value tree ← json_codec.parse(wire) ↦ value
     console.out ⇇ "§\n"(value.is_map(tree))
     console.out ⇇ "§\n"(value.get(tree, "name") ↦ string ⊥ "?")
-    console.out ⇇ "§\n"(value.get(tree, "n") ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"(value.get_index(value.get(tree, "xs"), 2) ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"(value.get(tree, "n") ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"(value.get_index(value.get(tree, "xs"), 2) ↦ signed ⊥ (-1))
     console.out ⇇ "§\n"(json_codec.try_parse(«{"a":1») ⊨ none)
     console.out ⇇ "§\n"(json_codec.try_parse(«{"a":[1,2]}») ⊨ none)
     console.out ⇇ "§\n"(parser.try_parse("{") ⊨ none)

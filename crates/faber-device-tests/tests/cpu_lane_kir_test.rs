@@ -27,7 +27,7 @@ fn floor_all(tensor<f32, [8]> x, mut tensor<i32, [8]> oi) → void ⇥ string {
 }
 
 @ cli "cpu-lane-kir"
-@ operand int rounds
+@ operand signed rounds
 main args args {
     mut tensor<f32, [8]> x ← tf32[8] {}
     mut tensor<i32, [8]> oi ← ti32[8] {}
@@ -336,7 +336,7 @@ fn umul(tensor<u32, [4]> a, mut tensor<f32, [4]> o) → void {
 }
 
 @ cli "cpu-lane-kir-umul"
-@ operand int unused
+@ operand signed unused
 main args args {
     let list<u32> al ← [3, 4, 4294967295, 2]
     let tensor<u32, [4]> a ← al ↦ tensor<u32, [4]>
@@ -740,8 +740,8 @@ kernel fill_two_ex(ti32[2, 2] a, ti32[2, 2] b, mut ti32[2, 2, 2, 2] out) → voi
     }
 }
 
-fn host_ranges() → list<int> {
-    mut list<int> out ← []
+fn host_ranges() → list<signed> {
+    mut list<signed> out ← []
     for range 0 ‥ 2, range 0 ‥ 3 at [i, j] let r, c {
         out.append((r + 1) * 100 + c + j + (i - r))
     }

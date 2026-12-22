@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio serve() → numerus {
+functio serve() → signatus {
     itera ∞ {
         console.out ⇇ "§\n"("running")
     }

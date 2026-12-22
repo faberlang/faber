@@ -13,13 +13,13 @@ use crate::test_support;
 
 const TYPES: &str = "\
 genus Punctum {
-    sit numerus x
-    varia numerus y
-    sit lista<numerus> xs
+    sit signatus x
+    varia signatus y
+    sit lista<signatus> xs
 }
 
 genus Alius {
-    sit numerus x
+    sit signatus x
 }
 
 ";
@@ -96,7 +96,7 @@ fn missing_required_field_without_source_is_still_rejected() {
 
 const RECORD_TYPES: &str = "\
 incipit {
-    sit ratio<a: numerus, b: f64> r ← ratio<a: numerus, b: f64> { a = 1, b = 2.0 }
+    sit ratio<a: signatus, b: f64> r ← ratio<a: signatus, b: f64> { a = 1, b = 2.0 }
 ";
 
 fn with_record_type(body: &str) -> String {
@@ -106,14 +106,14 @@ fn with_record_type(body: &str) -> String {
 #[test]
 fn record_override_with_source_omits_other_labels() {
     test_support::assert_accepts_la(&with_record_type(
-        "    sit ratio<a: numerus, b: f64> q ← ratio<a: numerus, b: f64> { a = 9 } ex r\n    nota q.b",
+        "    sit ratio<a: signatus, b: f64> q ← ratio<a: signatus, b: f64> { a = 9 } ex r\n    nota q.b",
     ));
 }
 
 #[test]
 fn bare_record_override_takes_the_destination_type_with_a_source() {
     test_support::assert_accepts_la(&with_record_type(
-        "    sit ratio<a: numerus, b: f64> q ← { a = 9 } ex r\n    nota q.b",
+        "    sit ratio<a: signatus, b: f64> q ← { a = 9 } ex r\n    nota q.b",
     ));
 }
 
@@ -121,7 +121,7 @@ fn bare_record_override_takes_the_destination_type_with_a_source() {
 fn record_source_of_another_record_type_is_rejected() {
     test_support::assert_rejects_with_id_la(
         &with_record_type(
-            "    sit ratio<x: numerus> other ← ratio<x: numerus> { x = 3 }\n    sit ratio<a: numerus, b: f64> q ← ratio<a: numerus, b: f64> { a = 9 } ex other",
+            "    sit ratio<x: signatus> other ← ratio<x: signatus> { x = 3 }\n    sit ratio<a: signatus, b: f64> q ← ratio<a: signatus, b: f64> { a = 9 } ex other",
         ),
         radix_diagnostics::DiagnosticId::ConstructionSourceTypeMismatch,
     );

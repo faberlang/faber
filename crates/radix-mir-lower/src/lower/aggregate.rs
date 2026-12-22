@@ -925,7 +925,7 @@ impl FunctionBuilder<'_> {
         let source = source?;
         if !matches!(
             self.normalized_type(target),
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+            Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _)
         ) {
             return None;
         }

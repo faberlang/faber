@@ -34,9 +34,9 @@ fn rope_half(i32 pos, tensor<f32, [2, 4]> x, mut tensor<f32, [2, 4]> o) → void
 }
 
 @ cli "rope-runtime"
-@ operand int pos
+@ operand signed pos
 main args args {
-    let int pos ← args.pos
+    let signed pos ← args.pos
     mut tensor<f32, [2, 4]> x ← tf32[2, 4] {}
     for range 0 ‥ 2 let i {
         for range 0 ‥ 4 let j {

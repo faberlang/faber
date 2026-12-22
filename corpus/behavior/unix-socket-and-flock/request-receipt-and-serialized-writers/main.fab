@@ -124,7 +124,7 @@ main {
     let string go_path ← fs.join([run, "writer-a.go"])
     let string writer_a_script ← «import fcntl, os, sys, time↵lock_p, data_p, ready_p, go_p = sys.argv[1:5]↵f = open(lock_p, "a+")↵fcntl.flock(f.fileno(), fcntl.LOCK_EX)↵tmp_r = ready_p + ".tmp"↵with open(tmp_r, "w") as r:↵    r.write("1")↵os.replace(tmp_r, ready_p)↵deadline = time.monotonic() + 5.0↵while not os.path.exists(go_p):↵    if time.monotonic() >= deadline:↵        sys.exit(2)↵    time.sleep(0.005)↵tmp_d = data_p + ".tmp"↵with open(tmp_d, "w") as out:↵    out.write("writer-a\n")↵    out.flush()↵    os.fsync(out.fileno())↵os.replace(tmp_d, data_p)↵fcntl.flock(f.fileno(), fcntl.LOCK_UN)↵f.close()↵»
     let process.Subprocess writer_a ← process.spawn(["python3", "-c", writer_a_script, lock_path, data_path, ready_path, go_path])
-    mut int waited ← 0
+    mut signed waited ← 0
 
     for ∞ while waited ≺ 500 and fs.exists(ready_path) ≡ false {
         time.sleep(10)
@@ -135,7 +135,7 @@ main {
     mut bool contended ← false
 
     do {
-        let int blocked ← lock.acquire(lock_path, false, 20)
+        let signed blocked ← lock.acquire(lock_path, false, 20)
         lock.release(blocked)
         assert false panic "writer B acquired lock while writer A held it"
     }
@@ -164,7 +164,7 @@ main {
     assert fs.read_file<string>(data_path) ≡ "writer-a\nwriter-b\n"
 
     # 3. with_lock releases on normal scope exit and on propagated error.
-    let int after_normal ← lock.acquire(lock_path, false, 0)
+    let signed after_normal ← lock.acquire(lock_path, false, 0)
     lock.release(after_normal)
     mut bool error_released ← false
 
@@ -187,7 +187,7 @@ main {
     }
 
     assert error_released
-    let int after_error ← lock.acquire(lock_path, false, 0)
+    let signed after_error ← lock.acquire(lock_path, false, 0)
     lock.release(after_error)
     fs.remove_tree(run)
     console.out ⇇ "§\n"("unix-socket-and-flock-ok")

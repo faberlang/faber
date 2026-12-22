@@ -37,8 +37,8 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let list<int> xs ← [1, 5, 3]
-    let list<int> ys ← [2, 4, 3]
+    let list<signed> xs ← [1, 5, 3]
+    let list<signed> ys ← [2, 4, 3]
     console.out ⇇ "§\n"(xs ≺ ys)
     console.out ⇇ "§\n"(xs ≻ ys)
     console.out ⇇ "§\n"(xs ≼ ys)

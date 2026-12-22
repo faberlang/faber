@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(textus ∪ nihil x) → numerus ⇥ textus {
+functio f(textus ∪ nihil x) → signatus ⇥ textus {
     si x ⊨ nihil {
         iace "nihil"
     }

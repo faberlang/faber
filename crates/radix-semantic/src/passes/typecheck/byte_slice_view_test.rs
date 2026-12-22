@@ -50,7 +50,7 @@ fn the_two_argument_window_keeps_its_copy_contract() {
 
 #[test]
 fn a_non_byte_receiver_is_refused() {
-    let source = "main {\n    let list<int> raw ← [1, 2, 3]\n    let ref list<int, size 2> view ← raw.slice<size 2>(1)\n    print view[0]\n}\n";
+    let source = "main {\n    let list<signed> raw ← [1, 2, 3]\n    let ref list<signed, size 2> view ← raw.slice<size 2>(1)\n    print view[0]\n}\n";
     let found = analyzed(source);
     assert_eq!(
         found.first().copied(),
@@ -81,8 +81,7 @@ fn a_missing_size_is_refused() {
 
 #[test]
 fn a_non_byte_receiver_is_refused_before_the_lowering_gate() {
-    let source =
-        "main {\n    let list<int> raw ← [1, 2, 3]\n    print raw.slice<size 2>(1).length()\n}\n";
+    let source = "main {\n    let list<signed> raw ← [1, 2, 3]\n    print raw.slice<size 2>(1).length()\n}\n";
     let found = analyzed_on(radix_target::Target::MirClif, source);
     assert_eq!(
         found.first().copied(),

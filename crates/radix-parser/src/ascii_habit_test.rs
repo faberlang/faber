@@ -42,22 +42,22 @@ fn assert_clean(source: &str) {
 #[test]
 fn ascii_left_arrow_names_the_store_arrow_at_the_operator() {
     assert_habit(
-        "incipit { sit int x <- 5 }",
+        "incipit { sit signatus x <- 5 }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "<-"), ("glyph", "←")],
     );
-    assert_clean("incipit { sit int x ← 5 }");
+    assert_clean("incipit { sit signatus x ← 5 }");
 }
 
 #[test]
 fn ascii_right_arrow_names_the_result_arrow_at_the_operator() {
     assert_habit(
-        "incipit { sit int x -> 5 }",
+        "incipit { sit signatus x -> 5 }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "->"), ("glyph", "→")],
     );
     // A spaced minus-then-generic-bracket stays negation, not an arrow.
-    let spaced = errors("incipit { sit int x ← -(1) aut 2 }");
+    let spaced = errors("incipit { sit signatus x ← -(1) aut 2 }");
     assert!(
         spaced
             .errors
@@ -100,7 +100,7 @@ fn ascii_bang_names_logical_negation() {
 
 #[test]
 fn ascii_tilde_names_bitwise_not_and_recovers_without_cascading() {
-    let result = errors("incipit { sit int x ← ~5 }");
+    let result = errors("incipit { sit signatus x ← ~5 }");
     assert_eq!(
         result.errors.len(),
         1,
@@ -108,12 +108,12 @@ fn ascii_tilde_names_bitwise_not_and_recovers_without_cascading() {
         result.errors
     );
     assert_habit(
-        "incipit { sit int x ← ~5 }",
+        "incipit { sit signatus x ← ~5 }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "~"), ("glyph", "∼")],
     );
-    assert_clean("incipit { sit int x ← ∼5 }");
-    assert_clean("incipit { sit int x ← ∼∼5 }");
+    assert_clean("incipit { sit signatus x ← ∼5 }");
+    assert_clean("incipit { sit signatus x ← ∼∼5 }");
     let logical_not = errors("incipit { sit bivalens b ← ¬verum }");
     assert!(
         logical_not.success(),
@@ -124,23 +124,23 @@ fn ascii_tilde_names_bitwise_not_and_recovers_without_cascading() {
 
 #[test]
 fn type_satisfaction_glyphs_parse_type_rhs_at_equality_precedence() {
-    assert_clean("incipit { si x ⊨ numerus { nulla } }");
+    assert_clean("incipit { si x ⊨ signatus { nulla } }");
     assert_clean("incipit { si x ⊭ nihil { nulla } }");
-    assert_clean("incipit { si x ⊨ numerus ∪ textus { nulla } }");
-    assert_clean("incipit { si x ⊭ numerus ∪ textus et y ≡ 1 { nulla } }");
+    assert_clean("incipit { si x ⊨ signatus ∪ textus { nulla } }");
+    assert_clean("incipit { si x ⊭ signatus ∪ textus et y ≡ 1 { nulla } }");
     // Legacy word forms fail closed with E1886 pointing to ⊨ / ⊭.
     assert_habit(
-        "incipit { si x est numerus ∪ textus { nulla } }",
+        "incipit { si x est signatus ∪ textus { nulla } }",
         DiagnosticId::TypeTestWordRetired,
         &[("operator", "est"), ("glyph", "⊨")],
     );
     assert_habit(
-        "incipit { si x non est numerus ∪ textus { nulla } }",
+        "incipit { si x non est signatus ∪ textus { nulla } }",
         DiagnosticId::TypeTestWordRetired,
         &[("operator", "non est"), ("glyph", "⊭")],
     );
     assert_habit(
-        "incipit { si x est non numerus { nulla } }",
+        "incipit { si x est non signatus { nulla } }",
         DiagnosticId::TypeTestWordRetired,
         &[("operator", "est non"), ("glyph", "⊭")],
     );
@@ -149,21 +149,21 @@ fn type_satisfaction_glyphs_parse_type_rhs_at_equality_precedence() {
 #[test]
 fn type_after_name_names_the_type_before_name_form() {
     assert_habit(
-        "incipit { sit x: int = 5 }",
+        "incipit { sit x: signatus = 5 }",
         DiagnosticId::ForeignDeclarationHabit,
         &[],
     );
-    assert_clean("incipit { sit int x ← 5 }");
+    assert_clean("incipit { sit signatus x ← 5 }");
 }
 
 #[test]
 fn foreign_function_declaration_names_the_faber_function_form() {
     assert_habit(
-        "incipit { def add(a: int, b: int) -> int: nulla }",
+        "incipit { def add(a: signatus, b: signatus) -> signatus: nulla }",
         DiagnosticId::ForeignDeclarationHabit,
         &[],
     );
-    assert_clean("functio add(int a, int b) → int { redde a + b }");
+    assert_clean("functio add(signatus a, signatus b) → signatus { redde a + b }");
 }
 
 #[test]
@@ -184,21 +184,21 @@ fn for_loop_mode_names_every_expected_keyword_without_a_short_key_arg() {
 #[test]
 fn pipe_used_as_a_union_names_the_union_glyph() {
     assert_habit(
-        "incipit { sit int | none x ← 5 }",
+        "incipit { sit signatus | nihil x ← 5 }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "|"), ("glyph", "∪")],
     );
     assert_habit(
-        "incipit { sit int | none x ← 5; sit b8 y ← |de ad| }",
+        "incipit { sit signatus | nihil x ← 5; sit b8 y ← |de ad| }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "|"), ("glyph", "∪")],
     );
     assert_habit(
-        "incipit { varia int | none x ← 5; sit b8 y ← |de ad| }",
+        "incipit { varia signatus | nihil x ← 5; sit b8 y ← |de ad| }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "|"), ("glyph", "∪")],
     );
-    assert_clean("incipit { sit int ∪ none x ← 5 }");
+    assert_clean("incipit { sit signatus ∪ nihil x ← 5 }");
 }
 
 #[test]
@@ -271,7 +271,7 @@ fn english_reader_projects_negation_and_recognizes_union_context() {
         .find(|e| e.diagnostic_id == Some(DiagnosticId::AsciiOperatorRetired))
         .unwrap();
     assert!(err.args.iter().any(|a| a.name == "glyph" && a.value == "¬"));
-    let result = parse("main { let int | none x ← 5; let b8 y ← |de ad| }");
+    let result = parse("main { let signed | nihil x ← 5; let b8 y ← |de ad| }");
     assert!(result.errors.iter().any(|e| e.diagnostic_id
         == Some(DiagnosticId::AsciiOperatorRetired)
         && e.args.iter().any(|a| a.name == "glyph" && a.value == "∪")));
@@ -281,7 +281,7 @@ fn english_reader_projects_negation_and_recognizes_union_context() {
 
 #[test]
 fn union_pipe_does_not_consume_following_byte_literal() {
-    let source = "incipit { sit int | none x ← 5; sit b8 y ← |de ad| }";
+    let source = "incipit { sit signatus | nihil x ← 5; sit b8 y ← |de ad| }";
     let result = crate::test_support::lex_source_la(source);
     let error = result
         .errors
@@ -312,7 +312,7 @@ fn postfix_bang_unwrap_rejected_and_recovers_without_call_error() {
     );
 
     assert_habit(
-        "incipit { sit int x ← entry! }",
+        "incipit { sit signatus x ← entry! }",
         DiagnosticId::PostfixBangUnwrapRejected,
         &[],
     );
@@ -325,9 +325,9 @@ fn postfix_bang_unwrap_rejected_and_recovers_without_call_error() {
         "!= must stay a comparison diagnostic: {:?}",
         neq.errors
     );
-    assert_clean("incipit { sit int x ← entry!val }");
+    assert_clean("incipit { sit signatus x ← entry!val }");
     assert_habit(
-        "incipit {\n    sit int x ← entry!\n    redde x\n}",
+        "incipit {\n    sit signatus x ← entry!\n    redde x\n}",
         DiagnosticId::PostfixBangUnwrapRejected,
         &[],
     );
@@ -406,12 +406,12 @@ fn prefix_not_retired_while_identifier_uses_and_infix_not_is_parse_cleanly() {
     );
     // `non` and `est` are completely free as ordinary identifiers, calls, and next-line statements.
     assert_clean(
-        "incipit {\n sit numerus non ← 1\n sit numerus est ← 2\n sit numerus y ← est + non\n redde y\n}",
+        "incipit {\n sit signatus non ← 1\n sit signatus est ← 2\n sit signatus y ← est + non\n redde y\n}",
     );
     assert_clean(
-        "functio non(numerus x) → numerus ∴ x\nfunctio est(numerus x) → numerus ∴ x\nincipit {\n sit numerus a ← non(1)\n sit numerus b ← est(2)\n est(a)\n non(b)\n}",
+        "functio non(signatus x) → signatus ∴ x\nfunctio est(signatus x) → signatus ∴ x\nincipit {\n sit signatus a ← non(1)\n sit signatus b ← est(2)\n est(a)\n non(b)\n}",
     );
-    assert_clean("incipit {\n sit numerus ∪ textus non ← 1\n sit bivalens ok ← non ⊭ textus\n}");
+    assert_clean("incipit {\n sit signatus ∪ textus non ← 1\n sit bivalens ok ← non ⊭ textus\n}");
 }
 
 #[test]
@@ -440,23 +440,26 @@ fn english_retired_type_test_words_name_satisfaction_glyphs_while_identifiers_st
                 _ => None,
             }
         }
+        fn type_latin_key(&self, text: &str) -> Option<&str> {
+            (text == "signed").then_some("signatus")
+        }
     }
     let parse = |source| super::parse(radix_lexer::lex_with_locale_pack(source, &English));
     for (source, op, glyph) in [
-        ("main { if x is int { } }", "is", "⊨"),
-        ("main { if x not is int { } }", "not is", "⊭"),
-        ("main { if x is not int { } }", "is not", "⊭"),
-        ("main { if (x\n is int) { } }", "is", "⊨"),
-        ("main { if (x is\n int) { } }", "is", "⊨"),
-        ("main { if (x\n not is int) { } }", "not is", "⊭"),
-        ("main { if (x not\n is int) { } }", "not is", "⊭"),
-        ("main { if (x\n is not int) { } }", "is not", "⊭"),
-        ("main { if (x is\n not int) { } }", "is not", "⊭"),
-        ("main { if x is (int) → int { } }", "is", "⊨"),
-        ("main { if x not is (int) → int { } }", "not is", "⊭"),
-        ("main { if (x\n is (int) → int) { } }", "is", "⊨"),
+        ("main { if x is signed { } }", "is", "⊨"),
+        ("main { if x not is signed { } }", "not is", "⊭"),
+        ("main { if x is not signed { } }", "is not", "⊭"),
+        ("main { if (x\n is signed) { } }", "is", "⊨"),
+        ("main { if (x is\n signed) { } }", "is", "⊨"),
+        ("main { if (x\n not is signed) { } }", "not is", "⊭"),
+        ("main { if (x not\n is signed) { } }", "not is", "⊭"),
+        ("main { if (x\n is not signed) { } }", "is not", "⊭"),
+        ("main { if (x is\n not signed) { } }", "is not", "⊭"),
+        ("main { if x is (signed) → signed { } }", "is", "⊨"),
+        ("main { if x not is (signed) → signed { } }", "not is", "⊭"),
+        ("main { if (x\n is (signed) → signed) { } }", "is", "⊨"),
         (
-            "main { let _ f ← (fn() then return x\n is int) }",
+            "main { let _ f ← (fn() then return x\n is signed) }",
             "is",
             "⊨",
         ),
@@ -485,7 +488,7 @@ fn english_retired_type_test_words_name_satisfaction_glyphs_while_identifiers_st
             "{err:?}"
         );
     }
-    let ok = parse("main {\n let int is ← 1\n let int not ← 2\n return is + not\n}");
+    let ok = parse("main {\n let signed is ← 1\n let signed not ← 2\n return is + not\n}");
     assert!(ok.success(), "{:?}", ok.errors);
     // Same-line or next-line ordinary call `is(2)` after an expression must never be
     // claimed as a retired `is` type test.
@@ -522,7 +525,7 @@ fn english_retired_type_test_words_name_satisfaction_glyphs_while_identifiers_st
         nested_closure_block.errors
     );
     let nested_closure_then_outer_is =
-        parse("main {\n if ((fn() {\n foo()\n is\n bar\n })\n is int) { }\n}");
+        parse("main {\n if ((fn() {\n foo()\n is\n bar\n })\n is signed) { }\n}");
     let outer_is_errors: Vec<_> = nested_closure_then_outer_is
         .errors
         .iter()
@@ -531,7 +534,7 @@ fn english_retired_type_test_words_name_satisfaction_glyphs_while_identifiers_st
     assert_eq!(
         outer_is_errors.len(),
         1,
-        "only outer parenthesized `is int` should emit TypeTestWordRetired: {:?}",
+        "only outer parenthesized `is signed` should emit TypeTestWordRetired: {:?}",
         nested_closure_then_outer_is.errors
     );
 }
@@ -539,8 +542,8 @@ fn english_retired_type_test_words_name_satisfaction_glyphs_while_identifiers_st
 #[test]
 fn ascii_equals_assignment_suggests_store_arrow_without_cascading() {
     for source in [
-        "incipit {\n    varia numerus x ← 1\n    x = 2\n}",
-        "incipit { sit numerus x = 5 }",
+        "incipit {\n    varia signatus x ← 1\n    x = 2\n}",
+        "incipit { sit signatus x = 5 }",
         "incipit { a.b = 3 }",
         "incipit { xs[0] = 4 }",
     ] {
@@ -558,36 +561,36 @@ fn ascii_equals_assignment_suggests_store_arrow_without_cascading() {
             result.errors
         );
     }
-    assert_clean("incipit {\n    varia numerus x ← 1\n    x ← 2\n}");
-    assert_clean("incipit { fixum numerus LIMIT = 5 }");
-    assert_clean("genus Point { varia numerus x = 1 }");
+    assert_clean("incipit {\n    varia signatus x ← 1\n    x ← 2\n}");
+    assert_clean("incipit { fixum signatus LIMIT = 5 }");
+    assert_clean("genus Point { varia signatus x = 1 }");
 }
 
 #[test]
 fn compound_assignment_operators_suggest_expanded_store_without_cascading() {
     for (source, operator, op) in [
         (
-            "incipit {\n    varia numerus x ← 1\n    x += 1\n}",
+            "incipit {\n    varia signatus x ← 1\n    x += 1\n}",
             "+=",
             "+",
         ),
         (
-            "incipit {\n    varia numerus x ← 1\n    x -= 1\n}",
+            "incipit {\n    varia signatus x ← 1\n    x -= 1\n}",
             "-=",
             "-",
         ),
         (
-            "incipit {\n    varia numerus x ← 1\n    x *= 2\n}",
+            "incipit {\n    varia signatus x ← 1\n    x *= 2\n}",
             "*=",
             "*",
         ),
         (
-            "incipit {\n    varia numerus x ← 4\n    x /= 2\n}",
+            "incipit {\n    varia signatus x ← 4\n    x /= 2\n}",
             "/=",
             "/",
         ),
         (
-            "incipit {\n    varia numerus x ← 5\n    x %= 2\n}",
+            "incipit {\n    varia signatus x ← 5\n    x %= 2\n}",
             "%=",
             "%",
         ),
@@ -607,7 +610,7 @@ fn compound_assignment_operators_suggest_expanded_store_without_cascading() {
             &[("operator", operator), ("op", op)],
         );
     }
-    assert_clean("incipit {\n    varia numerus x ← 1\n    x ← x + 1\n}");
+    assert_clean("incipit {\n    varia signatus x ← 1\n    x ← x + 1\n}");
 }
 
 #[test]
@@ -641,8 +644,8 @@ fn ascii_range_dots_suggest_range_glyphs_without_cascading() {
 #[test]
 fn question_mark_in_value_position_names_discard_placeholder() {
     for source in [
-        "incipit { sit numerus y ← ? }",
-        "functio f() → numerus { redde ? }",
+        "incipit { sit signatus y ← ? }",
+        "functio f() → signatus { redde ? }",
         "incipit { f(?) }",
     ] {
         let result = errors(source);
@@ -660,13 +663,13 @@ fn question_mark_in_value_position_names_discard_placeholder() {
         );
     }
     // Discard bindings and optional chaining remain valid.
-    assert_clean("incipit { sit numerus ? ← 3 }");
+    assert_clean("incipit { sit signatus ? ← 3 }");
     assert_clean("incipit { sit _ x ← thing?field }");
     assert_clean("incipit { sit _ x ← thing?[0] }");
     assert_clean("incipit { sit _ x ← thing?(1) }");
     // Ternary `c ? a : b` keeps its dedicated diagnostic.
     assert_habit(
-        "incipit { sit numerus x ← c ? 1 : 2 }",
+        "incipit { sit signatus x ← c ? 1 : 2 }",
         DiagnosticId::ConditionalQuestionColonRemoved,
         &[],
     );

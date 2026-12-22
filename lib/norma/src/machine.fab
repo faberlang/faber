@@ -27,25 +27,25 @@ fn io_fault(value raw) → fault.IoFault {
 @ public
 class Core {
     let string name
-    let int busy_ns
-    let int total_ns
+    let signed busy_ns
+    let signed total_ns
 }
 
 # One process row, capped by the leaf (top consumers first). `cpu_ns` uses
 # the same interval as the cores; a first-ever snapshot reports 0.
 @ public
 class Proc {
-    let int pid
+    let signed pid
     let string command
-    let int cpu_ns
-    let int mem_bytes
+    let signed cpu_ns
+    let signed mem_bytes
 }
 
 # Host memory. `used_bytes` is active + wired + compressed.
 @ public
 class Memory {
-    let int used_bytes
-    let int total_bytes
+    let signed used_bytes
+    let signed total_bytes
 }
 
 # One host snapshot. `stale` is true when the host returned the previous
@@ -54,7 +54,7 @@ class Memory {
 @ public
 class Sample {
     let bool stale
-    let int age_ms
+    let signed age_ms
     let list<Core> cores
     let Memory memory
     let list<Proc> procs
@@ -64,7 +64,7 @@ class Sample {
 # call: 0 returns the previous snapshot immediately (stale = true; a
 # first-ever call has no previous snapshot and reports empty lists).
 @ public
-fn sample(int deadline_ms) → Sample ⇥ fault.IoFault {
+fn sample(signed deadline_ms) → Sample ⇥ fault.IoFault {
     let value raw ↤ call 'machina:specimen' (deadline_ms)
     return sample_of(raw)
 }

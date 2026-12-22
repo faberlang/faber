@@ -1144,8 +1144,8 @@ fn carried_dispatch_runs_the_shared_lockstep_length_proof() {
 /// The reduction stop case's own source (`corpus/reference/keyword/itera/
 /// binder-conversio-reduce-stop.fab`), without the corpus frontmatter these
 /// semantic helpers do not peel.
-const TRAPPING_REDUCTION_CASE: &str = "functio total() → numerus {
-    redde reducta via summa ex 300 … 300 sit j ↦ u8 ∴ j ↦ numerus
+const TRAPPING_REDUCTION_CASE: &str = "functio total() → signatus {
+    redde reducta via summa ex 300 … 300 sit j ↦ u8 ∴ j ↦ signatus
 }
 
 incipit {
@@ -1154,7 +1154,7 @@ incipit {
 ";
 
 /// The same bare failable binder conversion on an `itera` head in a function.
-const ITERA_BINDER_STOP_IN_FUNCTION: &str = "functio total() → numerus {
+const ITERA_BINDER_STOP_IN_FUNCTION: &str = "functio total() → signatus {
     itera ab 300 … 300 sit n ↦ u8 {
         tacet
     }

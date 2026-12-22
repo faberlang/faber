@@ -13,7 +13,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 # An immutable await-bind narrows at the store.
-functio fetch(numerus n) fiet → numerus {
+functio fetch(signatus n) fiet → signatus {
     redde n
 }
 

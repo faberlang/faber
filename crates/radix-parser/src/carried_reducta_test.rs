@@ -43,11 +43,11 @@ impl KeywordPack for CarriedReductionEnPack {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "int").then_some("numerus")
+        (text == "signed").then_some("signatus")
     }
 
     fn type_surfaces(&self) -> Vec<(String, String)> {
-        vec![("numerus".to_owned(), "int".to_owned())]
+        vec![("signatus".to_owned(), "signed".to_owned())]
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -211,7 +211,7 @@ fn stop_call_on_its_own_line_stays_an_expression_in_carried_body() {
     use radix_syntax::{ExprKind, StmtKind};
 
     let result =
-        parse_en("reduce from xs carry 0 as total {\n    stop()\n    let int after ← 1\n}");
+        parse_en("reduce from xs carry 0 as total {\n    stop()\n    let signed after ← 1\n}");
     assert!(
         result.success(),
         "ordinary stop call must parse: {:?}",
@@ -238,7 +238,7 @@ fn stop_call_on_its_own_line_stays_an_expression_in_carried_body() {
 #[test]
 fn translated_carried_reduction_words_remain_ordinary_names_outside_their_slots() {
     let result = parse_en(
-        "main {\n    let int with ← 1\n    let int carry ← with\n    let int stop ← carry\n    stop()\n    server.stop()\n}",
+        "main {\n    let signed with ← 1\n    let signed carry ← with\n    let signed stop ← carry\n    stop()\n    server.stop()\n}",
     );
     assert!(
         result.success(),

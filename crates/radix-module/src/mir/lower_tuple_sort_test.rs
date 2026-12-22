@@ -5,13 +5,13 @@ fn lowers_bracket_tuple_sort_keys_including_branch_returns() {
     let source = r#"
 genus Persona {
     varia textus nomen
-    varia numerus aetas
+    varia signatus aetas
 }
 incipit {
     varia lista<Persona> ps ← [Persona { nomen = "b", aetas = 2 }, Persona { nomen = "a", aetas = 2 }]
     sit lista<Persona> asc ← ordinata via ascendens ex ps sit p { redde [p.nomen, [p.aetas, p.aetas]] }
-    varia lista<numerus> xs ← [3, 1, 2]
-    sit lista<numerus> desc ← ordinata via descendens ex xs sit p {
+    varia lista<signatus> xs ← [3, 1, 2]
+    sit lista<signatus> desc ← ordinata via descendens ex xs sit p {
         si p ≻ 1 { redde [p, [0, p]] } secus { redde [p, [1, p]] }
         [p, p]
     }

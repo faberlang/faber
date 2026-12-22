@@ -140,7 +140,7 @@ main {
     mut tf32[256, 4, 512] y ← tf32[256, 4, 512] {}
     literal(a, b, mut x)
     generic(a, b, mut y)
-    mut int errors ← 0
+    mut signed errors ← 0
     for exclusive 256 let batch {
         for exclusive 4 let row {
             for exclusive 512 let col {

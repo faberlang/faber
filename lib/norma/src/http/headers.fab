@@ -23,7 +23,7 @@ class Header {
 class Headers {
     mut list<Header> entries = []
 
-    fn length() → int {
+    fn length() → signed {
         return self.entries.length()
     }
 
@@ -71,7 +71,7 @@ fn ascii_lower(string s) → string {
     mut list<b8> out ← []
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
@@ -93,13 +93,13 @@ fn is_token_bytes(list<b8> bytes) → bool {
     if bytes.length() ≡ 0 then return false
 
     for from bytes let raw {
-        if ¬ is_tchar_byte((raw ↦ u8) ↦ int) then return false
+        if ¬ is_tchar_byte((raw ↦ u8) ↦ signed) then return false
     }
 
     return true
 }
 
-fn is_tchar_byte(int b) → bool {
+fn is_tchar_byte(signed b) → bool {
     if b ≽ 48 and b ≼ 57 then return true
 
     if b ≽ 65 and b ≼ 90 then return true
@@ -116,7 +116,7 @@ fn is_field_value(string value) → bool {
 @ public
 fn is_field_value_bytes(list<b8> bytes) → bool {
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if (b ≺ 32 and b ≢ 9) or b ≡ 127 then return false
     }

@@ -62,7 +62,7 @@ const string SUMMA = comptime {
     return embed "nuntius.txt"
 }
 
-fn longitudo() → int {
+fn longitudo() → signed {
     const string textus = embed "nuntius.txt"
     return textus.length()
 }

@@ -12,10 +12,10 @@ import from "norma:console"
 # write reaches the caller's value exactly once: 5 + 7 = 12 with last 7, then
 # +100 is 112, then +100 and +1 is 213 with last 1.
 class Counter {
-    mut int total
-    mut int ∪ none last
+    mut signed total
+    mut signed ∪ none last
 
-    fn add(int d) → void {
+    fn add(signed d) → void {
         self.total ← self.total + d
         self.last ← d
     }

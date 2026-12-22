@@ -12,6 +12,6 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit _ summa ← functio (numerus a, numerus b) → numerus ∴ a + b
+    sit _ summa ← functio (signatus a, signatus b) → signatus ∴ a + b
     console.out ⇇ "§\n"(summa(2, 3))
 }

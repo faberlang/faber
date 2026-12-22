@@ -9,8 +9,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [10, 20, 30]
-    sit tabula<textus, numerus> m ← { "a": 7 }
+    sit lista<signatus> xs ← [10, 20, 30]
+    sit tabula<textus, signatus> m ← { "a": 7 }
     sit textus s ← "héj"
     console.out ⇇ "§\n"(xs.apud(1) ⊥ 0)
     console.out ⇇ "§\n"(m.apud("a") ⊥ 0)

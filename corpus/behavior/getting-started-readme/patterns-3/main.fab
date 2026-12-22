@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Config {
-    let int count
+    let signed count
 }
 
 main {

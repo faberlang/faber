@@ -57,7 +57,7 @@ fn option_chain_base_ty_passes_through_non_option() {
 fn constant_ty_maps_primitives() {
     let types = TypeTable::new();
     let program = MirProgram::default();
-    let int_ty = ty::constant_ty(&MirConstant::Int(42), &types, &program).expect("int constant");
+    let int_ty = ty::constant_ty(&MirConstant::Int(42), &types, &program).expect("signed constant");
     assert_eq!(int_ty.semantic_id(), types.primitive(Primitive::Int));
 
     let float_ty = ty::constant_ty(&MirConstant::Float(1.5), &types, &program).expect("float constant");

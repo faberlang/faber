@@ -223,6 +223,13 @@ impl Parser {
     }
 
     fn retired_head_structure_word(&self, sym: Symbol) -> bool {
+        let source = self.interner.resolve(sym);
+        if self.reader_type_latin_keys.contains_key(source)
+            || self.is_latin_type_word(source)
+            || radix_lexer::retired_int_type_word(source)
+        {
+            return false;
+        }
         let Some(latin) = self.keyword_claim_key(sym) else {
             return false;
         };

@@ -23,12 +23,12 @@ import from "norma:console"
 
 # These pairs agree for positive ends. Negative implied ends are empty,
 # while explicit zero-start ranges can descend. Long form comes first.
-fn first_bound() → int {
+fn first_bound() → signed {
     console.out ⇇ "§\n"("first bound")
     return 4
 }
 
-fn first_step() → int {
+fn first_step() → signed {
     console.out ⇇ "§\n"("first step")
     return 2
 }
@@ -51,7 +51,7 @@ main {
         return k * 2
     })
 
-    let int negative_bound ← -3
+    let signed negative_bound ← -3
     console.out ⇇ "§\n"(reduce via sum exclusive negative_bound)
     console.out ⇇ "§\n"(reduce via product inclusive negative_bound)
 

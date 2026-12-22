@@ -44,7 +44,7 @@ probandum "a computed value that fits is stored" {
 
 probandum "an explicit conversion stays recoverable" {
     proba "the fallback runs" {
-        sit numerus n ← 300
+        sit signatus n ← 300
         sit u8 z ← n ↦ u8 ⊥ 7
         adfirma z ≡ 7
     }

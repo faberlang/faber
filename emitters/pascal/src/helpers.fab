@@ -5,76 +5,76 @@ locale = "en"
 # Inline Free Pascal helper routines, emitted only when a program uses them.
 
 @ public
-const int H_WIDE = 0
+const signed H_WIDE = 0
 
 @ public
-const int H_OPT_EQUAL_INT = 1
+const signed H_OPT_EQUAL_INT = 1
 
 @ public
-const int H_OPT_EQUAL_FLOAT = 2
+const signed H_OPT_EQUAL_FLOAT = 2
 
 @ public
-const int H_OPT_EQUAL_BOOL = 3
+const signed H_OPT_EQUAL_BOOL = 3
 
 @ public
-const int H_OPT_EQUAL_TEXT = 4
+const signed H_OPT_EQUAL_TEXT = 4
 
 @ public
-const int H_OPT_SOME_INT = 5
+const signed H_OPT_SOME_INT = 5
 
 @ public
-const int H_OPT_SOME_FLOAT = 6
+const signed H_OPT_SOME_FLOAT = 6
 
 @ public
-const int H_OPT_SOME_BOOL = 7
+const signed H_OPT_SOME_BOOL = 7
 
 @ public
-const int H_OPT_SOME_TEXT = 8
+const signed H_OPT_SOME_TEXT = 8
 
 @ public
-const int H_OPT_PRESENT_INT = 9
+const signed H_OPT_PRESENT_INT = 9
 
 @ public
-const int H_OPT_PRESENT_FLOAT = 10
+const signed H_OPT_PRESENT_FLOAT = 10
 
 @ public
-const int H_OPT_PRESENT_BOOL = 11
+const signed H_OPT_PRESENT_BOOL = 11
 
 @ public
-const int H_OPT_PRESENT_TEXT = 12
+const signed H_OPT_PRESENT_TEXT = 12
 
 @ public
-const int H_ROUND_SINGLE = 13
+const signed H_ROUND_SINGLE = 13
 
 @ public
-const int H_INT_TO_SINGLE = 14
+const signed H_INT_TO_SINGLE = 14
 
 @ public
-const int H_TRUE_DIV_SINGLE = 15
+const signed H_TRUE_DIV_SINGLE = 15
 
 @ public
-const int H_FLOOR_DIV = 16
+const signed H_FLOOR_DIV = 16
 
 @ public
-const int H_FLOOR_MOD = 17
+const signed H_FLOOR_MOD = 17
 
 @ public
-const int H_FLOAT_TEXT = 18
+const signed H_FLOAT_TEXT = 18
 
 @ public
-const int H_FIT = 19
+const signed H_FIT = 19
 
 @ public
-const int H_CONVERT_INT = 20
+const signed H_CONVERT_INT = 20
 
 @ public
-const int H_TEXT_LENGTH = 21
+const signed H_TEXT_LENGTH = 21
 
 @ public
-const int H_INT_TEXT = 22
+const signed H_INT_TEXT = 22
 
 @ public
-const int H_FLOAT_MASK = 23
+const signed H_FLOAT_MASK = 23
 
 @ public
 const string WIDE_DECLARATION = «type FaberWide = record
@@ -833,7 +833,7 @@ fn opt_type_texts() → list<string> {
 
 @ public
 fn helper_text(map<string, bool> used) → string {
-    let list<int> order ← [
+    let list<signed> order ← [
         H_WIDE,
         H_OPT_EQUAL_INT, H_OPT_EQUAL_FLOAT, H_OPT_EQUAL_BOOL, H_OPT_EQUAL_TEXT,
         H_OPT_SOME_INT, H_OPT_SOME_FLOAT, H_OPT_SOME_BOOL, H_OPT_SOME_TEXT,

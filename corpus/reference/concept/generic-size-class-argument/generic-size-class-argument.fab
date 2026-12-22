@@ -18,15 +18,15 @@ import from "norma:console"
 class Session<size C> {
     mut list<tensor<f32, [C, 4]>> ka
     mut tensor<f32, [2, C]> sc
-    mut int length
+    mut signed length
 }
 
-fn feed<size C>(mut Session<size C> s, int n) → int {
+fn feed<size C>(mut Session<size C> s, signed n) → signed {
     s.length ← s.length + n
     return s.length
 }
 
-fn run(int capacity) → void {
+fn run(signed capacity) → void {
     let size C ← capacity
     let tensor<f32, [2, size C]> sc ← tf32[2, size C] {}
     mut list<tensor<f32, [size C, 4]>> ka ← empty

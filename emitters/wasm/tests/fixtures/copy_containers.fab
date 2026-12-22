@@ -5,37 +5,37 @@ locale = "en"
 import from "norma:console"
 
 class Box {
-    mut int n
-    mut list<int> xs
+    mut signed n
+    mut list<signed> xs
 }
 
-fn overflow_q(queue<int, [2]> q0) → void ⇥ string {
-    mut queue<int, [2]> q ← copy q0
+fn overflow_q(queue<signed, [2]> q0) → void ⇥ string {
+    mut queue<signed, [2]> q ← copy q0
     q.append(2)
     q.append(3)
 }
 
-fn overflow_s(stack<int, [2]> s0) → void ⇥ string {
-    mut stack<int, [2]> s ← copy s0
+fn overflow_s(stack<signed, [2]> s0) → void ⇥ string {
+    mut stack<signed, [2]> s ← copy s0
     s.append(2)
     s.append(3)
 }
 
 main {
     # list copy
-    let list<int> xs ← [1, 2]
-    mut list<int> xs2 ← copy xs
+    let list<signed> xs ← [1, 2]
+    mut list<signed> xs2 ← copy xs
     xs2.append(3)
     console.out ⇇ "list: § | §\n"(xs, xs2)
 
     # map copy (flat and nested)
-    let map<string, int> m ← { "a": 1 }
-    mut map<string, int> m2 ← copy m
+    let map<string, signed> m ← { "a": 1 }
+    mut map<string, signed> m2 ← copy m
     m2["b"] ← 2
     console.out ⇇ "map: § §\n"(m.length(), m2.length())
-    mut map<string, list<int>> mn ← empty
+    mut map<string, list<signed>> mn ← empty
     mn["k"] ← [1]
-    mut map<string, list<int>> mn2 ← copy mn
+    mut map<string, list<signed>> mn2 ← copy mn
     mn2["k"].append(2)
     console.out ⇇ "map_nested: § §\n"(mn["k"].length(), mn2["k"].length())
 
@@ -55,14 +55,14 @@ main {
     console.out ⇇ "struct: § § § § §\n"(eq_before, b.n, b2.n, b.xs.length(), b2.xs.length())
 
     # queue copy (FIFO order and bounded capacity)
-    mut queue<int> q ← empty
+    mut queue<signed> q ← empty
     q.append(1)
     q.append(2)
-    mut queue<int> q2 ← copy q
+    mut queue<signed> q2 ← copy q
     q2.append(3)
     console.out ⇇ "queue: § §\n"(q.remove_first(), q2.remove_first())
     console.out ⇇ "queue_len: § §\n"(q.length(), q2.length())
-    mut queue<int, [2]> bq ← empty
+    mut queue<signed, [2]> bq ← empty
     bq.append(1)
 
     do {
@@ -75,14 +75,14 @@ main {
     console.out ⇇ "bq_len: §\n"(bq.length())
 
     # stack copy (LIFO order and bounded capacity)
-    mut stack<int> st ← empty
+    mut stack<signed> st ← empty
     st.append(1)
     st.append(2)
-    mut stack<int> st2 ← copy st
+    mut stack<signed> st2 ← copy st
     st2.append(3)
     console.out ⇇ "stack: § §\n"(st.remove_last(), st2.remove_last())
     console.out ⇇ "stack_len: § §\n"(st.length(), st2.length())
-    mut stack<int, [2]> bs ← empty
+    mut stack<signed, [2]> bs ← empty
     bs.append(1)
 
     do {

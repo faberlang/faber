@@ -52,7 +52,7 @@ union GuardError {
     }
 }
 
-fn guarded(int value) → int ⇥ GuardError {
+fn guarded(signed value) → signed ⇥ GuardError {
     reject value ≺ 0 throw variant Invalid { causa ← "value must not be negative" }
 
     return value
@@ -60,7 +60,7 @@ fn guarded(int value) → int ⇥ GuardError {
 
 test "true path is recoverable" {
     do {
-        let int dropped ← guarded(-1)
+        let signed dropped ← guarded(-1)
         assert false panic "true path must throw"
     }
     catch err {
@@ -69,7 +69,7 @@ test "true path is recoverable" {
 
 main {
     do {
-        let int ok ← guarded(1)
+        let signed ok ← guarded(1)
         assert ok ≡ 1
     }
     catch err {

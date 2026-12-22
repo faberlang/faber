@@ -41,21 +41,21 @@ locale = "en"
 #   none — preconditions and postconditions only; no nota output
 
 # Validate input at function start
-fn divide(int a, int b) → int {
+fn divide(signed a, signed b) → signed {
     assert b ≢ 0 panic "divisor non sit nihil"
     return a / b
 }
 
 # Multiple assertions
-fn aetas(int natus, int nunc) → int {
+fn aetas(signed natus, signed nunc) → signed {
     assert natus ≻ 0 panic "annus natus positivus sit"
     assert nunc ≽ natus panic "annus nunc post natum sit"
     return nunc - natus
 }
 
 # Validate result before returning
-fn absolutum(int n) → int {
-    mut int value ← n
+fn absolutum(signed n) → signed {
+    mut signed value ← n
 
     if n ≺ 0 {
         value ← -n
@@ -66,11 +66,11 @@ fn absolutum(int n) → int {
 }
 
 main {
-    let int quotiens ← divide(20, 4)
+    let signed quotiens ← divide(20, 4)
     assert quotiens ≡ 5
-    let int annorum ← aetas(1990, 2024)
+    let signed annorum ← aetas(1990, 2024)
     assert annorum ≡ 34
-    let int absolutus ← absolutum(-42)
+    let signed absolutus ← absolutum(-42)
     assert absolutus ≡ 42
 }
 

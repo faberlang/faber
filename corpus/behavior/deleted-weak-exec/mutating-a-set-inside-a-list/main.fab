@@ -10,8 +10,8 @@ import from "norma:console"
 
 # A set stored in a list is mutated in place through the list element.
 main {
-    mut set<int> values ← [1]
-    mut list<set<int>> lists ← [values]
+    mut set<signed> values ← [1]
+    mut list<set<signed>> lists ← [values]
     lists[0].add(5)
     console.out ⇇ "§\n"(lists[0].has(5))
     console.out ⇇ "§\n"(lists[0].has(1))

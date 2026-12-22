@@ -39,7 +39,7 @@ import from "norma:console"
 # See also: alias-length-index-trap, range-index-oob
 # =============================================================================
 
-fn at_after_drain(mut list<int> xs, int i) → int {
+fn at_after_drain(mut list<signed> xs, signed i) → signed {
     if i ≽ 0 and i ≺ xs.length() {
         for ∞ while xs.length() ≻ 0 {
             xs.remove_last()
@@ -52,7 +52,7 @@ fn at_after_drain(mut list<int> xs, int i) → int {
 }
 
 main {
-    mut list<int> xs ← [7]
+    mut list<signed> xs ← [7]
     console.out ⇇ "§\n"("before")
     console.out ⇇ "§\n"(at_after_drain(mut xs, 0))
     console.out ⇇ "§\n"("unreached")

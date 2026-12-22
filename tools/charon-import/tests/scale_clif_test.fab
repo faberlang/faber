@@ -22,9 +22,9 @@ import from "norma:time"
 
 import from "norma:value"
 
-const int MAX_RSS_BYTES = 1610612736
+const signed MAX_RSS_BYTES = 1610612736
 
-const int MAX_WALL_MS = 15000
+const signed MAX_WALL_MS = 15000
 
 fn fail(string msg) → never {
     console.warn_line("FAIL: §"(msg)) ⊥ pass
@@ -37,7 +37,7 @@ fn assert_eq_str(string actual, string expected, string label) → void {
     }
 }
 
-fn assert_eq_int(int actual, int expected, string label) → void {
+fn assert_eq_int(signed actual, signed expected, string label) → void {
     if actual ≢ expected {
         fail("§: expected §, got §"(label, expected, actual))
     }
@@ -60,7 +60,7 @@ fn parse_json_obj(string wire, string label) → value {
 }
 
 class CmdOutput {
-    let int code
+    let signed code
     let string stdout
     let string stderr
 }
@@ -74,7 +74,7 @@ fn run_cmd(string exe, list<string> args) → CmdOutput {
 
     do {
         let value raw ← process.capture(argv)
-        let int code ← value.get(raw, "status") ↦ int ⊥ -1
+        let signed code ← value.get(raw, "status") ↦ signed ⊥ -1
         let string stdout ← value.get(raw, "stdout") ↦ string ⊥ ""
         let string stderr ← value.get(raw, "stderr") ↦ string ⊥ ""
         return CmdOutput { code ← code, stdout ← stdout, stderr ← stderr }
@@ -85,7 +85,7 @@ fn run_cmd(string exe, list<string> args) → CmdOutput {
 }
 
 fn measure_cmd_with_rss(string exe, list<string> args) → list<value> {
-    let int t0 ← time.monotonic()
+    let signed t0 ← time.monotonic()
     let list<string> time_args ← ["-l", exe]
     mut list<string> full_args ← []
 
@@ -98,8 +98,8 @@ fn measure_cmd_with_rss(string exe, list<string> args) → list<value> {
     }
 
     let CmdOutput out ← run_cmd("/usr/bin/time", full_args)
-    let int wall_ms ← (time.monotonic() - t0) / 1000000
-    mut int peak_rss ← 0
+    let signed wall_ms ← (time.monotonic() - t0) / 1000000
+    mut signed peak_rss ← 0
 
     for from out.stderr.split("\n") let line {
         if line.contains("maximum resident set size") {
@@ -107,7 +107,7 @@ fn measure_cmd_with_rss(string exe, list<string> args) → list<value> {
 
             if toks.length() ≻ 0 {
                 let string head_tok ← toks[0].trim()
-                let int parsed ↤ head_tok ⊥ 0
+                let signed parsed ↤ head_tok ⊥ 0
                 peak_rss ← parsed
             }
         }
@@ -137,19 +137,19 @@ fn check_parity_fixture(string clif_bin, string label, string llbc_path, string 
     let value ccounts ← value.get(cdoc, "counts")
     assert_eq_str(value.get(cdoc, "charon_version") ↦ string ⊥ "", value.get(fdoc, "charon_version") ↦ string ⊥ "", "§ charon_version"(label))
     assert_eq_str(value.get(cdoc, "target") ↦ string ⊥ "", value.get(fdoc, "target") ↦ string ⊥ "", "§ target"(label))
-    assert_eq_int(value.get(cdoc, "pointer_width") ↦ int ⊥ -1, value.get(fdoc, "pointer_width") ↦ int ⊥ -2, "§ pointer_width"(label))
-    assert_eq_int(value.get(cdoc, "byte_length") ↦ int ⊥ -1, value.get(fdoc, "byte_length") ↦ int ⊥ -2, "§ byte_length"(label))
-    assert_eq_int(value.get(cdoc, "max_depth_seen") ↦ int ⊥ -1, value.get(fdoc, "max_depth_seen") ↦ int ⊥ -2, "§ max_depth_seen"(label))
+    assert_eq_int(value.get(cdoc, "pointer_width") ↦ signed ⊥ -1, value.get(fdoc, "pointer_width") ↦ signed ⊥ -2, "§ pointer_width"(label))
+    assert_eq_int(value.get(cdoc, "byte_length") ↦ signed ⊥ -1, value.get(fdoc, "byte_length") ↦ signed ⊥ -2, "§ byte_length"(label))
+    assert_eq_int(value.get(cdoc, "max_depth_seen") ↦ signed ⊥ -1, value.get(fdoc, "max_depth_seen") ↦ signed ⊥ -2, "§ max_depth_seen"(label))
     assert_eq_str(value.get(cdoc, "sha256") ↦ string ⊥ "", value.get(fdoc, "sha256") ↦ string ⊥ "", "§ sha256"(label))
-    assert_eq_int(value.get(ccounts, "fun") ↦ int ⊥ -1, value.get(fcounts, "fun") ↦ int ⊥ -2, "§ fun count"(label))
-    assert_eq_int(value.get(ccounts, "type") ↦ int ⊥ -1, value.get(fcounts, "type") ↦ int ⊥ -2, "§ type count"(label))
-    assert_eq_int(value.get(ccounts, "global") ↦ int ⊥ -1, value.get(fcounts, "global") ↦ int ⊥ -2, "§ global count"(label))
-    assert_eq_int(value.get(ccounts, "ok") ↦ int ⊥ -1, value.get(fcounts, "ok") ↦ int ⊥ -2, "§ ok count"(label))
-    assert_eq_int(value.get(ccounts, "skipped") ↦ int ⊥ -1, value.get(fcounts, "skipped") ↦ int ⊥ -2, "§ skipped count"(label))
-    assert_eq_int(value.get(ccounts, "error") ↦ int ⊥ -1, value.get(fcounts, "error") ↦ int ⊥ -2, "§ error count"(label))
-    assert_eq_int(value.get(ccounts, "missing") ↦ int ⊥ -1, value.get(fcounts, "missing") ↦ int ⊥ -2, "§ missing count"(label))
-    assert_eq_int(value.get(ccounts, "local") ↦ int ⊥ -1, value.get(fcounts, "local") ↦ int ⊥ -2, "§ local count"(label))
-    assert_eq_int(value.get(ccounts, "foreign") ↦ int ⊥ -1, value.get(fcounts, "foreign") ↦ int ⊥ -2, "§ foreign count"(label))
+    assert_eq_int(value.get(ccounts, "fun") ↦ signed ⊥ -1, value.get(fcounts, "fun") ↦ signed ⊥ -2, "§ fun count"(label))
+    assert_eq_int(value.get(ccounts, "type") ↦ signed ⊥ -1, value.get(fcounts, "type") ↦ signed ⊥ -2, "§ type count"(label))
+    assert_eq_int(value.get(ccounts, "global") ↦ signed ⊥ -1, value.get(fcounts, "global") ↦ signed ⊥ -2, "§ global count"(label))
+    assert_eq_int(value.get(ccounts, "ok") ↦ signed ⊥ -1, value.get(fcounts, "ok") ↦ signed ⊥ -2, "§ ok count"(label))
+    assert_eq_int(value.get(ccounts, "skipped") ↦ signed ⊥ -1, value.get(fcounts, "skipped") ↦ signed ⊥ -2, "§ skipped count"(label))
+    assert_eq_int(value.get(ccounts, "error") ↦ signed ⊥ -1, value.get(fcounts, "error") ↦ signed ⊥ -2, "§ error count"(label))
+    assert_eq_int(value.get(ccounts, "missing") ↦ signed ⊥ -1, value.get(fcounts, "missing") ↦ signed ⊥ -2, "§ missing count"(label))
+    assert_eq_int(value.get(ccounts, "local") ↦ signed ⊥ -1, value.get(fcounts, "local") ↦ signed ⊥ -2, "§ local count"(label))
+    assert_eq_int(value.get(ccounts, "foreign") ↦ signed ⊥ -1, value.get(fcounts, "foreign") ↦ signed ⊥ -2, "§ foreign count"(label))
     let value froots_raw ← value.get(fdoc, "resolved_roots")
     let list<value> froots ↤ froots_raw ⊥ []
     let value croots_raw ← value.get(cdoc, "resolved_roots")
@@ -202,11 +202,11 @@ fn check_live_dedup_scalar(string clif_bin, string work_dir, string charon_bin) 
     let CmdOutput out ← run_cmd(clif_bin, ["inspect", "--input", out_path, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8"])
     assert_eq_int(out.code, 0, "clif inspect scalar-dedup exit code")
     let value doc ← parse_json_obj(out.stdout, "scalar-dedup json")
-    let int dedup_bytes ← value.get(doc, "byte_length") ↦ int ⊥ 999999
+    let signed dedup_bytes ← value.get(doc, "byte_length") ↦ signed ⊥ 999999
     assert_true(dedup_bytes ≺ 67375, "deduped scalar should be smaller than non-deduped fixture")
     assert_eq_str(value.get(doc, "encoding_mode") ↦ string ⊥ "", "deduplicated", "scalar-dedup encoding_mode")
-    assert_eq_int(value.get(value.get(doc, "dedup"), "unresolved") ↦ int ⊥ -1, 0, "scalar-dedup unresolved backrefs")
-    assert_eq_int(value.get(value.get(doc, "counts"), "ok") ↦ int ⊥ -1, 8, "scalar-dedup ok count")
+    assert_eq_int(value.get(value.get(doc, "dedup"), "unresolved") ↦ signed ⊥ -1, 0, "scalar-dedup unresolved backrefs")
+    assert_eq_int(value.get(value.get(doc, "counts"), "ok") ↦ signed ⊥ -1, 8, "scalar-dedup ok count")
     console.write_line("ok   live dedup scalar (§ bytes)"(dedup_bytes)) ⊥ pass
     let string rt_bin_dir ← fs.join([work_dir, "rt-bin"])
     let CmdOutput rt_build ← run_cmd("faber", ["build", "--target", "clif", "--out-dir", rt_bin_dir, "tools/charon-import/src/clif_roundtrip.fab"])
@@ -219,26 +219,26 @@ fn check_live_dedup_scalar(string clif_bin, string work_dir, string charon_bin) 
 
 fn check_live_hir_mode(string clif_bin, string label, string llbc_path) → void {
     let list<value> measured ← measure_cmd_with_rss(clif_bin, ["inspect", "--input", llbc_path, "--root", "radix_hir_faber::module::FaberCodegen::generate"])
-    let int code ← measured[0] ↦ int ⊥ -1
+    let signed code ← measured[0] ↦ signed ⊥ -1
     let string stdout ← measured[1] ↦ string ⊥ ""
-    let int wall_ms ← measured[3] ↦ int ⊥ 999999
-    let int peak_rss ← measured[4] ↦ int ⊥ 999999999999
+    let signed wall_ms ← measured[3] ↦ signed ⊥ 999999
+    let signed peak_rss ← measured[4] ↦ signed ⊥ 999999999999
     assert_eq_int(code, 0, "§ exit code"(label))
     assert_true(wall_ms ≺ MAX_WALL_MS, "§ wall time §ms exceeded 15000ms"(label, wall_ms))
     assert_true(peak_rss ≻ 0 and peak_rss ≺ MAX_RSS_BYTES, "§ peak RSS § exceeded 1.5 GiB"(label, peak_rss))
     let value doc ← parse_json_obj(stdout, "§ json"(label))
-    assert_eq_int(value.get(doc, "fun_decl_count") ↦ int ⊥ -1, 1846, "§ fun_decl_count"(label))
-    assert_eq_int(value.get(doc, "type_decl_count") ↦ int ⊥ -1, 626, "§ type_decl_count"(label))
-    assert_eq_int(value.get(doc, "global_decl_count") ↦ int ⊥ -1, 1436, "§ global_decl_count"(label))
-    assert_eq_int(value.get(doc, "trait_decl_count") ↦ int ⊥ -1, 57, "§ trait_decl_count"(label))
-    assert_eq_int(value.get(doc, "trait_impl_count") ↦ int ⊥ -1, 751, "§ trait_impl_count"(label))
-    assert_eq_int(value.get(value.get(doc, "counts"), "ok") ↦ int ⊥ -1, 3080, "§ ok count"(label))
-    assert_eq_int(value.get(value.get(doc, "counts"), "skipped") ↦ int ⊥ -1, 828, "§ skipped count"(label))
+    assert_eq_int(value.get(doc, "fun_decl_count") ↦ signed ⊥ -1, 1846, "§ fun_decl_count"(label))
+    assert_eq_int(value.get(doc, "type_decl_count") ↦ signed ⊥ -1, 626, "§ type_decl_count"(label))
+    assert_eq_int(value.get(doc, "global_decl_count") ↦ signed ⊥ -1, 1436, "§ global_decl_count"(label))
+    assert_eq_int(value.get(doc, "trait_decl_count") ↦ signed ⊥ -1, 57, "§ trait_decl_count"(label))
+    assert_eq_int(value.get(doc, "trait_impl_count") ↦ signed ⊥ -1, 751, "§ trait_impl_count"(label))
+    assert_eq_int(value.get(value.get(doc, "counts"), "ok") ↦ signed ⊥ -1, 3080, "§ ok count"(label))
+    assert_eq_int(value.get(value.get(doc, "counts"), "skipped") ↦ signed ⊥ -1, 828, "§ skipped count"(label))
     let value roots_raw ← value.get(doc, "resolved_roots")
     let list<value> roots ↤ roots_raw ⊥ []
     assert_eq_int(roots.length(), 1, "§ resolved_roots len"(label))
     assert_eq_str(roots[0] ↦ string ⊥ "", "fun:0", "§ resolved_roots[0]"(label))
-    console.write_line("ok   radix-hir-faber § (wall=§ms rss=§ MiB bytes=§)"(label, wall_ms, peak_rss / 1048576, value.get(doc, "byte_length") ↦ int ⊥ 0)) ⊥ pass
+    console.write_line("ok   radix-hir-faber § (wall=§ms rss=§ MiB bytes=§)"(label, wall_ms, peak_rss / 1048576, value.get(doc, "byte_length") ↦ signed ⊥ 0)) ⊥ pass
 }
 
 fn check_live_radix_hir_faber(string clif_bin, string work_dir, string charon_bin) → void {
@@ -269,16 +269,16 @@ fn check_main_clif_binary(string main_bin, string work_dir) → void {
     let CmdOutput insp ← run_cmd(main_bin, ["inspect", "--input", scalar, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", unused_dest, "--record", rec])
     assert_eq_int(insp.code, 0, "main clif inspect scalar exit code")
     let value doc ← parse_json_obj(insp.stdout, "main clif inspect scalar json")
-    assert_eq_int(value.get(doc, "fun_decl_count") ↦ int ⊥ -1, 7, "main clif fun_decl_count")
-    assert_eq_int(value.get(doc, "type_decl_count") ↦ int ⊥ -1, 3, "main clif type_decl_count")
-    assert_eq_int(value.get(doc, "global_decl_count") ↦ int ⊥ -1, 1, "main clif global_decl_count")
-    assert_eq_int(value.get(doc, "max_depth_seen") ↦ int ⊥ -1, 42, "main clif max_depth_seen")
+    assert_eq_int(value.get(doc, "fun_decl_count") ↦ signed ⊥ -1, 7, "main clif fun_decl_count")
+    assert_eq_int(value.get(doc, "type_decl_count") ↦ signed ⊥ -1, 3, "main clif type_decl_count")
+    assert_eq_int(value.get(doc, "global_decl_count") ↦ signed ⊥ -1, 1, "main clif global_decl_count")
+    assert_eq_int(value.get(doc, "max_depth_seen") ↦ signed ⊥ -1, 42, "main clif max_depth_seen")
     let CmdOutput rch ← run_cmd(main_bin, ["reach", "--input", scalar, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--record", rec])
     assert_eq_int(rch.code, 65, "main clif reach scalar exit code (opaque panic blocker)")
     let value rdoc ← parse_json_obj(rch.stdout, "main clif reach scalar json")
-    assert_eq_int(value.get(value.get(rdoc, "counts"), "body") ↦ int ⊥ -1, 3, "main clif reach body count")
-    assert_eq_int(value.get(value.get(rdoc, "counts"), "external_obligation") ↦ int ⊥ -1, 1, "main clif reach external_obligation count")
-    assert_eq_int(value.get(value.get(rdoc, "counts"), "intrinsic") ↦ int ⊥ -1, 1, "main clif reach intrinsic count")
+    assert_eq_int(value.get(value.get(rdoc, "counts"), "body") ↦ signed ⊥ -1, 3, "main clif reach body count")
+    assert_eq_int(value.get(value.get(rdoc, "counts"), "external_obligation") ↦ signed ⊥ -1, 1, "main clif reach external_obligation count")
+    assert_eq_int(value.get(value.get(rdoc, "counts"), "intrinsic") ↦ signed ⊥ -1, 1, "main clif reach intrinsic count")
     let string bad_utf8_path ← fs.join([work_dir, "main_bad_utf8.llbc.json"])
 
     do {

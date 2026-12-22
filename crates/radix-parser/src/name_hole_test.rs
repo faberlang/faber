@@ -14,7 +14,7 @@ use radix_syntax::{AwaitBindingForm, BindingPattern, StmtKind};
 
 #[test]
 fn await_directed_name_hole_is_accepted_and_keeps_its_surface_form() {
-    let result = parse_ok_la("functio f() fiet → vacuum { sit numerus ? ↢ fut }");
+    let result = parse_ok_la("functio f() fiet → vacuum { sit signatus ? ↢ fut }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -31,11 +31,11 @@ fn await_directed_name_hole_is_accepted_and_keeps_its_surface_form() {
 #[test]
 fn writable_local_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
-        "varia numerus ? ← 3",
+        "varia signatus ? ← 3",
         ParseExpectation::Id(radix_diagnostics::DiagnosticId::NameHoleWritableRefused),
     );
     assert_parse_error_matches_la(
-        "functio f() fiet → vacuum { varia numerus ? ↢ fut }",
+        "functio f() fiet → vacuum { varia signatus ? ↢ fut }",
         ParseExpectation::Id(radix_diagnostics::DiagnosticId::NameHoleWritableRefused),
     );
 }
@@ -43,7 +43,7 @@ fn writable_local_name_hole_is_refused_by_name() {
 #[test]
 fn compile_time_local_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
-        "fixum numerus ? = 3",
+        "fixum signatus ? = 3",
         ParseExpectation::Id(radix_diagnostics::DiagnosticId::NameHoleWritableRefused),
     );
 }
@@ -78,7 +78,7 @@ fn writable_and_constant_name_hole_fixtures_report_the_dedicated_refusal() {
 #[test]
 fn reference_local_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
-        "de numerus ? ← x",
+        "de signatus ? ← x",
         ParseExpectation::Id(radix_diagnostics::DiagnosticId::RefLocalRequiresName),
     );
 }
@@ -93,7 +93,7 @@ fn writable_loop_binder_name_hole_is_refused_by_name() {
 
 #[test]
 fn name_hole_is_not_an_expression() {
-    let result = crate::test_support::parse_program_la("sit numerus x ← ?");
+    let result = crate::test_support::parse_program_la("sit signatus x ← ?");
     assert!(
         !result.success(),
         "`?` cannot be read, but parsed: {:?}",
@@ -103,13 +103,13 @@ fn name_hole_is_not_an_expression() {
 
 #[test]
 fn name_hole_may_repeat_in_one_scope() {
-    let _ = parse_ok_la("sit numerus ? ← 1\nsit numerus ? ← 2\nsit [?, ?] ← [3, 4]");
+    let _ = parse_ok_la("sit signatus ? ← 1\nsit signatus ? ← 2\nsit [?, ?] ← [3, 4]");
 }
 
 #[test]
 fn nullable_suffix_is_refused_naming_the_replacement() {
     assert_parse_error_matches_la(
-        "sit numerus? x ← 3",
+        "sit signatus? x ← 3",
         ParseExpectation::IdAndArgs(
             radix_diagnostics::DiagnosticId::NullableTypeSuffixRetired,
             &[("replacement", "T ∪ nihil")],
@@ -119,8 +119,8 @@ fn nullable_suffix_is_refused_naming_the_replacement() {
 
 #[test]
 fn separated_name_hole_after_a_type_is_not_the_nullable_suffix() {
-    let _ = parse_ok_la("sit numerus ? ← 3");
-    let _ = parse_ok_la("functio f(numerus ?) → vacuum { tacet }");
+    let _ = parse_ok_la("sit signatus ? ← 3");
+    let _ = parse_ok_la("functio f(signatus ?) → vacuum { tacet }");
 }
 
 fn variant_arm(binders: &str) -> String {

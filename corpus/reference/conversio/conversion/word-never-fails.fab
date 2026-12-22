@@ -19,7 +19,7 @@ import from "norma:console"
 # Policy-word conversions are total: wrapping reduces modulo 2^W and saturating clamps.
 # Do not add a ⊥ default: policy-word recovery is rejected (SEM016:word_conversio_recovery_unsupported).
 main {
-    let int n ← 300
+    let signed n ← 300
     console.out ⇇ "§\n"(n ↦ wrapping<u8>)
     console.out ⇇ "§\n"(n ↦ saturating<u8>)
     console.out ⇇ "§\n"(-5 ↦ wrapping<u8>)

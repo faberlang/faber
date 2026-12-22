@@ -32,8 +32,8 @@ class Pair<K, V> {
 }
 
 main {
-    mut Pair<int, string> numbers ← Pair<int, string> { key = 1, value = "one" }
-    mut Pair<string, int> words ← Pair<string, int> { key = "two", value = 2 }
+    mut Pair<signed, string> numbers ← Pair<signed, string> { key = 1, value = "one" }
+    mut Pair<string, signed> words ← Pair<string, signed> { key = "two", value = 2 }
     numbers.set(7)
     words.set("three")
     console.out ⇇ "§\n"(numbers.key)

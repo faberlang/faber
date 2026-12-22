@@ -26,8 +26,8 @@ fn route_shape_and_reservation_rules() {
 #[test]
 fn route_exports_record_handler_shape() {
     let fixture = analyze_ok_la(
-        "@ ad '@demo/clock:now'\nfunctio nunc() → numerus { redde 1 }\n\
-         @ ad '@demo/orders:list'\nfunctio liste(textus f) fiunt → numerus { cede 1 }\n\
+        "@ ad '@demo/clock:now'\nfunctio nunc() → signatus { redde 1 }\n\
+         @ ad '@demo/orders:list'\nfunctio liste(textus f) fiunt → signatus { cede 1 }\n\
          @ ad '@demo/log:write'\nfunctio scribe(textus s) ⇥ textus { }\n\
          functio plain() { }",
     );
@@ -50,7 +50,7 @@ fn route_exports_record_handler_shape() {
     assert_eq!(now.opener, None);
     assert!(matches!(
         now.reply,
-        Some(InterfaceTypeSnapshot::Primitive(Primitive::Int { .. }))
+        Some(InterfaceTypeSnapshot::Primitive(Primitive::Signed { .. }))
     ));
     assert_eq!(now.kind, RouteHandlerKind::Sync);
     assert!(!now.failable);
@@ -69,7 +69,7 @@ fn route_exports_record_handler_shape() {
 
 #[test]
 fn route_handler_is_not_an_unused_function() {
-    let fixture = analyze_ok_la("@ ad '@demo/clock:now'\nfunctio nunc() → numerus { redde 1 }");
+    let fixture = analyze_ok_la("@ ad '@demo/clock:now'\nfunctio nunc() → signatus { redde 1 }");
     assert!(
         !fixture
             .result
@@ -85,8 +85,8 @@ fn route_handler_is_not_an_unused_function() {
 #[test]
 fn answer_head_and_external_lower_route_flags_and_pass_semantics() {
     let fixture = analyze_ok_la(
-        "responsum '@demo/clock:now' () → numerus { redde 1 }\n\
-         responsum '@demo/host:time' (textus tz) externa → numerus",
+        "responsum '@demo/clock:now' () → signatus { redde 1 }\n\
+         responsum '@demo/host:time' (textus tz) externa → signatus",
     );
     let hir = fixture.result.hir.as_ref().expect("hir");
     let mut found = Vec::new();
@@ -182,8 +182,8 @@ fn unaliased_bare_route_is_rejected_and_aliased_route_expands_canonically() {
         .route_aliases
         .insert("ui".to_owned(), "@org/app/ui".to_owned());
     let accepted = analyze_source_with_config_la(
-        "@ ad 'ui:toggle'\nfunctio toggle() → numerus { redde 1 }\n\
-         incipit { sit numerus n ← ad '@org/app/ui:toggle' ↦ numerus\n nota n }",
+        "@ ad 'ui:toggle'\nfunctio toggle() → signatus { redde 1 }\n\
+         incipit { sit signatus n ← ad '@org/app/ui:toggle' ↦ signatus\n nota n }",
         config,
     );
     assert!(
@@ -204,7 +204,7 @@ fn unaliased_bare_route_is_rejected_and_aliased_route_expands_canonically() {
 
 #[test]
 fn external_route_export_marks_external_and_implicitly_failable() {
-    let fixture = analyze_ok_la("responsum '@demo/host:ping' (textus s) externa → numerus");
+    let fixture = analyze_ok_la("responsum '@demo/host:ping' (textus s) externa → signatus");
     let result = &fixture.result;
     let routes = route_exports(
         result.hir.as_ref().expect("hir"),
@@ -223,15 +223,15 @@ fn external_route_export_marks_external_and_implicitly_failable() {
     ));
     assert!(matches!(
         ping.reply,
-        Some(InterfaceTypeSnapshot::Primitive(Primitive::Int { .. }))
+        Some(InterfaceTypeSnapshot::Primitive(Primitive::Signed { .. }))
     ));
 }
 
 #[test]
 fn bodied_answer_overrides_external_in_same_file_and_exports_bodied() {
     let fixture = analyze_ok_la(
-        "responsum '@demo/host:ping' (textus s) externa → numerus\n\
-         responsum '@demo/host:ping' (textus s) → numerus { redde 1 }",
+        "responsum '@demo/host:ping' (textus s) externa → signatus\n\
+         responsum '@demo/host:ping' (textus s) → signatus { redde 1 }",
     );
     let result = &fixture.result;
     let routes = route_exports(
@@ -247,8 +247,8 @@ fn bodied_answer_overrides_external_in_same_file_and_exports_bodied() {
     assert!(!ping.failable);
 
     let duplicate_external = analyze_source_with_config_la(
-        "responsum '@demo/host:ping' (textus s) externa → numerus\n\
-         responsum '@demo/host:ping' (textus s) externa → numerus",
+        "responsum '@demo/host:ping' (textus s) externa → signatus\n\
+         responsum '@demo/host:ping' (textus s) externa → signatus",
         crate::PassConfig::base(),
     );
     assert!(

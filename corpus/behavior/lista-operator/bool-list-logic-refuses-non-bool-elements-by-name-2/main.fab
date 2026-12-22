@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1112"]
 
 +++ faber
-functio flip(lista<numerus> a) → lista<bivalens> {
+functio flip(lista<signatus> a) → lista<bivalens> {
     redde ¬ a
 }

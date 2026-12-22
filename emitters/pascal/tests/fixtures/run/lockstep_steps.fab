@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn walk(int n, int end) {
+fn walk(signed n, signed end) {
     mut u8 passes ← 0
 
     for exclusive n step 2 with 9 … end step 3 at [index] let i with j {
@@ -26,7 +26,7 @@ main {
     inclusive_walk(5)
 }
 
-fn inclusive_walk(int n) {
+fn inclusive_walk(signed n) {
     mut u8 passes ← 0
 
     for inclusive n step 1 with 4 … 2 step 1 let i with j {

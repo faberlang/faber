@@ -7,16 +7,16 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn mark(int value) → int {
+fn mark(signed value) → signed {
     console.out ⇇ "§\n"(value)
     return value
 }
 
-fn choose(list<int> ∪ none value) → list<int> {
-    return value coalesce ([mark(7), mark(8)] ↦ list<int>)
+fn choose(list<signed> ∪ none value) → list<signed> {
+    return value coalesce ([mark(7), mark(8)] ↦ list<signed>)
 }
 
-fn selected(bool present) → list<int> ∪ none {
+fn selected(bool present) → list<signed> ∪ none {
     console.out ⇇ "§\n"(4)
 
     if present {
@@ -28,11 +28,11 @@ fn selected(bool present) → list<int> ∪ none {
 
 main {
     for exclusive 2 {
-        mut list<int> ∪ none value ← [1]
+        mut list<signed> ∪ none value ← [1]
         console.out ⇇ "§\n"(choose(value).length())
         value ← null
         console.out ⇇ "§\n"(choose(value).length())
-        let list<int> values ← value coalesce ([mark(10)] ↦ list<int>)
+        let list<signed> values ← value coalesce ([mark(10)] ↦ list<signed>)
         console.out ⇇ "§\n"(values.length())
     }
 

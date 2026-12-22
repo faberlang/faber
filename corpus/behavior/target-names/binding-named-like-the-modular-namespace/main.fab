@@ -11,7 +11,7 @@ import from "norma:console"
 # A binding named `modulus` beside a modular word: the user's name and the
 # target's modular-arithmetic namespace stay apart.
 main {
-    let int modulus ← 7
+    let signed modulus ← 7
     let wrapping<u8> word ← 250
     let wrapping<u8> sum ← word + 10
     console.out ⇇ "§\n"(modulus)

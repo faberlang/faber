@@ -10,13 +10,13 @@ importa ex "norma:console"
 
 @ radix contract "ordering"
 implendum Orderable<T> {
-    functio compare(T other) → numerus
+    functio compare(T other) → signatus
 }
 
 genus Persona implet Orderable<Persona> {
-    varia numerus anni
+    varia signatus anni
 
-    functio compare(Persona other) → numerus {
+    functio compare(Persona other) → signatus {
         redde ego.anni - other.anni
     }
 }
@@ -28,9 +28,9 @@ functio maior<T implet Orderable<T>>(T a, T b) → T {
 }
 
 incipit {
-    sit iuncta<numerus, textus> x ← iuncta<numerus, textus> [2, "b"]
-    sit iuncta<numerus, textus> y ← iuncta<numerus, textus> [2, "c"]
-    sit iuncta<numerus, textus> z ← iuncta<numerus, textus> [10, "a"]
+    sit iuncta<signatus, textus> x ← iuncta<signatus, textus> [2, "b"]
+    sit iuncta<signatus, textus> y ← iuncta<signatus, textus> [2, "c"]
+    sit iuncta<signatus, textus> z ← iuncta<signatus, textus> [10, "a"]
     console.out ⇇ "§\n"(x ≺ y)
     console.out ⇇ "§\n"(z ≼ x)
     console.out ⇇ "§\n"(maior(x, y)[1])

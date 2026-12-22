@@ -34,7 +34,7 @@ fn doctor_report_emits_structural_availability_keys() {
     );
     write_file(
         &root.path().join("norma/src/solum.fab"),
-        "fn x() → int { return 1 }\n",
+        "fn x() → signed { return 1 }\n",
     );
     write_file(
         &root.path().join("triga/faber.toml"),
@@ -42,7 +42,7 @@ fn doctor_report_emits_structural_availability_keys() {
     );
     write_file(
         &root.path().join("triga/src/math.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ public\nfn one() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn one() → signed {\n    return 1\n}\n",
     );
 
     let report = doctor_report_for(

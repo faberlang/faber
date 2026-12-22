@@ -17,7 +17,7 @@ fn zero() → float {
 }
 
 fn shadowed() → float {
-    let int empty ← 4
+    let signed empty ← 4
     let tf32[2] z ← tf32[2] {}
     return z.sum() + (empty ↦ float)
 }

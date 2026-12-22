@@ -8,9 +8,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit tensor<numerus, [2, 2]> quadrata ← [1, 2, 3, 4] ↦ tensor<numerus, [2, 2]>
+    sit tensor<signatus, [2, 2]> quadrata ← [1, 2, 3, 4] ↦ tensor<signatus, [2, 2]>
     console.out ⇇ "§\n"(quadrata.flatten())
-    sit lista<numerus> xs ← [1, 2, 3]
+    sit lista<signatus> xs ← [1, 2, 3]
     console.out ⇇ "§\n"(xs[0 ‥ 2])
 }
 

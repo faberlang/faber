@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Point {
-    mut int x = 0
+    mut signed x = 0
 }
 
 main {

@@ -63,7 +63,7 @@ import from "norma:console"
 
 main {
     let string condicio ← "currit"
-    let int quantitas ← 42
+    let signed quantitas ← 42
 
     console.out ⇇ "§\n"("opus initum")
     console.out ⇇ "§\n"("condicio: §"(condicio))

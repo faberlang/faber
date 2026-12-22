@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio clamp(numerus x) → numerus {
+functio clamp(signatus x) → signatus {
     si x ≻ 10 ergo redde 10
 
     redde x

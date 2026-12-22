@@ -77,13 +77,13 @@ fn list_argsort_and_topk_lower_to_collection_calls_with_resolved_directions() {
 #[test]
 fn forwarded_sort_policies_survive_lowering_arena_clone() {
     let source = r#"
-fn order<via Dir ∈ [asc, desc]>(list<int> xs) → list<int> {
+fn order<via Dir ∈ [asc, desc]>(list<signed> xs) → list<signed> {
     return xs.sorted<via Dir>()
 }
 main {
-    let list<int> xs ← [3, 1, 2]
-    let list<int> a ← order<via asc>(xs)
-    let list<int> b ← order<via desc>(xs)
+    let list<signed> xs ← [3, 1, 2]
+    let list<signed> a ← order<via asc>(xs)
+    let list<signed> b ← order<via desc>(xs)
 }
 "#;
     with_lowered_case_mode_and_interner(source, "en", false, false, |validated, _| {

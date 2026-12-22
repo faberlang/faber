@@ -9,5 +9,5 @@ functio fetch() fiet → textus {
 }
 
 functio caller() fiet → vacuum {
-    sit numerus ? ↢ fetch()
+    sit signatus ? ↢ fetch()
 }

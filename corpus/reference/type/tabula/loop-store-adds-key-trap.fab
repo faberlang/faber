@@ -40,12 +40,12 @@ import from "norma:console"
 # See also: tabula, itera, loop-store-adds-key
 # =============================================================================
 
-fn add_fig(mut map<string, int> target, int count) → void {
+fn add_fig(mut map<string, signed> target, signed count) → void {
     target["fig"] ← count
 }
 
 main {
-    mut map<string, int> stock ← { "pear": 3 }
+    mut map<string, signed> stock ← { "pear": 3 }
     console.out ⇇ "§\n"("before")
 
     for from stock at [name] let count {

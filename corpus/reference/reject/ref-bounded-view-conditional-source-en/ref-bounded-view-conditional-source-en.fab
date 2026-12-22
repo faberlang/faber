@@ -18,9 +18,9 @@ check_only = true
 import from "norma:console"
 
 main {
-    mut list<int, [4]> a ← [1]
-    mut list<int, [4]> other ← [2]
-    ref list<int, [4]> b ← a
+    mut list<signed, [4]> a ← [1]
+    mut list<signed, [4]> other ← [2]
+    ref list<signed, [4]> b ← a
     b ← when true then a else other
     other[0] ← 9
     console.out ⇇ "§\n"(b[0])

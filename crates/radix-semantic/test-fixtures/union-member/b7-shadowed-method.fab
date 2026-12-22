@@ -1,15 +1,15 @@
 class Alpha {
     mut string tag
 
-    fn code(int n) → int { return n }
+    fn code(signed n) → signed { return n }
 }
 
 class Beta {
     mut string tag
 
-    fn code(string s) → int { return 1 }
+    fn code(string s) → signed { return 1 }
 }
 
-fn probe(Alpha ∪ Beta r) → int {
+fn probe(Alpha ∪ Beta r) → signed {
     return r.code(5)
 }

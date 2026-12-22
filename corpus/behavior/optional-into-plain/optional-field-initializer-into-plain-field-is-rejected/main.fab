@@ -5,8 +5,8 @@ diagnostics = ["E0974"]
 
 +++ faber
 genus Arca {
-    sit numerus a
+    sit signatus a
 }
-functio f(numerus ∪ nihil x) → Arca {
+functio f(signatus ∪ nihil x) → Arca {
     redde Arca { a = x }
 }

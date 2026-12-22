@@ -3,4 +3,4 @@ locale = "la"
 diagnostics = ["E0872"]
 
 +++ faber
-functio eq(numerus a, d64 b) → bivalens { redde a ≡ b }
+functio eq(signatus a, d64 b) → bivalens { redde a ≡ b }

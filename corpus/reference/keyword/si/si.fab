@@ -52,7 +52,7 @@ truthiness conversion from numbers or text. Written next to each other, two
 import from "norma:console"
 
 test "si runs its body on a verum condition" {
-    let int x ← 10
+    let signed x ← 10
     mut bool maior ← false
 
     if x ≻ 5 {
@@ -63,7 +63,7 @@ test "si runs its body on a verum condition" {
 }
 
 test "si skips its body on a falsum condition" {
-    let int x ← 10
+    let signed x ← 10
     mut bool maior ← false
 
     if x ≻ 20 {
@@ -74,8 +74,8 @@ test "si skips its body on a falsum condition" {
 }
 
 test "si block body runs every statement" {
-    let int aetas ← 25
-    mut int gradus ← 0
+    let signed aetas ← 25
+    mut signed gradus ← 0
 
     if aetas ≽ 18 {
         gradus ← gradus + 1
@@ -86,7 +86,7 @@ test "si block body runs every statement" {
 }
 
 main {
-    let int x ← 10
+    let signed x ← 10
 
     if x ≻ 5 {
         console.out ⇇ "§\n"("x maior quam 5")
@@ -96,7 +96,7 @@ main {
         console.out ⇇ "§\n"("x maior quam 20")
     }
 
-    let int aetas ← 25
+    let signed aetas ← 25
 
     if aetas ≽ 18 {
         console.out ⇇ "§\n"("Adult")

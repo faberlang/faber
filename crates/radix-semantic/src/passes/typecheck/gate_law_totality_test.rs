@@ -218,14 +218,14 @@ const TABLE: [[Pin; 9]; 9] = [
 
 fn pair_types(family: Family) -> (&'static str, &'static str) {
     match family {
-        Family::P1IntIdentical => ("numerus", "numerus"),
+        Family::P1IntIdentical => ("signatus", "signatus"),
         Family::P2IntCrossWidth => ("u8", "u16"),
         Family::P3SignBoundary => ("i64", "u64"),
         Family::P4IntF32 => ("i64", "f32"),
-        Family::P5IntF64 => ("numerus", "fractus"),
+        Family::P5IntF64 => ("signatus", "fractus"),
         Family::P6F32F64 => ("f32", "f64"),
         Family::P7D64Identical => ("d64", "d64"),
-        Family::P8DecimalInteger => ("d64", "numerus"),
+        Family::P8DecimalInteger => ("d64", "signatus"),
         Family::P9DecimalFractus => ("d64", "fractus"),
     }
 }
@@ -247,14 +247,14 @@ fn op_glyph(op: Op) -> &'static str {
 fn probe(op: Op, family: Family) -> String {
     if op == Op::Conversio {
         let (src, tgt) = match family {
-            Family::P1IntIdentical => ("numerus", "u64"),
+            Family::P1IntIdentical => ("signatus", "u64"),
             Family::P2IntCrossWidth => ("u8", "u16"),
-            Family::P3SignBoundary => ("u64", "numerus"),
+            Family::P3SignBoundary => ("u64", "signatus"),
             Family::P4IntF32 => ("i64", "f32"),
-            Family::P5IntF64 => ("numerus", "fractus"),
+            Family::P5IntF64 => ("signatus", "fractus"),
             Family::P6F32F64 => ("f32", "f64"),
             Family::P7D64Identical => ("d64", "d64"),
-            Family::P8DecimalInteger => ("d64", "numerus"),
+            Family::P8DecimalInteger => ("d64", "signatus"),
             Family::P9DecimalFractus => ("d64", "fractus"),
         };
         // prior work: a decimal into an integer names its rounding.

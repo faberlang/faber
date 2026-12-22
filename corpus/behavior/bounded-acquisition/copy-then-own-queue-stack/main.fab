@@ -10,10 +10,10 @@ import from "norma:console"
 # Copies of both bounded container families remain independent after a move.
 main {
     do {
-        mut queue<int, [4]> q ← empty
+        mut queue<signed, [4]> q ← empty
         q.append(1)
-        mut queue<int, [4]> qc ← copy q
-        mut queue<int, [4]> qm ← own q
+        mut queue<signed, [4]> qc ← copy q
+        mut queue<signed, [4]> qm ← own q
         qc.append(2)
         qm.append(3)
 
@@ -25,10 +25,10 @@ main {
             console.out ⇇ "§\n"(item)
         }
 
-        mut stack<int, [4]> s ← empty
+        mut stack<signed, [4]> s ← empty
         s.append(4)
-        mut stack<int, [4]> sc ← copy s
-        mut stack<int, [4]> sm ← own s
+        mut stack<signed, [4]> sc ← copy s
+        mut stack<signed, [4]> sm ← own s
         sm.append(5)
         sc.append(6)
 

@@ -6,4 +6,4 @@ diagnostics = ["E0545"]
 +++ faber
 importa ex "norma:console"
 
-functio f(numerus ∪ textus u) { console.out ⇇ "§\n"( u.magnitudo) }
+functio f(signatus ∪ textus u) { console.out ⇇ "§\n"( u.magnitudo) }

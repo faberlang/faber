@@ -15,8 +15,8 @@ fn same_scope_cross_script_confusable_locals_emit_warning_only() {
     // neither identifier is mixed-script, so W0003 does not fire, while W0067 does.
     let source = r#"
 incipit {
-    sit numerus cope ← 1
-    sit numerus соре ← 2
+    sit signatus cope ← 1
+    sit signatus соре ← 2
     nota cope + соре
 }
 "#;
@@ -49,11 +49,11 @@ incipit {
 fn same_scope_top_level_functions_with_confusable_skeletons_warn() {
     // Latin `pay` vs Cyrillic `рау` in module scope.
     let source = r#"
-functio pay() → numerus {
+functio pay() → signatus {
     redde 1
 }
 
-functio рау() → numerus {
+functio рау() → signatus {
     redde 2
 }
 
@@ -81,8 +81,8 @@ incipit {
 fn same_scope_param_and_body_local_collide() {
     // Latin `alpha` parameter and Greek-alpha `αlpha` local in the same function scope.
     let source = r#"
-functio computa(numerus alpha) → numerus {
-    sit numerus αlpha ← alpha + 1
+functio computa(signatus alpha) → signatus {
+    sit signatus αlpha ← alpha + 1
     redde αlpha
 }
 
@@ -111,10 +111,10 @@ fn same_scope_ascii_and_arabic_confusables_warn() {
     // Same-script ASCII (`fool` vs `fooI`) and Arabic/Persian (`كلام` vs `کلام`).
     let source = r#"
 incipit {
-    sit numerus fool ← 1
-    sit numerus fooI ← 2
-    sit numerus كلام ← 3
-    sit numerus کلام ← 4
+    sit signatus fool ← 1
+    sit signatus fooI ← 2
+    sit signatus كلام ← 3
+    sit signatus کلام ← 4
     nota fool + fooI + كلام + کلام
 }
 "#;
@@ -148,8 +148,8 @@ incipit {
 fn same_scope_class_fields_and_enum_variants_collide() {
     let source = r#"
 genus Capsa {
-    varia numerus cope
-    varia numerus соре
+    varia signatus cope
+    varia signatus соре
 }
 
 ordo Signum {
@@ -186,13 +186,13 @@ ordo Signum {
 #[test]
 fn repeated_identical_spellings_do_not_warn() {
     let source = r#"
-functio аdd(numerus n) → numerus {
+functio аdd(signatus n) → signatus {
     redde n + n
 }
 
 incipit {
-    sit numerus x ← аdd(1)
-    sit numerus y ← аdd(x)
+    sit signatus x ← аdd(1)
+    sit signatus y ← аdd(x)
     nota x + y
 }
 "#;
@@ -210,22 +210,22 @@ incipit {
 fn confusable_identifiers_in_separate_scopes_do_not_warn() {
     // Separate functions and separate sibling blocks must not collide.
     let source = r#"
-functio prima() → numerus {
-    sit numerus cope ← 1
+functio prima() → signatus {
+    sit signatus cope ← 1
     redde cope
 }
 
-functio secunda() → numerus {
-    sit numerus соре ← 2
+functio secunda() → signatus {
+    sit signatus соре ← 2
     redde соре
 }
 
 incipit {
     si verum {
-        sit numerus pay ← 10
+        sit signatus pay ← 10
         nota pay
     } secus {
-        sit numerus рау ← 20
+        sit signatus рау ← 20
         nota рау
     }
     nota prima() + secunda()
@@ -247,12 +247,12 @@ fn full_uts39_table_detects_cyrillic_ve_vs_small_cap_b_and_multichar_collisions(
     // and multi-char `rn` vs `m` — all non-NFKC collisions from full Unicode 16.0.0.
     let source = r#"
 incipit {
-    sit numerus в ← 1
-    sit numerus ʙ ← 2
-    sit numerus ข ← 3
-    sit numerus ฃ ← 4
-    sit numerus rn ← 5
-    sit numerus m ← 6
+    sit signatus в ← 1
+    sit signatus ʙ ← 2
+    sit signatus ข ← 3
+    sit signatus ฃ ← 4
+    sit signatus rn ← 5
+    sit signatus m ← 6
     nota в + ʙ + ข + ฃ + rn + m
 }
 "#;

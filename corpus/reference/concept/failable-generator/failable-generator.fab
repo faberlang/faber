@@ -45,7 +45,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   failable-generator.expected — one line per print.
 
-fn gen(int n) generator → int ⇥ string {
+fn gen(signed n) generator → signed ⇥ string {
     for exclusive n let i {
         if i ≡ 2 {
             throw "two"
@@ -55,7 +55,7 @@ fn gen(int n) generator → int ⇥ string {
     }
 }
 
-fn agen(int n) stream → int ⇥ string {
+fn agen(signed n) stream → signed ⇥ string {
     for exclusive n let i {
         if i ≡ 2 {
             throw "two"

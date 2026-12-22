@@ -43,14 +43,14 @@ import from "norma:console"
 #   9.0, 4, 1.0, 4, 2.0, 4
 
 main {
-    let record<loss: f32, steps: int> ctx ← record<loss: f32, steps: int> { loss = 1.0, steps = 4 }
-    let record<loss: f32, steps: int> r ← record<loss: f32, steps: int> { loss = 9.0 } from ctx
+    let record<loss: f32, steps: signed> ctx ← record<loss: f32, steps: signed> { loss = 1.0, steps = 4 }
+    let record<loss: f32, steps: signed> r ← record<loss: f32, steps: signed> { loss = 9.0 } from ctx
     console.out ⇇ "§\n"(r.loss)
     console.out ⇇ "§\n"(r.steps)
     console.out ⇇ "§\n"(ctx.loss)
     console.out ⇇ "§\n"(ctx.steps)
 
-    let record<loss: f32, steps: int> bare ← _ { loss = 2.0 } from ctx
+    let record<loss: f32, steps: signed> bare ← _ { loss = 2.0 } from ctx
     console.out ⇇ "§\n"(bare.loss)
     console.out ⇇ "§\n"(bare.steps)
 }

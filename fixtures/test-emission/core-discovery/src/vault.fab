@@ -1,21 +1,21 @@
 @ public
 class Vault {
     @ private
-    mut int secret
-    let int version
+    mut signed secret
+    let signed version
 
-    fn reveal() → int {
+    fn reveal() → signed {
         return self.secret
     }
 }
 
 @ public
-fn create_vault(int initial) → Vault {
+fn create_vault(signed initial) → Vault {
     return Vault { secret ← initial, version ← 1 }
 }
 
 @ public
-fn read_version(Vault v) → int {
+fn read_version(Vault v) → signed {
     return v.version
 }
 

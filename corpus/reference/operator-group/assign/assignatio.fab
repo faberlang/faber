@@ -63,7 +63,7 @@ same shape. It accepts the same \texttt{via} policy as a scalar conversion.
 import from "norma:console"
 
 main {
-    mut int x ← 10
+    mut signed x ← 10
     x ← 20
     console.out ⇇ "§\n"(x)
     x ← x + 5

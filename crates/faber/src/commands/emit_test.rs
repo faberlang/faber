@@ -14,7 +14,7 @@ use radix::services::{DiagnosticMode, EmitCommand};
 
 use super::emit;
 
-const CONSTS: &str = "+++\nlocale = \"en\"\n+++\n\n@ public\nconst int BASE = 5\n\n@ public\nfn seven() \u{2192} int { return 7 }\n";
+const CONSTS: &str = "+++\nlocale = \"en\"\n+++\n\n@ public\nconst signed BASE = 5\n\n@ public\nfn seven() \u{2192} int { return 7 }\n";
 
 const CONSTS_PRINTING: &str = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn shout() \u{2192} int {\n    print 1\n    return 7\n}\n";
 
@@ -32,7 +32,7 @@ fn typescript_emit_names_test_only_input_refusal() {
     assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::TestOnlySource));
 }
 
-const FORBIDDEN_CONSUMER: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./consts\" consts\n\nconst int G = comptime {\n    return consts.shout()\n}\n\nmain {\n    print G\n}\n";
+const FORBIDDEN_CONSUMER: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./consts\" consts\n\nconst signed G = comptime {\n    return consts.shout()\n}\n\nmain {\n    print G\n}\n";
 
 const UNDEFINED_NAME: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    print nomen_inexistens\n}\n";
 

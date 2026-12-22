@@ -8,13 +8,13 @@ import from "norma:console"
 # Floor division and modulus, true division, int to float conversion, loop
 # control. (float to int is rejected: it can fail; see float_to_int.fab.)
 
-fn half(int n) → f64 {
+fn half(signed n) → f64 {
     return n ÷ 2
 }
 
 main {
-    mut int i ← 0
-    mut int odds ← 0
+    mut signed i ← 0
+    mut signed odds ← 0
 
     for ∞ {
         i ↑

@@ -44,7 +44,7 @@ fn count_checker_id(checker: &TypeChecker<'_>, id: DiagnosticId) -> usize {
 fn underscore_hole_solved_to_multi_member_union_warns_warn016() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
-typus Valor = numerus ∪ textus
+typus Valor = signatus ∪ textus
 incipit {
     sit _ v ← 1 ∷ Valor
     nota v
@@ -77,7 +77,7 @@ fn named_alias_of_multi_member_union_does_not_hide_warn016() {
     // after alias peeling — `_` solved through the alias warns WARN016.
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
-typus Valor = numerus ∪ textus
+typus Valor = signatus ∪ textus
 functio f() → Valor {
     redde 1
 }
@@ -180,7 +180,7 @@ fn explicit_union_annotation_fires_neither_warning() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
 incipit {
-    sit numerus ∪ textus named ← 1
+    sit signatus ∪ textus named ← 1
     nota named
 }
 ",

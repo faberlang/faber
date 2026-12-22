@@ -58,13 +58,13 @@ list into it.
 import from "norma:console"
 
 main {
-    let list<int> vacuares ← empty
+    let list<signed> vacuares ← empty
     let _ numeri ← [1, 2, 3, 4, 5]
     let _ nomina ← ["Marcus", "Julia", "Gaius"]
     let _ vexilla ← [true, false, true]
     let _ matrix ← [[1, 2], [3, 4], [5, 6]]
-    let list<int> primum ← [1, 2, 3]
-    let list<int> secundum ← [4, 5, 6]
+    let list<signed> primum ← [1, 2, 3]
+    let list<signed> secundum ← [4, 5, 6]
     let _ coniuncta ← [spread primum, spread secundum]
     let _ aucta ← [0, spread primum, 99]
     console.out ⇇ "§\n"(vacuares.length())

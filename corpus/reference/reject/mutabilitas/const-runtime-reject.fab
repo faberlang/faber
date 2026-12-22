@@ -24,6 +24,6 @@ import from "norma:console"
 # written once is `let`: `let int x ← 5`.
 
 main {
-    const int x ← 5
+    const signed x ← 5
     console.out ⇇ "§\n"(x)
 }

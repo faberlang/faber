@@ -51,7 +51,7 @@ fn several_bounds_join_with_cap_and_comma_separates_parameters() {
 
 #[test]
 fn bound_precedes_default() {
-    let func = first_function("functio f<T implet A<T> = numerus>(T a) → T { redde a }\n");
+    let func = first_function("functio f<T implet A<T> = signatus>(T a) → T { redde a }\n");
     let param = &func.type_params[0];
     assert_eq!(param.bounds.len(), 1);
     assert!(param.default.is_some());

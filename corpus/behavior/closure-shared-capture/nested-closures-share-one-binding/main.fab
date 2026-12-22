@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int n ← 0
+    mut signed n ← 0
     let () capture → void outer ← fn () capture → void {
         let () capture → void inner ← fn () capture → void {
             n ← n + 10

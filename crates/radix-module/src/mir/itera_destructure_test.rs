@@ -116,13 +116,13 @@ fn loop_binder_mir_matches_binding_position_for_each_pattern_form() {
         (
             "array positional",
             r"
-functio bind(lista<numerus> row) → vacuum {
+functio bind(lista<signatus> row) → vacuum {
     sit [a, b] ← row
     tacet
 }
 ",
             r"
-functio loopum(lista<lista<numerus>> rows) → vacuum {
+functio loopum(lista<lista<signatus>> rows) → vacuum {
     itera ex rows sit [a, b] {
         tacet
     }
@@ -136,8 +136,8 @@ functio loopum(lista<lista<numerus>> rows) → vacuum {
             "object by-label",
             r"
 genus Point {
-    varia numerus x = 0
-    varia numerus y = 0
+    varia signatus x = 0
+    varia signatus y = 0
 }
 
 functio bind(Point point) → vacuum {
@@ -147,8 +147,8 @@ functio bind(Point point) → vacuum {
 ",
             r"
 genus Point {
-    varia numerus x = 0
-    varia numerus y = 0
+    varia signatus x = 0
+    varia signatus y = 0
 }
 
 functio loopum(lista<Point> points) → vacuum {
@@ -164,13 +164,13 @@ functio loopum(lista<Point> points) → vacuum {
         (
             "array rest",
             r"
-functio bind(lista<numerus> row) → vacuum {
+functio bind(lista<signatus> row) → vacuum {
     sit [head, ceteri tail] ← row
     tacet
 }
 ",
             r"
-functio loopum(lista<lista<numerus>> rows) → vacuum {
+functio loopum(lista<lista<signatus>> rows) → vacuum {
     itera ex rows sit [head, ceteri tail] {
         tacet
     }
@@ -183,13 +183,13 @@ functio loopum(lista<lista<numerus>> rows) → vacuum {
         (
             "array underscore",
             r"
-functio bind(lista<numerus> row) → vacuum {
+functio bind(lista<signatus> row) → vacuum {
     sit [?, value] ← row
     tacet
 }
 ",
             r"
-functio loopum(lista<lista<numerus>> rows) → vacuum {
+functio loopum(lista<lista<signatus>> rows) → vacuum {
     itera ex rows sit [?, value] {
         tacet
     }

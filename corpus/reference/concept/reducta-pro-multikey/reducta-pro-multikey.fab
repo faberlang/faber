@@ -19,13 +19,13 @@ functio per_cellam(tf32[2, 2, 3] cubus) → tf32[2, 2] {
     }
 }
 
-functio magna_per_cellam(tf32[2, 2, 3] cubus) → tensor<numerus, [2, 2]> {
+functio magna_per_cellam(tf32[2, 2, 3] cubus) → tensor<signatus, [2, 2]> {
     redde reducta via numeratio ex cubus apud [i, j, k] pro [i, j] sit s {
         redde s ≻ 5.0
     }
 }
 
-functio per_alveum(tf32[6] pondera, tensor<numerus, [6]> ordines, tensor<numerus, [6]> columnae) → tf32[2, 3] {
+functio per_alveum(tf32[6] pondera, tensor<signatus, [6]> ordines, tensor<signatus, [6]> columnae) → tf32[2, 3] {
     redde reducta via summa ex pondera apud [i] pro [ordines[i], columnae[i]] sit s {
         redde s
     }
@@ -36,8 +36,8 @@ incipit {
     sit tf32[2, 2, 3] cubus ← plana ↦ tensor<f32, [2, 2, 3]>
     sit lista<f32> soluta ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     sit tf32[6] pondera ← soluta ↦ tensor<f32, [6]>
-    sit tensor<numerus, [6]> ordines ← [0, 0, 1, 1, 0, 1] ↦ tensor<numerus, [6]>
-    sit tensor<numerus, [6]> columnae ← [0, 2, 1, 1, 0, 2] ↦ tensor<numerus, [6]>
+    sit tensor<signatus, [6]> ordines ← [0, 0, 1, 1, 0, 1] ↦ tensor<signatus, [6]>
+    sit tensor<signatus, [6]> columnae ← [0, 2, 1, 1, 0, 2] ↦ tensor<signatus, [6]>
     console.out ⇇ "§\n"(per_cellam(cubus))
     console.out ⇇ "§\n"(magna_per_cellam(cubus))
     console.out ⇇ "§\n"(per_alveum(pondera, ordines, columnae))

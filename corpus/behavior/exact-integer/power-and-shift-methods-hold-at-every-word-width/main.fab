@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus k ← 2
+    sit signatus k ← 2
 
     # Integer potentia with a literal argument, on each word width.
     varia u8 a8 ← 3

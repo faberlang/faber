@@ -1028,7 +1028,8 @@ fn describe_type(
         _ => "_".to_owned(),
     };
     match types.get(ty) {
-        Type::Primitive(Primitive::Int) => "int".to_owned(),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => "signed".to_owned(),
+        Type::Primitive(Primitive::Unsigned) => "unsigned".to_owned(),
         Type::Primitive(Primitive::Float) => "float".to_owned(),
         Type::Primitive(Primitive::Bool) => "bool".to_owned(),
         Type::Primitive(Primitive::String) => "string".to_owned(),

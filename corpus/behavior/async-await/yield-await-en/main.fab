@@ -7,11 +7,11 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn value() async → int {
+fn value() async → signed {
     return 5
 }
 
-fn stream() stream → int {
+fn stream() stream → signed {
     yield await value()
     yield await value()
 }

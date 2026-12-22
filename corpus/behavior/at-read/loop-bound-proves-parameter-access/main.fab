@@ -7,8 +7,8 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn total(list<int> xs) → int {
-    mut int s ← 0
+fn total(list<signed> xs) → signed {
+    mut signed s ← 0
 
     for exclusive xs.length() let i {
         s ← s + xs.at(i)

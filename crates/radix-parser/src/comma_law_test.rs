@@ -29,7 +29,7 @@ fn missing_discretio_variant_separator_is_targeted() {
 #[test]
 fn discretio_payload_comma_is_targeted() {
     assert_issue(
-        "discretio Color { Rubrum { numerus value, numerus other } }",
+        "discretio Color { Rubrum { signatus value, signatus other } }",
         radix_diagnostics::DiagnosticId::DeclarationBlockComma,
         "discretio_payload",
     );
@@ -37,13 +37,13 @@ fn discretio_payload_comma_is_targeted() {
 
 #[test]
 fn comma_less_discretio_payload_remains_lawful() {
-    let _ = parse_ok_la("discretio Color { Rubrum { numerus red numerus green } }");
+    let _ = parse_ok_la("discretio Color { Rubrum { signatus red signatus green } }");
 }
 
 #[test]
 fn item_list_trailing_comma_is_targeted() {
     assert_issue(
-        "functio f(numerus value,) → vacuum { }",
+        "functio f(signatus value,) → vacuum { }",
         radix_diagnostics::DiagnosticId::ItemListTrailingComma,
         "function_parameters",
     );
@@ -52,7 +52,7 @@ fn item_list_trailing_comma_is_targeted() {
 #[test]
 fn tuple_type_arguments_trailing_comma_is_targeted() {
     assert_issue(
-        "incipit { sit _ pair ← iuncta<textus, numerus,> [\"salve\", 42] }",
+        "incipit { sit _ pair ← iuncta<textus, signatus,> [\"salve\", 42] }",
         radix_diagnostics::DiagnosticId::ItemListTrailingComma,
         "type_arguments",
     );

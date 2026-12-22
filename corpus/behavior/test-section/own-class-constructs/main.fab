@@ -13,7 +13,7 @@ import from "norma:console"
 # name binds as a type, so the test constructs it like a sibling file would.
 @ public
 class Box {
-    let int v
+    let signed v
 }
 
 @ public

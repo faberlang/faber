@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 @ public
-fn consume<size D>(int x) → int {
+fn consume<size D>(signed x) → signed {
     return D
 }

@@ -48,7 +48,7 @@ class Deque<T> {
     # =========================================================================
     # STATE (nominal / present predicate)
     # =========================================================================
-    fn length() → int {
+    fn length() → signed {
         return self.head.length() + self.tail.length()
     }
 
@@ -70,7 +70,7 @@ class Deque<T> {
     fn pop_back() → T ∪ none {
         if ¬ self.tail.is_empty() then return self.tail.remove_last()
 
-        let int n ← self.head.length()
+        let signed n ← self.head.length()
 
         if n ≡ 0 then return null
 
@@ -78,7 +78,7 @@ class Deque<T> {
 
         # Rebalance by moving the back half of head into tail in reverse order
         # so alternating pop_front/pop_back stays amortized O(1).
-        let int move_count ← (n + 1) / 2
+        let signed move_count ← (n + 1) / 2
         mut list<T> next_tail ← []
 
         for exclusive move_count let k {
@@ -99,7 +99,7 @@ class Deque<T> {
     fn pop_front() → T ∪ none {
         if ¬ self.head.is_empty() then return self.head.remove_last()
 
-        let int n ← self.tail.length()
+        let signed n ← self.tail.length()
 
         if n ≡ 0 then return null
 
@@ -107,7 +107,7 @@ class Deque<T> {
 
         # Rebalance by moving the front half of tail into head in reverse order
         # so alternating pop_front/pop_back stays amortized O(1).
-        let int move_count ← (n + 1) / 2
+        let signed move_count ← (n + 1) / 2
         mut list<T> next_head ← []
 
         for exclusive move_count let k {
@@ -156,7 +156,7 @@ class Deque<T> {
 
         # head is stored reversed (its tail is the queue head), so walk it
         # tail-first to emit in head order.
-        let int n ← self.head.length()
+        let signed n ← self.head.length()
 
         for exclusive n let k {
             out.append(self.head[n - 1 - k])

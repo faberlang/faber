@@ -26,39 +26,39 @@ import from "norma:console"
 # through a function value is checked against the modes in the function type.
 # `own` and `copy` accept a fresh value with the matching marker.
 
-fn bump(mut list<int> xs) → void {
+fn bump(mut list<signed> xs) → void {
     xs.append(1)
 }
 
-fn eat(own list<int> xs) → void {
-    let list<int> mine ← own xs
+fn eat(own list<signed> xs) → void {
+    let list<signed> mine ← own xs
     console.out ⇇ "§\n"(mine.length())
 }
 
-fn dup(copy list<int> xs) → void {
+fn dup(copy list<signed> xs) → void {
     console.out ⇇ "§\n"(xs.length())
 }
 
-fn peek(list<int> xs) → void {
+fn peek(list<signed> xs) → void {
     console.out ⇇ "§\n"(xs.length())
 }
 
-fn make() → list<int> {
+fn make() → list<signed> {
     return [7, 8, 9]
 }
 
 class Sink {
-    fn run(mut list<int> xs) → void {
+    fn run(mut list<signed> xs) → void {
         xs.append(2)
     }
 }
 
-fn apply((mut list<int>) → void f, mut list<int> xs) → void {
+fn apply((mut list<signed>) → void f, mut list<signed> xs) → void {
     f(mut xs)
 }
 
 main {
-    mut list<int> a ← [1]
+    mut list<signed> a ← [1]
     bump(mut a)
     peek(a)
     peek(ref a)

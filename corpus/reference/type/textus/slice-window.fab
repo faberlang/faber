@@ -36,7 +36,7 @@ import from "norma:console"
 # See also: corpus/reject/textus/slice-default-reject.fab, corpus/keyword/lista/methodi-copiae.fab
 # =============================================================================
 
-fn window(string s, int lo, int hi) → string {
+fn window(string s, signed lo, signed hi) → string {
     return s.slice(lo, hi) ⊥ ""
 }
 

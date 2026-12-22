@@ -11,13 +11,13 @@ use crate::semantic::{IndexExpr, RuntimeExtentId};
 const SOURCE: &str = r#"+++
 locale = "en"
 +++
-fn zero_block(int width) → list<f32> {
+fn zero_block(signed width) → list<f32> {
     return [0.0, 0.0]
 }
 fn zero_bias<size N>(list<f32> z) → tf32[N] ⇥ string {
     return z ↦ tf32[N]
 }
-fn bias_or_zero<size N>(bool has, tf32[N] real, int width) → tf32[N] ⇥ string {
+fn bias_or_zero<size N>(bool has, tf32[N] real, signed width) → tf32[N] ⇥ string {
     if has then return real
     return zero_bias(zero_block(width))
 }
@@ -184,7 +184,7 @@ fn half_width<size D>(tensor<f32, [(D) / 2]> value) → tensor<f32, [(D) / 2]> {
 fn cancel_offset<size N>(tensor<f32, [N]> value) → tensor<f32, [N]> {
     return value
 }
-fn runtime_size(int value) → int {
+fn runtime_size(signed value) → signed {
     return value
 }
 main {
@@ -200,7 +200,7 @@ main {
     let tensor<f32, [0]> zero ← empty_flat ↦ tensor<f32, [0]>
     let tensor<f32, [0]> canceled ← cancel_offset(zero)
     print canceled.shape()[0]
-    let int n ← runtime_size(4)
+    let signed n ← runtime_size(4)
     let tensor<f32, [size (n - 1)]> dynamic ← three_values ↦ tensor<f32, [size (n - 1)]>
     let tensor<f32, [size (n - 1)]> dynamic_tail ← drop_one(dynamic)
     print dynamic_tail.shape()[0]

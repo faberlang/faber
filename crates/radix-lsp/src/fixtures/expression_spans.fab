@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-class Point { let int x }
+class Point { let signed x }
 fn work() {
     let _ action ← fn (Point p) → Point {
         let Point q ← p

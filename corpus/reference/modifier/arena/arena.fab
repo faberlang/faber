@@ -52,16 +52,16 @@ without copying.
 import from "norma:console"
 
 class Scratch {
-    let int id
-    let list<int> nums
-    let map<string, int> counts
+    let signed id
+    let list<signed> nums
+    let map<string, signed> counts
 }
 
 class Counter {
-    let int bias
+    let signed bias
 
-    fn score(int seed) readonly arena → int {
-        mut list<int> tmp ← []
+    fn score(signed seed) readonly arena → signed {
+        mut list<signed> tmp ← []
 
         for exclusive 6 let i {
             tmp.append(seed + i)
@@ -71,14 +71,14 @@ class Counter {
     }
 }
 
-fn summarize(int seed) pure arena → int {
-    mut list<int> nums ← []
+fn summarize(signed seed) pure arena → signed {
+    mut list<signed> nums ← []
 
     for exclusive 8 let i {
         nums.append(seed + i)
     }
 
-    mut map<string, int> counts ← empty
+    mut map<string, signed> counts ← empty
     counts["lo"] ← nums[0]
     counts["hi"] ← nums[7]
 
@@ -92,7 +92,7 @@ fn summarize(int seed) pure arena → int {
 }
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
 
     for exclusive 10 let i {
         total ← total + summarize(i)

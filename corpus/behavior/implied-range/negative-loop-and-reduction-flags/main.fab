@@ -10,7 +10,7 @@ import from "norma:console"
 # Negative implied bounds skip both loop bodies; range reductions still use
 # their normal identities for both bodyless and bodyful reductions.
 main {
-    let int below ← -3
+    let signed below ← -3
 
     for exclusive below let i {
         console.out ⇇ "§\n"("unreached")

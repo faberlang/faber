@@ -30,7 +30,7 @@ import from "norma:process"
 import from "norma:value"
 
 class CmdResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -52,7 +52,7 @@ fn assert_eq_str(string actual, string expected, string label) → void {
     }
 }
 
-fn assert_eq_int(int actual, int expected, string label) → void {
+fn assert_eq_int(signed actual, signed expected, string label) → void {
     if actual ≢ expected {
         fail("§: expected §, got §"(label, expected, actual))
     }
@@ -61,7 +61,7 @@ fn assert_eq_int(int actual, int expected, string label) → void {
 fn run_cmd(list<string> argv) → CmdResult {
     do {
         let value raw ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 })
-        return CmdResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+        return CmdResult { status ← value.get(raw, "status") ↦ signed ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
     }
     catch err {
         fail("failed to run `§`: §"(argv.join(" "), err))
@@ -140,8 +140,8 @@ fn verify_generated_and_inventory(string pkg_dir, string expected_sha) → void 
     }
 
     let value counts ← value.get(inv, "ownership_counts")
-    assert_eq_int(value.get(counts, "items") ↦ int ⊥ -1, 1, "inventory items counts only local compute_score body")
-    assert_eq_int(value.get(counts, "boundary_refs") ↦ int ⊥ -1, 2, "inventory records 2 bound crate_a refs")
+    assert_eq_int(value.get(counts, "items") ↦ signed ⊥ -1, 1, "inventory items counts only local compute_score body")
+    assert_eq_int(value.get(counts, "boundary_refs") ↦ signed ⊥ -1, 2, "inventory records 2 bound crate_a refs")
     let value rep ← parse_json_obj(read_or_fail(fs.join([pkg_dir, "import-report.json"])), "import-report.json")
     let value exported_val ← value.get(rep, "exported_names")
     let list<value> exported ↤ exported_val ⊥ []
@@ -238,7 +238,7 @@ fn verify_kir_boundary_manifest(string tmp_root) → void {
     assert_true(¬ strict_ok.stderr.contains("boundary_duplicate_symbol"), "strict --boundary accepts deduplicated kir.json without duplicate error")
     let value ok_doc ← parse_json_obj(strict_ok.stdout, "strict kir.json reach JSON")
     let value ok_counts ← value.get(ok_doc, "counts")
-    assert_eq_int(value.get(ok_counts, "external_obligation") ↦ int ⊥ -1, 2, "reach proceeded past boundary load to crate_a obligations")
+    assert_eq_int(value.get(ok_counts, "external_obligation") ↦ signed ⊥ -1, 2, "reach proceeded past boundary load to crate_a obligations")
     let string dup_path ← fs.join([tmp_root, "dup-boundary.json"])
     write_or_fail(dup_path, «{"schema_version":1,"bindings":[{"rust_crate":"radix-kir","rust_symbol":"radix_kir::ir::Stmt","kind":"enum","faber_module":"faber:kir/body","faber_symbol":"TileOp"},{"rust_crate":"radix-kir","rust_symbol":"radix_kir::ir::Stmt","kind":"enum","faber_module":"faber:kir/body","faber_symbol":"CoopOp"}]}»)
     let CmdResult strict_dup ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "reach", "--input", "fixtures/charon/boundary/crate_b.llbc.json", "--root", "crate_b::compute_score", "--boundary", dup_path])
@@ -261,8 +261,8 @@ main {
     let value reach_doc ← parse_json_obj(reach_ok.stdout, "reach OK JSON")
     assert_true(value.get(reach_doc, "complete") ↦ bool ⊥ false, "reach complete=true")
     let value rcounts ← value.get(reach_doc, "counts")
-    assert_eq_int(value.get(rcounts, "body") ↦ int ⊥ -1, 1, "reach body count == 1 (crate_a stopped)")
-    assert_eq_int(value.get(rcounts, "boundary") ↦ int ⊥ -1, 2, "reach boundary count == 2")
+    assert_eq_int(value.get(rcounts, "body") ↦ signed ⊥ -1, 1, "reach body count == 1 (crate_a stopped)")
+    assert_eq_int(value.get(rcounts, "boundary") ↦ signed ⊥ -1, 2, "reach boundary count == 2")
     let value brefs_val ← value.get(reach_doc, "boundary_refs")
     let list<value> brefs ↤ brefs_val ⊥ []
     let string manifest_sha ← when brefs.length() ≻ 0 then value.get(brefs[0], "manifest_sha256") ↦ string ⊥ "" else ""

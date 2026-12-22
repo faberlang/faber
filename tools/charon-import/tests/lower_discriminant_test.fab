@@ -35,7 +35,7 @@ import from "norma:process"
 import from "norma:value"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -47,7 +47,7 @@ fn find_binary(string tool) → string ⇥ string {
         throw "could not locate `§` binary"(tool)
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -64,7 +64,7 @@ fn run_cmd(list<string> argv) → RunResult ⇥ string {
         throw "failed to execute command"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
@@ -387,8 +387,8 @@ fn run_suite() → void ⇥ string {
     let string disc_raw ← fs.read_file<string>(out_disc) ⊥ ""
     let string imp_line ← «import from "./generated_adts"»
     let string marker ← "+++ faber\n"
-    let int ∪ none marker_idx ← disc_raw.find(marker)
-    let int body_start ← when marker_idx ≢ null then marker_idx + marker.length() else 0
+    let signed ∪ none marker_idx ← disc_raw.find(marker)
+    let signed body_start ← when marker_idx ≢ null then marker_idx + marker.length() else 0
     let string disc_tail ← disc_raw.slice(body_start, disc_raw.length()) ⊥ ""
     let string disc_inline ← disc_tail.replace(imp_line, "").replace("generated_adts.", "").trim()
     let string bundle_path ← "§/generated_bundle.fab"(tmp_dir)

@@ -8,10 +8,10 @@ import from "norma:console"
 # Exact printing of widened integer intermediates exceeding 2^32 - 1.
 
 main {
-    let int a ← 4294967295
+    let signed a ← 4294967295
     console.print("§"(a + 1))
     console.print("§"(a * a))
     console.print("§"(0 - a * 3))
-    let int d ← (a + 5) - a
+    let signed d ← (a + 5) - a
     console.print("§"(d))
 }

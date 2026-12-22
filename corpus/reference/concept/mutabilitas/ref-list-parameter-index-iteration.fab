@@ -19,7 +19,7 @@ import from "norma:console"
 
 # A borrowed list parameter supports both checked indexing and iteration.
 
-fn inspect(ref list<int> values, int i) → void {
+fn inspect(ref list<signed> values, signed i) → void {
     console.out ⇇ "§\n"(values[i])
 
     for from values let item {
@@ -28,7 +28,7 @@ fn inspect(ref list<int> values, int i) → void {
 }
 
 main {
-    let list<int> numbers ← [5, 8, 13]
+    let list<signed> numbers ← [5, 8, 13]
     inspect(ref numbers, 1)
 }
 

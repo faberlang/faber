@@ -10,7 +10,7 @@ fn run_size_spelling(
 ) -> (String, String, bool) {
     let path = dir.join(file);
     let source = format!(
-        "+++\nlocale = \"en\"\n+++\nfn build(int rows) → void {{\n    {declaration}\n    let tensor<f32, [R]> values ← tf32[R] {{}}\n    print values\n}}\n\nmain {{\n    build(2)\n}}\n"
+        "+++\nlocale = \"en\"\n+++\nfn build(signed rows) → void {{\n    {declaration}\n    let tensor<f32, [R]> values ← tf32[R] {{}}\n    print values\n}}\n\nmain {{\n    build(2)\n}}\n"
     );
     fs::write(&path, source).expect("write size witness source");
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))

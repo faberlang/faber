@@ -29,11 +29,11 @@ import from "norma:console"
 # =============================================================================
 
 class Punctum {
-    mut int x = 0
-    mut int y = 0
+    mut signed x = 0
+    mut signed y = 0
 }
 
-fn par() → tuple<int, string> {
+fn par() → tuple<signed, string> {
     return [3, "c"]
 }
 
@@ -41,17 +41,17 @@ fn origo() → Punctum {
     return _ { x ← 7, y ← 9 }
 }
 
-fn summa(Punctum p) → int {
+fn summa(Punctum p) → signed {
     return p.x + p.y
 }
 
 main {
-    let tuple<int, string> t ← [1, "a"]
+    let tuple<signed, string> t ← [1, "a"]
     console.out ⇇ "§\n"(t[0])
     console.out ⇇ "§\n"(t[1])
-    let tuple<int, string> u ← par()
+    let tuple<signed, string> u ← par()
     console.out ⇇ "§\n"(u[0])
-    let tuple<int, int> v ← [5, 6]
+    let tuple<signed, signed> v ← [5, 6]
     console.out ⇇ "§\n"(v[1])
     let Punctum p ← _ { x ← 1, y ← 2 }
     console.out ⇇ "§\n"(p.x)
@@ -59,9 +59,9 @@ main {
     let Punctum q ← origo()
     console.out ⇇ "§\n"(q.y)
     console.out ⇇ "§\n"(summa(_ { x ← 10, y ← 20 }))
-    let list<int> xs ← [1, 2, 3]
+    let list<signed> xs ← [1, 2, 3]
     console.out ⇇ "§\n"(xs.length())
-    let list<int> ys ← [4, 5]
+    let list<signed> ys ← [4, 5]
     console.out ⇇ "§\n"(ys.length())
 }
 

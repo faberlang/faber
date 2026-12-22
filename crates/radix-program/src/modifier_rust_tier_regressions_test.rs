@@ -505,7 +505,7 @@ fn pure_modifier_case_preserves_pure_qualifiers_and_union_callable_narrowing_in_
         members.iter().any(|ty| {
             as_func_sig(&unit.types, *ty).is_some_and(|sig| sig.is_pure && !sig.is_capturing)
         }),
-        "mixed union must contain `(int) pure -> int`"
+        "mixed union must contain `(signed) pure -> int`"
     );
 
     // Narrowed union-of-callable calls: both `opt(5)` and `mixed(3)` carry narrowed

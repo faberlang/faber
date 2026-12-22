@@ -8,23 +8,23 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio crea() → iuncta<numerus, numerus> ∪ nihil {
-    redde iuncta<numerus, numerus> [5, 6]
+functio crea() → iuncta<signatus, signatus> ∪ nihil {
+    redde iuncta<signatus, signatus> [5, 6]
 }
 
-functio prima(iuncta<numerus, numerus> ∪ nihil t) → numerus {
+functio prima(iuncta<signatus, signatus> ∪ nihil t) → signatus {
     si t ⊭ nihil ergo redde t[0]
 
     redde -1
 }
 
 incipit {
-    sit iuncta<numerus, numerus> ∪ nihil a ← iuncta<numerus, numerus> [7, 8]
+    sit iuncta<signatus, signatus> ∪ nihil a ← iuncta<signatus, signatus> [7, 8]
     console.out ⇇ "§\n"(prima(a))
-    varia iuncta<numerus, numerus> ∪ nihil b ← nulla
-    b ← iuncta<numerus, numerus> [3, 4]
+    varia iuncta<signatus, signatus> ∪ nihil b ← nulla
+    b ← iuncta<signatus, signatus> [3, 4]
     console.out ⇇ "§\n"(prima(b))
-    console.out ⇇ "§\n"(prima(iuncta<numerus, numerus> [9, 10]))
+    console.out ⇇ "§\n"(prima(iuncta<signatus, signatus> [9, 10]))
     console.out ⇇ "§\n"(prima(crea()))
 }
 

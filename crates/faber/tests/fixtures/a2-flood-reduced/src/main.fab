@@ -64,10 +64,10 @@ main {
     # --- Inputs (host) -----------------------------------------------------
     let json doc ← json.parse(fs.read_file<string>(dir + "/terrain.json"))
     let params.Meta meta ← doc ↦ params.Meta
-    let int h ← meta.height
-    let int w ← meta.width
-    let int gh ← meta.geo.height
-    let int gw ← meta.geo.width
+    let signed h ← meta.height
+    let signed w ← meta.width
+    let signed gh ← meta.geo.height
+    let signed gw ← meta.geo.width
 
     let size H ← h
     let size W ← w
@@ -96,8 +96,8 @@ main {
     let value basins_value ← root.get("basins") coalesce empty
     let list<value> gauge_sites ↤ gauges_value
     let list<value> basin_sites ↤ basins_value
-    let int gauge_count ← gauge_sites.length()
-    let int basin_count ← basin_sites.length()
+    let signed gauge_count ← gauge_sites.length()
+    let signed basin_count ← basin_sites.length()
     let size G ← gauge_count
     mut list<i32> gauge_rows ← []
     mut list<i32> gauge_cols ← []
@@ -112,14 +112,14 @@ main {
         let value col_value ← fields.get("col") coalesce site
         let value row_value ← fields.get("row") coalesce site
         let string name ↤ name_value
-        let int col ↤ col_value
-        let int row ↤ row_value
+        let signed col ↤ col_value
+        let signed row ↤ row_value
         gauge_rows.append(row ↦ i32)
         gauge_cols.append(col ↦ i32)
         let float gx ← (col ↦ float) ÷ (meta.geo.step ↦ float)
         let float gy ← (row ↦ float) ÷ (meta.geo.step ↦ float)
-        let int x0 ← (gx ↦ int via floor).minimum(gw - 2)
-        let int y0 ← (gy ↦ int via floor).minimum(gh - 2)
+        let signed x0 ← (gx ↦ signed via floor).minimum(gw - 2)
+        let signed y0 ← (gy ↦ signed via floor).minimum(gh - 2)
         let float fx ← gx - (x0 ↦ float)
         let float fy ← gy - (y0 ↦ float)
         let float g00 ← geo_flat.get((y0 * gw + x0) * 4 + 2) coalesce 0.0 ↦ float
@@ -143,7 +143,7 @@ main {
         let value name_value ← fields.get("name") coalesce site
         let value bit_value ← fields.get("bit") coalesce site
         let string name ↤ name_value
-        let int bit ↤ bit_value
+        let signed bit ↤ bit_value
         header ← header + "," + name + " volume_km3"
         basin_masks.append((1 ⇐ bit) ↦ i32)
         basin_slots.append(next_slot)
@@ -181,7 +181,7 @@ main {
     # The timed window opens after inputs, params, and state tensors are ready.
     # Clock waits follow the donor's step groups; full-state readbacks occur at
     # the 15-minute simulation marks, including initial and final samples.
-    let int solve_start ← time.monotonic()
+    let signed solve_start ← time.monotonic()
 
     do device {
         kernels.init_state(p, elev, kinds, mut a)
@@ -194,7 +194,7 @@ main {
     }
 
     # A sample is due at the start, at every 15-minute mark, and at the end.
-    mut int steps ← 0
+    mut signed steps ← 0
     mut f32 next_readback_seconds ← 900.0
     mut list<f32> clock_values ← clock.flatten()
     mut bool sample_due ← true
@@ -250,8 +250,8 @@ main {
             let f32 simulated_seconds ← clock_values.get(0) coalesce 0.0 + clock_values.get(1) coalesce 0.0
             let f32 current_dt ← clock_values.get(2) coalesce 0.0
             let f32 step_estimate ← (next_readback_seconds - simulated_seconds) / current_dt.maximum(0.001) * 0.999
-            let int batch_steps ← (step_estimate ↦ int via ceil).maximum(1).minimum(400)
-            let int batch_end ← (steps + batch_steps).minimum(params.STEPS)
+            let signed batch_steps ← (step_estimate ↦ signed via ceil).maximum(1).minimum(400)
+            let signed batch_end ← (steps + batch_steps).minimum(params.STEPS)
 
             do device {
                 for range steps ‥ batch_end let k {
@@ -288,7 +288,7 @@ main {
     }
 
     # The last sample's reads close the timed solve; depth encoding is output work.
-    let int solve_ns ← time.monotonic() - solve_start
+    let signed solve_ns ← time.monotonic() - solve_start
     let string solve_text ← "a2-flood: solve_ns " + (solve_ns ↦ string)
     print solve_text
 

@@ -35,19 +35,19 @@ import from "norma:console"
 #   const-member.expected
 
 class Tab {
-    const int LIMIT = 3
-    const int TWICE = 3 * 2
-    const int SQUARES = 1 * 1 + 2 * 2 + 3 * 3
-    mut int w = 1
+    const signed LIMIT = 3
+    const signed TWICE = 3 * 2
+    const signed SQUARES = 1 * 1 + 2 * 2 + 3 * 3
+    mut signed w = 1
 
-    fn limen() → int {
+    fn limen() → signed {
         if self.w ≻ Tab.LIMIT then return Tab.TWICE
 
         return Tab.LIMIT
     }
 }
 
-fn capped(int n) → int {
+fn capped(signed n) → signed {
     if n ≻ Tab.LIMIT then return Tab.LIMIT
 
     return n

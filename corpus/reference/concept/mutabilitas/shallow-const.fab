@@ -23,7 +23,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    mut list<int> xs ← []
+    mut list<signed> xs ← []
     xs.append(4)
     console.out ⇇ "§\n"(xs.length())
 }

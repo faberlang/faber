@@ -15,7 +15,7 @@ diagnostics = ["E1812"]
 check_only = true
 
 +++ faber
-functio pete() generis fiet → numerus {
+functio pete() generis fiet → signatus {
     redde 1
 }
 

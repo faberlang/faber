@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio aequalis(d64 a, numerus n) → bivalens {
+functio aequalis(d64 a, signatus n) → bivalens {
     redde a ≅ n
 }

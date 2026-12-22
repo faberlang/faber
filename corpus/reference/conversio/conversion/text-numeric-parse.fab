@@ -28,20 +28,20 @@ import from "norma:console"
 # only contrasts decimal text with integer text.
 
 main {
-    console.out ⇇ "§\n"("42" ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"("+7" ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"("-0" ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"(" 42" ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"("42 " ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"("1_000" ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"("" ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"("12a" ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"("9223372036854775808" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("42" ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"("+7" ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"("-0" ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"(" 42" ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"("42 " ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"("1_000" ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"("" ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"("12a" ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"("9223372036854775808" ↦ signed ⊥ (-1))
     console.out ⇇ "§\n"("1.5" ↦ float ⊥ (-1.0))
-    console.out ⇇ "§\n"("1.5" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("1.5" ↦ signed ⊥ (-1))
     console.out ⇇ "§\n"("0.1" ↦ d64 ⊥ 0.0)
     console.out ⇇ "§\n"("1e3" ↦ float ⊥ (-1.0))
-    console.out ⇇ "§\n"("1e3" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("1e3" ↦ signed ⊥ (-1))
     console.out ⇇ "§\n"("ff" ↦ i32 via hex ⊥ (-1))
 }
 

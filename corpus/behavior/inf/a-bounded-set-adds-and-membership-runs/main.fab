@@ -12,7 +12,7 @@ importa ex "norma:console"
 # literal initialization.
 
 incipit {
-    varia copia<numerus> seen ← [1]
+    varia copia<signatus> seen ← [1]
     seen.adde(2)
     console.out ⇇ "§\n"(seen.habet(2))
     console.out ⇇ "§\n"(seen.habet(3))

@@ -52,12 +52,12 @@ checks it: an unsigned cell at its maximum traps on \texttt{↑}.
 import from "norma:console"
 
 main {
-    mut int count ← 0
+    mut signed count ← 0
     count ↑
     console.out ⇇ "§\n"(count)
     count ↓
     console.out ⇇ "§\n"(count)
-    mut int exclusivus ← 0
+    mut signed exclusivus ← 0
 
     for exclusive 3 {
         exclusivus ↑

@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 genus Par {
-    sit numerus a
-    sit numerus b
+    sit signatus a
+    sit signatus b
 }
 
 functio copia(Par p) → Par {

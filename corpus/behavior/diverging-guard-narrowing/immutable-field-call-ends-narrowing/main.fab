@@ -7,16 +7,16 @@ genus G {
     sit textus ∪ nihil nomen
 }
 
-functio occupata() → numerus {
+functio occupata() → signatus {
     redde 1
 }
 
-functio f(G g) → numerus {
+functio f(G g) → signatus {
     si g.nomen ⊨ nihil {
         redde 0
     }
 
-    varia numerus n ← occupata()
+    varia signatus n ← occupata()
 
     redde g.nomen.longitudo()
 }

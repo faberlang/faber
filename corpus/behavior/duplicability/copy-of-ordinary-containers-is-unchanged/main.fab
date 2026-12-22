@@ -13,7 +13,7 @@ importa ex "norma:console"
 
 genus Capsa {
     varia fractus x = 0.0
-    varia lista<numerus> notae = []
+    varia lista<signatus> notae = []
 }
 
 incipit {
@@ -23,7 +23,7 @@ incipit {
     b.notae.appende(2)
     console.out ⇇ "§\n"(a.x)
     console.out ⇇ "§\n"(a.notae.longitudo())
-    varia tabula<textus, numerus> ages ← { "a": 1 }
-    varia tabula<textus, numerus> copied ← exemplum ages
+    varia tabula<textus, signatus> ages ← { "a": 1 }
+    varia tabula<textus, signatus> copied ← exemplum ages
     console.out ⇇ "§\n"(copied.longitudo())
 }

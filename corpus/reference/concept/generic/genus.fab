@@ -56,7 +56,7 @@ interface Reponens<T> {
     fn accipe() → T
 }
 
-fn describe(Resultatus<int> r) → string {
+fn describe(Resultatus<signed> r) → string {
     match r {
         case Ok let value {
             return "ok: §"(value)

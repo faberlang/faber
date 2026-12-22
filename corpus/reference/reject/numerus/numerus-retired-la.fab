@@ -1,0 +1,19 @@
++++ toml
+term = "numerus"
+kind = "reject"
+category = "type"
+summary = "The retired `numerus` type spelling is refused with the `signatus`/`insignatus` choice."
+syntax = "sit numerus x ← 1 — rejected; write `signatus` or `insignatus`"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "hole_type", "expression", "literal", "nota_stmt"]
+related = ["param-int", "numerus"]
+locale = "la"
+no_expected = "rejects"
+diagnostic = "E1980"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit numerus x ← 1
+}

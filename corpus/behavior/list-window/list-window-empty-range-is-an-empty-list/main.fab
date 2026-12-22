@@ -9,8 +9,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [1, 2, 3]
-    sit lista<numerus> w ← xs[2 ‥ 2]
+    sit lista<signatus> xs ← [1, 2, 3]
+    sit lista<signatus> w ← xs[2 ‥ 2]
     console.out ⇇ "§\n"(w.longitudo())
 }
 

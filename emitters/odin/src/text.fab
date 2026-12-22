@@ -15,32 +15,32 @@ import from "norma:text"
 # `→` introduces a return type; typed `let` bindings put the type before the name,
 # and `←` initializes a new binding. Conditions use comparisons such as `≡`.
 # `↦` explicitly converts a value; `⊥` supplies a fallback if conversion fails.
-fn utf8_scalar_codepoint(string scalar) → int {
+fn utf8_scalar_codepoint(string scalar) → signed {
     let list<b8> raw ← text.encode(scalar)
-    let int n ← raw.length()
+    let signed n ← raw.length()
 
     if n ≡ 0 then return 0
 
-    let int b0 ← (raw[0] ↦ u8) ↦ int
+    let signed b0 ← (raw[0] ↦ u8) ↦ signed
 
     if n ≡ 1 then return b0
 
-    let int b1 ← (raw[1] ↦ u8) ↦ int
+    let signed b1 ← (raw[1] ↦ u8) ↦ signed
 
     if n ≡ 2 then return (b0 - 192) * 64 + (b1 - 128)
 
-    let int b2 ← (raw[2] ↦ u8) ↦ int
+    let signed b2 ← (raw[2] ↦ u8) ↦ signed
 
     if n ≡ 3 then return (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
 
-    let int b3 ← (raw[3] ↦ u8) ↦ int
+    let signed b3 ← (raw[3] ↦ u8) ↦ signed
     return (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
 }
 
 # Pack the scalar's four bytes, then use Norma's hexadecimal encoder. `↤`
 # converts the list to the declared type and stores the result in a new binding.
 # `§` interpolates into string text.
-fn format_unicode_escape(int cp) → string {
+fn format_unicode_escape(signed cp) → string {
     let u8 b0 ← (cp / 16777216 % 256) ↦ u8 ⊥ 0
     let u8 b1 ← (cp / 65536 % 256) ↦ u8 ⊥ 0
     let u8 b2 ← (cp / 256 % 256) ↦ u8 ⊥ 0
@@ -77,7 +77,7 @@ fn format_odin_char(string[1] ch) → string {
 # A parsed brace escape already gives a code point: ASCII is decoded back to a
 # character where possible, while larger values use the same Unicode form.
 # `for from` iterates a collection.
-fn format_odin_codepoint(int cp) → string {
+fn format_odin_codepoint(signed cp) → string {
     if cp ≽ 128 then return format_unicode_escape(cp)
 
     let u8 byte ← cp ↦ u8 ⊥ 0
@@ -96,17 +96,17 @@ fn format_odin_codepoint(int cp) → string {
 # value; `is none` checks its empty case. Type-first `mut` declares a mutable
 # binding, whose value can be reassigned with `←`; `≻`, `≽`, and `≼` compare.
 # `✓` and `✗` select values according to a condition.
-fn decode_hex_codepoint(string raw_hex) → int {
+fn decode_hex_codepoint(string raw_hex) → signed {
     let string even_hex ← raw_hex.length() % 2 ≡ 1 ✓ "0§"(raw_hex) ✗ raw_hex
     let list<b8> ∪ none maybe_bytes ← encoding.try_decode_hex(even_hex)
 
     if maybe_bytes ⊨ none then return -1
 
     let list<b8> bytes ↤ maybe_bytes
-    mut int cp ← 0
+    mut signed cp ← 0
 
     for from bytes let b {
-        cp ← cp * 256 + ((b ↦ u8) ↦ int)
+        cp ← cp * 256 + ((b ↦ u8) ↦ signed)
     }
 
     if cp ≻ 1114111 or (cp ≽ 55296 and cp ≼ 57343) then return -1
@@ -118,13 +118,13 @@ fn decode_hex_codepoint(string raw_hex) → int {
 # and a Unicode scalar. A malformed escape reports failure to the caller, which
 # preserves the backslash-u text rather than consuming it as a valid escape.
 # `for ∞ while` repeats until its condition fails.
-fn parse_unicode_brace(list<string[1]> chars, int start) → list<int> {
-    let int n ← chars.length()
+fn parse_unicode_brace(list<string[1]> chars, signed start) → list<signed> {
+    let signed n ← chars.length()
 
     if start ≽ n or chars[start] ≢ "{" then return [-1, 0]
 
     mut list<string> digits ← []
-    mut int j ← start + 1
+    mut signed j ← start + 1
 
     for ∞ while j ≺ n and digits.length() ≼ 6 {
         if chars[j] ≡ "}" then break
@@ -137,7 +137,7 @@ fn parse_unicode_brace(list<string[1]> chars, int start) → list<int> {
         return [-1, 0]
     }
 
-    let int cp ← decode_hex_codepoint(digits.join(""))
+    let signed cp ← decode_hex_codepoint(digits.join(""))
 
     if cp ≺ 0 then return [-1, 0]
 
@@ -146,8 +146,8 @@ fn parse_unicode_brace(list<string[1]> chars, int start) → list<int> {
 
 # Recognize standard escapes and Unicode braces; unknown escapes retain their
 # slash and format the following character normally.
-fn decode_escape(list<string[1]> chars, int i, mut list<string> parts) → int {
-    let int n ← chars.length()
+fn decode_escape(list<string[1]> chars, signed i, mut list<string> parts) → signed {
+    let signed n ← chars.length()
 
     if i + 1 ≽ n {
         parts.append("\\\\")
@@ -194,7 +194,7 @@ fn decode_escape(list<string[1]> chars, int i, mut list<string> parts) → int {
     }
 
     if next ≡ "u" {
-        let list<int> parsed ← parse_unicode_brace(chars, i + 2)
+        let list<signed> parsed ← parse_unicode_brace(chars, i + 2)
 
         if parsed[0] ≽ 0 {
             parts.append(format_odin_codepoint(parsed[1]))
@@ -221,8 +221,8 @@ fn odin_string(string raw) → string {
     }
 
     mut list<string> parts ← [«"»]
-    mut int i ← 0
-    let int n ← chars.length()
+    mut signed i ← 0
+    let signed n ← chars.length()
 
     for ∞ while i ≺ n {
         if chars[i] ≡ "\\" {

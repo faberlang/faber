@@ -6,11 +6,11 @@ locale = "en"
 check_only = true
 
 +++ faber
-fn poke(mut list<int> xs) → void {
+fn poke(mut list<signed> xs) → void {
     xs.append(4)
 }
 
-fn f(own list<int> xs) → int {
+fn f(own list<signed> xs) → signed {
     xs.append(1)
     poke(mut xs)
     return xs.length()

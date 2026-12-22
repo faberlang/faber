@@ -5,8 +5,8 @@ diagnostics = ["E1192"]
 
 +++ faber
 incipit {
-    varia lista<numerus> xs ← [1, 2]
-    varia lista<numerus> ys ← [3, 4]
+    varia lista<signatus> xs ← [1, 2]
+    varia lista<signatus> ys ← [3, 4]
 
     itera ex xs cum ys sit x cum y {
         xs.appende(x)

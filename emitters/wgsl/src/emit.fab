@@ -9,7 +9,7 @@ import from "norma:sexp"
 import from "./hir"
 import from "./protocol"
 
-const int BUILTIN_DEF_LIMIT = 4096
+const signed BUILTIN_DEF_LIMIT = 4096
 
 @ public
 class EmitOutput {
@@ -21,26 +21,26 @@ class EmitOutput {
 }
 
 class FnInfo {
-    let int def_id
+    let signed def_id
     let string name
-    let int ret_ty
+    let signed ret_ty
     let bool is_void
 }
 
 class StructInfo {
-    let int def_id
+    let signed def_id
     let string name
     let list<string> field_names
-    let list<int> field_tys
+    let list<signed> field_tys
 }
 
 class Emitter {
     let sexp.Tree tree
-    let list<int> type_nodes
+    let list<signed> type_nodes
     mut map<string, string> def_names
     mut map<string, FnInfo> fns
     mut map<string, StructInfo> structs
-    mut int tmp_counter
+    mut signed tmp_counter
     mut string err_issue
     mut string err_shape
     mut string err_msg
@@ -57,7 +57,7 @@ class Emitter {
         }
     }
 
-    fn bind_name(int did, string name) → void {
+    fn bind_name(signed did, string name) → void {
         self.def_names[def_key(did)] ← "§"(name)
     }
 
@@ -71,7 +71,7 @@ fn emit_err(string issue, string shape, string msg) → EmitOutput {
     return EmitOutput { ok ← false, code ← "", err_issue ← issue, err_shape ← shape, err_msg ← msg }
 }
 
-fn def_key(int def_id) → string {
+fn def_key(signed def_id) → string {
     return "§"(def_id)
 }
 
@@ -144,15 +144,15 @@ fn wgsl_sized_numeric(mut Emitter em, string fam, string wtxt) → string {
     return ""
 }
 
-fn wgsl_type(mut Emitter em, int ty_id) → string {
-    let int nid ← hir.resolve_alias_node(em.tree, em.type_nodes, ty_id)
+fn wgsl_type(mut Emitter em, signed ty_id) → string {
+    let signed nid ← hir.resolve_alias_node(em.tree, em.type_nodes, ty_id)
 
     if nid ≺ 0 {
         em.fail(protocol.ISSUE_UNSUPPORTED, "unknown type", "unsupported on target wgsl: unknown type")
         return ""
     }
 
-    let list<int> ks ← hir.kids_or_empty(em.tree, nid)
+    let list<signed> ks ← hir.kids_or_empty(em.tree, nid)
     let string tag ← hir.head_sym(em.tree, nid)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 {
@@ -167,7 +167,7 @@ fn wgsl_type(mut Emitter em, int ty_id) → string {
     }
 
     if (tag ≡ "struct" or tag ≡ "record" or tag ≡ "nominal") and ks.length() ≽ 2 {
-        let int did ← hir.decode_def_id(em.tree, ks[1])
+        let signed did ← hir.decode_def_id(em.tree, ks[1])
         let string dk ← def_key(did)
 
         if dk ∈ em.structs {
@@ -180,12 +180,12 @@ fn wgsl_type(mut Emitter em, int ty_id) → string {
     return ""
 }
 
-fn is_void_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+fn is_void_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
 
     if nid ≺ 0 then return true
 
-    let list<int> ks ← hir.kids_or_empty(tree, nid)
+    let list<signed> ks ← hir.kids_or_empty(tree, nid)
 
     if hir.head_sym(tree, nid) ≡ "primitive" and ks.length() ≽ 2 {
         let string p ← hir.atom_text(tree, ks[1])
@@ -195,12 +195,12 @@ fn is_void_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
     return false
 }
 
-fn struct_def_from_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
-    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+fn struct_def_from_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → signed {
+    let signed nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
 
     if nid ≺ 0 then return -1
 
-    let list<int> ks ← hir.kids_or_empty(tree, nid)
+    let list<signed> ks ← hir.kids_or_empty(tree, nid)
     let string tag ← hir.head_sym(tree, nid)
 
     if (tag ≡ "struct" or tag ≡ "record" or tag ≡ "nominal") and ks.length() ≽ 2 {
@@ -210,12 +210,12 @@ fn struct_def_from_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → int
     return -1
 }
 
-fn emit_int_literal(sexp.Tree tree, list<int> type_nodes, string raw, int ty_id) → string {
-    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+fn emit_int_literal(sexp.Tree tree, list<signed> type_nodes, string raw, signed ty_id) → string {
+    let signed nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
 
     if nid ≺ 0 or hir.head_sym(tree, nid) ≢ "sized-numeric" then return raw
 
-    let list<int> tks ← hir.kids_or_empty(tree, nid)
+    let list<signed> tks ← hir.kids_or_empty(tree, nid)
 
     if tks.length() ≺ 3 then return raw
 
@@ -228,9 +228,9 @@ fn emit_int_literal(sexp.Tree tree, list<int> type_nodes, string raw, int ty_id)
     return raw
 }
 
-fn emit_literal_expr(mut Emitter em, int lit, int ty_id) → string {
+fn emit_literal_expr(mut Emitter em, signed lit, signed ty_id) → string {
     let string ltag ← hir.head_sym(em.tree, lit)
-    let list<int> lks ← hir.kids_or_empty(em.tree, lit)
+    let list<signed> lks ← hir.kids_or_empty(em.tree, lit)
 
     if ltag ≡ "int" and lks.length() ≽ 2 {
         return emit_int_literal(em.tree, em.type_nodes, hir.atom_text(em.tree, lks[1]), ty_id)
@@ -248,7 +248,7 @@ fn emit_literal_expr(mut Emitter em, int lit, int ty_id) → string {
     return ""
 }
 
-fn emit_path_expr(mut Emitter em, list<int> kks) → string {
+fn emit_path_expr(mut Emitter em, list<signed> kks) → string {
     let string dk ← def_key(hir.decode_def_id(em.tree, kks[1]))
 
     if dk ∈ em.def_names {
@@ -260,7 +260,7 @@ fn emit_path_expr(mut Emitter em, list<int> kks) → string {
     return ""
 }
 
-fn emit_unary_expr(mut Emitter em, list<int> kks) → string {
+fn emit_unary_expr(mut Emitter em, list<signed> kks) → string {
     let string op ← hir.atom_text(em.tree, kks[1])
     let string inner ← emit_expr(mut em, kks[2])
 
@@ -277,16 +277,16 @@ fn emit_unary_expr(mut Emitter em, list<int> kks) → string {
     }
 }
 
-fn expr_ty_id(sexp.Tree tree, int expr_node) → int {
-    let list<int> eks ← hir.kids_or_empty(tree, expr_node)
+fn expr_ty_id(sexp.Tree tree, signed expr_node) → signed {
+    let list<signed> eks ← hir.kids_or_empty(tree, expr_node)
 
     if eks.length() ≽ 4 then return hir.parse_int_atom(tree, eks[3])
 
     return -1
 }
 
-fn emit_div_mod_expr(mut Emitter em, string op, string lhs, string rhs, int lhs_node) → string {
-    let int lhs_ty ← expr_ty_id(em.tree, lhs_node)
+fn emit_div_mod_expr(mut Emitter em, string op, string lhs, string rhs, signed lhs_node) → string {
+    let signed lhs_ty ← expr_ty_id(em.tree, lhs_node)
     let string wty ← wgsl_type(mut em, lhs_ty)
 
     if em.has_err() then return ""
@@ -302,7 +302,7 @@ fn emit_div_mod_expr(mut Emitter em, string op, string lhs, string rhs, int lhs_
     return "(§ % §)"(lhs, rhs)
 }
 
-fn emit_binary_expr(mut Emitter em, list<int> kks) → string {
+fn emit_binary_expr(mut Emitter em, list<signed> kks) → string {
     let string op ← hir.atom_text(em.tree, kks[1])
     let string lhs ← emit_expr(mut em, kks[2])
     let string rhs ← emit_expr(mut em, kks[3])
@@ -334,12 +334,12 @@ fn emit_binary_expr(mut Emitter em, list<int> kks) → string {
     }
 }
 
-fn emit_conversion_expr(mut Emitter em, list<int> kks) → string {
+fn emit_conversion_expr(mut Emitter em, list<signed> kks) → string {
     let string inner ← emit_expr(mut em, kks[1])
 
     if em.has_err() then return ""
 
-    let int target_ty ← hir.parse_int_atom(em.tree, kks[2])
+    let signed target_ty ← hir.parse_int_atom(em.tree, kks[2])
     let string wty ← wgsl_type(mut em, target_ty)
 
     if em.has_err() then return ""
@@ -351,16 +351,16 @@ fn emit_conversion_expr(mut Emitter em, list<int> kks) → string {
     return inner
 }
 
-fn emit_call_expr(mut Emitter em, list<int> kks) → string {
+fn emit_call_expr(mut Emitter em, list<signed> kks) → string {
     let string callee ← emit_expr(mut em, kks[1])
 
     if em.has_err() then return ""
 
-    let list<int> arg_nodes ← hir.kids_or_empty(em.tree, kks[3])
+    let list<signed> arg_nodes ← hir.kids_or_empty(em.tree, kks[3])
     mut list<string> args ← []
 
     for range 1 ‥ arg_nodes.length() let idx {
-        let list<int> aks ← hir.kids_or_empty(em.tree, arg_nodes[idx])
+        let list<signed> aks ← hir.kids_or_empty(em.tree, arg_nodes[idx])
 
         if aks.length() ≽ 5 {
             let string av ← emit_expr(mut em, aks[4])
@@ -374,27 +374,27 @@ fn emit_call_expr(mut Emitter em, list<int> kks) → string {
     return "§(§)"(callee, args.join(", "))
 }
 
-fn emit_ascribe_expr(mut Emitter em, list<int> kks) → string {
+fn emit_ascribe_expr(mut Emitter em, list<signed> kks) → string {
     if kks.length() ≺ 4 {
         em.fail(protocol.ISSUE_NOT_YET, "ascribe", "unsupported on target wgsl: ascribe expression")
         return ""
     }
 
-    let int ty_id ← hir.parse_int_atom(em.tree, kks[2])
-    let int did ← struct_def_from_type(em.tree, em.type_nodes, ty_id)
+    let signed ty_id ← hir.parse_int_atom(em.tree, kks[2])
+    let signed did ← struct_def_from_type(em.tree, em.type_nodes, ty_id)
     let string dk ← def_key(did)
 
     if ¬(dk ∈ em.structs) then return emit_expr(mut em, kks[1])
 
     let StructInfo si ↤ em.structs[dk]
-    let list<int> eks ← hir.kids_or_empty(em.tree, kks[3])
+    let list<signed> eks ← hir.kids_or_empty(em.tree, kks[3])
     mut map<string, string> by_name ← {}
 
     for range 1 ‥ eks.length() let idx {
-        let list<int> entry ← hir.kids_or_empty(em.tree, eks[idx])
+        let list<signed> entry ← hir.kids_or_empty(em.tree, eks[idx])
 
         if entry.length() ≽ 3 {
-            let list<int> key_ks ← hir.kids_or_empty(em.tree, entry[1])
+            let list<signed> key_ks ← hir.kids_or_empty(em.tree, entry[1])
             let string raw_fnm ← when key_ks.length() ≽ 2 then hir.atom_text(em.tree, key_ks[1]) else hir.atom_text(em.tree, entry[1])
             let string fnm ← sanitize_ident(raw_fnm)
             let string fv ← emit_expr(mut em, entry[2])
@@ -421,7 +421,7 @@ fn emit_ascribe_expr(mut Emitter em, list<int> kks) → string {
     return "§(§)"(si.name, ordered.join(", "))
 }
 
-fn emit_expr_kind(mut Emitter em, string ktag, list<int> kks, int ty_id) → string {
+fn emit_expr_kind(mut Emitter em, string ktag, list<signed> kks, signed ty_id) → string {
     switch ktag {
         case "literal" { return emit_literal_expr(mut em, kks[1], ty_id) }
         case "path" { return emit_path_expr(mut em, kks) }
@@ -453,30 +453,30 @@ fn emit_expr_kind(mut Emitter em, string ktag, list<int> kks, int ty_id) → str
     }
 }
 
-fn emit_expr(mut Emitter em, int expr_node) → string {
+fn emit_expr(mut Emitter em, signed expr_node) → string {
     if em.has_err() then return ""
 
-    let list<int> ks ← hir.kids_or_empty(em.tree, expr_node)
+    let list<signed> ks ← hir.kids_or_empty(em.tree, expr_node)
 
     if ks.length() ≺ 5 or hir.head_sym(em.tree, expr_node) ≢ "expression" {
         em.fail(protocol.ISSUE_UNSUPPORTED, "malformed expression", "malformed expression node in HIR")
         return ""
     }
 
-    let int ty_id ← hir.parse_int_atom(em.tree, ks[3])
-    let int kind_node ← ks[4]
+    let signed ty_id ← hir.parse_int_atom(em.tree, ks[3])
+    let signed kind_node ← ks[4]
     let string ktag ← hir.head_sym(em.tree, kind_node)
-    let list<int> kks ← hir.kids_or_empty(em.tree, kind_node)
+    let list<signed> kks ← hir.kids_or_empty(em.tree, kind_node)
     return emit_expr_kind(mut em, ktag, kks, ty_id)
 }
 
-fn emit_block_stmts(mut Emitter em, int block_node, string indent) → list<string> {
+fn emit_block_stmts(mut Emitter em, signed block_node, string indent) → list<string> {
     mut list<string> lines ← []
-    let list<int> bks ← hir.kids_or_empty(em.tree, block_node)
+    let list<signed> bks ← hir.kids_or_empty(em.tree, block_node)
 
     if bks.length() ≺ 2 then return lines
 
-    let list<int> sks ← hir.kids_or_empty(em.tree, bks[1])
+    let list<signed> sks ← hir.kids_or_empty(em.tree, bks[1])
 
     for range 1 ‥ sks.length() let idx {
         let list<string> sub ← emit_stmt(mut em, sks[idx], indent)
@@ -491,7 +491,7 @@ fn emit_block_stmts(mut Emitter em, int block_node, string indent) → list<stri
     return lines
 }
 
-fn emit_if_stmt(mut Emitter em, list<int> ekks, string indent) → list<string> {
+fn emit_if_stmt(mut Emitter em, list<signed> ekks, string indent) → list<string> {
     mut list<string> lines ← []
     let string cond ← emit_expr(mut em, ekks[1])
 
@@ -521,13 +521,13 @@ fn emit_if_stmt(mut Emitter em, list<int> ekks, string indent) → list<string> 
     return lines
 }
 
-fn emit_wgsl_range_step(mut Emitter em, list<int> rks, string wty) → string {
+fn emit_wgsl_range_step(mut Emitter em, list<signed> rks, string wty) → string {
     if ¬hir.is_nil(em.tree, rks[3]) then return emit_expr(mut em, rks[3])
 
     return when wty ≡ "u32" then "1u" else "1i"
 }
 
-fn emit_for_stmt(mut Emitter em, list<int> ekks, string indent) → list<string> {
+fn emit_for_stmt(mut Emitter em, list<signed> ekks, string indent) → list<string> {
     let list<string> empty_lines ← []
 
     if ekks.length() ≺ 12 or hir.atom_text(em.tree, ekks[1]) ≢ "range" {
@@ -535,22 +535,22 @@ fn emit_for_stmt(mut Emitter em, list<int> ekks, string indent) → list<string>
         return empty_lines
     }
 
-    let int did ← hir.decode_def_id(em.tree, ekks[4])
+    let signed did ← hir.decode_def_id(em.tree, ekks[4])
     let string bname ← sanitize_ident(hir.atom_text(em.tree, ekks[5]))
-    let int bty ← hir.parse_int_atom(em.tree, ekks[6])
+    let signed bty ← hir.parse_int_atom(em.tree, ekks[6])
     let string wty ← wgsl_type(mut em, bty)
 
     if em.has_err() then return empty_lines
 
     em.bind_name(did, bname)
-    let list<int> r_expr ← hir.kids_or_empty(em.tree, ekks[7])
+    let list<signed> r_expr ← hir.kids_or_empty(em.tree, ekks[7])
 
     if r_expr.length() ≺ 5 or hir.head_sym(em.tree, r_expr[4]) ≢ "range" {
         em.fail(protocol.ISSUE_NOT_YET, "for range", "unsupported on target wgsl: non-literal range expression")
         return empty_lines
     }
 
-    let list<int> rks ← hir.kids_or_empty(em.tree, r_expr[4])
+    let list<signed> rks ← hir.kids_or_empty(em.tree, r_expr[4])
 
     if rks.length() ≺ 8 {
         em.fail(protocol.ISSUE_NOT_YET, "for range", "unsupported on target wgsl: malformed range expression")
@@ -636,14 +636,14 @@ fn emit_wgsl_range_loop(string tag, string bname, string wty, string sv, string 
     return lines
 }
 
-fn emit_expr_stmt(mut Emitter em, int inner, string indent) → list<string> {
+fn emit_expr_stmt(mut Emitter em, signed inner, string indent) → list<string> {
     mut list<string> lines ← []
-    let list<int> iks ← hir.kids_or_empty(em.tree, inner)
+    let list<signed> iks ← hir.kids_or_empty(em.tree, inner)
 
     if iks.length() ≽ 5 {
-        let int ekind ← iks[4]
+        let signed ekind ← iks[4]
         let string ektag ← hir.head_sym(em.tree, ekind)
-        let list<int> ekks ← hir.kids_or_empty(em.tree, ekind)
+        let list<signed> ekks ← hir.kids_or_empty(em.tree, ekind)
 
         switch ektag {
             case "assign" {
@@ -673,11 +673,11 @@ fn emit_expr_stmt(mut Emitter em, int inner, string indent) → list<string> {
     return lines
 }
 
-fn emit_local_stmt(mut Emitter em, list<int> lks, string indent) → list<string> {
+fn emit_local_stmt(mut Emitter em, list<signed> lks, string indent) → list<string> {
     mut list<string> lines ← []
-    let int did ← hir.decode_def_id(em.tree, lks[1])
+    let signed did ← hir.decode_def_id(em.tree, lks[1])
     let string nm ← sanitize_ident(hir.atom_text(em.tree, lks[2]))
-    let int ty_id ← hir.parse_int_atom(em.tree, lks[3])
+    let signed ty_id ← hir.parse_int_atom(em.tree, lks[3])
     let string wty ← wgsl_type(mut em, ty_id)
 
     if em.has_err() then return lines
@@ -700,10 +700,10 @@ fn emit_local_stmt(mut Emitter em, list<int> lks, string indent) → list<string
     return lines
 }
 
-fn emit_stmt_kind(mut Emitter em, string ktag, list<int> kks, string indent) → list<string> {
+fn emit_stmt_kind(mut Emitter em, string ktag, list<signed> kks, string indent) → list<string> {
     switch ktag {
         case "local-statement" {
-            let list<int> lks ← hir.kids_or_empty(em.tree, kks[1])
+            let list<signed> lks ← hir.kids_or_empty(em.tree, kks[1])
             return emit_local_stmt(mut em, lks, indent)
         }
         case "return" {
@@ -727,36 +727,36 @@ fn emit_stmt_kind(mut Emitter em, string ktag, list<int> kks, string indent) →
     }
 }
 
-fn emit_stmt(mut Emitter em, int stmt_node, string indent) → list<string> {
+fn emit_stmt(mut Emitter em, signed stmt_node, string indent) → list<string> {
     if em.has_err() then return []
 
-    let list<int> sks ← hir.kids_or_empty(em.tree, stmt_node)
+    let list<signed> sks ← hir.kids_or_empty(em.tree, stmt_node)
 
     if sks.length() ≺ 4 or hir.head_sym(em.tree, stmt_node) ≢ "statement" {
         em.fail(protocol.ISSUE_UNSUPPORTED, "malformed statement", "malformed statement node in HIR")
         return []
     }
 
-    let int kn ← sks[3]
+    let signed kn ← sks[3]
     let string ktag ← hir.head_sym(em.tree, kn)
-    let list<int> kks ← hir.kids_or_empty(em.tree, kn)
+    let list<signed> kks ← hir.kids_or_empty(em.tree, kn)
     return emit_stmt_kind(mut em, ktag, kks, indent)
 }
 
-fn register_struct(mut Emitter em, int did, list<int> bks) → string {
+fn register_struct(mut Emitter em, signed did, list<signed> bks) → string {
     let string sname ← sanitize_ident(hir.atom_text(em.tree, bks[1]))
     em.bind_name(did, sname)
-    let list<int> flds ← hir.kids_or_empty(em.tree, bks[3])
+    let list<signed> flds ← hir.kids_or_empty(em.tree, bks[3])
     mut list<string> fnames ← []
-    mut list<int> ftys ← []
+    mut list<signed> ftys ← []
     mut list<string> lines ← ["struct § {"(sname)]
 
     for range 1 ‥ flds.length() let fi {
-        let list<int> fk ← hir.kids_or_empty(em.tree, flds[fi])
+        let list<signed> fk ← hir.kids_or_empty(em.tree, flds[fi])
 
         if fk.length() ≽ 4 {
             let string fnm ← sanitize_ident(hir.atom_text(em.tree, fk[2]))
-            let int fty ← hir.parse_int_atom(em.tree, fk[3])
+            let signed fty ← hir.parse_int_atom(em.tree, fk[3])
             let string wt ← wgsl_type(mut em, fty)
 
             if em.has_err() then return ""
@@ -772,9 +772,9 @@ fn register_struct(mut Emitter em, int did, list<int> bks) → string {
     return lines.join("\n")
 }
 
-fn register_const(mut Emitter em, int did, list<int> bks) → string {
+fn register_const(mut Emitter em, signed did, list<signed> bks) → string {
     let string cname ← sanitize_ident(hir.atom_text(em.tree, bks[1]))
-    let int cty ← hir.parse_int_atom(em.tree, bks[2])
+    let signed cty ← hir.parse_int_atom(em.tree, bks[2])
     let string wt ← wgsl_type(mut em, cty)
 
     if em.has_err() then return ""
@@ -787,9 +787,9 @@ fn register_const(mut Emitter em, int did, list<int> bks) → string {
     return "const §: § = §;"(cname, wt, cv)
 }
 
-fn register_item(mut Emitter em, int did, int body, mut list<int> fn_nodes, mut list<int> fn_defs, mut list<string> type_defs, mut list<string> const_defs) → void {
+fn register_item(mut Emitter em, signed did, signed body, mut list<signed> fn_nodes, mut list<signed> fn_defs, mut list<string> type_defs, mut list<string> const_defs) → void {
     let string btag ← hir.head_sym(em.tree, body)
-    let list<int> bks ← hir.kids_or_empty(em.tree, body)
+    let list<signed> bks ← hir.kids_or_empty(em.tree, body)
 
     if btag ≡ "function" {
         if bks.length() ≺ 10 {
@@ -798,7 +798,7 @@ fn register_item(mut Emitter em, int did, int body, mut list<int> fn_nodes, mut 
         }
 
         let string fname ← sanitize_ident(hir.atom_text(em.tree, bks[1]))
-        let int ret_ty ← hir.parse_int_atom(em.tree, bks[5])
+        let signed ret_ty ← hir.parse_int_atom(em.tree, bks[5])
         let bool is_v ← is_void_type(em.tree, em.type_nodes, ret_ty)
         em.bind_name(did, fname)
         em.fns[def_key(did)] ← FnInfo { def_id ← did, name ← fname, ret_ty ← ret_ty, is_void ← is_v }
@@ -838,15 +838,15 @@ fn register_item(mut Emitter em, int did, int body, mut list<int> fn_nodes, mut 
     em.fail(protocol.ISSUE_NOT_YET, "item §"(btag), "unsupported on target wgsl: item kind `§`"(btag))
 }
 
-fn register_items(mut Emitter em, int items_node, mut list<int> fn_nodes, mut list<int> fn_defs, mut list<string> type_defs, mut list<string> const_defs) → void {
-    let list<int> item_list ← hir.kids_or_empty(em.tree, items_node)
+fn register_items(mut Emitter em, signed items_node, mut list<signed> fn_nodes, mut list<signed> fn_defs, mut list<string> type_defs, mut list<string> const_defs) → void {
+    let list<signed> item_list ← hir.kids_or_empty(em.tree, items_node)
 
     for range 1 ‥ item_list.length() let idx {
-        let list<int> iks ← hir.kids_or_empty(em.tree, item_list[idx])
+        let list<signed> iks ← hir.kids_or_empty(em.tree, item_list[idx])
 
         if iks.length() ≺ 5 then continue
 
-        let int did ← hir.decode_def_id(em.tree, iks[2])
+        let signed did ← hir.decode_def_id(em.tree, iks[2])
 
         if did ≽ 0 and did ≺ BUILTIN_DEF_LIMIT then continue
 
@@ -856,25 +856,25 @@ fn register_items(mut Emitter em, int items_node, mut list<int> fn_nodes, mut li
     }
 }
 
-fn emit_function_def(mut Emitter em, int fnode, int fdid) → string {
+fn emit_function_def(mut Emitter em, signed fnode, signed fdid) → string {
     let FnInfo info ↤ em.fns[def_key(fdid)]
-    let list<int> fks ← hir.kids_or_empty(em.tree, fnode)
+    let list<signed> fks ← hir.kids_or_empty(em.tree, fnode)
 
     if fks.length() ≺ 10 {
         em.fail("wgsl_schema_error", "function", "malformed function declaration in HIR artifact")
         return ""
     }
 
-    let list<int> pks ← hir.kids_or_empty(em.tree, fks[3])
+    let list<signed> pks ← hir.kids_or_empty(em.tree, fks[3])
     mut list<string> pdecls ← []
 
     for range 1 ‥ pks.length() let pi {
-        let list<int> pk ← hir.kids_or_empty(em.tree, pks[pi])
+        let list<signed> pk ← hir.kids_or_empty(em.tree, pks[pi])
 
         if pk.length() ≽ 6 {
-            let int pdid ← hir.decode_def_id(em.tree, pk[1])
+            let signed pdid ← hir.decode_def_id(em.tree, pk[1])
             let string pname ← sanitize_ident(hir.atom_text(em.tree, pk[2]))
-            let int pty ← hir.parse_int_atom(em.tree, pk[3])
+            let signed pty ← hir.parse_int_atom(em.tree, pk[3])
             let string wt ← wgsl_type(mut em, pty)
 
             if em.has_err() then return ""
@@ -959,27 +959,27 @@ fn assemble_module(list<string> type_defs, list<string> const_defs, list<string>
     return out.join("\n") + "\n"
 }
 
-fn validate_module_node(sexp.Tree tree) → int {
-    let int root ← tree.root
-    let list<int> rks ← hir.kids_or_empty(tree, root)
+fn validate_module_node(sexp.Tree tree) → signed {
+    let signed root ← tree.root
+    let list<signed> rks ← hir.kids_or_empty(tree, root)
 
     if rks.length() ≺ 2 or hir.head_sym(tree, root) ≢ "artifact" then return -1
 
-    let int header ← hir.find_child_by_tag(tree, root, "header")
-    let list<int> hks ← hir.kids_or_empty(tree, header)
+    let signed header ← hir.find_child_by_tag(tree, root, "header")
+    let list<signed> hks ← hir.kids_or_empty(tree, header)
 
     if hks.length() ≺ 3 or hir.parse_int_atom(tree, hks[1]) ≢ protocol.HIR_SCHEMA or hir.atom_text(tree, hks[2]) ≢ protocol.HIR_SHAPE_HASH {
         return -3
     }
 
-    let int mod_node ← hir.find_child_by_tag(tree, root, "module")
+    let signed mod_node ← hir.find_child_by_tag(tree, root, "module")
 
     if mod_node ≺ 0 then return -2
 
     return mod_node
 }
 
-fn check_preconditions(sexp.Tree tree, int mod_node) → EmitOutput {
+fn check_preconditions(sexp.Tree tree, signed mod_node) → EmitOutput {
     if hir.tree_contains_tag(tree, mod_node, "error") {
         return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target wgsl: error placeholder")
     }
@@ -988,7 +988,7 @@ fn check_preconditions(sexp.Tree tree, int mod_node) → EmitOutput {
         return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target wgsl: family pattern")
     }
 
-    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
+    let list<signed> mks ← hir.kids_or_empty(tree, mod_node)
 
     if mks.length() ≺ 6 {
         return emit_err("wgsl_schema_error", "module", "malformed (module ...) section in HIR artifact")
@@ -1001,9 +1001,9 @@ fn check_preconditions(sexp.Tree tree, int mod_node) → EmitOutput {
     return EmitOutput { ok ← true, code ← "", err_issue ← "", err_shape ← "", err_msg ← "" }
 }
 
-fn run_emitter(mut Emitter em, int items_node, int entry_node, bool has_entry) → EmitOutput {
-    mut list<int> fn_nodes ← []
-    mut list<int> fn_defs ← []
+fn run_emitter(mut Emitter em, signed items_node, signed entry_node, bool has_entry) → EmitOutput {
+    mut list<signed> fn_nodes ← []
+    mut list<signed> fn_defs ← []
     mut list<string> type_defs ← []
     mut list<string> const_defs ← []
     register_items(mut em, items_node, mut fn_nodes, mut fn_defs, mut type_defs, mut const_defs)
@@ -1034,7 +1034,7 @@ fn run_emitter(mut Emitter em, int items_node, int entry_node, bool has_entry) �
 
 @ public
 fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
-    let int mod_node ← validate_module_node(tree)
+    let signed mod_node ← validate_module_node(tree)
 
     if mod_node ≡ -1 then return emit_err("wgsl_schema_error", "artifact", "expected top-level (artifact ...) form")
 
@@ -1046,10 +1046,10 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
 
     if ¬pre.ok then return pre
 
-    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
-    let list<int> type_nodes ← hir.extract_type_nodes(tree, tree.root)
-    let int items_node ← mks[1]
-    let int entry_node ← mks[2]
+    let list<signed> mks ← hir.kids_or_empty(tree, mod_node)
+    let list<signed> type_nodes ← hir.extract_type_nodes(tree, tree.root)
+    let signed items_node ← mks[1]
+    let signed entry_node ← mks[2]
     let bool has_entry ← ¬hir.is_nil(tree, entry_node)
     mut Emitter em ← Emitter {
         tree ← tree,

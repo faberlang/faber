@@ -17,7 +17,7 @@ import from "norma:console"
 
 main {
     console.out ⇇ "§\n"( "before")
-    console.out ⇇ "§\n"( reduce via sum from 255 … 256 with 255 … 256 let i with j ↦ u8 { return j ↦ int })
+    console.out ⇇ "§\n"( reduce via sum from 255 … 256 with 255 … 256 let i with j ↦ u8 { return j ↦ signed })
 }
 
 +++ text stdout

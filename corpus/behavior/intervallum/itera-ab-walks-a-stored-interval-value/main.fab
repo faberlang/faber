@@ -11,13 +11,13 @@ importa ex "norma:console"
 # `itera ab` over a stored intervallum value walks it in order: an
 # exclusive range stops below the high bound, an inclusive one reaches it.
 incipit {
-    sit intervallum<numerus> r ← 2 ‥ 5
+    sit intervallum<signatus> r ← 2 ‥ 5
 
     itera ab r sit i {
         console.out ⇇ "§\n"(i)
     }
 
-    sit intervallum<numerus> s ← 2 … 5
+    sit intervallum<signatus> s ← 2 … 5
 
     itera ab s sit i {
         console.out ⇇ "§\n"(i)

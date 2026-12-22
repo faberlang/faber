@@ -2,17 +2,17 @@
 locale = "en"
 
 +++ faber
-fn a() → int {
+fn a() → signed {
     print "a"
     return 1
 }
 
-fn b() → int {
+fn b() → signed {
     print "b"
     return 2
 }
 
-fn two(int x, int y) → int {
+fn two(signed x, signed y) → signed {
     return x * 10 + y
 }
 

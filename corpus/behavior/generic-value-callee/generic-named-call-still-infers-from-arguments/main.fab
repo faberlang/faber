@@ -16,6 +16,6 @@ fn id<T>(T x) → T {
 }
 
 main {
-    let int y ← id(3)
+    let signed y ← id(3)
     console.out ⇇ "§\n"(y)
 }

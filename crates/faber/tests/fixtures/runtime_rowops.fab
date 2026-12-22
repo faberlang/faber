@@ -41,7 +41,7 @@ fn layer_rows_assign<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> wei
     o ⇇ x.layer_norm(axis 1, 0.00001, weight, bias)
 }
 
-fn exercise(int rows, int cols) → void {
+fn exercise(signed rows, signed cols) → void {
     let size R ← rows
     let size C ← cols
     mut tensor<f32, [size R, size C]> x ← tf32[size R, size C] {}
@@ -134,10 +134,10 @@ fn exercise(int rows, int cols) → void {
 }
 
 @ cli { name = "runtime-rowops" }
-@ operand { type = int, binding = odd }
-@ operand { type = int, binding = medium }
-@ operand { type = int, binding = wide }
-@ operand { type = int, binding = vocabulary }
+@ operand { type = signed, binding = odd }
+@ operand { type = signed, binding = medium }
+@ operand { type = signed, binding = wide }
+@ operand { type = signed, binding = vocabulary }
 main args args {
     exercise(3, args.odd)
     exercise(2, args.medium)

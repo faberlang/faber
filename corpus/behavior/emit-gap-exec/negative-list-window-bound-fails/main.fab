@@ -13,12 +13,12 @@ import from "norma:console"
 
 # A list window with a negative lower bound dies like a window past the end;
 # it never clamps to zero. A valid window over the same list runs first.
-fn window(list<int> xs, int lo, int hi) → list<int> {
+fn window(list<signed> xs, signed lo, signed hi) → list<signed> {
     return xs[lo ‥ hi]
 }
 
 main {
-    let list<int> xs ← [1, 2]
+    let list<signed> xs ← [1, 2]
     console.out ⇇ "§\n"( window(xs, 0, 2))
     console.out ⇇ "§\n"( window(xs, -1, 2))
 }

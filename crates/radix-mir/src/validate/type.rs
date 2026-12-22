@@ -1074,7 +1074,7 @@ impl Validator<'_, '_> {
     /// Both plain and sized `number` are accepted; no width or bounds proof is made.
     pub(crate) fn require_device_view_index(&mut self, index_ty: MirType, span: Span) {
         match self.type_kind(index_ty) {
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
             | Type::SizedNumeric(Primitive::Int, _)
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => {}
@@ -1503,7 +1503,12 @@ impl Validator<'_, '_> {
         span: Span,
         message: &'static str,
     ) {
-        if found.semantic_id() != expected.semantic_id() {
+        if !self
+            .context
+            .types
+            .as_table()
+            .equals(found.semantic_id(), expected.semantic_id())
+        {
             self.error(span, message);
         }
     }

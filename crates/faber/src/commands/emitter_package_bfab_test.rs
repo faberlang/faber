@@ -286,7 +286,7 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
     .unwrap();
     std::fs::write(
         rat_dir.path().join("local.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nfn private_tenth() → rational {\n    return 0.1\n}\n\n@ public\nfn value() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nfn private_tenth() → rational {\n    return 0.1\n}\n\n@ public\nfn value() → signed {\n    return 1\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -335,7 +335,7 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
     let single_dir = tempfile::tempdir().unwrap();
     std::fs::write(
         single_dir.path().join("dep.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → int { return 7 }\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → signed { return 7 }\n",
     )
     .unwrap();
     let single_main = single_dir.path().join("main.fab");

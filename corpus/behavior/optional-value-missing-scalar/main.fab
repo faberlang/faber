@@ -11,5 +11,5 @@ diagnostics = ["E1765"]
 +++ faber
 main {
     let map<string, value> root ← {"present": 1}
-    let int item ← root.get("missing") ↦ int
+    let signed item ← root.get("missing") ↦ signed
 }

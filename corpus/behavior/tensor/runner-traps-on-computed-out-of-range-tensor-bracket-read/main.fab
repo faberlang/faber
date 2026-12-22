@@ -15,7 +15,7 @@ importa ex "norma:console"
 incipit {
     sit tf32[] seed ← vacua
     varia tf32[2] input ← tf32[2] {}
-    varia numerus index ← 1
+    varia signatus index ← 1
     index ← index + 5
     console.out ⇇ "§\n"(input[index])
 }

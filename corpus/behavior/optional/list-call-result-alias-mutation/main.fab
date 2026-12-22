@@ -7,24 +7,24 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fallback() → list<int> {
+fn fallback() → list<signed> {
     console.out ⇇ "§\n"(70)
     return [7]
 }
 
-fn choose(list<int> ∪ none value) → list<int> {
+fn choose(list<signed> ∪ none value) → list<signed> {
     return value coalesce fallback()
 }
 
-fn forward(list<int> ∪ none value) → list<int> {
+fn forward(list<signed> ∪ none value) → list<signed> {
     return choose(value)
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ∪ none view ← xs
-    let list<int> ∪ none peer ← view
-    mut list<int> result ← forward(view)
+    mut list<signed> xs ← [1]
+    mut list<signed> ∪ none view ← xs
+    let list<signed> ∪ none peer ← view
+    mut list<signed> result ← forward(view)
     result.append(2)
     console.out ⇇ "§\n"(peer!length())
     xs[0] ← 9
@@ -34,10 +34,10 @@ main {
     console.out ⇇ "§\n"(xs.length())
     console.out ⇇ "§\n"(view ≡ null)
 
-    mut list<int> ys ← [5]
-    mut list<int> ∪ none missing ← ys
+    mut list<signed> ys ← [5]
+    mut list<signed> ∪ none missing ← ys
     missing ← null
-    mut list<int> separate ← forward(missing)
+    mut list<signed> separate ← forward(missing)
     separate[0] ← 8
     ys.append(6)
     console.out ⇇ "§\n"(separate.get(0) coalesce -1)

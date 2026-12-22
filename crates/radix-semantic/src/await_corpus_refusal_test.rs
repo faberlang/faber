@@ -79,19 +79,22 @@ fn contextual_assignment_and_template_locale_regressions() {
     for (locale, source) in [
         (
             "en",
-            "fn forma() → int { return 1 }\nfn any() → int { return 1 }\nfn json() → int { return 1 }\nfn map() → int { return 1 }\nfn range() → int { return 1 }\nmain { mut int schema ← 1\n schema ← schema + 1\n let int x ← forma()\n }",
+            "fn forma() → signed { return 1 }\nfn any() → signed { return 1 }\nfn json() → signed { return 1 }\nfn map() → signed { return 1 }\nfn range() → signed { return 1 }\nmain { mut signed schema ← 1\n schema ← schema + 1\n let signed x ← forma()\n }",
         ),
         ("en", "main { let forma patch ← `hello`\n }"),
         (
             "en",
-            "class C { let int spread }\nmain { let C c ← C { spread ← 1 }\n }",
+            "class C { let signed spread }\nmain { let C c ← C { spread ← 1 }\n }",
         ),
-        ("la", "incipit { varia numerus si ← 1\n si ← si + 1\n }"),
+        ("la", "incipit { varia signatus si ← 1\n si ← si + 1\n }"),
         (
             "en",
-            "fn forma() → int { return 1 }\nmain { let forma patch ← `hello`\n let int x ← forma()\n }",
+            "fn forma() → signed { return 1 }\nmain { let forma patch ← `hello`\n let signed x ← forma()\n }",
         ),
-        ("en", "main { let int sin ← 1\n let f64 x ← 1.0.sin()\n }"),
+        (
+            "en",
+            "main { let signed sin ← 1\n let f64 x ← 1.0.sin()\n }",
+        ),
     ] {
         let fixture = analyze_source_with_config(source, standalone_config(locale));
         assert!(
@@ -101,7 +104,7 @@ fn contextual_assignment_and_template_locale_regressions() {
         );
     }
     let fixture = analyze_source_with_config(
-        "fn forma() → int { return 1 }\nmain { let int x ← forma() }",
+        "fn forma() → signed { return 1 }\nmain { let signed x ← forma() }",
         standalone_config("en"),
     );
     let hir = fixture.hir.as_ref().expect("hir");
@@ -113,7 +116,7 @@ fn contextual_assignment_and_template_locale_regressions() {
     assert!(typed.result.success(), "{:?}", typed.diagnostics);
     assert!(typed.hir.as_ref().expect("hir").items.iter().any(|item| matches!(&item.kind, radix_hir::HirItemKind::Struct(s) if typed.interner.resolve(s.name) == "forma")));
     let latin = analyze_source_with_config(
-        "functio forma() → numerus { redde 1 }",
+        "functio forma() → signatus { redde 1 }",
         standalone_config("la"),
     );
     assert!(
@@ -121,7 +124,7 @@ fn contextual_assignment_and_template_locale_regressions() {
         "Latin builtin collision must remain"
     );
     let fixture = analyze_source_with_config(
-        "main { let int sin ← 1\n let _ x ← sin(1.0)\n }",
+        "main { let signed sin ← 1\n let _ x ← sin(1.0)\n }",
         standalone_config("en"),
     );
     assert!(

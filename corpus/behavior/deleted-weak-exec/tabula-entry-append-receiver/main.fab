@@ -10,7 +10,7 @@ import from "norma:console"
 
 # A mutating method on a map entry changes the stored list.
 main {
-    mut map<int, list<int>> m ← empty
+    mut map<signed, list<signed>> m ← empty
     m[1] ← [1]
     m[1].append(2)
     console.out ⇇ "§\n"(m[1])

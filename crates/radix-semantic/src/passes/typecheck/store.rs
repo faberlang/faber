@@ -750,7 +750,7 @@ impl TypeChecker<'_> {
             (self.types.get(*src), self.types.get(*dst)),
             (
                 Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(128)),
-                Type::Primitive(Primitive::Int)
+                Type::Primitive(Primitive::Int | Primitive::Signed)
             )
         )
         .then_some(target)

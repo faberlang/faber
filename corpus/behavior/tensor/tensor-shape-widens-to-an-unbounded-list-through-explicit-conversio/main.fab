@@ -13,6 +13,6 @@ importa ex "norma:console"
 
 incipit {
     sit tf32[2, 3] grid ← vacua
-    sit lista<numerus> dims ← grid.shape() ↦ lista<numerus>
+    sit lista<signatus> dims ← grid.shape() ↦ lista<signatus>
     console.out ⇇ "§\n"(dims.longitudo())
 }

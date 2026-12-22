@@ -8,10 +8,10 @@
 use super::*;
 
 const HELPER: &str = r"@ public
-fn dot() → int {
-    let list<int> a ← [1, 2]
-    let list<int> b ← [3, 4]
-    mut int sum ← 0
+fn dot() → signed {
+    let list<signed> a ← [1, 2]
+    let list<signed> b ← [3, 4]
+    mut signed sum ← 0
     for from a with b let x with y {
         sum ← sum + x * y
     }

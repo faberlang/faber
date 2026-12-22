@@ -7,7 +7,7 @@ diagnostics = ["E0905"]
 importa ex "norma:console"
 
 incipit {
-sit numerus a ← 7
+sit signatus a ← 7
 sit fractus f ← a
 console.out ⇇ "§\n"( f)
 }

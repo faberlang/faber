@@ -28,9 +28,9 @@ locale = "en"
 @ public
 class Attribute {
     mut string name
-    mut int count
+    mut signed count
 
-    fn scalar_count() → int {
+    fn scalar_count() → signed {
         return self.count
     }
 }
@@ -46,7 +46,7 @@ import from "geolib:attribute" attribute
 class Geometry {
     mut list<attribute.Attribute> attributes
 
-    fn attribute_scalar_count(string name) → int ∪ none {
+    fn attribute_scalar_count(string name) → signed ∪ none {
         let attribute.Attribute ∪ none found ← self.attributes.find(
             fn (attribute.Attribute attr) capture → bool ∴ attr.name ≡ name
         )

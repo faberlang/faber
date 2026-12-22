@@ -5,7 +5,7 @@ locale = "en"
 # Explicit mutable parameters preserve their writes on either return channel.
 @ public
 class State {
-    mut int steps
+    mut signed steps
     mut float charge
 }
 

@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn member_count(list<string ∪ int> xs) → int {
+fn member_count(list<string ∪ signed> xs) → signed {
     match xs {
         case _ {
             return 1
@@ -24,7 +24,7 @@ fn member_count(list<string ∪ int> xs) → int {
     }
 }
 
-fn consume(string ∪ int value) → int {
+fn consume(string ∪ signed value) → signed {
     switch value {
         case 7 {
             return 1
@@ -38,7 +38,7 @@ fn consume(string ∪ int value) → int {
     }
 }
 
-fn maybe_len(string ∪ none value) → int {
+fn maybe_len(string ∪ none value) → signed {
     match value {
         case none {
             return 0

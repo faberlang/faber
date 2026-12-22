@@ -3,9 +3,9 @@ locale = "en"
 diagnostics = ["E0833"]
 
 +++ faber
-fn value() async → int { return 1 }
+fn value() async → signed { return 1 }
 describe "suite" {
     async_setup {}
-    setup { let int x ↢ value() }
+    setup { let signed x ↢ value() }
     test "sync" {}
 }

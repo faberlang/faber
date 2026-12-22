@@ -5,7 +5,7 @@ diagnostics = ["E1040"]
 
 +++ faber
 discretio Mandatum {
-    Moveo { numerus passus }
+    Moveo { signatus passus }
 }
 functio probe(Mandatum m) → textus {
     discerne m {

@@ -13,43 +13,43 @@ import from "norma:mir/ir"
 
 @ public
 class TypeEntry {
-    let int id
+    let signed id
     let string tag
-    let list<int> type_refs
-    let list<int> index_refs
-    let list<int> symbol_refs
+    let list<signed> type_refs
+    let list<signed> index_refs
+    let list<signed> symbol_refs
 }
 
 @ public
 class IndexEntry {
-    let int id
+    let signed id
     let string tag
-    let list<int> index_refs
-    let list<int> symbol_refs
+    let list<signed> index_refs
+    let list<signed> symbol_refs
 }
 
 @ public
 class TypeArena {
     let list<TypeEntry> types
     let list<IndexEntry> indices
-    let int ∪ none unspecified_shape
-    let int next_index_var
+    let signed ∪ none unspecified_shape
+    let signed next_index_var
     let string authored_bits
     let bool authored_page_width
-    let list<int> assoc_size_indices
+    let list<signed> assoc_size_indices
 }
 
 @ public
 class LayoutByType {
-    let int type_id
-    let int layout_id
+    let signed type_id
+    let signed layout_id
 }
 
 @ public
 class LayoutEntry {
-    let int id
+    let signed id
     let string tag
-    let list<int> type_refs
+    let list<signed> type_refs
 }
 
 @ public
@@ -68,43 +68,43 @@ class DisplayTokens {
 
 @ public
 class FunctionDisplay {
-    let int function_id
-    let int tokens_id
+    let signed function_id
+    let signed tokens_id
 }
 
 @ public
 class EnumVariantEntry {
-    let int parent
-    let list<int> variants
+    let signed parent
+    let list<signed> variants
 }
 
 @ public
 class VariantParentEntry {
-    let int variant
-    let int parent
+    let signed variant
+    let signed parent
 }
 
 @ public
 class ClosureEnvMeta {
-    let int id
-    let int function
-    let int environment_local
+    let signed id
+    let signed function
+    let signed environment_local
     let types.MirTypeRef value_ty
     let list<types.MirTypeRef> capture_types
-    let list<int> capture_symbols
+    let list<signed> capture_symbols
 }
 
 @ public
 class MetadataArena {
     let string ∪ none package_product
-    let list<int> function_defs
-    let list<int> method_defs
-    let list<int> contract_method_defs
-    let list<int> external_function_defs
-    let list<int> opaque_structs
-    let list<int> conversion_faults
-    let list<int> ordering_contract_bindings
-    let list<int> sinking_contract_bindings
+    let list<signed> function_defs
+    let list<signed> method_defs
+    let list<signed> contract_method_defs
+    let list<signed> external_function_defs
+    let list<signed> opaque_structs
+    let list<signed> conversion_faults
+    let list<signed> ordering_contract_bindings
+    let list<signed> sinking_contract_bindings
     let list<DisplayTokens> display_tokens
     let list<FunctionDisplay> display_by_function
     let list<EnumVariantEntry> enum_variants
@@ -112,8 +112,8 @@ class MetadataArena {
     let list<ClosureEnvMeta> closure_environments
     let list<string> ad_route_names
     let list<types.MirTypeRef> type_refs
-    let list<int> index_refs
-    let list<int> symbol_refs
+    let list<signed> index_refs
+    let list<signed> symbol_refs
 }
 
 @ public
@@ -144,7 +144,7 @@ fn document_profile(MirDocument doc) → types.MirDocumentProfile {
 }
 
 @ public
-fn document_schema_version(MirDocument doc) → int {
+fn document_schema_version(MirDocument doc) → signed {
     match doc {
         case ProgramV2 let ? then return types.SCHEMA_VERSION
         case ArenaV4 let ? then return types.ARENA_SCHEMA_VERSION
@@ -160,7 +160,7 @@ fn document_program(MirDocument doc) → ir.MirProgram {
 }
 
 @ public
-fn symbol_text(ArenaDocument doc, int symbol_id) → string ∪ none {
+fn symbol_text(ArenaDocument doc, signed symbol_id) → string ∪ none {
     if doc.symbols ≡ null then return null
 
     let list<string> syms ← doc.symbols
@@ -171,7 +171,7 @@ fn symbol_text(ArenaDocument doc, int symbol_id) → string ∪ none {
 }
 
 @ public
-fn layout_for_type(ArenaDocument doc, int type_id) → int ∪ none {
+fn layout_for_type(ArenaDocument doc, signed type_id) → signed ∪ none {
     for from doc.layouts.by_type let entry {
         if entry.type_id ≡ type_id then return entry.layout_id
     }
@@ -180,7 +180,7 @@ fn layout_for_type(ArenaDocument doc, int type_id) → int ∪ none {
 }
 
 @ public
-fn type_tag(ArenaDocument doc, int type_id) → string ∪ none {
+fn type_tag(ArenaDocument doc, signed type_id) → string ∪ none {
     if type_id ≺ 0 or type_id ≽ doc.types.types.length() then return null
 
     return doc.types.types[type_id].tag

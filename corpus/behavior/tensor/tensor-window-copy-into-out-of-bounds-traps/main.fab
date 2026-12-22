@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fill_row(mut tf32[4, 2] dst, tf32[2] src, int i) → void {
+fn fill_row(mut tf32[4, 2] dst, tf32[2] src, signed i) → void {
     dst[i] ⇇ src
 }
 

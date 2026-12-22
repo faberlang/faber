@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> values ← [41, 42]
+    let list<signed> values ← [41, 42]
     let signed[128] first ← 0
     let unsigned[128] second ← 1
     console.out ⇇ "§\n"(values[first])

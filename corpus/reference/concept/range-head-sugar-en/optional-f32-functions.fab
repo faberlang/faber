@@ -52,7 +52,7 @@ fn peak() → f32 {
     return reduce via max from 16777217 … 16777218 let x ↦ f32 { return x }
 }
 
-fn find(f32 threshold) → int ∪ none {
+fn find(f32 threshold) → signed ∪ none {
     return reduce via first from 16777217 … 16777219 let x ↦ f32 {
         return x ≻ threshold
     }

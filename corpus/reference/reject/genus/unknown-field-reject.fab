@@ -25,7 +25,7 @@ import from "norma:console"
 # genus does not declare — a typo, or a field from another type — is a check
 # error, so the value can never diverge from the declaration.
 
-class A { mut int x }
+class A { mut signed x }
 
 main {
     let A a ← A { x = 1, z = 2 }

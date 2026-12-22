@@ -26,17 +26,17 @@ enum Color {
 }
 
 class Pair {
-    let int x
+    let signed x
 }
 
-fn pick(int n) → int ∪ none {
+fn pick(signed n) → signed ∪ none {
     return n
 }
 
 main {
-    let int ∪ none absent ← null
-    let int ∪ none other ← null
-    let int ∪ none present ← pick(0)
+    let signed ∪ none absent ← null
+    let signed ∪ none other ← null
+    let signed ∪ none present ← pick(0)
     console.out ⇇ "§\n"( absent ≡ other)
     console.out ⇇ "§\n"( absent ≡ present)
     console.out ⇇ "§\n"( present ≢ absent)

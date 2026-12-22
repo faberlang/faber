@@ -20,7 +20,7 @@ import from "norma:console"
 # Compile-time `=` domain facts (saturating and wrapping)
 # =============================================================================
 
-const int BASE = 100
+const signed BASE = 100
 const saturating<u8> SAT = BASE + 100
 const wrapping<u8> WRAP = BASE + 100
 const saturating<u8, 10 … 200> RANGED_SAT = 200

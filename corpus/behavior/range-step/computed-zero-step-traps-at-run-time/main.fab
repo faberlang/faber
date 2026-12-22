@@ -15,7 +15,7 @@ import from "norma:console"
 # A step that is positive at first and becomes zero only at run time traps
 # when the second walk starts; the first walk's output is kept.
 main {
-    mut int s ← 1
+    mut signed s ← 1
 
     for exclusive 2 step s let i {
         console.out ⇇ "§\n"(i)

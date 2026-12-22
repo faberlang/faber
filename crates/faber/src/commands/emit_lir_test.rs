@@ -702,7 +702,7 @@ fn host_lir_cache_route_invalidates_on_source_manifest_target_abi_and_policy_cha
     .expect("write main");
     fs::write(
         &helper_path,
-        "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ public\nfunctio auxilium() → numerus { redde 1 }\n",
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ public\nfunctio auxilium() → signatus { redde 1 }\n",
     )
     .expect("write helper");
 
@@ -782,7 +782,7 @@ fn host_lir_cache_route_invalidates_on_source_manifest_target_abi_and_policy_cha
     // Edit sibling helper -> must invalidate and recompute.
     fs::write(
         &helper_path,
-        "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ public\nfunctio auxilium() → numerus { redde 2 }\n",
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ public\nfunctio auxilium() → signatus { redde 2 }\n",
     )
     .expect("edit helper");
     let _after_helper = emit_lir_with_host_cache(
@@ -1380,9 +1380,9 @@ fn emit_linked_lir_retains_warnings_and_renders_locale_pack_prose() {
             "+++ toml\n",
             "locale = \"en\"\n\n",
             "+++ faber\n",
-            "fn sum_from(int i, int end) → int {\n",
-            "    mut int total ← 0\n",
-            "    mut int j ← i\n",
+            "fn sum_from(signed i, signed end) → signed {\n",
+            "    mut signed total ← 0\n",
+            "    mut signed j ← i\n",
             "    for ∞ while j ≺ end {\n",
             "        total ← total + j\n",
             "        j ↑\n",
@@ -1390,7 +1390,7 @@ fn emit_linked_lir_retains_warnings_and_renders_locale_pack_prose() {
             "    return total\n",
             "}\n",
             "main {\n",
-            "    let int _x ← sum_from(1, 4)\n",
+            "    let signed _x ← sum_from(1, 4)\n",
             "}\n",
         ),
     )
@@ -1542,7 +1542,7 @@ fn emit_linked_lir_rejects_evm_contract_target_mismatch() {
             "@ contract { target = \"evm\" }\n",
             "class Arithmetic {\n",
             "    @ public\n",
-            "    fn add(int a, int b) → int { return a + b }\n",
+            "    fn add(signed a, signed b) → signed { return a + b }\n",
             "}\n",
             "main {}\n",
         ),
@@ -1575,7 +1575,7 @@ fn emit_linked_lir_uses_mir_clif_and_admits_dynamic_range_lockstep() {
             "locale = \"en\"\n\n",
             "+++ faber\n",
             "import from \"norma:console\"\n",
-            "fn bound(int n) → int { return n }\n",
+            "fn bound(signed n) → signed { return n }\n",
             "main {\n",
             "    for exclusive bound(3) step 2 with exclusive bound(2) let i with j {\n",
             "        console.out ⇇ \"§ §\\n\"(\"§\"(i), \"§\"(j))\n",
@@ -1601,9 +1601,9 @@ fn emit_portable_lir_honors_mir_clif_and_admits_dynamic_range_lockstep() {
         "+++ toml\n",
         "locale = \"en\"\n\n",
         "+++ faber\n",
-        "fn bound(int n) → int { return n }\n",
+        "fn bound(signed n) → signed { return n }\n",
         "main {\n",
-        "    mut int total ← 0\n",
+        "    mut signed total ← 0\n",
         "    for exclusive bound(3) step 2 with exclusive bound(2) let i with j {\n",
         "        total ← total + i + j\n",
         "    }\n",
@@ -1630,7 +1630,7 @@ fn emit_portable_lir_rejects_evm_contract_target_mismatch_with_locale_prose() {
         "@ contract { target = \"evm\" }\n",
         "class Arithmetic {\n",
         "    @ public\n",
-        "    fn add(int a, int b) → int { return a + b }\n",
+        "    fn add(signed a, signed b) → signed { return a + b }\n",
         "}\n",
         "main {}\n",
     );
@@ -1662,7 +1662,7 @@ fn emit_portable_lir_renders_locale_pack_prose_for_frontend_errors() {
         "locale = \"en\"\n\n",
         "+++ faber\n",
         "main {\n",
-        "    let int x ← \"not-an-int\"\n",
+        "    let signed x ← \"not-an-int\"\n",
         "}\n",
     );
     let config = package::product_locale_base().with_target(super::imp::default_lir_target());
@@ -1697,9 +1697,9 @@ fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale(
         "+++ toml\n",
         "locale = \"la\"\n\n",
         "+++ faber\n",
-        "functio summa_ab(numerus i, numerus finis) → numerus {\n",
-        "    varia numerus summa ← 0\n",
-        "    varia numerus j ← i\n",
+        "functio summa_ab(signatus i, signatus finis) → signatus {\n",
+        "    varia signatus summa ← 0\n",
+        "    varia signatus j ← i\n",
         "    itera ∞ dum j ≺ finis {\n",
         "        summa ← summa + j\n",
         "        j ↑\n",
@@ -1707,7 +1707,7 @@ fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale(
         "    redde summa\n",
         "}\n",
         "incipit {\n",
-        "    sit numerus _x ← summa_ab(1, 4)\n",
+        "    sit signatus _x ← summa_ab(1, 4)\n",
         "}\n",
     );
     let emitted = super::imp::emit_portable_lir_with_diagnostics(
@@ -1739,7 +1739,7 @@ fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale(
         "@ contract { target = \"evm\" }\n",
         "genus Arithmetic {\n",
         "    @ publica\n",
-        "    functio add(numerus a, numerus b) → numerus { redde a + b }\n",
+        "    functio add(signatus a, signatus b) → signatus { redde a + b }\n",
         "}\n",
         "incipit {}\n",
     );

@@ -4,9 +4,9 @@ locale = "la"
 diagnostics = ["E1820"]
 
 +++ faber
-functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio fetch() fiet → signatus ⇥ textus { iace "bad" }
 functio discard() {
-    varia fiet<numerus ⇥ textus> pending
+    varia fiet<signatus ⇥ textus> pending
     pending ← fetch()
 }
 

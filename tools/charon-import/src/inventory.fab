@@ -162,7 +162,7 @@ class NoticeRecord {
     let string origin_id
     let string notice_path
     let string sha256
-    let int byte_length
+    let signed byte_length
     let string ∪ none crate_name
     let string ∪ none version
     let string ∪ none revision
@@ -198,7 +198,7 @@ class ItemOriginMapping {
 class ManagedFileEntry {
     let string path
     let string ownership
-    let int byte_length
+    let signed byte_length
     let string sha256
     let string ∪ none origin_id
     let bool preserved_existing
@@ -246,14 +246,14 @@ class InventoryResult {
     let list<ReviewFlag> review_flags
     let bool requires_review
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class PlannedWrite {
     let string rel_path
     let string ownership
     let string content
-    let int byte_length
+    let signed byte_length
     let string sha256
     let string ∪ none origin_id
 }
@@ -261,7 +261,7 @@ class PlannedWrite {
 class ExistingFileInfo {
     let string rel_path
     let string ownership
-    let int byte_length
+    let signed byte_length
     let string sha256
     let string ∪ none origin_id
 }
@@ -293,7 +293,7 @@ class ExistingState {
     let list<ExistingFileInfo> preserved
     let list<string> empty_dirs
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class ResolvedOrigins {
@@ -303,7 +303,7 @@ class ResolvedOrigins {
     let list<PlannedWrite> notice_writes
     let list<ReviewFlag> flags
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 fn sha256_hex_bytes(list<b8> data) → string {
@@ -321,31 +321,31 @@ fn sha256_hex_text(string text) → string {
     return sha256_hex_bytes(raw)
 }
 
-fn utf8_byte_length(string text) → int {
+fn utf8_byte_length(string text) → signed {
     let list<b8> raw ↤ text
     return raw.length()
 }
 
-fn to_byte(int b) → b8 {
+fn to_byte(signed b) → b8 {
     let u8 raw ↤ b ⊥ 0
     return raw ↦ b8
 }
 
-fn ascii_lower_byte(int b) → int {
+fn ascii_lower_byte(signed b) → signed {
     if b ≽ 65 and b ≼ 90 then return b + 32
 
     return b
 }
 
-fn is_lower_alpha_byte(int b) → bool {
+fn is_lower_alpha_byte(signed b) → bool {
     return b ≽ 97 and b ≼ 122
 }
 
-fn is_alpha_byte(int b) → bool {
+fn is_alpha_byte(signed b) → bool {
     return (b ≽ 65 and b ≼ 90) or is_lower_alpha_byte(b)
 }
 
-fn is_digit_byte(int b) → bool {
+fn is_digit_byte(signed b) → bool {
     return b ≽ 48 and b ≼ 57
 }
 
@@ -385,7 +385,7 @@ fn is_notice_path(string rel_path) → bool {
 
 fn check_path_bytes(string rel_path, list<b8> raw) → diagnostic.Diagnostic ∪ none {
     for from raw let raw_b {
-        let int b ← (raw_b ↦ u8) ↦ int
+        let signed b ← (raw_b ↦ u8) ↦ signed
 
         if b ≡ 0 {
             return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, rel_path, null, "path contains a NUL byte")
@@ -426,7 +426,7 @@ fn check_path_segments(string rel_path) → diagnostic.Diagnostic ∪ none {
 fn is_drive_qualified_path(list<b8> raw) → bool {
     if raw.length() ≺ 2 then return false
 
-    return is_alpha_byte((raw[0] ↦ u8) ↦ int) and (raw[1] ↦ u8) ↦ int ≡ 58
+    return is_alpha_byte((raw[0] ↦ u8) ↦ signed) and (raw[1] ↦ u8) ↦ signed ≡ 58
 }
 
 @ public
@@ -452,9 +452,9 @@ fn validate_relative_path(string rel_path) → diagnostic.Diagnostic ∪ none {
 }
 
 fn trim_trailing_dash_bytes(list<b8> bytes) → list<b8> {
-    mut int end ← bytes.length()
+    mut signed end ← bytes.length()
 
-    for ∞ while end ≻ 0 and (bytes[end - 1] ↦ u8) ↦ int ≡ 45 {
+    for ∞ while end ≻ 0 and (bytes[end - 1] ↦ u8) ↦ signed ≡ 45 {
         end ← end - 1
     }
 
@@ -474,7 +474,7 @@ fn sanitize_origin_slug(string origin_id) → string {
     mut bool prev_dash ← true
 
     for from bytes let raw_b {
-        let int b ← ascii_lower_byte((raw_b ↦ u8) ↦ int)
+        let signed b ← ascii_lower_byte((raw_b ↦ u8) ↦ signed)
 
         if is_lower_alpha_byte(b) or is_digit_byte(b) {
             cleaned.append(to_byte(b))
@@ -492,7 +492,7 @@ fn sanitize_origin_slug(string origin_id) → string {
         return "origin"
     }
 
-    mut int cap ← trimmed.length()
+    mut signed cap ← trimmed.length()
 
     if cap ≻ 64 {
         cap ← 64
@@ -530,11 +530,11 @@ fn short_hash_prefix(string text) → string {
     return full.slice(0, 8) ⊥ full
 }
 
-fn fail_result(string package_name, string dest, diagnostic.Diagnostic diag, int exit_code, list<ReviewFlag> flags) → InventoryResult {
+fn fail_result(string package_name, string dest, diagnostic.Diagnostic diag, signed exit_code, list<ReviewFlag> flags) → InventoryResult {
     return InventoryResult { ok ← false, package_name ← package_name, dest ← dest, inventory_path ← "", inventory_sha256 ← "", inventory_json ← "", notices ← [], item_mappings ← [], files ← [], review_flags ← sort_review_flags(flags), requires_review ← flags.length() ≻ 0, error ← diag, exit_code ← exit_code }
 }
 
-fn fail_reason(string package_name, string dest, string reason, string ∪ none item, string message, int exit_code, list<ReviewFlag> flags) → InventoryResult {
+fn fail_reason(string package_name, string dest, string reason, string ∪ none item, string message, signed exit_code, list<ReviewFlag> flags) → InventoryResult {
     let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(STAGE_INVENTORY, reason, item, null, message)
     return fail_result(package_name, dest, diag, exit_code, flags)
 }
@@ -727,7 +727,7 @@ fn build_notice_record(OriginNoticeInput inp, string notice_path, string status)
     let string ∪ none ntext ← non_empty_opt(inp.notice_text)
     let string ∪ none expected_sha ← non_empty_opt(inp.expected_sha256)
     mut string actual_sha ← ""
-    mut int byte_len ← 0
+    mut signed byte_len ← 0
     mut bool verbatim ← false
     mut bool verified ← false
     mut PlannedWrite ∪ none write_entry ← null
@@ -806,7 +806,7 @@ fn rust_path_matches_prefix(string rust_path, string prefix) → bool {
 
 fn find_longest_prefix_origin(string rust_path, map<string, string> prefix_by_id) → string ∪ none {
     mut string ∪ none best_origin ← null
-    mut int best_len ← -1
+    mut signed best_len ← -1
     let list<string> origin_ids ← sort_strings(prefix_by_id.keys())
 
     for from origin_ids let oid {
@@ -871,7 +871,7 @@ fn collect_reachable_helpers(string root_id, reach.ReachGraph graph, map<string,
     mut map<string, bool> visited ← empty
     visited[root_id] ← true
     mut list<string> queue ← [root_id]
-    mut int head ← 0
+    mut signed head ← 0
     mut list<HelperRef> helpers ← []
 
     for ∞ while head ≺ queue.length() {
@@ -1187,8 +1187,8 @@ fn check_existing_conflicts(list<PlannedWrite> planned, list<ExistingFileInfo> e
 }
 
 fn unique_sibling_path(string base_dir, string prefix) → string {
-    let int pid ← process.pid()
-    mut int attempt ← 1
+    let signed pid ← process.pid()
+    mut signed attempt ← 1
 
     for ∞ {
         let string candidate ← fs.join([base_dir, "§§-§"(prefix, pid, attempt)])
@@ -1458,10 +1458,10 @@ fn build_inventory_json(InventoryRequest req, list<NoticeRecord> notices, list<I
     }
 
     mut map<string, value> counts ← empty
-    mut int gen_count ← 0
-    mut int notice_count ← 0
-    mut int adapter_count ← 0
-    mut int user_count ← 0
+    mut signed gen_count ← 0
+    mut signed notice_count ← 0
+    mut signed adapter_count ← 0
+    mut signed user_count ← 0
 
     for from files let f {
         if f.ownership ≡ OWNERSHIP_GENERATED {
@@ -1538,7 +1538,7 @@ fn is_symlink_or_has_nul(string dest) → diagnostic.Diagnostic ∪ none {
     let list<b8> raw ↤ dest
 
     for from raw let raw_b {
-        if (raw_b ↦ u8) ↦ int ≡ 0 {
+        if (raw_b ↦ u8) ↦ signed ≡ 0 {
             return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, dest, null, "destination path contains a NUL byte")
         }
     }

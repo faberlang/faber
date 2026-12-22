@@ -22,11 +22,11 @@ functio minima(tensor<f32, [4]> xs) → f32 {
     redde reducta via minima ex xs
 }
 
-functio index_max(matrix<f32, [2, 4]> xs) → iuncta<numerus, numerus> {
+functio index_max(matrix<f32, [2, 4]> xs) → iuncta<signatus, signatus> {
     redde reducta via argmaxima ex xs apud [i, j]
 }
 
-functio index_min(tensor<f32, [4]> xs) → numerus {
+functio index_min(tensor<f32, [4]> xs) → signatus {
     redde reducta via argminima ex xs apud [i]
 }
 
@@ -38,6 +38,6 @@ functio aliqua(tensor<bivalens, [4]> xs) → bivalens {
     redde reducta via quilibet ex xs
 }
 
-functio numerus(tensor<bivalens, [4]> xs) → numerus {
+functio numerus(tensor<bivalens, [4]> xs) → signatus {
     redde reducta via numeratio ex xs
 }

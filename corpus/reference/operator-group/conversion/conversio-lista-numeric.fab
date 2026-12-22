@@ -17,13 +17,13 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> values ← [1, 127, 128]
+    let list<signed> values ← [1, 127, 128]
     let list<i8> narrow ← values ↦ list<i8> ⊥ [0]
     console.out ⇇ "§\n"(narrow)
-    let list<int> long ← [1, 2, 3]
+    let list<signed> long ← [1, 2, 3]
     let list<i8, [2]> small ← long ↦ list<i8, [2]> ⊥ [0, 0]
     console.out ⇇ "§\n"(small)
-    let list<int> fits ← [1, 2]
+    let list<signed> fits ← [1, 2]
     let list<i8, [2]> bounded ← fits ↦ list<i8, [2]>
     console.out ⇇ "§\n"(bounded)
     let list<f64> floats ← fits ↦ list<f64>
@@ -32,14 +32,14 @@ main {
     console.out ⇇ "§\n"(singles)
     let list<i8> from_float ← floats ↦ list<i8>
     console.out ⇇ "§\n"(from_float)
-    let list<int> literal ← [13, 17, 11, 12, 16, 14, 10, 15] ↦ list<int>
+    let list<signed> literal ← [13, 17, 11, 12, 16, 14, 10, 15] ↦ list<signed>
     console.out ⇇ "§\n"(literal)
     let list<i8, [3]> source ← [1, -2, 127]
-    let list<int> widened ← source ↦ list<int>
+    let list<signed> widened ← source ↦ list<signed>
     console.out ⇇ "§\n"(widened)
-    let list<int, [3]> bounded_widened ← source ↦ list<int, [3]>
+    let list<signed, [3]> bounded_widened ← source ↦ list<signed, [3]>
     console.out ⇇ "§\n"(bounded_widened)
-    let list<int, [2]> too_small ← source ↦ list<int, [2]> ⊥ [9]
+    let list<signed, [2]> too_small ← source ↦ list<signed, [2]> ⊥ [9]
     console.out ⇇ "§\n"(too_small)
     let list<f64> wide ← [9007199254740992.0]
     let list<i64> signed_wide ← wide ↦ list<i64>

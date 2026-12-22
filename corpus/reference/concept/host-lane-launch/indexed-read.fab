@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> input ← [2, 4, 6]
-    let list<int> other ← [7, 8, 9]
-    mut list<int> output ← [0, 0, 0]
+    let list<signed> input ← [2, 4, 6]
+    let list<signed> other ← [7, 8, 9]
+    mut list<signed> output ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
         output[i] ← other[i]
@@ -24,10 +24,10 @@ main {
     console.out ⇇ "§\n"(output[1])
     console.out ⇇ "§\n"(output[2])
 
-    mut list<int> staged ← [0, 0, 0]
+    mut list<signed> staged ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
-        let int second ← other[i]
+        let signed second ← other[i]
         staged[i] ← second
     }
 
@@ -35,17 +35,17 @@ main {
     console.out ⇇ "§\n"(staged[1])
     console.out ⇇ "§\n"(staged[2])
 
-    mut list<int> source_read ← [0, 0, 0]
+    mut list<signed> source_read ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
-        let int first ← input[i]
+        let signed first ← input[i]
         source_read[i] ← first
     }
 
     console.out ⇇ "§\n"(source_read[0])
     console.out ⇇ "§\n"(source_read[2])
 
-    mut list<int> sequential ← [0, 0, 0]
+    mut list<signed> sequential ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
         sequential[i] ← value
@@ -54,32 +54,32 @@ main {
 
     console.out ⇇ "§\n"(sequential[2])
 
-    mut list<int> mixed ← [0, 0, 0]
+    mut list<signed> mixed ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
-        let int first ← other[i]
+        let signed first ← other[i]
         mixed[i] ← first
-        let int second ← input[i]
+        let signed second ← input[i]
         mixed[i] ← second
     }
 
     console.out ⇇ "§\n"(mixed[0])
     console.out ⇇ "§\n"(mixed[2])
 
-    mut list<int> ordinary ← [0, 0, 0]
+    mut list<signed> ordinary ← [0, 0, 0]
 
     for from input at [i] let value {
-        let int first ← other[i]
+        let signed first ← other[i]
         ordinary[i] ← first
-        let int second ← input[i]
+        let signed second ← input[i]
         ordinary[i] ← second
     }
 
     console.out ⇇ "§\n"(ordinary[0])
     console.out ⇇ "§\n"(ordinary[2])
 
-    let list<int> empty ← []
-    mut list<int> untouched ← [11]
+    let list<signed> empty ← []
+    mut list<signed> untouched ← [11]
 
     for from empty at [i] thread lane let value {
         untouched[i] ← value
@@ -88,10 +88,10 @@ main {
 
     console.out ⇇ "§\n"(untouched[0])
 
-    mut list<int> broadcast ← [0, 0, 0]
+    mut list<signed> broadcast ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
-        let int first ← other[0]
+        let signed first ← other[0]
         broadcast[i] ← first
     }
 

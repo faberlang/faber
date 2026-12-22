@@ -24,7 +24,7 @@ class ConstantValue {
     let string name
 
     # Logical axis for "Extent".
-    let int axis
+    let signed axis
 
     # KIR scalar type spelling (e.g. "F32", "U32", "Bool") for "Scalar".
     let string ty
@@ -32,7 +32,7 @@ class ConstantValue {
 
 @ public
 class ConstantEntry {
-    let int offset
+    let signed offset
     let ConstantValue value
 }
 
@@ -40,22 +40,22 @@ class ConstantEntry {
 class ConstantsBlock {
     let string name
     let list<ConstantEntry> entries
-    let int size
+    let signed size
 }
 
 @ public
 class Binding {
-    let int slot
+    let signed slot
 
     # One of "Buffer", "RecordScalar", "Scratch", "FaultRecord", or "Constants".
     let string kind
     let string name
     let string access
     let string align
-    let int align_bytes
+    let signed align_bytes
 
     # Wire arena handle in `Program.tree`: ElemType for "Buffer", Type::Record for "RecordScalar".
-    let int type_node
+    let signed type_node
     let ConstantsBlock constants
 }
 
@@ -71,7 +71,7 @@ fn empty_constants() → ConstantsBlock {
 }
 
 @ public
-fn constant_extent(string buffer, int axis) → ConstantValue {
+fn constant_extent(string buffer, signed axis) → ConstantValue {
     return ConstantValue { kind ← "Extent", name ← buffer, axis ← axis, ty ← "" }
 }
 
@@ -91,36 +91,36 @@ fn constant_slab_origin(string buffer) → ConstantValue {
 }
 
 @ public
-fn binding_buffer(int slot, program.Param p) → Binding {
+fn binding_buffer(signed slot, program.Param p) → Binding {
     return Binding { slot ← slot, kind ← "Buffer", name ← p.name, access ← p.access, align ← p.align, align_bytes ← p.align_bytes, type_node ← p.type_node, constants ← empty_constants() }
 }
 
 @ public
-fn binding_record_scalar(int slot, program.Param p) → Binding {
+fn binding_record_scalar(signed slot, program.Param p) → Binding {
     return Binding { slot ← slot, kind ← "RecordScalar", name ← p.name, access ← "", align ← "", align_bytes ← 0, type_node ← p.type_node, constants ← empty_constants() }
 }
 
 @ public
-fn binding_scratch(int slot, string name) → Binding {
+fn binding_scratch(signed slot, string name) → Binding {
     return Binding { slot ← slot, kind ← "Scratch", name ← name, access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← empty_constants() }
 }
 
 @ public
-fn binding_fault_record(int slot) → Binding {
+fn binding_fault_record(signed slot) → Binding {
     return Binding { slot ← slot, kind ← "FaultRecord", name ← "", access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← empty_constants() }
 }
 
 @ public
-fn binding_constants(int slot, ConstantsBlock block) → Binding {
+fn binding_constants(signed slot, ConstantsBlock block) → Binding {
     return Binding { slot ← slot, kind ← "Constants", name ← block.name, access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← block }
 }
 
-fn hex_nibble(int v) → string {
+fn hex_nibble(signed v) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
     return digits[v]
 }
 
-fn escape_byte(int b) → string {
+fn escape_byte(signed b) → string {
     switch b {
         case 34 then return «\"»
         case 92 then return "\\\\"
@@ -136,10 +136,10 @@ fn escape_byte(int b) → string {
 fn json_string(string s) → string {
     mut list<string> parts ← [«"»]
     let list<b8> bytes ↤ s
-    mut int start ← 0
+    mut signed start ← 0
 
     for from bytes at [i] let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 {
             if i ≻ start then parts.append(bytes[start ‥ i] ↦ string ⊥ "")
@@ -178,7 +178,7 @@ fn encode_size_expr(sexp.Tree tree, program.SizeExpr item) → string ⇥ target
     }
 }
 
-fn encode_metadata_size(sexp.Tree tree, int id) → string ⇥ target.TargetError {
+fn encode_metadata_size(sexp.Tree tree, signed id) → string ⇥ target.TargetError {
     let program.MetadataSize item ← program.decode_metadata_size(tree, id)
 
     switch item.kind {
@@ -206,7 +206,7 @@ fn encode_record_body(sexp.Tree tree, program.TypeInfo info) → string ⇥ targ
     return «{"name":§{name},"size":§{size},"align":§{align},"fields":§{fields}}»(name: json_string(info.name), size: info.size, align: info.align, fields: json_array(fields))
 }
 
-fn encode_type_node(sexp.Tree tree, int id) → string ⇥ target.TargetError {
+fn encode_type_node(sexp.Tree tree, signed id) → string ⇥ target.TargetError {
     let program.TypeInfo info ← program.decode_type(tree, id)
 
     switch info.kind {
@@ -218,7 +218,7 @@ fn encode_type_node(sexp.Tree tree, int id) → string ⇥ target.TargetError {
     }
 }
 
-fn encode_element_node(sexp.Tree tree, int id) → string ⇥ target.TargetError {
+fn encode_element_node(sexp.Tree tree, signed id) → string ⇥ target.TargetError {
     let program.ElementType elem ← program.decode_element(tree, id)
 
     switch elem.kind {
@@ -228,7 +228,7 @@ fn encode_element_node(sexp.Tree tree, int id) → string ⇥ target.TargetError
     }
 }
 
-fn encode_predicate_list(sexp.Tree tree, string kind, list<int> children) → string ⇥ target.TargetError {
+fn encode_predicate_list(sexp.Tree tree, string kind, list<signed> children) → string ⇥ target.TargetError {
     mut list<string> items ← empty
 
     for from children let child_id {
@@ -339,7 +339,7 @@ fn encode_span(sexp.Tree tree, program.Span sp) → string ⇥ target.TargetErro
     }
 }
 
-fn encode_align(string align, int align_bytes) → string ⇥ target.TargetError {
+fn encode_align(string align, signed align_bytes) → string ⇥ target.TargetError {
     if align ≡ "Element" then return «"Element"»
 
     if align ≡ "Bytes" and align_bytes ≽ 0 then return «{"Bytes":§}»(align_bytes)

@@ -11,16 +11,16 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio f() → tabula<textus, numerus> {
+functio f() → tabula<textus, signatus> {
     redde _ { "a": 1, "b": 2 }
 }
 
-functio g(tabula<textus, numerus> m) → numerus {
+functio g(tabula<textus, signatus> m) → signatus {
     redde 0
 }
 
 incipit {
-    sit tabula<textus, numerus> m ← _ { "a": 1 }
-    sit tabula<textus, numerus> n ← f()
+    sit tabula<textus, signatus> m ← _ { "a": 1 }
+    sit tabula<textus, signatus> n ← f()
     console.out ⇇ "§\n"(g(_ { "a": 3 }))
 }

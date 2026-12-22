@@ -21,7 +21,7 @@ fn assert_inline_rejected(source: &str) {
 
 #[test]
 fn accepts_comment_after_let_statement() {
-    let result = crate::test_support::parse_program_la("sit numerus x ← 1 # let\n");
+    let result = crate::test_support::parse_program_la("sit signatus x ← 1 # let\n");
     assert!(result.success(), "{:?}", result.errors);
     let comment = result.program.as_ref().unwrap().statements[0]
         .trailing_comment
@@ -102,12 +102,12 @@ fn accepts_comment_after_class_field_declaration() {
 
 #[test]
 fn refuses_comment_in_multiline_call_arguments() {
-    assert_inline_rejected("sit numerus x ← f(\n  1, # argument list\n  2\n)\n");
+    assert_inline_rejected("sit signatus x ← f(\n  1, # argument list\n  2\n)\n");
 }
 
 #[test]
 fn refuses_comment_after_operator_at_line_end() {
-    assert_inline_rejected("sit numerus x ← 1 + # unfinished\n  2\n");
+    assert_inline_rejected("sit signatus x ← 1 + # unfinished\n  2\n");
 }
 
 #[test]
@@ -146,7 +146,7 @@ impl KeywordPack for EnglishTestPack {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "number").then_some("numerus")
+        (text == "number").then_some("signatus")
     }
 }
 
@@ -168,7 +168,7 @@ fn accepts_trailing_comment_with_english_and_latin_readers() {
         " en"
     );
 
-    let latin = parse_program_la("sit numerus x ← 1 # la\n");
+    let latin = parse_program_la("sit signatus x ← 1 # la\n");
     assert!(latin.success(), "{:?}", latin.errors);
     assert_eq!(
         latin.interner.resolve(

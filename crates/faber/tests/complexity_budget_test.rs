@@ -26,7 +26,7 @@ const MAIN_FAB: &str = r#"+++
 locale = "en"
 +++
 
-fn branchy(int seed) → int {
+fn branchy(signed seed) → signed {
     mut _ n ← 0
     if seed ≡ 1 { n ← 1 }
     if seed ≡ 2 { n ← 2 }
@@ -44,7 +44,7 @@ fn branchy(int seed) → int {
     return n
 }
 
-fn steady(int seed) → int {
+fn steady(signed seed) → signed {
     mut _ n ← 0
     if seed ≡ 1 { n ← 1 }
     if seed ≡ 2 { n ← 2 }
@@ -157,7 +157,7 @@ const STDIN_FAB: &str = r#"+++
 locale = "en"
 +++
 
-fn tick(int seed) → int {
+fn tick(signed seed) → signed {
     mut _ n ← seed
     if seed ≡ 1 { n ← 1 }
     if seed ≡ 2 { n ← 2 }
@@ -186,7 +186,7 @@ fn bump<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> t, i32 step) → void
     }
 }
 
-fn host_helper(int x) → int {
+fn host_helper(signed x) → signed {
     mut _ n ← x
     if x ≡ 1 { n ← 2 }
     if x ≡ 2 { n ← 3 }
@@ -317,17 +317,17 @@ const FORMAT_STABILITY_FAB: &str = r#"+++
 locale = "en"
 +++
 
-fn recover(int ∪ none x) → int {
+fn recover(signed ∪ none x) → signed {
     return x ⁇ 0
 }
 
-fn nested(list<int> xs, int ∪ none seed) → int {
-    mut int n ← seed ⁇ 0
+fn nested(list<signed> xs, signed ∪ none seed) → signed {
+    mut signed n ← seed ⁇ 0
     for from xs let x {
         if x ≡ 0 then continue
         if x ≻ 0 and x ≺ 10 and n ≺ 100 {
             do {
-                n ← n + (x ↦ int ⊥ 0)
+                n ← n + (x ↦ signed ⊥ 0)
             }
             catch err {
                 n ← 0

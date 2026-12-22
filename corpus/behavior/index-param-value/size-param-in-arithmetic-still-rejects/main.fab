@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio bad<magnitudo d>(tensor<f32, [8, d]> input) → numerus {
+functio bad<magnitudo d>(tensor<f32, [8, d]> input) → signatus {
     redde d + 1
 }

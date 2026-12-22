@@ -72,7 +72,7 @@ fn any_huge(tf32[4] a) → bool {
     return ∃ from a at [i] let x ∴ x ≻ 2.5
 }
 
-fn range_squares(int n) → int {
+fn range_squares(signed n) → signed {
     return ∑ exclusive n let k ∴ k * k
 }
 

@@ -42,20 +42,20 @@ fn has_diagnostic(diag: &SemanticError, expected: DiagnosticId) -> bool {
 fn pure_allows_local_mut_explicit_mut_param_traps_and_error_channel() {
     assert_ok_la(
         r"
-functio auxilium(numerus x) purus → numerus {
+functio auxilium(signatus x) purus → signatus {
     redde x + 1
 }
 
-functio accumula(varia numerus acc, lista<numerus> xs) purus → numerus ⇥ textus {
-    varia numerus summa ← 0
+functio accumula(varia signatus acc, lista<signatus> xs) purus → signatus ⇥ textus {
+    varia signatus summa ← 0
     summa ← summa + auxilium(xs[0])
     acc ← acc + summa
     redde acc
 }
 
 incipit {
-    varia numerus a ← 1
-    sit numerus ? ← accumula(varia a, [10])
+    varia signatus a ← 1
+    sit signatus ? ← accumula(varia a, [10])
 }
 ",
     );
@@ -65,7 +65,7 @@ incipit {
 fn pure_rejects_host_io_and_ambient_effects() {
     assert_diagnostic_la(
         r#"
-functio clamosa(numerus x) purus → numerus {
+functio clamosa(signatus x) purus → signatus {
     scribe x
     redde x
 }
@@ -78,7 +78,7 @@ functio clamosa(numerus x) purus → numerus {
 fn pure_rejects_async_and_generator_posture() {
     assert_diagnostic_la(
         r#"
-functio asynchrona_pura() purus fiet → numerus {
+functio asynchrona_pura() purus fiet → signatus {
     redde 1
 }
 "#,
@@ -87,7 +87,7 @@ functio asynchrona_pura() purus fiet → numerus {
 
     assert_diagnostic_la(
         r#"
-functio fluens_pura() purus fiunt → numerus {
+functio fluens_pura() purus fiunt → signatus {
     cede 1
 }
 "#,
@@ -99,12 +99,12 @@ functio fluens_pura() purus fiunt → numerus {
 fn pure_rejects_calling_impure_function_or_closure() {
     assert_diagnostic_la(
         r#"
-functio impura(numerus x) → numerus {
+functio impura(signatus x) → signatus {
     scribe x
     redde x
 }
 
-functio vocatrix(numerus x) purus → numerus {
+functio vocatrix(signatus x) purus → signatus {
     redde impura(x)
 }
 "#,
@@ -113,7 +113,7 @@ functio vocatrix(numerus x) purus → numerus {
 
     assert_diagnostic_la(
         r#"
-functio voca_clausuram(numerus x, (numerus) → numerus f) purus → numerus {
+functio voca_clausuram(signatus x, (signatus) → signatus f) purus → signatus {
     redde f(x)
 }
 "#,
@@ -125,13 +125,13 @@ functio voca_clausuram(numerus x, (numerus) → numerus f) purus → numerus {
 fn default_closure_accepts_params_and_module_fns_and_rejects_captures() {
     assert_ok_la(
         r"
-functio adde_unum(numerus x) purus → numerus {
+functio adde_unum(signatus x) purus → signatus {
     redde x + 1
 }
 
 incipit {
-    sit (numerus) purus → numerus f ← functio (numerus x) purus → numerus ∴ adde_unum(x)
-    sit numerus ? ← f(5)
+    sit (signatus) purus → signatus f ← functio (signatus x) purus → signatus ∴ adde_unum(x)
+    sit signatus ? ← f(5)
 }
 ",
     );
@@ -140,9 +140,9 @@ incipit {
     assert_only_diagnostic_la(
         r"
 incipit {
-    sit numerus externus ← 10
-    sit (numerus) → numerus f ← functio (numerus x) → numerus ∴ x + externus
-    sit numerus ? ← f(5)
+    sit signatus externus ← 10
+    sit (signatus) → signatus f ← functio (signatus x) → signatus ∴ x + externus
+    sit signatus ? ← f(5)
 }
 ",
         DiagnosticId::ClosureCaptureForbidden,
@@ -152,9 +152,9 @@ incipit {
     assert_ok_la(
         r"
 incipit {
-    sit numerus externus ← 10
-    sit (numerus) captura → numerus f ← functio (numerus x) captura → numerus ∴ x + externus
-    sit numerus ? ← f(5)
+    sit signatus externus ← 10
+    sit (signatus) captura → signatus f ← functio (signatus x) captura → signatus ∴ x + externus
+    sit signatus ? ← f(5)
 }
 ",
     );
@@ -164,17 +164,17 @@ incipit {
 fn subtyping_allows_capture_free_pure_to_capturing_and_rejects_reverse() {
     assert_ok_la(
         r"
-functio adde_unum(numerus x) purus → numerus {
+functio adde_unum(signatus x) purus → signatus {
     redde x + 1
 }
 
 incipit {
-    sit (numerus) purus → numerus fp ← functio (numerus x) purus → numerus ∴ x + 1
-    sit (numerus) captura → numerus cap ← fp
-    sit (numerus) → numerus nuda ← fp
-    sit (numerus) captura purus → numerus cp ← fp
-    sit (numerus) captura → numerus ex_fn ← adde_unum
-    sit numerus ? ← cap(1) + nuda(1) + cp(1) + ex_fn(1)
+    sit (signatus) purus → signatus fp ← functio (signatus x) purus → signatus ∴ x + 1
+    sit (signatus) captura → signatus cap ← fp
+    sit (signatus) → signatus nuda ← fp
+    sit (signatus) captura purus → signatus cp ← fp
+    sit (signatus) captura → signatus ex_fn ← adde_unum
+    sit signatus ? ← cap(1) + nuda(1) + cp(1) + ex_fn(1)
 }
 ",
     );
@@ -182,9 +182,9 @@ incipit {
     let result_pure = analyze_source_la(
         r"
 incipit {
-    sit (numerus) → numerus nuda ← functio (numerus x) → numerus ∴ x + 1
-    sit (numerus) purus → numerus p ← nuda
-    sit numerus ? ← p(1)
+    sit (signatus) → signatus nuda ← functio (signatus x) → signatus ∴ x + 1
+    sit (signatus) purus → signatus p ← nuda
+    sit signatus ? ← p(1)
 }
 ",
     );
@@ -196,9 +196,9 @@ incipit {
     let result_capture = analyze_source_la(
         r"
 incipit {
-    sit (numerus) captura → numerus cap ← functio (numerus x) captura → numerus ∴ x + 1
-    sit (numerus) → numerus f ← cap
-    sit numerus ? ← f(1)
+    sit (signatus) captura → signatus cap ← functio (signatus x) captura → signatus ∴ x + 1
+    sit (signatus) → signatus f ← cap
+    sit signatus ? ← f(1)
 }
 ",
     );
@@ -212,34 +212,34 @@ incipit {
 fn type_alias_preserves_capture_and_pure_qualifiers() {
     assert_ok_la(
         r"
-typus PurusOp = (numerus) purus → numerus
-typus CapturaOp = (numerus) captura purus → numerus
+typus PurusOp = (signatus) purus → signatus
+typus CapturaOp = (signatus) captura purus → signatus
 
-functio applica_purum(PurusOp f, numerus x) purus → numerus {
+functio applica_purum(PurusOp f, signatus x) purus → signatus {
     redde f(x)
 }
 
-functio applica_capturam(CapturaOp f, numerus x) purus → numerus {
+functio applica_capturam(CapturaOp f, signatus x) purus → signatus {
     redde f(x)
 }
 
 incipit {
-    sit numerus k ← 3
-    sit PurusOp f ← functio (numerus x) purus → numerus ∴ x + 1
-    sit CapturaOp g ← functio (numerus x) captura purus → numerus ∴ x + k
-    sit numerus ? ← applica_purum(f, 2) + applica_capturam(f, 2) + applica_capturam(g, 2)
+    sit signatus k ← 3
+    sit PurusOp f ← functio (signatus x) purus → signatus ∴ x + 1
+    sit CapturaOp g ← functio (signatus x) captura purus → signatus ∴ x + k
+    sit signatus ? ← applica_purum(f, 2) + applica_capturam(f, 2) + applica_capturam(g, 2)
 }
 ",
     );
 
     let result_impure_to_alias = analyze_source_la(
         r"
-typus PurusOp = (numerus) purus → numerus
+typus PurusOp = (signatus) purus → signatus
 
 incipit {
-    sit (numerus) → numerus nuda ← functio (numerus x) → numerus ∴ x + 1
+    sit (signatus) → signatus nuda ← functio (signatus x) → signatus ∴ x + 1
     sit PurusOp p ← nuda
-    sit numerus ? ← p(1)
+    sit signatus ? ← p(1)
 }
 ",
     );
@@ -257,9 +257,9 @@ fn default_closure_rejects_ego_even_through_nested_closure() {
     assert_only_diagnostic_la(
         r"
 genus Capsa {
-    sit numerus valor
-    functio fac() → () → numerus {
-        redde functio () → numerus ∴ ego.valor
+    sit signatus valor
+    functio fac() → () → signatus {
+        redde functio () → signatus ∴ ego.valor
     }
 }
 ",
@@ -268,9 +268,9 @@ genus Capsa {
     assert_only_diagnostic_la(
         r"
 genus Capsa {
-    sit numerus valor
-    functio fac() → () → () captura → numerus {
-        redde functio () → () captura → numerus ∴ functio () captura → numerus ∴ ego.valor
+    sit signatus valor
+    functio fac() → () → () captura → signatus {
+        redde functio () → () captura → signatus ∴ functio () captura → signatus ∴ ego.valor
     }
 }
 ",
@@ -279,9 +279,9 @@ genus Capsa {
     assert_ok_la(
         r"
 genus Capsa {
-    sit numerus valor
-    functio fac() → () captura → numerus {
-        redde functio () captura → numerus ∴ ego.valor
+    sit signatus valor
+    functio fac() → () captura → signatus {
+        redde functio () captura → signatus ∴ ego.valor
     }
 }
 ",
@@ -292,8 +292,8 @@ genus Capsa {
 fn pure_rejects_impure_callable_field() {
     assert_only_diagnostic_la(
         r"
-genus Capsa { sit (numerus) → numerus cb }
-functio voca(Capsa c) purus → numerus {
+genus Capsa { sit (signatus) → signatus cb }
+functio voca(Capsa c) purus → signatus {
     redde c.cb(1)
 }
 ",
@@ -301,8 +301,8 @@ functio voca(Capsa c) purus → numerus {
     );
     assert_ok_la(
         r"
-genus Capsa { sit (numerus) purus → numerus cb }
-functio voca(Capsa c) purus → numerus {
+genus Capsa { sit (signatus) purus → signatus cb }
+functio voca(Capsa c) purus → signatus {
     redde c.cb(1)
 }
 ",
@@ -391,8 +391,8 @@ fn pure_checks_imported_method_contracts() {
         readonly_config.file_interfaces = BTreeMap::from([("lib".into(), interface.clone())]);
         let readonly_result = analyze_source_with_config(
             r#"import from "./lib" lib
-fn first(lib.Widget w) readonly → int { return w.read() }
-fn second(lib.Contract w) readonly → int { return w.read() }
+fn first(lib.Widget w) readonly → signed { return w.read() }
+fn second(lib.Contract w) readonly → signed { return w.read() }
 main {}"#,
             readonly_config,
         );
@@ -415,8 +415,8 @@ main {}"#,
             artifact_config.file_interfaces = config.file_interfaces.clone();
             let fixture = analyze_source_with_config(
                 r#"import from "./lib" lib
-fn test(lib.Widget w) → int {
-    let () capture pure → int f ← fn () capture pure → int ∴ w.read()
+fn test(lib.Widget w) → signed {
+    let () capture pure → signed f ← fn () capture pure → signed ∴ w.read()
     return f()
 }
 main {}"#,
@@ -471,12 +471,12 @@ main {}"#,
         }
         let result = analyze_source_with_config(
             r#"import from "./lib" lib
-fn first(lib.Widget w) pure → int { return w.read() }
-fn second(lib.Contract w) pure → int { return w.read() }
-fn wrap_widget(lib.Widget w) → int { return w.read() }
-fn wrap_interface(lib.Contract w) → int { return w.read() }
-fn third(lib.Widget w) pure → int { return wrap_widget(w) }
-fn fourth(lib.Contract w) pure → int { return wrap_interface(w) }
+fn first(lib.Widget w) pure → signed { return w.read() }
+fn second(lib.Contract w) pure → signed { return w.read() }
+fn wrap_widget(lib.Widget w) → signed { return w.read() }
+fn wrap_interface(lib.Contract w) → signed { return w.read() }
+fn third(lib.Widget w) pure → signed { return wrap_widget(w) }
+fn fourth(lib.Contract w) pure → signed { return wrap_interface(w) }
 main {}"#,
             config,
         );
@@ -509,12 +509,12 @@ fn pure_closure_rejects_mutation_of_outer_captured_binding() {
     assert_only_diagnostic_la(
         r"
 incipit {
-    varia numerus n ← 10
-    sit () captura purus → numerus g ← functio () captura purus → numerus {
+    varia signatus n ← 10
+    sit () captura purus → signatus g ← functio () captura purus → signatus {
         n ↑
         redde n
     }
-    sit numerus ? ← g()
+    sit signatus ? ← g()
 }
 ",
         DiagnosticId::PureCaptureMutationForbidden,
@@ -523,12 +523,12 @@ incipit {
     assert_only_diagnostic_la(
         r"
 incipit {
-    varia numerus n ← 10
-    sit () captura purus → numerus g ← functio () captura purus → numerus {
+    varia signatus n ← 10
+    sit () captura purus → signatus g ← functio () captura purus → signatus {
         n ← 11
         redde n
     }
-    sit numerus ? ← g()
+    sit signatus ? ← g()
 }
 ",
         DiagnosticId::PureCaptureMutationForbidden,
@@ -537,12 +537,12 @@ incipit {
     assert_only_diagnostic_la(
         r"
 incipit {
-    varia lista<numerus> xs ← [10]
-    sit () captura purus → numerus g ← functio () captura purus → numerus {
+    varia lista<signatus> xs ← [10]
+    sit () captura purus → signatus g ← functio () captura purus → signatus {
         xs[0] ← 11
         redde xs[0]
     }
-    sit numerus ? ← g()
+    sit signatus ? ← g()
 }
 ",
         DiagnosticId::PureCaptureMutationForbidden,
@@ -550,14 +550,14 @@ incipit {
     // Field store through an outer binding.
     assert_only_diagnostic_la(
         r"
-genus Capsa { varia numerus valor }
+genus Capsa { varia signatus valor }
 incipit {
     varia Capsa c ← Capsa { valor = 10 }
-    sit () captura purus → numerus g ← functio () captura purus → numerus {
+    sit () captura purus → signatus g ← functio () captura purus → signatus {
         c.valor ← 11
         redde c.valor
     }
-    sit numerus ? ← g()
+    sit signatus ? ← g()
 }
 ",
         DiagnosticId::PureCaptureMutationForbidden,
@@ -566,12 +566,12 @@ incipit {
     assert_only_diagnostic_la(
         r"
 incipit {
-    varia lista<numerus> xs ← [10]
-    sit () captura purus → numerus g ← functio () captura purus → numerus {
+    varia lista<signatus> xs ← [10]
+    sit () captura purus → signatus g ← functio () captura purus → signatus {
         xs.appende(11)
         redde xs[0]
     }
-    sit numerus ? ← g()
+    sit signatus ? ← g()
 }
 ",
         DiagnosticId::PureCaptureMutationForbidden,
@@ -581,18 +581,18 @@ incipit {
     assert_only_diagnostic_la(
         r"
 genus Capsulans {
-    varia numerus valor
+    varia signatus valor
     functio cresce() purus → vacuum {
         ego.valor ↑
     }
 }
 incipit {
     varia Capsulans c ← Capsulans { valor = 10 }
-    sit () captura purus → numerus g ← functio () captura purus → numerus {
+    sit () captura purus → signatus g ← functio () captura purus → signatus {
         c.cresce()
         redde c.valor
     }
-    sit numerus ? ← g()
+    sit signatus ? ← g()
 }
 ",
         DiagnosticId::PureCaptureMutationForbidden,
@@ -601,13 +601,13 @@ incipit {
     // locals: mutating those is still a capture mutation.
     assert_only_diagnostic_la(
         r"
-functio externa() purus → numerus {
-    varia numerus acc ← 0
-    sit () captura purus → numerus g ← functio () captura purus → numerus {
+functio externa() purus → signatus {
+    varia signatus acc ← 0
+    sit () captura purus → signatus g ← functio () captura purus → signatus {
         acc ↑
         redde acc
     }
-    sit numerus ? ← g()
+    sit signatus ? ← g()
     redde acc
 }
 ",
@@ -616,15 +616,15 @@ functio externa() purus → numerus {
     assert_only_diagnostic_la(
         r"
 incipit {
-    varia numerus n ← 10
-    sit () captura purus → numerus outer ← functio () captura purus → numerus {
-        sit () captura purus → numerus inner ← functio () captura purus → numerus {
+    varia signatus n ← 10
+    sit () captura purus → signatus outer ← functio () captura purus → signatus {
+        sit () captura purus → signatus inner ← functio () captura purus → signatus {
             n ↑
             redde n
         }
         redde inner()
     }
-    sit numerus ? ← outer()
+    sit signatus ? ← outer()
 }
 ",
         DiagnosticId::PureCaptureMutationForbidden,
@@ -636,18 +636,18 @@ fn pure_closure_rejects_captured_mut_arguments() {
     for call in ["cresce(varia n)", "c.cresce(varia n)"] {
         let source = format!(
             r"
-functio cresce(varia numerus x) purus → vacuum {{ x ↑ }}
+functio cresce(varia signatus x) purus → vacuum {{ x ↑ }}
 genus Capsa {{
-    functio cresce(varia numerus x) purus → vacuum {{ x ↑ }}
+    functio cresce(varia signatus x) purus → vacuum {{ x ↑ }}
 }}
 incipit {{
-    varia numerus n ← 10
+    varia signatus n ← 10
     sit Capsa c ← Capsa {{}}
-    sit () captura purus → numerus g ← functio () captura purus → numerus {{
+    sit () captura purus → signatus g ← functio () captura purus → signatus {{
         {call}
         redde n
     }}
-    sit numerus ? ← g()
+    sit signatus ? ← g()
 }}
 "
         );
@@ -655,14 +655,14 @@ incipit {{
     }
     assert_ok_la(
         r"
-functio cresce(varia numerus x) purus → vacuum { x ↑ }
+functio cresce(varia signatus x) purus → vacuum { x ↑ }
 incipit {
-    sit () captura purus → numerus g ← functio () captura purus → numerus {
-        varia numerus n ← 10
+    sit () captura purus → signatus g ← functio () captura purus → signatus {
+        varia signatus n ← 10
         cresce(varia n)
         redde n
     }
-    sit numerus ? ← g()
+    sit signatus ? ← g()
 }
 ",
     );
@@ -697,10 +697,10 @@ fn pure_closure_rejects_mutation_of_captured_ego() {
         let source = format!(
             r"
 genus Capsa {{
-    varia numerus valor
+    varia signatus valor
     functio cresce() purus → vacuum {{ ego.valor ↑ }}
-    functio fac() → () captura purus → numerus {{
-        redde functio () captura purus → numerus {{
+    functio fac() → () captura purus → signatus {{
+        redde functio () captura purus → signatus {{
             {operation}
             redde ego.valor
         }}
@@ -715,9 +715,9 @@ genus Capsa {{
     assert_only_diagnostic_la(
         r"
 genus Capsa {
-    varia lista<numerus> valores
-    functio fac() → () captura purus → () captura purus → numerus {
-        redde functio () captura purus → () captura purus → numerus ∴ functio () captura purus → numerus {
+    varia lista<signatus> valores
+    functio fac() → () captura purus → () captura purus → signatus {
+        redde functio () captura purus → () captura purus → signatus ∴ functio () captura purus → signatus {
             ego.valores.appende(11)
             redde ego.valores[0]
         }
@@ -730,10 +730,10 @@ genus Capsa {
     assert_ok_la(
         r"
 genus Capsa {
-    varia numerus valor
-    functio fac() purus → () captura purus → numerus {
+    varia signatus valor
+    functio fac() purus → () captura purus → signatus {
         ego.valor ↑
-        redde functio () captura purus → numerus ∴ ego.valor
+        redde functio () captura purus → signatus ∴ ego.valor
     }
 }
 ",
@@ -769,28 +769,28 @@ fn pure_closure_may_mutate_its_own_locals_and_read_captures() {
     assert_ok_la(
         r"
 incipit {
-    varia numerus n ← 10
-    sit () captura purus → numerus g ← functio () captura purus → numerus {
-        varia numerus localis ← 0
+    varia signatus n ← 10
+    sit () captura purus → signatus g ← functio () captura purus → signatus {
+        varia signatus localis ← 0
         localis ↑
         localis ← localis + n
         redde localis
     }
-    sit numerus ? ← g()
+    sit signatus ? ← g()
 }
 ",
     );
     // A pure function mutates its own local and `mut` parameter at depth 0.
     assert_ok_la(
         r"
-functio accumula(varia numerus acc, numerus delta) purus → numerus {
-    varia numerus res ← acc + delta
+functio accumula(varia signatus acc, signatus delta) purus → signatus {
+    varia signatus res ← acc + delta
     acc ← res
     redde res
 }
 incipit {
-    varia numerus x ← 10
-    sit numerus ? ← accumula(varia x, 5)
+    varia signatus x ← 10
+    sit signatus ? ← accumula(varia x, 5)
 }
 ",
     );
@@ -800,16 +800,16 @@ incipit {
     // stays forbidden by the impure-call rule).
     assert_ok_la(
         r"
-functio externa() purus → numerus {
-    varia numerus acc ← 0
-    sit () captura → numerus g ← functio () captura → numerus {
+functio externa() purus → signatus {
+    varia signatus acc ← 0
+    sit () captura → signatus g ← functio () captura → signatus {
         acc ↑
         redde acc
     }
     redde acc
 }
 incipit {
-    sit numerus ? ← externa()
+    sit signatus ? ← externa()
 }
 ",
     );
@@ -834,8 +834,8 @@ fn pure_outer_capture_mutation_english_corpus_sources_reject() {
         (
             "incdec",
             r"main {
-    mut int count ← 10
-    let () capture pure → int inc ← fn () capture pure → int {
+    mut signed count ← 10
+    let () capture pure → signed inc ← fn () capture pure → signed {
         count ↑
         return count
     }
@@ -845,8 +845,8 @@ fn pure_outer_capture_mutation_english_corpus_sources_reject() {
         (
             "assign",
             r"main {
-    mut int count ← 10
-    let () capture pure → int inc ← fn () capture pure → int {
+    mut signed count ← 10
+    let () capture pure → signed inc ← fn () capture pure → signed {
         count ← 11
         return count
     }
@@ -856,8 +856,8 @@ fn pure_outer_capture_mutation_english_corpus_sources_reject() {
         (
             "append",
             r"main {
-    mut list<int> xs ← [10]
-    let () capture pure → int inc ← fn () capture pure → int {
+    mut list<signed> xs ← [10]
+    let () capture pure → signed inc ← fn () capture pure → signed {
         xs.append(99)
         return xs[0]
     }
@@ -867,12 +867,12 @@ fn pure_outer_capture_mutation_english_corpus_sources_reject() {
         (
             "field-store",
             r"class Holder {
-    mut int value
+    mut signed value
 }
 
 main {
     mut Holder c ← Holder { value = 10 }
-    let () capture pure → int read ← fn () capture pure → int {
+    let () capture pure → signed read ← fn () capture pure → signed {
         c.value ← 11
         return c.value
     }
@@ -896,9 +896,9 @@ main {
     // a pure closure mutating its own locals while reading a captured binding.
     let diagnostics = analyze_en(
         r"main {
-    mut int factor ← 10
-    let () capture pure → int inc ← fn () capture pure → int {
-        mut int total ← 0
+    mut signed factor ← 10
+    let () capture pure → signed inc ← fn () capture pure → signed {
+        mut signed total ← 0
         total ↑
         total ← total + factor
         return total
@@ -941,14 +941,14 @@ fn reduction_outer_locals_corpus_checks() {
 #[test]
 fn readonly_rejects_mutable_declaration_parameters() {
     for source in [
-        "functio inspice(varia numerus x) immutata → numerus { redde x }",
-        "genus Lector { functio lege(varia numerus x) immutata → numerus { redde x } }",
-        "implendum Lectum { functio lege(varia numerus x) immutata → numerus }",
+        "functio inspice(varia signatus x) immutata → signatus { redde x }",
+        "genus Lector { functio lege(varia signatus x) immutata → signatus { redde x } }",
+        "implendum Lectum { functio lege(varia signatus x) immutata → signatus }",
     ] {
         assert_diagnostic_la(source, DiagnosticId::ReadonlyMutParamForbidden);
     }
-    assert_ok_la("functio inspice(varia numerus x) → numerus { redde x }");
-    assert_ok_la("functio inspice(numerus x) immutata → numerus { redde x }");
+    assert_ok_la("functio inspice(varia signatus x) → signatus { redde x }");
+    assert_ok_la("functio inspice(signatus x) immutata → signatus { redde x }");
 }
 
 #[test]
@@ -959,7 +959,7 @@ fn readonly_rejects_unused_mutable_parameters_in_english() {
             .expect("load English locale pack"),
     );
     let result = crate::test_support::analyze_source_with_config(
-        "fn inspect(mut int x, mut int y) readonly → int { return 1 }",
+        "fn inspect(mut signed x, mut signed y) readonly → signed { return 1 }",
         config,
     );
     let errors: Vec<_> = result
@@ -976,13 +976,13 @@ fn readonly_rejects_unused_mutable_parameters_in_english() {
 #[test]
 fn readonly_rejects_mutable_axis_parameters() {
     for source in [
-        "functio inspice(axis varia numerus x) immutata → numerus { redde x }",
-        "implendum Lectum { functio lege(axis varia numerus x) immutata → numerus }",
-        "genus Lector { functio lege(axis varia numerus x) immutata → numerus { redde x } }",
+        "functio inspice(axis varia signatus x) immutata → signatus { redde x }",
+        "implendum Lectum { functio lege(axis varia signatus x) immutata → signatus }",
+        "genus Lector { functio lege(axis varia signatus x) immutata → signatus { redde x } }",
     ] {
         assert_diagnostic_la(source, DiagnosticId::ReadonlyMutParamForbidden);
     }
-    let result = analyze_source_la("functio inspice(axis varia numerus x) → numerus { redde x }");
+    let result = analyze_source_la("functio inspice(axis varia signatus x) → signatus { redde x }");
     assert!(
         !result
             .diagnostics
@@ -999,7 +999,7 @@ fn readonly_rejects_mutable_axis_parameter_in_english() {
             .expect("load English locale pack"),
     );
     let result = crate::test_support::analyze_source_with_config(
-        "fn inspect(axis mut int x) readonly → int { return 1 }",
+        "fn inspect(axis mut signed x) readonly → signed { return 1 }",
         config,
     );
     assert!(
@@ -1016,18 +1016,18 @@ fn readonly_rejects_mutable_axis_parameter_in_english() {
 #[test]
 fn readonly_rejects_parameter_and_receiver_writes_but_allows_locals() {
     for source in [
-        "functio inspice(numerus x) immutata → numerus { x ← 2 redde x }",
-        "functio inspice(numerus x) immutata → numerus { x ↑ redde x }",
-        "genus Capsa { varia numerus valor functio muta() immutata → numerus { ego.valor ← 2 redde ego.valor } }",
-        "genus Capsa { varia numerus valor functio muta() immutata → numerus { ego.valor ↑ redde ego.valor } }",
+        "functio inspice(signatus x) immutata → signatus { x ← 2 redde x }",
+        "functio inspice(signatus x) immutata → signatus { x ↑ redde x }",
+        "genus Capsa { varia signatus valor functio muta() immutata → signatus { ego.valor ← 2 redde ego.valor } }",
+        "genus Capsa { varia signatus valor functio muta() immutata → signatus { ego.valor ↑ redde ego.valor } }",
     ] {
         assert_diagnostic_la(source, DiagnosticId::ReadonlyMutationForbidden);
     }
     assert_ok_la(
-        "functio inspice(numerus x) immutata → numerus { varia numerus y ← x y ↑ redde y }",
+        "functio inspice(signatus x) immutata → signatus { varia signatus y ← x y ↑ redde y }",
     );
     assert_ok_la(
-        "genus Capsa { varia numerus valor functio lege() immutata → numerus { redde ego.valor } }",
+        "genus Capsa { varia signatus valor functio lege() immutata → signatus { redde ego.valor } }",
     );
 }
 
@@ -1061,12 +1061,12 @@ fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
             .clone()
     }
     for source in [
-        "fn change(mut int x) → void { x ↑ } fn inspect(int x) readonly → void { change(mut x) }",
-        "fn take(own list<int> x) → void {} fn inspect(list<int> x) readonly → void { take(own x) }",
-        "fn inspect(list<int> x) readonly → void { x.append(1) }",
-        "class Box { mut int value fn change() → void { self.value ↑ } fn inspect() readonly → void { self.change() } }",
-        "fn change(mut Box b) → void { b.value ↑ } class Box { mut int value fn inspect() readonly → void { change(mut self) } }",
-        "fn inspect(list<int> x) readonly → void { x[0] ← 2 }",
+        "fn change(mut signed x) → void { x ↑ } fn inspect(signed x) readonly → void { change(mut x) }",
+        "fn take(own list<signed> x) → void {} fn inspect(list<signed> x) readonly → void { take(own x) }",
+        "fn inspect(list<signed> x) readonly → void { x.append(1) }",
+        "class Box { mut signed value fn change() → void { self.value ↑ } fn inspect() readonly → void { self.change() } }",
+        "fn change(mut Box b) → void { b.value ↑ } class Box { mut signed value fn inspect() readonly → void { change(mut self) } }",
+        "fn inspect(list<signed> x) readonly → void { x[0] ← 2 }",
     ] {
         let diagnostics = analyze(source);
         assert!(
@@ -1077,9 +1077,9 @@ fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
         );
     }
     let diagnostics =
-        analyze("fn inspect(int x) readonly → int { mut int y ← x y ↑ print y return y }");
+        analyze("fn inspect(signed x) readonly → signed { mut signed y ← x y ↑ print y return y }");
     assert!(diagnostics.iter().all(|d| !d.is_error()), "{diagnostics:?}");
-    let diagnostics = analyze("class Box { mut int value fn change() → void { self.value ↑ } }");
+    let diagnostics = analyze("class Box { mut signed value fn change() → void { self.value ↑ } }");
     assert!(
         diagnostics
             .iter()
@@ -1087,7 +1087,7 @@ fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
         "{diagnostics:?}"
     );
     let diagnostics = analyze(
-        "fn inspect(int x) readonly → int { return x } fn change(mut int x) → void { x ↑ }",
+        "fn inspect(signed x) readonly → signed { return x } fn change(mut signed x) → void { x ↑ }",
     );
     assert!(diagnostics.iter().all(|d| !d.is_error()), "{diagnostics:?}");
 }
@@ -1095,8 +1095,8 @@ fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
 #[test]
 fn readonly_protects_parameter_captured_by_nested_closure() {
     assert_diagnostic_la(
-        r"functio inspice(numerus x) immutata → numerus {
-    sit () captura → numerus g ← functio () captura → numerus {
+        r"functio inspice(signatus x) immutata → signatus {
+    sit () captura → signatus g ← functio () captura → signatus {
         x ↑
         redde x
     }
@@ -1105,9 +1105,9 @@ fn readonly_protects_parameter_captured_by_nested_closure() {
         DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_ok_la(
-        r"functio inspice(numerus x) immutata → numerus {
-    sit () captura → numerus g ← functio () captura → numerus {
-        varia numerus y ← x
+        r"functio inspice(signatus x) immutata → signatus {
+    sit () captura → signatus g ← functio () captura → signatus {
+        varia signatus y ← x
         y ↑
         redde y
     }
@@ -1119,10 +1119,10 @@ fn readonly_protects_parameter_captured_by_nested_closure() {
 #[test]
 fn readonly_protects_reference_aliases() {
     for source in [
-        "class Cell { mut int value } fn inspect(Cell x) readonly { ref Cell y ← x y.value ← 2 }",
-        "class Cell { mut int value } fn change(mut Cell x) { x.value ↑ } fn inspect(Cell x) readonly { ref Cell y ← x change(mut y) }",
-        "class Cell { mut int value } fn inspect(Cell x) readonly { ref Cell y ← x ref Cell z ← y z.value ↑ }",
-        "class Cell { mut int value } fn inspect(Cell x, Cell other) readonly { ref Cell y ← other y ← x y.value ↑ }",
+        "class Cell { mut signed value } fn inspect(Cell x) readonly { ref Cell y ← x y.value ← 2 }",
+        "class Cell { mut signed value } fn change(mut Cell x) { x.value ↑ } fn inspect(Cell x) readonly { ref Cell y ← x change(mut y) }",
+        "class Cell { mut signed value } fn inspect(Cell x) readonly { ref Cell y ← x ref Cell z ← y z.value ↑ }",
+        "class Cell { mut signed value } fn inspect(Cell x, Cell other) readonly { ref Cell y ← other y ← x y.value ↑ }",
     ] {
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(
@@ -1146,7 +1146,7 @@ fn readonly_protects_reference_aliases() {
 fn readonly_reference_rebind_respects_control_flow() {
     for (rebind, readonly_error) in [("y ← local", false), ("if again { y ← local }", true)] {
         let source = format!(
-            "class Cell {{ mut int value = 0 }} fn inspect(Cell x, bool again) readonly {{ mut Cell local ← Cell {{}} ref Cell y ← x {rebind} y.value ↑ }}"
+            "class Cell {{ mut signed value = 0 }} fn inspect(Cell x, bool again) readonly {{ mut Cell local ← Cell {{}} ref Cell y ← x {rebind} y.value ↑ }}"
         );
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(
@@ -1181,7 +1181,7 @@ fn readonly_tracks_loop_carried_reference_aliases() {
         ("z.value ↑", "for ∞ while again {", "}"),
     ] {
         let source = format!(
-            "class Cell {{ mut int value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x, bool again) readonly {{ mut Cell local ← Cell {{}} ref Cell y ← local ref Cell z ← local for ∞ while again {{ {head} {operation} z ← y y ← x {tail} }} }}"
+            "class Cell {{ mut signed value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x, bool again) readonly {{ mut Cell local ← Cell {{}} ref Cell y ← local ref Cell z ← local for ∞ while again {{ {head} {operation} z ← y y ← x {tail} }} }}"
         );
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(
@@ -1239,10 +1239,10 @@ fn readonly_requires_receiver_contract() {
 #[test]
 fn readonly_allows_async_and_local_mutation() {
     assert_ok_la(
-        "functio inspice(numerus x) immutata fiet → numerus { varia numerus y ← x y ↑ redde y }",
+        "functio inspice(signatus x) immutata fiet → signatus { varia signatus y ← x y ↑ redde y }",
     );
     assert_ok_la(
-        "functio inspice(numerus x) immutata → numerus { varia numerus y ← x y ↑ scribe y redde y }",
+        "functio inspice(signatus x) immutata → signatus { varia signatus y ← x y ↑ scribe y redde y }",
     );
 }
 
@@ -1250,20 +1250,20 @@ fn readonly_allows_async_and_local_mutation() {
 fn readonly_closure_rejects_mut_params_and_protects_params_and_captures() {
     // An authored readonly closure refuses `mut` parameters even when unused.
     assert_diagnostic_la(
-        "functio proba(numerus x) → numerus { sit () → numerus g ← functio (in numerus y) immutata → numerus ∴ y redde g() }",
+        "functio proba(signatus x) → signatus { sit () → signatus g ← functio (in signatus y) immutata → signatus ∴ y redde g() }",
         DiagnosticId::ReadonlyMutParamForbidden,
     );
     // Param and outer-capture writes are refused; its own locals stay mutable.
     assert_diagnostic_la(
-        "functio proba(numerus x) → numerus { sit () captura → numerus g ← functio () captura immutata → numerus { x ↑ redde x } redde g() }",
+        "functio proba(signatus x) → signatus { sit () captura → signatus g ← functio () captura immutata → signatus { x ↑ redde x } redde g() }",
         DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_diagnostic_la(
-        "functio proba(numerus x) → numerus { sit () → numerus g ← functio (numerus y) immutata → numerus { y ← 2 redde y } redde g() }",
+        "functio proba(signatus x) → signatus { sit () → signatus g ← functio (signatus y) immutata → signatus { y ← 2 redde y } redde g() }",
         DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_ok_la(
-        "functio proba(numerus x) → numerus { sit () captura → numerus g ← functio () captura immutata → numerus { varia numerus y ← x y ↑ redde y } redde g() }",
+        "functio proba(signatus x) → signatus { sit () captura → signatus g ← functio () captura immutata → signatus { varia signatus y ← x y ↑ redde y } redde g() }",
     );
 }
 
@@ -1271,7 +1271,7 @@ fn readonly_closure_rejects_mut_params_and_protects_params_and_captures() {
 fn readonly_is_not_inferred_on_unlabeled_closures() {
     // Explicit-only: a capturing closure without `immutata` may still mutate its captures.
     assert_ok_la(
-        "functio proba(numerus x) → numerus { sit () captura → numerus g ← functio () captura → numerus { x ↑ redde x } redde g() }",
+        "functio proba(signatus x) → signatus { sit () captura → signatus g ← functio () captura → signatus { x ↑ redde x } redde g() }",
     );
 }
 
@@ -1295,7 +1295,7 @@ fn readonly_receiver_honors_interface_and_imported_contracts() {
     };
     // A readonly interface method is a valid contract for a protected receiver.
     let diagnostics = analyze(
-        "interface Cell { fn read() readonly → int } fn inspect(Cell x) readonly → int { return x.read() }",
+        "interface Cell { fn read() readonly → signed } fn inspect(Cell x) readonly → signed { return x.read() }",
     );
     assert!(diagnostics.iter().all(|d| !d.is_error()), "{diagnostics:?}");
     // A non-readonly interface method is refused on a protected receiver.
@@ -1321,7 +1321,7 @@ fn readonly_closure_tracks_captured_reference_aliases() {
         ),
     ] {
         let source = format!(
-            "class Cell {{ mut int value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x) → int {{ mut Cell local ← Cell {{}} let () capture → int g ← fn () capture readonly → int {{ {body} return 0 }} return g() }}"
+            "class Cell {{ mut signed value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x) → signed {{ mut Cell local ← Cell {{}} let () capture → signed g ← fn () capture readonly → signed {{ {body} return 0 }} return g() }}"
         );
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(
@@ -1352,7 +1352,7 @@ fn readonly_closure_rejects_captured_reference_rebind_but_allows_local() {
         ("", "ref Cell y ← x y ← x", false),
     ] {
         let source = format!(
-            "class Cell {{ mut int value = 0 }} fn inspect(Cell x) readonly → int {{ {declaration} let () capture → int g ← fn () capture readonly → int {{ {body} return 0 }} return g() }}"
+            "class Cell {{ mut signed value = 0 }} fn inspect(Cell x) readonly → signed {{ {declaration} let () capture → signed g ← fn () capture readonly → signed {{ {body} return 0 }} return g() }}"
         );
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(
@@ -1408,8 +1408,8 @@ fn pure_capture_storage_alias_and_fresh_rebind() {
 
     let method = source
         .replace(
-            "mut int value\n}",
-            "mut int value\n    fn bump() pure → void { self.value ↑ }\n}",
+            "mut signed value\n}",
+            "mut signed value\n    fn bump() pure → void { self.value ↑ }\n}",
         )
         .replace("alias.value ↑", "alias.bump()");
     let errors = analyze(&method);
@@ -1669,24 +1669,24 @@ fn pure_rejects_loop_binder_alias_from_capture() {
 fn pure_inferred_chain_and_impure_leaf() {
     assert_ok_la(
         r"
-functio folium(numerus x) → numerus { redde x + 1 }
-functio medium(numerus x) → numerus { redde folium(x) }
-functio summa(numerus x) purus → numerus { redde medium(x) }
+functio folium(signatus x) → signatus { redde x + 1 }
+functio medium(signatus x) → signatus { redde folium(x) }
+functio summa(signatus x) purus → signatus { redde medium(x) }
 incipit { scribe summa(1) }
 ",
     );
     assert_diagnostic_la(
         r"
-functio folium(numerus x) → numerus { scribe x redde x }
-functio medium(numerus x) → numerus { redde folium(x) }
-functio summa(numerus x) purus → numerus { redde medium(x) }
+functio folium(signatus x) → signatus { scribe x redde x }
+functio medium(signatus x) → signatus { redde folium(x) }
+functio summa(signatus x) purus → signatus { redde medium(x) }
 ",
         DiagnosticId::PureImpureCallForbidden,
     );
     assert_ok_la(
         r"
-functio folium(numerus x) → numerus { scribe x redde x }
-functio medium(numerus x) → numerus { redde folium(x) }
+functio folium(signatus x) → signatus { scribe x redde x }
+functio medium(signatus x) → signatus { redde folium(x) }
 incipit { scribe medium(1) }
 ",
     );
@@ -1696,17 +1696,17 @@ incipit { scribe medium(1) }
 fn pure_inferred_wrapper_respects_callable_field_contract() {
     assert_diagnostic_la(
         r"
-genus Capsa { sit (numerus) → numerus cb }
-functio medium(Capsa c) → numerus { redde c.cb(1) }
-functio voca(Capsa c) purus → numerus { redde medium(c) }
+genus Capsa { sit (signatus) → signatus cb }
+functio medium(Capsa c) → signatus { redde c.cb(1) }
+functio voca(Capsa c) purus → signatus { redde medium(c) }
 ",
         DiagnosticId::PureImpureCallForbidden,
     );
     assert_ok_la(
         r"
-genus Capsa { sit (numerus) purus → numerus cb }
-functio medium(Capsa c) → numerus { redde c.cb(1) }
-functio voca(Capsa c) purus → numerus { redde medium(c) }
+genus Capsa { sit (signatus) purus → signatus cb }
+functio medium(Capsa c) → signatus { redde c.cb(1) }
+functio voca(Capsa c) purus → signatus { redde medium(c) }
 ",
     );
 }
@@ -1716,18 +1716,18 @@ fn pure_inferred_method_chain_tracks_impure_leaf() {
     assert_ok_la(
         r"
 genus Capsa {
-    functio folium(numerus x) → numerus { redde x + 1 }
-    functio medium(numerus x) → numerus { redde ego.folium(x) }
-    functio voca(numerus x) purus → numerus { redde ego.medium(x) }
+    functio folium(signatus x) → signatus { redde x + 1 }
+    functio medium(signatus x) → signatus { redde ego.folium(x) }
+    functio voca(signatus x) purus → signatus { redde ego.medium(x) }
 }
 ",
     );
     assert_diagnostic_la(
         r"
 genus Capsa {
-    functio folium(numerus x) → numerus { scribe x redde x }
-    functio medium(numerus x) → numerus { redde ego.folium(x) }
-    functio voca(numerus x) purus → numerus { redde ego.medium(x) }
+    functio folium(signatus x) → signatus { scribe x redde x }
+    functio medium(signatus x) → signatus { redde ego.folium(x) }
+    functio voca(signatus x) purus → signatus { redde ego.medium(x) }
 }
 ",
         DiagnosticId::PureImpureCallForbidden,
@@ -1763,7 +1763,7 @@ fn pure_rejects_local_receiver_alias_writes() {
     let field_alias = source
         .replace(
             "class Widget {",
-            "class Cell { mut int value }\nclass Widget {\n    mut Cell inner",
+            "class Cell { mut signed value }\nclass Widget {\n    mut Cell inner",
         )
         .replace("mut Widget alias ← self", "mut Cell alias ← self.inner")
         .replace(
@@ -1787,7 +1787,7 @@ fn pure_rejects_local_receiver_alias_writes() {
     let forwarded = source
         .replace(
             "class Widget {",
-            "fn bump(mut int n) pure → void { n ↑ }\nclass Widget {",
+            "fn bump(mut signed n) pure → void { n ↑ }\nclass Widget {",
         )
         .replace("alias.value ↑", "bump(mut alias.value)");
     let errors = analyze(&forwarded);
@@ -1927,11 +1927,11 @@ fn do_block_purity_and_readonly_scopes() {
         assert_diagnostic_la(source, DiagnosticId::PureHostEffectForbidden);
     }
     assert_diagnostic_la(
-        "incipit { varia numerus x ← 1 fac immutata { x ↑ } }",
+        "incipit { varia signatus x ← 1 fac immutata { x ↑ } }",
         DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_ok_la(
-        "incipit { varia numerus x ← 1 fac immutata { varia numerus y ← 1 y ↑ fac immutata { tacet } } x ↑ }",
+        "incipit { varia signatus x ← 1 fac immutata { varia signatus y ← 1 y ↑ fac immutata { tacet } } x ↑ }",
     );
     assert_ok_la("incipit { fac purus { sit () → vacuum f ← functio () → vacuum { scribe 1 } } }");
 }
@@ -1939,7 +1939,7 @@ fn do_block_purity_and_readonly_scopes() {
 #[test]
 fn do_block_pure_rejects_impure_call() {
     assert_diagnostic_la(
-        "functio voca((numerus) → numerus f) → vacuum { fac purus { sit numerus x ← f(1) } }",
+        "functio voca((signatus) → signatus f) → vacuum { fac purus { sit signatus x ← f(1) } }",
         DiagnosticId::PureImpureCallForbidden,
     );
 }
@@ -1947,11 +1947,11 @@ fn do_block_pure_rejects_impure_call() {
 #[test]
 fn do_block_readonly_nested_restores_outer_snapshot() {
     assert_diagnostic_la(
-        "incipit { varia numerus x ← 1 fac immutata { fac immutata { tacet } x ↑ } }",
+        "incipit { varia signatus x ← 1 fac immutata { fac immutata { tacet } x ↑ } }",
         DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_diagnostic_la(
-        "incipit { varia numerus x ← 1 itera ∞ { fac immutata { x ↑ } rumpe } }",
+        "incipit { varia signatus x ← 1 itera ∞ { fac immutata { x ↑ } rumpe } }",
         DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_ok_la("incipit { fac purus { tacet } cape err { scribe 1 } }");

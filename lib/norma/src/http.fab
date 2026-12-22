@@ -96,12 +96,12 @@ fn receive(mut client.Receive stream) → client.Chunk ⇥ fault.IoFault {
 # HTTP SERVER
 # =========================================================================
 @ public
-fn listen(list<value> args) → int ⇥ fault.IoFault {
+fn listen(list<value> args) → signed ⇥ fault.IoFault {
     return server.listen(args)
 }
 
 @ public
-fn accept(int handle) → value ⇥ fault.IoFault {
+fn accept(signed handle) → value ⇥ fault.IoFault {
     return server.accept(handle)
 }
 
@@ -111,7 +111,7 @@ fn respond(list<value> args) → void ⇥ fault.IoFault {
 }
 
 @ public
-fn respond_open(list<value> args) → int ⇥ fault.IoFault {
+fn respond_open(list<value> args) → signed ⇥ fault.IoFault {
     return server.respond_open(args)
 }
 
@@ -126,17 +126,17 @@ fn respond_finish(list<value> args) → void ⇥ fault.IoFault {
 }
 
 @ public
-fn stop(int handle) → void ⇥ fault.IoFault {
+fn stop(signed handle) → void ⇥ fault.IoFault {
     return server.stop(handle)
 }
 
 @ public
-fn bind(int port) → server.Listener ⇥ fault.IoFault {
+fn bind(signed port) → server.Listener ⇥ fault.IoFault {
     return server.bind(port)
 }
 
 @ public
-fn bind_tls(int port, string cert, string key) → server.Listener ⇥ fault.IoFault {
+fn bind_tls(signed port, string cert, string key) → server.Listener ⇥ fault.IoFault {
     return server.bind_tls(port, cert, key)
 }
 
@@ -159,7 +159,7 @@ fn request_from_target(string method, string target, headers.Headers headers, st
 }
 
 @ public
-fn response_of(int status, headers.Headers headers, string body) → response.Response {
+fn response_of(signed status, headers.Headers headers, string body) → response.Response {
     return response.of(status, headers, body)
 }
 

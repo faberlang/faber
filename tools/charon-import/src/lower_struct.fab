@@ -74,19 +74,19 @@ const string AVAIL_DEAD = "dead"
 
 @ public
 class StructField {
-    let int index
+    let signed index
     let string rust_name
     let string faber_name
     let string rust_type
     let string faber_type
-    let int ∪ none struct_def_id
+    let signed ∪ none struct_def_id
     let bool is_positional
     let bool is_copy
 }
 
 @ public
 class LoweredStruct {
-    let int def_id
+    let signed def_id
     let string typed_id
     let string rust_path
     let string faber_name
@@ -108,7 +108,7 @@ class StructLoweringResult {
 @ public
 class LoweredStructFn {
     let bool ok
-    let int def_id
+    let signed def_id
     let string faber_name
     let bool is_public
     let string faber_source
@@ -127,7 +127,7 @@ class StructModuleResult {
 class StructTypeRef {
     let string rust_type
     let string faber_type
-    let int ∪ none struct_def_id
+    let signed ∪ none struct_def_id
     let bool is_copy
 }
 
@@ -137,7 +137,7 @@ class StructTypeCheckResult {
 }
 
 class StructDeclDraft {
-    let int def_id
+    let signed def_id
     let string typed_id
     let string rust_path
     let string base_name
@@ -149,27 +149,27 @@ class StructDeclDraft {
 class StructDeclCtx {
     let map<string, string> files
     let map<string, value> type_decls
-    mut map<string, int> visit_state
+    mut map<string, signed> visit_state
     mut map<string, StructDeclDraft> drafts
-    mut list<int> order
-    mut map<string, int> used_names
+    mut list<signed> order
+    mut map<string, signed> used_names
     mut list<diagnostic.Diagnostic> diagnostics
 }
 
 class StructLocalInfo {
-    let int local_id
+    let signed local_id
     let string rust_name
     let string faber_name
     let string role
     let StructTypeRef ty
     mut string avail
     mut bool is_read
-    mut int assign_count
+    mut signed assign_count
 }
 
 class StructPlaceInfo {
-    let int local_id
-    let list<int> field_indices
+    let signed local_id
+    let list<signed> field_indices
     let string faber_expr
     let StructTypeRef ty
 }
@@ -184,8 +184,8 @@ class StructOperandInfo {
     let StructTypeRef ty
     let bool is_move
     let bool is_place
-    let int ∪ none source_local_id
-    let list<int> source_fields
+    let signed ∪ none source_local_id
+    let list<signed> source_fields
 }
 
 class StructOperandResult {
@@ -194,20 +194,20 @@ class StructOperandResult {
 }
 
 class StructFnCtx {
-    let int def_id
+    let signed def_id
     let string fn_name
     let string rust_path
-    let int arg_count
+    let signed arg_count
     let StructLoweringResult lowered_structs
     let map<string, string> files
     let map<string, value> fun_decls
     let diagnostic.SourceLocation ∪ none fn_source
     mut map<string, StructLocalInfo> locals
-    mut list<int> local_order
+    mut list<signed> local_order
     mut map<string, string> overflow_pair_expr
     mut map<string, string> overflow_pair_type
     mut list<string> body_lines
-    mut int temp_seq
+    mut signed temp_seq
     mut bool returned
     mut list<diagnostic.Diagnostic> diagnostics
 }
@@ -250,12 +250,12 @@ fn struct_diag(string reason, string ∪ none item, diagnostic.SourceLocation �
 fn struct_build_files(value translated) → map<string, string> {
     mut map<string, string> files ← empty
     let list<value> items ← struct_list_field(translated, "files")
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let value name_val ← value.get(item, "name")
             mut string fname ← ""
 
@@ -291,7 +291,7 @@ fn struct_build_files(value translated) → map<string, string> {
 fn struct_index_ok_decls(value translated, string table_key) → map<string, value> {
     mut map<string, value> out ← empty
     let list<value> items ← struct_list_field(translated, table_key)
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let entry {
         if entry ⊨ map<string, value> {
@@ -299,7 +299,7 @@ fn struct_index_ok_decls(value translated, string table_key) → map<string, val
 
             if ok_val ⊨ map<string, value> {
                 let value id_val ← value.get(ok_val, "def_id")
-                let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+                let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
                 out["§"(did)] ← ok_val
             }
         }
@@ -320,7 +320,7 @@ fn struct_decl_source(value decl_obj, map<string, string> files) → diagnostic.
 fn struct_extract_path_segments(value name_node) → list<string> {
     mut list<string> rev ← []
     mut value cur ← struct_unwrap_untagged(name_node)
-    mut int steps ← 0
+    mut signed steps ← 0
 
     for exclusive 64 {
         if cur ⊭ map<string, value> then break
@@ -362,7 +362,7 @@ fn struct_extract_path_segments(value name_node) → list<string> {
     }
 
     mut list<string> out ← []
-    mut int idx ← rev.length() - 1
+    mut signed idx ← rev.length() - 1
 
     for exclusive rev.length() {
         out.append(rev[idx])
@@ -391,7 +391,7 @@ fn struct_decl_rust_path(value decl_obj) → string {
     return segs.join("::")
 }
 
-fn struct_decl_short_name(value decl_obj, int def_id) → string {
+fn struct_decl_short_name(value decl_obj, signed def_id) → string {
     let list<string> segs ← struct_decl_segments(decl_obj)
 
     if segs.length() ≻ 0 {
@@ -475,7 +475,7 @@ fn struct_is_interior_mutability_decl(value decl_obj) → bool {
     return false
 }
 
-fn struct_sanitize_type_name(string raw, int def_id) → string {
+fn struct_sanitize_type_name(string raw, signed def_id) → string {
     let string base ← naming.sanitize_identifier(raw)
     mut string cand ← base
 
@@ -496,7 +496,7 @@ fn struct_allocate_type_name(mut StructDeclCtx ctx, string base) → string {
         return base
     }
 
-    mut int suffix ← 2
+    mut signed suffix ← 2
 
     for exclusive 10000 {
         let string cand ← "§_§"(base, suffix)
@@ -512,7 +512,7 @@ fn struct_allocate_type_name(mut StructDeclCtx ctx, string base) → string {
     return "§_fallback"(base)
 }
 
-fn struct_allocate_field_name(string raw_name, int idx, bool is_positional, mut map<string, int> used_fields) → string {
+fn struct_allocate_field_name(string raw_name, signed idx, bool is_positional, mut map<string, signed> used_fields) → string {
     mut string cand ← ""
 
     if is_positional {
@@ -535,7 +535,7 @@ fn struct_allocate_field_name(string raw_name, int idx, bool is_positional, mut 
         return cand
     }
 
-    mut int suffix ← 2
+    mut signed suffix ← 2
 
     for exclusive 10000 {
         let string alt ← "§_§"(cand, suffix)
@@ -551,7 +551,7 @@ fn struct_allocate_field_name(string raw_name, int idx, bool is_positional, mut 
     return "f§"(idx)
 }
 
-fn struct_allocate_local_name(string raw_name, int local_id, string role, mut map<string, int> used_names) → string {
+fn struct_allocate_local_name(string raw_name, signed local_id, string role, mut map<string, signed> used_names) → string {
     mut string cand ← ""
 
     if raw_name.length() ≻ 0 {
@@ -588,7 +588,7 @@ fn struct_allocate_local_name(string raw_name, int local_id, string role, mut ma
         return cand
     }
 
-    mut int suffix ← 2
+    mut signed suffix ← 2
 
     for exclusive 10000 {
         let string alt ← "§_§"(cand, suffix)
@@ -677,11 +677,11 @@ fn struct_decode_ty(value ty_val, mut StructDeclCtx ctx, string ∪ none item, d
 
         let value id_val ← value.get(adt_val, "id")
 
-        if id_val ⊭ int {
+        if id_val ⊭ signed {
             return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "ADT field missing integer def_id") }
         }
 
-        let int target_id ← id_val ↦ int ⊥ -1
+        let signed target_id ← id_val ↦ signed ⊥ -1
         let string tkey ← "§"(target_id)
         let value ∪ none target_decl ← ctx.type_decls.get(tkey)
 
@@ -725,9 +725,9 @@ fn struct_decode_ty(value ty_val, mut StructDeclCtx ctx, string ∪ none item, d
     return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported field type kind: §"(desc)) }
 }
 
-fn struct_visit_decl(mut StructDeclCtx ctx, int def_id) → bool {
+fn struct_visit_decl(mut StructDeclCtx ctx, signed def_id) → bool {
     let string key ← "§"(def_id)
-    let int state ← ctx.visit_state.get(key) ⁇ 0
+    let signed state ← ctx.visit_state.get(key) ⁇ 0
 
     if state ≡ 2 then return true
 
@@ -822,8 +822,8 @@ fn struct_visit_decl(mut StructDeclCtx ctx, int def_id) → bool {
     let string raw_short ← struct_decl_short_name(decl_opt, def_id)
     let string base_name ← struct_allocate_type_name(mut ctx, struct_sanitize_type_name(raw_short, def_id))
     mut list<StructField> lowered_fields ← []
-    mut map<string, int> used_fields ← empty
-    mut int fidx ← 0
+    mut map<string, signed> used_fields ← empty
+    mut signed fidx ← 0
     mut bool ok ← true
 
     for from raw_fields let rf {
@@ -839,7 +839,7 @@ fn struct_visit_decl(mut StructDeclCtx ctx, int def_id) → bool {
         let bool is_pos ← ip_val ⊨ bool and ip_val ↦ bool ⊥ false
         let string fname ← struct_allocate_field_name(rname, fidx, skind ≡ STRUCT_KIND_TUPLE or is_pos, mut used_fields)
         let value fty_val ← value.get(rf, "ty")
-        let int diag_before ← ctx.diagnostics.length()
+        let signed diag_before ← ctx.diagnostics.length()
         let StructTypeCheckResult ftr ← struct_decode_ty(fty_val, mut ctx, "§.§"(rust_path, rname), source)
 
         if ftr.error ≢ null {
@@ -895,7 +895,7 @@ fn struct_render_decl(LoweredStruct st) → string {
 }
 
 @ public
-fn lower_struct_decls(value llbc_root, list<int> target_def_ids) → StructLoweringResult {
+fn lower_struct_decls(value llbc_root, list<signed> target_def_ids) → StructLoweringResult {
     let value translated ← value.get(llbc_root, "translated")
 
     if translated ⊭ map<string, value> {
@@ -906,7 +906,7 @@ fn lower_struct_decls(value llbc_root, list<int> target_def_ids) → StructLower
     let map<string, string> files ← struct_build_files(translated)
     let map<string, value> type_decls ← struct_index_ok_decls(translated, "type_decls")
     mut StructDeclCtx ctx ← StructDeclCtx { files ← files, type_decls ← type_decls, visit_state ← empty, drafts ← empty, order ← [], used_names ← empty, diagnostics ← [] }
-    mut list<int> roots ← []
+    mut list<signed> roots ← []
 
     if target_def_ids.length() ≻ 0 {
         for from target_def_ids let did {
@@ -923,8 +923,8 @@ fn lower_struct_decls(value llbc_root, list<int> target_def_ids) → StructLower
                 if struct_is_local_decl(decl_opt) and ¬ struct_is_builtin_adt(decl_opt) {
                     let value id_val ← value.get(decl_opt, "def_id")
 
-                    if id_val ⊨ int {
-                        roots.append(id_val ↦ int ⊥ -1)
+                    if id_val ⊨ signed {
+                        roots.append(id_val ↦ signed ⊥ -1)
                     }
                 }
             }
@@ -996,8 +996,8 @@ fn struct_resolve_fn_ty(value ty_val, StructLoweringResult lowered_structs, stri
 
         let value id_val ← value.get(adt_val, "id")
 
-        if id_val ⊨ int {
-            let int did ← id_val ↦ int ⊥ -1
+        if id_val ⊨ signed {
+            let signed did ← id_val ↦ signed ⊥ -1
             let LoweredStruct ∪ none st ← lowered_structs.by_def_id.get("§"(did))
 
             if st ≢ null {
@@ -1009,12 +1009,12 @@ fn struct_resolve_fn_ty(value ty_val, StructLoweringResult lowered_structs, stri
     return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported type in struct function") }
 }
 
-fn struct_resolve_field_chain(StructLocalInfo base_local, list<int> field_indices, StructLoweringResult lowered_structs, string item, diagnostic.SourceLocation ∪ none source) → StructPlaceResult {
+fn struct_resolve_field_chain(StructLocalInfo base_local, list<signed> field_indices, StructLoweringResult lowered_structs, string item, diagnostic.SourceLocation ∪ none source) → StructPlaceResult {
     mut StructTypeRef cur_ty ← base_local.ty
     mut string expr ← base_local.faber_name
 
     for from field_indices let fidx {
-        let int ∪ none sdid ← cur_ty.struct_def_id
+        let signed ∪ none sdid ← cur_ty.struct_def_id
 
         if sdid ≡ null {
             return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, item, source, "cannot project field .§ on non-struct type `§`"(fidx, cur_ty.rust_type)) }
@@ -1039,9 +1039,9 @@ fn struct_resolve_field_chain(StructLocalInfo base_local, list<int> field_indice
 }
 
 fn struct_flatten_place(value place_val, StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → StructPlaceResult {
-    mut list<int> rev_fields ← []
+    mut list<signed> rev_fields ← []
     mut value cur ← struct_unwrap_untagged(place_val)
-    mut int local_id ← -1
+    mut signed local_id ← -1
 
     for exclusive 64 {
         if cur ⊭ map<string, value> {
@@ -1056,8 +1056,8 @@ fn struct_flatten_place(value place_val, StructFnCtx ctx, diagnostic.SourceLocat
 
         let value loc_val ← value.get(kind_val, "Local")
 
-        if loc_val ⊨ int {
-            local_id ← loc_val ↦ int ⊥ -1
+        if loc_val ⊨ signed {
+            local_id ← loc_val ↦ signed ⊥ -1
             break
         }
 
@@ -1084,11 +1084,11 @@ fn struct_flatten_place(value place_val, StructFnCtx ctx, diagnostic.SourceLocat
 
             let list<value> fpair ↤ fval ⊥ []
 
-            if fpair.length() ≢ 2 or fpair[1] ⊭ int {
+            if fpair.length() ≢ 2 or fpair[1] ⊭ signed {
                 return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "invalid field projection index") }
             }
 
-            rev_fields.append(fpair[1] ↦ int ⊥ -1)
+            rev_fields.append(fpair[1] ↦ signed ⊥ -1)
             cur ← struct_unwrap_untagged(pair[0])
         }
         else {
@@ -1106,8 +1106,8 @@ fn struct_flatten_place(value place_val, StructFnCtx ctx, diagnostic.SourceLocat
         return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "unknown local id § in place"(local_id)) }
     }
 
-    mut list<int> fields ← []
-    mut int i ← rev_fields.length() - 1
+    mut list<signed> fields ← []
+    mut signed i ← rev_fields.length() - 1
 
     for exclusive rev_fields.length() {
         fields.append(rev_fields[i])
@@ -1159,11 +1159,11 @@ fn struct_try_overflow_pair_expr(value mplace, StructFnCtx ctx) → StructOperan
     let value lid ← value.get(ikind, "Local")
     let list<value> fpair ↤ fval ⊥ []
 
-    if lid ⊭ int or fpair.length() ≢ 2 or fpair[1] ⊭ int then return null
+    if lid ⊭ signed or fpair.length() ≢ 2 or fpair[1] ⊭ signed then return null
 
-    if fpair[1] ↦ int ⊥ -1 ≢ 0 then return null
+    if fpair[1] ↦ signed ⊥ -1 ≢ 0 then return null
 
-    let string lkey ← "§"(lid ↦ int ⊥ -1)
+    let string lkey ← "§"(lid ↦ signed ⊥ -1)
     let string ∪ none ovf_expr ← ctx.overflow_pair_expr.get(lkey)
 
     if ovf_expr ≡ null then return null
@@ -1233,7 +1233,7 @@ fn struct_decode_operand(value raw_op, StructFnCtx ctx, diagnostic.SourceLocatio
 fn struct_check_use_avail(StructOperandInfo op, StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     if ¬ op.is_place then return null
 
-    let int ∪ none lid ← op.source_local_id
+    let signed ∪ none lid ← op.source_local_id
 
     if lid ≡ null then return null
 
@@ -1255,7 +1255,7 @@ fn struct_check_use_avail(StructOperandInfo op, StructFnCtx ctx, diagnostic.Sour
 fn struct_mark_operand_read(StructOperandInfo op, StructFnCtx ctx) → void {
     if ¬ op.is_place then return
 
-    let int ∪ none lid ← op.source_local_id
+    let signed ∪ none lid ← op.source_local_id
 
     if lid ≡ null then return
 
@@ -1270,7 +1270,7 @@ fn struct_mark_operand_read(StructOperandInfo op, StructFnCtx ctx) → void {
     }
 }
 
-fn struct_mark_local_assigned(int local_id, bool is_whole, StructFnCtx ctx) → void {
+fn struct_mark_local_assigned(signed local_id, bool is_whole, StructFnCtx ctx) → void {
     mut StructLocalInfo ∪ none dinfo ← ctx.locals.get("§"(local_id))
 
     if dinfo ≡ null then return
@@ -1352,12 +1352,12 @@ fn struct_lower_call_stmt(value call_val, mut StructFnCtx ctx, diagnostic.Source
     let value fkind ← when reg_val ⊨ map<string, value> then value.get(reg_val, "kind") else null
     let value fid_val ← when fkind ⊨ map<string, value> then value.get(fkind, "Fun") else null
 
-    if fid_val ⊭ int {
+    if fid_val ⊭ signed {
         ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "unsupported non-regular Call in struct function"))
         return false
     }
 
-    let int fid ← fid_val ↦ int ⊥ -1
+    let signed fid ← fid_val ↦ signed ⊥ -1
     let value ∪ none fdecl_opt ← ctx.fun_decls.get("§"(fid))
 
     if fdecl_opt ≡ null {
@@ -1420,12 +1420,12 @@ fn struct_lower_call_stmt(value call_val, mut StructFnCtx ctx, diagnostic.Source
     let value dkind ← value.get(dest_val, "kind")
     let value dlid_val ← when dkind ⊨ map<string, value> then value.get(dkind, "Local") else null
 
-    if dlid_val ⊭ int {
+    if dlid_val ⊭ signed {
         ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "overflow intrinsic destination must be a local"))
         return false
     }
 
-    let int dlid ← dlid_val ↦ int ⊥ -1
+    let signed dlid ← dlid_val ↦ signed ⊥ -1
     let string ovf_var ← "ovf_§"(ctx.temp_seq)
     ctx.temp_seq ↑
     let string ty_name ← lhs.ty.faber_type
@@ -1460,12 +1460,12 @@ fn struct_lower_aggregate_assign(StructPlaceInfo dst, value agg_val, mut StructF
 
     let value target_id_val ← value.get(adt_items[0], "id")
 
-    if target_id_val ⊭ int {
+    if target_id_val ⊭ signed {
         ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "Aggregate::Adt missing integer struct def_id"))
         return false
     }
 
-    let int sdid ← target_id_val ↦ int ⊥ -1
+    let signed sdid ← target_id_val ↦ signed ⊥ -1
     let LoweredStruct ∪ none st ← ctx.lowered_structs.by_def_id.get("§"(sdid))
 
     if st ≡ null {
@@ -1481,7 +1481,7 @@ fn struct_lower_aggregate_assign(StructPlaceInfo dst, value agg_val, mut StructF
     }
 
     mut list<string> field_inits ← []
-    mut int fidx ← 0
+    mut signed fidx ← 0
 
     for from raw_ops let raw_op {
         let StructOperandResult opr ← struct_decode_operand(raw_op, ctx, source)
@@ -1760,8 +1760,8 @@ fn struct_lower_stmt(value stmt, mut StructFnCtx ctx) → bool {
 
     let value dead_val ← value.get(kind_val, "StorageDead")
 
-    if dead_val ⊨ int {
-        mut StructLocalInfo ∪ none info ← ctx.locals.get("§"(dead_val ↦ int ⊥ -1))
+    if dead_val ⊨ signed {
+        mut StructLocalInfo ∪ none info ← ctx.locals.get("§"(dead_val ↦ signed ⊥ -1))
 
         if info ≢ null {
             info.avail ← AVAIL_DEAD
@@ -1813,7 +1813,7 @@ fn struct_lower_stmt(value stmt, mut StructFnCtx ctx) → bool {
 }
 
 @ public
-fn lower_struct_function(value llbc_root, StructLoweringResult lowered_structs, int fun_def_id, bool is_public) → LoweredStructFn {
+fn lower_struct_function(value llbc_root, StructLoweringResult lowered_structs, signed fun_def_id, bool is_public) → LoweredStructFn {
     let value translated ← value.get(llbc_root, "translated")
 
     if translated ⊭ map<string, value> {
@@ -1847,19 +1847,19 @@ fn lower_struct_function(value llbc_root, StructLoweringResult lowered_structs, 
     }
 
     let value locals_obj ← value.get(structured, "locals")
-    let int arg_count ← when locals_obj ⊨ map<string, value> then value.get(locals_obj, "arg_count") ↦ int ⊥ 0 else 0
+    let signed arg_count ← when locals_obj ⊨ map<string, value> then value.get(locals_obj, "arg_count") ↦ signed ⊥ 0 else 0
     let list<value> raw_locals ← struct_list_field(locals_obj, "locals")
     mut StructFnCtx ctx ← StructFnCtx { def_id ← fun_def_id, fn_name ← fn_name, rust_path ← rust_path, arg_count ← arg_count, lowered_structs ← lowered_structs, files ← files, fun_decls ← fun_decls, fn_source ← fn_source, locals ← empty, local_order ← [], overflow_pair_expr ← empty, overflow_pair_type ← empty, body_lines ← [], temp_seq ← 0, returned ← false, diagnostics ← [] }
-    mut map<string, int> used_names ← empty
+    mut map<string, signed> used_names ← empty
 
     for from raw_locals let rl {
         if rl ⊭ map<string, value> then continue
 
         let value lid_val ← value.get(rl, "index")
 
-        if lid_val ⊭ int then continue
+        if lid_val ⊭ signed then continue
 
-        let int lid ← lid_val ↦ int ⊥ -1
+        let signed lid ← lid_val ↦ signed ⊥ -1
         let value rname_val ← value.get(rl, "name")
         let string rname ← when rname_val ⊨ string then rname_val ↦ string ⊥ "" else ""
         mut string role ← naming.ROLE_LOCAL
@@ -1957,7 +1957,7 @@ fn lower_struct_function(value llbc_root, StructLoweringResult lowered_structs, 
 }
 
 @ public
-fn lower_struct_module(value llbc_root, list<int> struct_def_ids, list<int> fun_def_ids, bool is_public) → StructModuleResult {
+fn lower_struct_module(value llbc_root, list<signed> struct_def_ids, list<signed> fun_def_ids, bool is_public) → StructModuleResult {
     let StructLoweringResult sr ← lower_struct_decls(llbc_root, struct_def_ids)
 
     if ¬ sr.ok {

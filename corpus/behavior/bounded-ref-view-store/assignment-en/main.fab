@@ -4,8 +4,8 @@ diagnostics = ["E1832"]
 
 +++ faber
 main {
-    let list<int, [4]> a ← [1]
-    ref list<int, [4]> b ← a
-    mut list<int, [4]> c ← [2]
+    let list<signed, [4]> a ← [1]
+    ref list<signed, [4]> b ← a
+    mut list<signed, [4]> c ← [2]
     c ← b
 }

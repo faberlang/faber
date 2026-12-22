@@ -9,10 +9,10 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus seed ← 0
+    sit signatus seed ← 0
     sit d64 small ← (seed % 9 + 1) ↦ d64
     sit d64 large ← seed % 100000 ↦ d64
-    sit lista<numerus> xs ← [42]
+    sit lista<signatus> xs ← [42]
     sit lista<textus> words ← ["ok"]
     console.out ⇇ "§\n"( small)
     console.out ⇇ "§\n"( large)

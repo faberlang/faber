@@ -47,7 +47,7 @@ fn drain(mut client.Receive got) → string ⇥ fault.IoFault {
     return body
 }
 
-fn check_utf8(server.Listener listener, string base, int bound) → void ⇥ fault.IoFault {
+fn check_utf8(server.Listener listener, string base, signed bound) → void ⇥ fault.IoFault {
     let client.Request request ← client.open_pending("GET", base + "/utf8", headers.empty(), "")
     let server.Incoming incoming ← listener.accept()
     server.reply(incoming, 200, headers.empty(), "AéB")
@@ -93,7 +93,7 @@ fn check_wide(server.Listener listener, string base) → void ⇥ fault.IoFault 
     assert last.done
 }
 
-fn check_invalid(server.Listener listener, string base, list<b8> payload, int bound) → void ⇥ fault.IoFault {
+fn check_invalid(server.Listener listener, string base, list<b8> payload, signed bound) → void ⇥ fault.IoFault {
     let client.Request request ← client.open_pending("GET", base + "/invalid", headers.empty(), "")
     let server.Incoming incoming ← listener.accept()
     let list<value> no_headers ← []
@@ -128,7 +128,7 @@ main {
     assert limited.port() ≻ 0
     limited.stop()
     let server.Listener listener ← server.bind_full(0, 4096, "127.0.0.1")
-    let int port ← listener.port()
+    let signed port ← listener.port()
     assert port ≻ 0
     let string base ← "http://127.0.0.1:§"(port)
     let headers.Headers none ← headers.empty()
@@ -222,7 +222,7 @@ main {
     let client.Request sixth ← client.open_pending("GET", base + "/raw-stream", none, "")
     let server.Incoming six ← listener.accept()
     let list<value> bare ← []
-    let int writer ← server.respond_open([six.id ↦ value, 200 ↦ value, bare ↦ value])
+    let signed writer ← server.respond_open([six.id ↦ value, 200 ↦ value, bare ↦ value])
     server.respond_chunk([writer ↦ value, "raw-" ↦ value])
     server.respond_chunk([writer ↦ value, "frames" ↦ value])
     server.respond_finish([writer ↦ value, false ↦ value])

@@ -22,27 +22,27 @@ import from "norma:console"
 # =============================================================================
 
 class Box {
-    mut list<int> xs
+    mut list<signed> xs
 }
 
-fn eat(own list<int> xs) → void {
+fn eat(own list<signed> xs) → void {
     console.out ⇇ "§\n"(xs.length())
 }
 
-fn dup(copy list<int> xs) → void {
+fn dup(copy list<signed> xs) → void {
     console.out ⇇ "§\n"(xs.length())
 }
 
-fn make() → list<int> {
+fn make() → list<signed> {
     return [7, 8, 9]
 }
 
-fn relay(own list<int> p) → void {
+fn relay(own list<signed> p) → void {
     eat(own p)
 }
 
 main {
-    mut list<int> a ← [1, 2, 3]
+    mut list<signed> a ← [1, 2, 3]
     eat(own a)
     a ← [5, 6]
     console.out ⇇ "§\n"(a.length())
@@ -52,7 +52,7 @@ main {
     let Box b ← Box { xs = [1, 2, 3, 4] }
     dup(copy b.xs)
     console.out ⇇ "§\n"(b.xs.length())
-    mut list<int> c ← [1]
+    mut list<signed> c ← [1]
 
     if a.length() ≻ 5 {
         eat(own c)

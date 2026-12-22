@@ -100,9 +100,9 @@ fn divergence_corpus() -> Vec<(&'static str, &'static str)> {
             "iteration back-edge release-before-write",
             r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ dum xs.longitudo() ≺ 5 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
     }
@@ -113,9 +113,9 @@ incipit {
             "loop rumpe release-before-write",
             r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
         rumpe
@@ -127,8 +127,8 @@ incipit {
             "condition borrow with body write",
             r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     itera ∞ dum view.longitudo() ≺ 5 {
         xs.appende(4)
     }
@@ -139,11 +139,11 @@ incipit {
             "nested inner borrow released before outer write",
             r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia numerus i ← 0
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia signatus i ← 0
     itera ∞ dum i ≺ 2 {
-        varia in lista<numerus> view ← xs
-        varia numerus j ← 0
+        varia in lista<signatus> view ← xs
+        varia signatus j ← 0
         itera ∞ dum j ≺ 2 {
             nota view.longitudo()
             j ← j + 1
@@ -158,10 +158,10 @@ incipit {
             "perge back-edge after last use",
             r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia numerus i ← 0
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia signatus i ← 0
     itera ∞ dum i ≺ 3 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
         i ← i + 1
@@ -174,10 +174,10 @@ incipit {
             "re-established borrow after earlier shadow release",
             r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> first ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> first ← xs
     nota first.longitudo()
-    varia in lista<numerus> second ← xs
+    varia in lista<signatus> second ← xs
     nota second.longitudo()
     xs.appende(4)
 }
@@ -187,9 +187,9 @@ incipit {
             "live region keeps write_while_borrowed",
             r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ dum xs.longitudo() ≺ 5 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         xs.appende(4)
         nota view.longitudo()
     }

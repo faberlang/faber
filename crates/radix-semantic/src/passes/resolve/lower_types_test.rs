@@ -387,7 +387,7 @@ fn bare_signed_and_int_interoperate_in_pipeline() {
             .expect("English locale pack"),
     );
     let fixture = crate::test_support::analyze_source_with_config(
-        "fn to_signed(int x) → signed { return x }\nfn to_int(signed x) → int { return x }",
+        "fn to_signed(signed x) → signed { return x }\nfn to_int(signed x) → signed { return x }",
         config,
     );
     assert!(fixture.success(), "{:?}", fixture.result.diagnostics);

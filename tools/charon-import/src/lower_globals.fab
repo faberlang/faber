@@ -48,31 +48,31 @@ class GlobalType {
     let string faber_type
     let string rust_type
     let bool is_unsigned
-    let int bit_width
+    let signed bit_width
     let bool is_target_sized
-    let int array_len
+    let signed array_len
     let GlobalType ∪ none elem_type
-    let int adt_type_id
+    let signed adt_type_id
     let string adt_name
 }
 
 @ public
 class GlobalFieldDef {
-    let int index
+    let signed index
     let string name
     let GlobalType field_type
 }
 
 @ public
 class GlobalVariantDef {
-    let int index
+    let signed index
     let string name
     let list<GlobalType> payload_types
 }
 
 @ public
 class GlobalStructDef {
-    let int type_id
+    let signed type_id
     let string rust_path
     let string faber_name
     let list<GlobalFieldDef> fields
@@ -80,7 +80,7 @@ class GlobalStructDef {
 
 @ public
 class GlobalEnumDef {
-    let int type_id
+    let signed type_id
     let string rust_path
     let string faber_name
     let list<GlobalVariantDef> variants
@@ -95,28 +95,28 @@ class GlobalConstValue {
     let list<GlobalConstValue> elements
     let string adt_name
     let string variant_name
-    let int variant_index
+    let signed variant_index
 }
 
 @ public
 class GlobalDeclEntry {
-    let int def_id
+    let signed def_id
     let string rust_path
     let string faber_name
     let string global_kind
     let bool is_promoted
     let GlobalType gtype
     let GlobalConstValue val
-    let list<int> deps
+    let list<signed> deps
     let bool emit_as_const
 }
 
 @ public
 class GlobalAdmissionReport {
     let bool ok
-    let int pointer_width
+    let signed pointer_width
     let list<GlobalDeclEntry> globals
-    let map<int, GlobalDeclEntry> by_id
+    let map<signed, GlobalDeclEntry> by_id
     let list<GlobalStructDef> structs
     let list<GlobalEnumDef> enums
     let list<diagnostic.Diagnostic> refusals
@@ -133,13 +133,13 @@ class GlobalLowerResult {
 }
 
 class GlobalRawIndex {
-    let int pointer_width
-    let map<int, value> globals_by_id
-    let map<int, value> types_by_id
-    let map<int, value> funs_by_id
-    let map<string, int> global_ids_by_path
-    let map<string, int> fun_ids_by_path
-    let list<int> global_ids_sorted
+    let signed pointer_width
+    let map<signed, value> globals_by_id
+    let map<signed, value> types_by_id
+    let map<signed, value> funs_by_id
+    let map<string, signed> global_ids_by_path
+    let map<string, signed> fun_ids_by_path
+    let list<signed> global_ids_sorted
 }
 
 class GlobalTypeCheck {
@@ -151,18 +151,18 @@ class GlobalTypeCheck {
 class GlobalEvalResult {
     let bool ok
     let GlobalConstValue ∪ none val
-    let list<int> deps
+    let list<signed> deps
     let diagnostic.Diagnostic ∪ none error
 }
 
 class GlobalAdmitState {
     let GlobalRawIndex raw
-    mut map<int, int> visit_state
-    mut map<int, GlobalDeclEntry> admitted_by_id
-    mut map<int, diagnostic.Diagnostic> refused_by_id
-    mut map<int, GlobalStructDef> structs_by_id
-    mut map<int, GlobalEnumDef> enums_by_id
-    mut list<int> topo_order
+    mut map<signed, signed> visit_state
+    mut map<signed, GlobalDeclEntry> admitted_by_id
+    mut map<signed, diagnostic.Diagnostic> refused_by_id
+    mut map<signed, GlobalStructDef> structs_by_id
+    mut map<signed, GlobalEnumDef> enums_by_id
+    mut list<signed> topo_order
     mut map<string, bool> used_names
 }
 
@@ -174,12 +174,12 @@ class GlobalFunLowerResult {
 }
 
 class GlobalLocalSlot {
-    let int index
+    let signed index
     let string name
     let GlobalType ∪ none gtype
     let string expr
     let bool is_ref_to_global
-    let int global_id
+    let signed global_id
     let bool is_overflow_pair
     let string overflow_lhs
     let string overflow_rhs
@@ -189,12 +189,12 @@ class GlobalLocalSlot {
     let string bounds_idx
     let string bounds_len
     let bool is_discriminant
-    let int discrim_global_id
+    let signed discrim_global_id
 }
 
 class GlobalSortItem {
     let string key
-    let int id
+    let signed id
 }
 
 fn global_unwrap_untagged(value node) → value {
@@ -220,14 +220,14 @@ fn global_first_key(value node) → string ∪ none {
     return null
 }
 
-fn global_as_int(value node, int fallback) → int {
-    if node ⊨ int {
-        return node ↦ int ⊥ fallback
+fn global_as_int(value node, signed fallback) → signed {
+    if node ⊨ signed {
+        return node ↦ signed ⊥ fallback
     }
 
     if node ⊨ string {
         let string s ← node ↦ string ⊥ ""
-        return s ↦ int ⊥ fallback
+        return s ↦ signed ⊥ fallback
     }
 
     return fallback
@@ -279,7 +279,7 @@ fn global_format_path_elem(value elem) → string {
 
         if bparts.length() ≽ 2 {
             let string bname ← global_as_string(bparts[0], "Builtin")
-            let int bidx ← global_as_int(bparts[1], 0)
+            let signed bidx ← global_as_int(bparts[1], 0)
             return "§_§"(bname, bidx)
         }
         elif bparts.length() ≡ 1 {
@@ -396,7 +396,7 @@ fn global_unique_name(string desired, mut map<string, bool> used) → string {
         return base
     }
 
-    mut int suffix ← 1
+    mut signed suffix ← 1
 
     for ∞ {
         let string cand ← "§_§"(base, suffix)
@@ -426,7 +426,7 @@ fn global_is_interior_mutable_path(string path) → bool {
     return false
 }
 
-fn global_read_pointer_width(value translated) → int {
+fn global_read_pointer_width(value translated) → signed {
     let value ti ← value.get(translated, "target_information")
 
     if ti ⊨ list<value> {
@@ -436,7 +436,7 @@ fn global_read_pointer_width(value translated) → int {
             let value first ← entries[0]
             let value tv ← value.get(first, "value")
             let value src ← when tv ⊭ none then tv else first
-            let int pw ← global_as_int(value.get(src, "target_pointer_size"), 0)
+            let signed pw ← global_as_int(value.get(src, "target_pointer_size"), 0)
 
             if pw ≡ 4 {
                 return 32
@@ -451,7 +451,7 @@ fn global_read_pointer_width(value translated) → int {
     let value direct_pw ← value.get(translated, "target_pointer_size")
 
     if direct_pw ⊭ none {
-        let int dpw ← global_as_int(direct_pw, 0)
+        let signed dpw ← global_as_int(direct_pw, 0)
 
         if dpw ≡ 4 or dpw ≡ 32 {
             return 32
@@ -467,17 +467,17 @@ fn global_read_pointer_width(value translated) → int {
 
 fn global_build_raw_index(value llbc_tree) → GlobalRawIndex {
     let value translated ← when value.get(llbc_tree, "translated") ⊭ none then value.get(llbc_tree, "translated") else llbc_tree
-    let int pw ← global_read_pointer_width(translated)
-    mut map<int, value> globals_by_id ← empty
-    mut map<int, value> types_by_id ← empty
-    mut map<int, value> funs_by_id ← empty
-    mut map<string, int> global_ids_by_path ← empty
-    mut map<string, int> fun_ids_by_path ← empty
+    let signed pw ← global_read_pointer_width(translated)
+    mut map<signed, value> globals_by_id ← empty
+    mut map<signed, value> types_by_id ← empty
+    mut map<signed, value> funs_by_id ← empty
+    mut map<string, signed> global_ids_by_path ← empty
+    mut map<string, signed> fun_ids_by_path ← empty
     mut list<GlobalSortItem> sort_items ← []
 
     for from global_as_list(value.get(translated, "type_decls")) let entry {
         let value ok ← when value.get(entry, "Ok") ⊭ none then value.get(entry, "Ok") else entry
-        let int did ← global_as_int(value.get(ok, "def_id"), -1)
+        let signed did ← global_as_int(value.get(ok, "def_id"), -1)
 
         if did ≽ 0 {
             types_by_id[did] ← ok
@@ -486,7 +486,7 @@ fn global_build_raw_index(value llbc_tree) → GlobalRawIndex {
 
     for from global_as_list(value.get(translated, "fun_decls")) let entry {
         let value ok ← when value.get(entry, "Ok") ⊭ none then value.get(entry, "Ok") else entry
-        let int did ← global_as_int(value.get(ok, "def_id"), -1)
+        let signed did ← global_as_int(value.get(ok, "def_id"), -1)
 
         if did ≽ 0 {
             funs_by_id[did] ← ok
@@ -507,7 +507,7 @@ fn global_build_raw_index(value llbc_tree) → GlobalRawIndex {
         }
 
         let value ok ← when value.get(entry, "Ok") ⊭ none then value.get(entry, "Ok") else entry
-        let int did ← global_as_int(value.get(ok, "def_id"), -1)
+        let signed did ← global_as_int(value.get(ok, "def_id"), -1)
 
         if did ≽ 0 {
             globals_by_id[did] ← ok
@@ -539,7 +539,7 @@ fn global_build_raw_index(value llbc_tree) → GlobalRawIndex {
         return r.key
     }
 
-    mut list<int> ids ← []
+    mut list<signed> ids ← []
 
     for from sorted let item {
         ids.append(item.id)
@@ -548,7 +548,7 @@ fn global_build_raw_index(value llbc_tree) → GlobalRawIndex {
     return GlobalRawIndex { pointer_width ← pw, globals_by_id ← globals_by_id, types_by_id ← types_by_id, funs_by_id ← funs_by_id, global_ids_by_path ← global_ids_by_path, fun_ids_by_path ← fun_ids_by_path, global_ids_sorted ← ids }
 }
 
-fn global_int_type_info(bool is_unsigned, string width_tag, int ptr_width) → GlobalType ∪ none {
+fn global_int_type_info(bool is_unsigned, string width_tag, signed ptr_width) → GlobalType ∪ none {
     if is_unsigned {
         if width_tag ≡ "U8" {
             return GlobalType { kind ← "scalar", faber_type ← "u8", rust_type ← "u8", is_unsigned ← true, bit_width ← 8, is_target_sized ← false, array_len ← -1, elem_type ← null, adt_type_id ← -1, adt_name ← "" }
@@ -598,7 +598,7 @@ fn global_int_type_info(bool is_unsigned, string width_tag, int ptr_width) → G
     return null
 }
 
-fn global_extract_const_usize(value node) → int {
+fn global_extract_const_usize(value node) → signed {
     let value u ← global_unwrap_untagged(node)
     let value k ← value.get(u, "kind")
     let value int_v ← value.get(k, "Integer")
@@ -644,7 +644,7 @@ fn global_is_str_ty(value ty_val) → bool {
     return false
 }
 
-fn global_check_type(value ty_val, string item_path, mut GlobalAdmitState st, int depth) → GlobalTypeCheck {
+fn global_check_type(value ty_val, string item_path, mut GlobalAdmitState st, signed depth) → GlobalTypeCheck {
     if depth ≻ 32 {
         return GlobalTypeCheck { ok ← false, gtype ← null, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNSUPPORTED_GLOBAL_TYPE, item_path, null, "global `§` type nesting exceeds limit"(item_path)) }
     }
@@ -759,7 +759,7 @@ fn global_check_type(value ty_val, string item_path, mut GlobalAdmitState st, in
                 return elem_res
             }
 
-            let int alen ← global_extract_const_usize(parts[1])
+            let signed alen ← global_extract_const_usize(parts[1])
 
             if alen ≺ 0 {
                 return GlobalTypeCheck { ok ← false, gtype ← null, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNSUPPORTED_GLOBAL_TYPE, item_path, null, "global `§` array length is not a concrete constant"(item_path)) }
@@ -782,7 +782,7 @@ fn global_check_type(value ty_val, string item_path, mut GlobalAdmitState st, in
     let value adt_v ← value.get(u, "Adt")
 
     if adt_v ⊭ none {
-        let int tid ← global_as_int(value.get(adt_v, "id"), -1)
+        let signed tid ← global_as_int(value.get(adt_v, "id"), -1)
         let value builtin_v ← value.get(adt_v, "builtin")
 
         if builtin_v ⊭ none and builtin_v ≢ null {
@@ -822,7 +822,7 @@ fn global_check_type(value ty_val, string item_path, mut GlobalAdmitState st, in
 
             let string sname ← global_unique_name(global_last_segment(td_path), mut st.used_names)
             mut list<GlobalFieldDef> fields ← []
-            mut int fidx ← 0
+            mut signed fidx ← 0
 
             for from global_as_list(struct_v) let fobj {
                 let string fname_raw ← global_as_string(value.get(fobj, "name"), "field_§"(fidx))
@@ -859,7 +859,7 @@ fn global_check_type(value ty_val, string item_path, mut GlobalAdmitState st, in
 
             let string ename ← global_unique_name(global_last_segment(td_path), mut st.used_names)
             mut list<GlobalVariantDef> variants ← []
-            mut int vidx ← 0
+            mut signed vidx ← 0
 
             for from global_as_list(enum_v) let vobj {
                 let string vname ← global_sanitize_ident(global_as_string(value.get(vobj, "name"), "Variant_§"(vidx)))
@@ -898,15 +898,15 @@ fn global_check_type(value ty_val, string item_path, mut GlobalAdmitState st, in
     return GlobalTypeCheck { ok ← false, gtype ← null, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNSUPPORTED_GLOBAL_TYPE, item_path, null, "global `§` uses unsupported type kind `§`"(item_path, desc)) }
 }
 
-fn global_extract_global_ref_id(value gval) → int {
-    if gval ⊨ int {
-        return gval ↦ int ⊥ -1
+fn global_extract_global_ref_id(value gval) → signed {
+    if gval ⊨ signed {
+        return gval ↦ signed ⊥ -1
     }
 
     return global_as_int(value.get(gval, "id"), -1)
 }
 
-fn global_eval_const_expr(value expr_node, string item_path, mut GlobalAdmitState st, mut list<int> deps) → GlobalEvalResult {
+fn global_eval_const_expr(value expr_node, string item_path, mut GlobalAdmitState st, mut list<signed> deps) → GlobalEvalResult {
     let value u ← global_unwrap_untagged(expr_node)
     let value k ← value.get(u, "kind")
 
@@ -1005,7 +1005,7 @@ fn global_eval_const_expr(value expr_node, string item_path, mut GlobalAdmitStat
     let value g_v ← when value.get(k, "Global") ⊭ none then value.get(k, "Global") else value.get(k, "GlobalRef")
 
     if g_v ⊭ none {
-        let int target_id ← global_extract_global_ref_id(g_v)
+        let signed target_id ← global_extract_global_ref_id(g_v)
 
         if target_id ≺ 0 or ¬ st.raw.globals_by_id.has(target_id) {
             return GlobalEvalResult { ok ← false, val ← null, deps ← deps, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNKNOWN_GLOBAL_REF, item_path, null, "global `§` references unknown global:§"(item_path, target_id)) }
@@ -1034,7 +1034,7 @@ fn global_eval_const_expr(value expr_node, string item_path, mut GlobalAdmitStat
         if cparts.length() ≽ 1 {
             let value func_v ← cparts[0]
             let value fkind ← value.get(func_v, "kind")
-            let int fun_id ← global_as_int(value.get(fkind, "Fun"), -1)
+            let signed fun_id ← global_as_int(value.get(fkind, "Fun"), -1)
 
             if fun_id ≽ 0 {
                 return global_eval_init_fun(fun_id, item_path, mut st, mut deps)
@@ -1079,7 +1079,7 @@ fn global_eval_const_expr(value expr_node, string item_path, mut GlobalAdmitStat
             let value vidx_v ← aparts[0]
             let value ty_v ← value.get(u, "ty")
             let value adt_ty ← value.get(global_unwrap_untagged(ty_v), "Adt")
-            let int tid ← global_as_int(value.get(adt_ty, "id"), -1)
+            let signed tid ← global_as_int(value.get(adt_ty, "id"), -1)
             mut list<GlobalConstValue> felems ← []
 
             for from global_as_list(aparts[1]) let fexpr {
@@ -1103,7 +1103,7 @@ fn global_eval_const_expr(value expr_node, string item_path, mut GlobalAdmitStat
                 return GlobalEvalResult { ok ← true, val ← GlobalConstValue { kind ← "struct", int_text ← "", bool_val ← false, str_val ← "", elements ← felems, adt_name ← sname, variant_name ← "", variant_index ← -1 }, deps ← deps, error ← null }
             }
 
-            let int vidx ← global_as_int(vidx_v, 0)
+            let signed vidx ← global_as_int(vidx_v, 0)
             let string ename ← when st.enums_by_id.has(tid) then st.enums_by_id[tid].faber_name else "Enum_§"(tid)
             mut string vname ← "Variant_§"(vidx)
 
@@ -1132,7 +1132,7 @@ fn global_eval_const_expr(value expr_node, string item_path, mut GlobalAdmitStat
     return GlobalEvalResult { ok ← false, val ← null, deps ← deps, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNSUPPORTED_GLOBAL_OP, item_path, null, "global `§` uses unsupported constant expression `§`"(item_path, desc)) }
 }
 
-fn global_eval_place(value place, map<int, GlobalConstValue> env, string item_path, mut GlobalAdmitState st, mut list<int> deps) → GlobalEvalResult {
+fn global_eval_place(value place, map<signed, GlobalConstValue> env, string item_path, mut GlobalAdmitState st, mut list<signed> deps) → GlobalEvalResult {
     let value pkind ← value.get(place, "kind")
 
     if pkind ≡ null or pkind ⊨ none {
@@ -1142,7 +1142,7 @@ fn global_eval_place(value place, map<int, GlobalConstValue> env, string item_pa
     let value local_v ← value.get(pkind, "Local")
 
     if local_v ⊭ none {
-        let int lidx ← global_as_int(local_v, -1)
+        let signed lidx ← global_as_int(local_v, -1)
 
         if env.has(lidx) {
             return GlobalEvalResult { ok ← true, val ← env[lidx], deps ← deps, error ← null }
@@ -1154,7 +1154,7 @@ fn global_eval_place(value place, map<int, GlobalConstValue> env, string item_pa
     let value global_v ← value.get(pkind, "Global")
 
     if global_v ⊭ none {
-        let int gid ← global_extract_global_ref_id(global_v)
+        let signed gid ← global_extract_global_ref_id(global_v)
 
         if gid ≺ 0 or ¬ st.raw.globals_by_id.has(gid) {
             return GlobalEvalResult { ok ← false, val ← null, deps ← deps, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNKNOWN_GLOBAL_REF, item_path, null, "global `§` initializer references unknown global:§"(item_path, gid)) }
@@ -1178,7 +1178,7 @@ fn global_eval_place(value place, map<int, GlobalConstValue> env, string item_pa
     return GlobalEvalResult { ok ← false, val ← null, deps ← deps, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNSUPPORTED_GLOBAL_OP, item_path, null, "global `§` initializer uses unsupported place kind `§`"(item_path, desc)) }
 }
 
-fn global_eval_operand(value op, map<int, GlobalConstValue> env, string item_path, mut GlobalAdmitState st, mut list<int> deps) → GlobalEvalResult {
+fn global_eval_operand(value op, map<signed, GlobalConstValue> env, string item_path, mut GlobalAdmitState st, mut list<signed> deps) → GlobalEvalResult {
     let value const_v ← value.get(op, "Const")
 
     if const_v ⊭ none {
@@ -1212,7 +1212,7 @@ fn global_eval_operand(value op, map<int, GlobalConstValue> env, string item_pat
     return GlobalEvalResult { ok ← false, val ← null, deps ← deps, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNSUPPORTED_GLOBAL_OP, item_path, null, "global `§` initializer uses unsupported operand `§`"(item_path, desc)) }
 }
 
-fn global_eval_init_fun(int fun_id, string item_path, mut GlobalAdmitState st, mut list<int> deps) → GlobalEvalResult {
+fn global_eval_init_fun(signed fun_id, string item_path, mut GlobalAdmitState st, mut list<signed> deps) → GlobalEvalResult {
     if ¬ st.raw.funs_by_id.has(fun_id) {
         return GlobalEvalResult { ok ← false, val ← null, deps ← deps, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_OPAQUE_EXTERNAL_GLOBAL, item_path, null, "global `§` initializer function fun:§ is missing"(item_path, fun_id)) }
     }
@@ -1236,7 +1236,7 @@ fn global_eval_init_fun(int fun_id, string item_path, mut GlobalAdmitState st, m
         return GlobalEvalResult { ok ← false, val ← null, deps ← deps, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_OPAQUE_EXTERNAL_GLOBAL, item_path, null, "global `§` has empty initializer body"(item_path)) }
     }
 
-    mut map<int, GlobalConstValue> env ← empty
+    mut map<signed, GlobalConstValue> env ← empty
     mut bool saw_return ← false
 
     for from stmts let stmt {
@@ -1271,7 +1271,7 @@ fn global_eval_init_fun(int fun_id, string item_path, mut GlobalAdmitState st, m
             }
 
             let value lhs_kind ← value.get(aparts[0], "kind")
-            let int lhs_local ← global_as_int(value.get(lhs_kind, "Local"), -1)
+            let signed lhs_local ← global_as_int(value.get(lhs_kind, "Local"), -1)
 
             if lhs_local ≺ 0 {
                 return GlobalEvalResult { ok ← false, val ← null, deps ← deps, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNSUPPORTED_GLOBAL_OP, item_path, null, "global `§` initializer writes to non-local place"(item_path)) }
@@ -1328,7 +1328,7 @@ fn global_eval_init_fun(int fun_id, string item_path, mut GlobalAdmitState st, m
             let value g_v ← when value.get(rhs, "Global") ⊭ none then value.get(rhs, "Global") else value.get(rhs, "GlobalRef")
 
             if g_v ⊭ none {
-                let int gid ← global_extract_global_ref_id(g_v)
+                let signed gid ← global_extract_global_ref_id(g_v)
 
                 if gid ≺ 0 or ¬ st.raw.globals_by_id.has(gid) {
                     return GlobalEvalResult { ok ← false, val ← null, deps ← deps, error ← diagnostic.make_diagnostic(STAGE_ADMIT, REASON_UNKNOWN_GLOBAL_REF, item_path, null, "global `§` initializer references unknown global:§"(item_path, gid)) }
@@ -1386,7 +1386,7 @@ fn global_eval_init_fun(int fun_id, string item_path, mut GlobalAdmitState st, m
 
                         if ap.length() ≽ 2 {
                             let value t_ref ← ap[0]
-                            let int tid ← global_as_int(value.get(t_ref, "id"), -1)
+                            let signed tid ← global_as_int(value.get(t_ref, "id"), -1)
                             let value v_idx_v ← ap[1]
 
                             if v_idx_v ⊨ none or v_idx_v ≡ null {
@@ -1395,7 +1395,7 @@ fn global_eval_init_fun(int fun_id, string item_path, mut GlobalAdmitState st, m
                                 continue
                             }
 
-                            let int vidx ← global_as_int(v_idx_v, 0)
+                            let signed vidx ← global_as_int(v_idx_v, 0)
                             let string ename ← when st.enums_by_id.has(tid) then st.enums_by_id[tid].faber_name else "Enum_§"(tid)
                             mut string vname ← "Variant_§"(vidx)
 
@@ -1431,7 +1431,7 @@ fn global_eval_init_fun(int fun_id, string item_path, mut GlobalAdmitState st, m
     return GlobalEvalResult { ok ← true, val ← env[0], deps ← deps, error ← null }
 }
 
-fn global_admit_one(int def_id, mut GlobalAdmitState st) → diagnostic.Diagnostic ∪ none {
+fn global_admit_one(signed def_id, mut GlobalAdmitState st) → diagnostic.Diagnostic ∪ none {
     if st.admitted_by_id.has(def_id) {
         return null
     }
@@ -1440,7 +1440,7 @@ fn global_admit_one(int def_id, mut GlobalAdmitState st) → diagnostic.Diagnost
         return st.refused_by_id[def_id]
     }
 
-    let int vstate ← when st.visit_state.has(def_id) then st.visit_state[def_id] else 0
+    let signed vstate ← when st.visit_state.has(def_id) then st.visit_state[def_id] else 0
 
     if vstate ≡ 1 {
         let value gd_c ← st.raw.globals_by_id[def_id]
@@ -1531,7 +1531,7 @@ fn global_admit_one(int def_id, mut GlobalAdmitState st) → diagnostic.Diagnost
     let GlobalType gtype ← gtype_opt
 
     # Check 5: evaluate initializer (supports both `value` ConstantExpr and `init: FunDeclId`)
-    mut list<int> deps ← []
+    mut list<signed> deps ← []
     let value init_fun_v ← value.get(gd, "init")
     let value val_v ← value.get(gd, "value")
     mut GlobalEvalResult ev ← GlobalEvalResult { ok ← false, val ← null, deps ← [], error ← null }
@@ -1540,7 +1540,7 @@ fn global_admit_one(int def_id, mut GlobalAdmitState st) → diagnostic.Diagnost
         ev ← global_eval_const_expr(val_v, rust_path, mut st, mut deps)
     }
     elif init_fun_v ⊭ none and init_fun_v ≢ null {
-        let int init_id ← global_as_int(init_fun_v, -1)
+        let signed init_id ← global_as_int(init_fun_v, -1)
         ev ← global_eval_init_fun(init_id, rust_path, mut st, mut deps)
     }
     else {
@@ -1600,7 +1600,7 @@ fn admit_global_decls(value llbc_tree, bool include_promoted) → GlobalAdmissio
     }
 
     mut list<GlobalDeclEntry> globals ← []
-    mut map<int, GlobalDeclEntry> by_id ← empty
+    mut map<signed, GlobalDeclEntry> by_id ← empty
 
     for from st.topo_order let did {
         let GlobalDeclEntry e ← st.admitted_by_id[did]
@@ -1637,7 +1637,7 @@ fn admit_global_decls(value llbc_tree, bool include_promoted) → GlobalAdmissio
 @ public
 fn admit_global_by_name(value llbc_tree, string rust_name) → GlobalLowerResult {
     let GlobalRawIndex raw ← global_build_raw_index(llbc_tree)
-    mut int target_id ← -1
+    mut signed target_id ← -1
 
     if raw.global_ids_by_path.has(rust_name) {
         target_id ← raw.global_ids_by_path[rust_name]
@@ -1878,7 +1878,7 @@ fn global_emit_declarations(GlobalAdmitState st, bool include_promoted) → stri
     return lines.join("\n")
 }
 
-fn global_local_expr(int idx, map<int, GlobalLocalSlot> slots) → string {
+fn global_local_expr(signed idx, map<signed, GlobalLocalSlot> slots) → string {
     if slots.has(idx) {
         let GlobalLocalSlot s ← slots[idx]
 
@@ -1892,7 +1892,7 @@ fn global_local_expr(int idx, map<int, GlobalLocalSlot> slots) → string {
     return "l_§"(idx)
 }
 
-fn global_lower_operand_expr(value op, map<int, GlobalLocalSlot> slots, mut GlobalAdmitState st, string fn_path) → GlobalEvalResult {
+fn global_lower_operand_expr(value op, map<signed, GlobalLocalSlot> slots, mut GlobalAdmitState st, string fn_path) → GlobalEvalResult {
     let value const_v ← value.get(op, "Const")
 
     if const_v ⊭ none {
@@ -1931,7 +1931,7 @@ fn global_lower_operand_expr(value op, map<int, GlobalLocalSlot> slots, mut Glob
         let value g_v ← when value.get(k, "Global") ⊭ none then value.get(k, "Global") else value.get(k, "GlobalRef")
 
         if g_v ⊭ none {
-            let int gid ← global_extract_global_ref_id(g_v)
+            let signed gid ← global_extract_global_ref_id(g_v)
             let diagnostic.Diagnostic ∪ none gerr ← global_admit_one(gid, mut st)
 
             if gerr ≢ null {
@@ -1971,19 +1971,19 @@ fn global_lower_operand_expr(value op, map<int, GlobalLocalSlot> slots, mut Glob
     return GlobalEvalResult { ok ← false, val ← null, deps ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER, REASON_UNSUPPORTED_GLOBAL_OP, fn_path, null, "function `§` uses unsupported operand `§`"(fn_path, desc)) }
 }
 
-fn global_lower_place_expr(value place, map<int, GlobalLocalSlot> slots, mut GlobalAdmitState st, string fn_path) → GlobalEvalResult {
+fn global_lower_place_expr(value place, map<signed, GlobalLocalSlot> slots, mut GlobalAdmitState st, string fn_path) → GlobalEvalResult {
     let value pk ← value.get(place, "kind")
     let value local_v ← value.get(pk, "Local")
 
     if local_v ⊭ none {
-        let int lidx ← global_as_int(local_v, -1)
+        let signed lidx ← global_as_int(local_v, -1)
         return GlobalEvalResult { ok ← true, val ← GlobalConstValue { kind ← "expr", int_text ← global_local_expr(lidx, slots), bool_val ← false, str_val ← "", elements ← [], adt_name ← "", variant_name ← "", variant_index ← -1 }, deps ← [], error ← null }
     }
 
     let value global_v ← value.get(pk, "Global")
 
     if global_v ⊭ none {
-        let int gid ← global_extract_global_ref_id(global_v)
+        let signed gid ← global_extract_global_ref_id(global_v)
         let diagnostic.Diagnostic ∪ none gerr ← global_admit_one(gid, mut st)
 
         if gerr ≢ null {
@@ -2041,10 +2041,10 @@ fn global_lower_place_expr(value place, map<int, GlobalLocalSlot> slots, mut Glo
                 let list<value> fparts ← global_as_list(fld_v)
 
                 if fparts.length() ≽ 2 {
-                    let int fidx ← global_as_int(fparts[1], 0)
+                    let signed fidx ← global_as_int(fparts[1], 0)
                     let value bty ← global_unwrap_untagged(value.get(base_place, "ty"))
                     let value adt_ty ← value.get(bty, "Adt")
-                    let int tid ← global_as_int(value.get(adt_ty, "id"), -1)
+                    let signed tid ← global_as_int(value.get(adt_ty, "id"), -1)
                     mut string fname ← "f§"(fidx)
 
                     if st.structs_by_id.has(tid) {
@@ -2087,7 +2087,7 @@ fn global_type_from_node(value ty_node, mut GlobalAdmitState st, string fn_path)
     return global_check_type(ty_node, fn_path, mut st, 0)
 }
 
-fn global_lower_consumer_fun(int fun_id, mut GlobalAdmitState st) → GlobalFunLowerResult {
+fn global_lower_consumer_fun(signed fun_id, mut GlobalAdmitState st) → GlobalFunLowerResult {
     let value fd ← st.raw.funs_by_id[fun_id]
     let value meta ← value.get(fd, "item_meta")
     let string fn_path ← global_format_name(value.get(meta, "name"))
@@ -2108,8 +2108,8 @@ fn global_lower_consumer_fun(int fun_id, mut GlobalAdmitState st) → GlobalFunL
 
     let GlobalType ret_ty ← ret_opt
     mut list<string> param_decls ← []
-    mut map<int, GlobalLocalSlot> slots ← empty
-    mut int pidx ← 1
+    mut map<signed, GlobalLocalSlot> slots ← empty
+    mut signed pidx ← 1
 
     for from inputs let in_ty {
         let GlobalTypeCheck ptc ← global_type_from_node(in_ty, mut st, fn_path)
@@ -2161,9 +2161,9 @@ fn global_lower_consumer_fun(int fun_id, mut GlobalAdmitState st) → GlobalFunL
         if call_v ⊭ none {
             let value call_inner ← value.get(call_v, "call")
             let value fkind ← value.get(value.get(value.get(call_inner, "func"), "Regular"), "kind")
-            let int callee_id ← global_as_int(value.get(fkind, "Fun"), -1)
+            let signed callee_id ← global_as_int(value.get(fkind, "Fun"), -1)
             let value dest ← value.get(call_v, "dest")
-            let int dest_local ← global_as_int(value.get(value.get(dest, "kind"), "Local"), -1)
+            let signed dest_local ← global_as_int(value.get(value.get(dest, "kind"), "Local"), -1)
             let list<value> args ← global_as_list(value.get(call_inner, "args"))
 
             if callee_id ≽ 0 and st.raw.funs_by_id.has(callee_id) and args.length() ≽ 2 {
@@ -2265,7 +2265,7 @@ fn global_lower_consumer_fun(int fun_id, mut GlobalAdmitState st) → GlobalFunL
         if assign_v ⊭ none {
             let list<value> ap ← global_as_list(assign_v)
             let value lhs ← ap[0]
-            let int lidx ← global_as_int(value.get(value.get(lhs, "kind"), "Local"), -1)
+            let signed lidx ← global_as_int(value.get(value.get(lhs, "kind"), "Local"), -1)
             let value rhs ← ap[1]
             let GlobalTypeCheck ltc ← global_type_from_node(value.get(lhs, "ty"), mut st, fn_path)
 
@@ -2286,7 +2286,7 @@ fn global_lower_consumer_fun(int fun_id, mut GlobalAdmitState st) → GlobalFunL
 
             if ref_v ⊭ none {
                 let value rplace ← when value.get(ref_v, "place") ⊭ none then value.get(ref_v, "place") else ref_v
-                let int gid ← global_extract_global_ref_id(value.get(value.get(rplace, "kind"), "Global"))
+                let signed gid ← global_extract_global_ref_id(value.get(value.get(rplace, "kind"), "Global"))
 
                 if gid ≽ 0 {
                     let diagnostic.Diagnostic ∪ none gerr ← global_admit_one(gid, mut st)
@@ -2318,7 +2318,7 @@ fn global_lower_consumer_fun(int fun_id, mut GlobalAdmitState st) → GlobalFunL
                     let list<value> pp ← global_as_list(proj_v)
 
                     if pp.length() ≽ 2 {
-                        let int base_l ← global_as_int(value.get(value.get(pp[0], "kind"), "Local"), -1)
+                        let signed base_l ← global_as_int(value.get(value.get(pp[0], "kind"), "Local"), -1)
                         let value fld_v ← value.get(pp[1], "Field")
 
                         if fld_v ⊭ none and slots.has(base_l) and slots[base_l].is_overflow_pair {
@@ -2503,7 +2503,7 @@ fn lower_globals_module(value llbc_tree, list<string> consumer_fun_names, bool s
     }
 
     for from consumer_fun_names let fname {
-        mut int found_id ← -1
+        mut signed found_id ← -1
 
         if raw.fun_ids_by_path.has(fname) {
             found_id ← raw.fun_ids_by_path[fname]

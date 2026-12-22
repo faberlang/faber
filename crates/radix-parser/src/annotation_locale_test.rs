@@ -100,7 +100,7 @@ impl KeywordPack for EnAnnotationPack {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "int").then_some("numerus")
+        (text == "signed").then_some("signatus")
     }
 }
 
@@ -1375,13 +1375,13 @@ fn cli_modifier_words_are_locale_sealed() {
             true,
         ),
         (
-            "@ operand int item descriptio \"x\"\nfn probe() {}\n",
+            "@ operand signed item descriptio \"x\"\nfn probe() {}\n",
             "descriptio",
             "description",
             true,
         ),
         (
-            "@ operandus numerus item description \"x\"\nfunctio probe() {}\n",
+            "@ operandus signatus item description \"x\"\nfunctio probe() {}\n",
             "description",
             "descriptio",
             false,
@@ -1479,9 +1479,13 @@ fn modifier_foreign_word_is_not_masked_by_another_context_claim() {
 #[test]
 fn foreign_operand_rest_marker_does_not_reserve_type_names() {
     for (source, expected, en) in [
-        ("@ operand ceteri int names\nfn probe() {}\n", "rest", true),
         (
-            "@ operandus rest numerus names\nfunctio probe() {}\n",
+            "@ operand ceteri signed names\nfn probe() {}\n",
+            "rest",
+            true,
+        ),
+        (
+            "@ operandus rest signatus names\nfunctio probe() {}\n",
             "ceteri",
             false,
         ),
@@ -1510,10 +1514,10 @@ fn foreign_operand_rest_marker_does_not_reserve_type_names() {
         ))
         .success()
     );
-    assert!(parse_en("@ operand rest int names\nfn probe() {}\n").success());
+    assert!(parse_en("@ operand rest signed names\nfn probe() {}\n").success());
     assert!(
         parse(radix_lexer::lex(
-            "@ operandus ceteri numerus names\nfunctio probe() {}\n"
+            "@ operandus ceteri signatus names\nfunctio probe() {}\n"
         ))
         .success()
     );

@@ -730,7 +730,7 @@ mod heap_test {
 
     #[test]
     fn heap_signature_preview_uses_localized_direction_and_capacity() {
-        let source = "+++\nlocale = \"en\"\n+++\nfn f(heap<int, size 8, via desc> h) → void {}";
+        let source = "+++\nlocale = \"en\"\n+++\nfn f(heap<signed, size 8, via desc> h) → void {}";
         let session = Session::new(Config::default().with_dev_locale_root());
         let unit = analyze_source(&session, "heap.fab", source, AnalyzeRequest::default()).unwrap();
         let (interface, _) = extract_interface(&unit);

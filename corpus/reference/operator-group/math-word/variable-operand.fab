@@ -15,7 +15,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int exp ← 0
+    let signed exp ← 0
     console.out ⇇ "§\n"(exp - 127)
 
     if exp ≡ 0 {

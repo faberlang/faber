@@ -7,13 +7,13 @@ locale = "en"
 import from "./profile"
 
 @ public
-const int DEFAULT_POLL_INTERVAL_MS = 50
+const signed DEFAULT_POLL_INTERVAL_MS = 50
 
-const int MIN_POLL_INTERVAL_MS = 10
+const signed MIN_POLL_INTERVAL_MS = 10
 
-const int MAX_POLL_INTERVAL_MS = 5000
+const signed MAX_POLL_INTERVAL_MS = 5000
 
-const int BYTES_PER_MIB = 1048576
+const signed BYTES_PER_MIB = 1048576
 
 @ public
 class CliOptions {
@@ -25,10 +25,10 @@ class CliOptions {
     let string ∪ none report_path
     let string ∪ none cancel_file
     let string ∪ none cwd
-    let int ∪ none max_wall_ms
-    let int ∪ none max_rss_bytes
-    let int ∪ none max_output_bytes
-    let int poll_interval_ms
+    let signed ∪ none max_wall_ms
+    let signed ∪ none max_rss_bytes
+    let signed ∪ none max_output_bytes
+    let signed poll_interval_ms
     let list<string> command
 }
 
@@ -56,15 +56,15 @@ class ArgBuilder {
     mut bool has_cancel_file = false
     mut string ∪ none cwd = null
     mut bool has_cwd = false
-    mut int ∪ none max_wall_ms = null
+    mut signed ∪ none max_wall_ms = null
     mut bool has_timeout_ms = false
     mut bool has_max_seconds = false
-    mut int ∪ none max_rss_bytes = null
+    mut signed ∪ none max_rss_bytes = null
     mut bool has_max_rss_bytes = false
     mut bool has_max_rss_mib = false
-    mut int ∪ none max_output_bytes = null
+    mut signed ∪ none max_output_bytes = null
     mut bool has_max_output_bytes = false
-    mut int poll_interval_ms = DEFAULT_POLL_INTERVAL_MS
+    mut signed poll_interval_ms = DEFAULT_POLL_INTERVAL_MS
     mut bool has_poll_interval = false
     mut string ∪ none exec_cmd = null
     mut bool has_exec = false
@@ -96,11 +96,11 @@ fn set_error(mut ArgBuilder b, string message) → void {
     b.error_message ← message
 }
 
-fn parse_positive_int(string raw, string flag) → int ∪ none {
+fn parse_positive_int(string raw, string flag) → signed ∪ none {
     if is_blank(raw) then return null
 
     do {
-        let int val ↤ raw.trim()
+        let signed val ↤ raw.trim()
 
         if val ≼ 0 then return null
 
@@ -113,7 +113,7 @@ fn parse_positive_int(string raw, string flag) → int ∪ none {
     }
 }
 
-fn take_next_value(mut ArgBuilder b, list<string> args, int next_idx, string flag) → string ∪ none {
+fn take_next_value(mut ArgBuilder b, list<string> args, signed next_idx, string flag) → string ∪ none {
     if next_idx ≽ args.length() {
         set_error(mut b, "`§` requires a value"(flag))
         return null
@@ -208,7 +208,7 @@ fn apply_timeout_ms(mut ArgBuilder b, string val) → void {
         return
     }
 
-    let int ∪ none parsed ← parse_positive_int(val, "--timeout-ms")
+    let signed ∪ none parsed ← parse_positive_int(val, "--timeout-ms")
 
     if parsed ≡ null {
         set_error(mut b, "`--timeout-ms` must be a positive integer")
@@ -230,7 +230,7 @@ fn apply_max_seconds(mut ArgBuilder b, string val) → void {
         return
     }
 
-    let int ∪ none parsed ← parse_positive_int(val, "--max-seconds")
+    let signed ∪ none parsed ← parse_positive_int(val, "--max-seconds")
 
     if parsed ≡ null {
         set_error(mut b, "`--max-seconds` must be a positive integer")
@@ -252,7 +252,7 @@ fn apply_max_rss_bytes(mut ArgBuilder b, string val) → void {
         return
     }
 
-    let int ∪ none parsed ← parse_positive_int(val, "--max-rss-bytes")
+    let signed ∪ none parsed ← parse_positive_int(val, "--max-rss-bytes")
 
     if parsed ≡ null {
         set_error(mut b, "`--max-rss-bytes` must be a positive integer")
@@ -274,7 +274,7 @@ fn apply_max_rss_mib(mut ArgBuilder b, string val) → void {
         return
     }
 
-    let int ∪ none parsed ← parse_positive_int(val, "--max-rss-mib")
+    let signed ∪ none parsed ← parse_positive_int(val, "--max-rss-mib")
 
     if parsed ≡ null {
         set_error(mut b, "`--max-rss-mib` must be a positive integer")
@@ -291,7 +291,7 @@ fn apply_max_output_bytes(mut ArgBuilder b, string val) → void {
         return
     }
 
-    let int ∪ none parsed ← parse_positive_int(val, "--max-output-bytes")
+    let signed ∪ none parsed ← parse_positive_int(val, "--max-output-bytes")
 
     if parsed ≡ null {
         set_error(mut b, "`--max-output-bytes` must be a positive integer")
@@ -308,7 +308,7 @@ fn apply_poll_interval(mut ArgBuilder b, string val) → void {
         return
     }
 
-    let int ∪ none parsed ← parse_positive_int(val, "--poll-interval-ms")
+    let signed ∪ none parsed ← parse_positive_int(val, "--poll-interval-ms")
 
     if parsed ≡ null or parsed ≺ MIN_POLL_INTERVAL_MS or parsed ≻ MAX_POLL_INTERVAL_MS {
         set_error(mut b, "`--poll-interval-ms` must be an integer between § and §"(MIN_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS))
@@ -479,7 +479,7 @@ fn split_inline_flag(string arg) → list<string> ∪ none {
     return null
 }
 
-fn step_arg(mut ArgBuilder b, list<string> args, int idx) → int {
+fn step_arg(mut ArgBuilder b, list<string> args, signed idx) → signed {
     let string arg ← args[idx]
 
     if arg ≡ "--help" or arg ≡ "-h" {
@@ -619,7 +619,7 @@ fn apply_profile_format(mut ArgBuilder b, string val) → void {
     b.has_profile_format ← true
 }
 
-fn step_profile_arg(mut ArgBuilder b, list<string> args, int idx) → int {
+fn step_profile_arg(mut ArgBuilder b, list<string> args, signed idx) → signed {
     let string arg ← args[idx]
 
     if arg ≡ "--help" or arg ≡ "-h" {
@@ -660,7 +660,7 @@ fn step_profile_arg(mut ArgBuilder b, list<string> args, int idx) → int {
 
 fn parse_profile_args(list<string> args) → ParseResult {
     mut ArgBuilder b ← ArgBuilder {}
-    mut int i ← 1
+    mut signed i ← 1
 
     for ∞ while i ≺ args.length() and b.error_message ⊨ none and ¬ b.wants_help {
         i ← step_profile_arg(mut b, args, i)
@@ -704,14 +704,14 @@ fn parse_args(list<string> args) → ParseResult {
         return parse_profile_args(args)
     }
 
-    mut int start_idx ← 0
+    mut signed start_idx ← 0
 
     if first ≡ "run" {
         start_idx ← 1
     }
 
     mut ArgBuilder b ← ArgBuilder {}
-    mut int i ← start_idx
+    mut signed i ← start_idx
 
     for ∞ while i ≺ args.length() and b.error_message ⊨ none and ¬ b.wants_help {
         i ← step_arg(mut b, args, i)

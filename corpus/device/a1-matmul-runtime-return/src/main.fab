@@ -31,13 +31,13 @@ kernel mm<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]> b) 
 }
 
 @ cli { name = "a1-matmul-runtime-return" }
-@ operand { type = int, binding = m }
-@ operand { type = int, binding = k }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = m }
+@ operand { type = signed, binding = k }
+@ operand { type = signed, binding = n }
 main args args {
-    let int m ← args.m
-    let int k ← args.k
-    let int n ← args.n
+    let signed m ← args.m
+    let signed k ← args.k
+    let signed n ← args.n
     let size M ← m
     let size K ← k
     let size N ← n

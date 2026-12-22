@@ -57,13 +57,13 @@ while \texttt{for range 5 ‥ 2} walks downward.
 import from "norma:console"
 
 main {
-    let range<int> exclusive ← 2 ‥ 5
-    let range<int> inclusive ← 2 … 5
+    let range<signed> exclusive ← 2 ‥ 5
+    let range<signed> inclusive ← 2 … 5
     console.out ⇇ "§\n"(exclusive)
     console.out ⇇ "§\n"(inclusive)
-    let range<int> empty_run ← 3 ‥ 3
+    let range<signed> empty_run ← 3 ‥ 3
     console.out ⇇ "§\n"(empty_run)
-    let range<int, 3> stepped ← 0 … 9 step 3
+    let range<signed, 3> stepped ← 0 … 9 step 3
     console.out ⇇ "§\n"(stepped)
 }
 

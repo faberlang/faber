@@ -16,16 +16,16 @@ import from "norma:lir/encode" let encoder
 import from "norma:lir/validate" let validator
 
 @ public
-const int SCHEMA_VERSION = 1
+const signed SCHEMA_VERSION = 1
 
 @ public
-const int CANONICAL_FORMAT_VERSION = 1
+const signed CANONICAL_FORMAT_VERSION = 1
 
 @ public
-const int CANONICAL_PTR_BYTES = 8
+const signed CANONICAL_PTR_BYTES = 8
 
 @ public
-const int MAX_FAST_RETURNS = 2
+const signed MAX_FAST_RETURNS = 2
 
 @ public
 fn default_limits() → types.LirLimits {

@@ -16,7 +16,7 @@ import from "norma:console"
 main {
     let string text ← "abc"
     console.out ⇇ "§\n"("before")
-    let int n ← text ↦ int
+    let signed n ← text ↦ signed
     console.out ⇇ "§\n"(n)
 }
 

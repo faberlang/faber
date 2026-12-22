@@ -55,7 +55,7 @@ fn ptx_scope(string scope) → string {
     return when scope ≡ "Workgroup" then "cta" else "gpu"
 }
 
-fn guard_without_memory(list<body.Node> nodes, int id) → bool {
+fn guard_without_memory(list<body.Node> nodes, signed id) → bool {
     let body.Node n ← nodes[id]
 
     if n.kind ≡ "Const" or n.kind ≡ "Var" or n.kind ≡ "ScalarOf" or n.kind ≡ "ThreadId" or n.kind ≡ "GroupId" or n.kind ≡ "GroupSize" or n.kind ≡ "ExtentOf" {
@@ -73,7 +73,7 @@ fn guard_without_memory(list<body.Node> nodes, int id) → bool {
     return false
 }
 
-fn stable_predicate(list<body.Node> nodes, int id) → bool {
+fn stable_predicate(list<body.Node> nodes, signed id) → bool {
     let body.Node n ← nodes[id]
 
     if n.kind ≡ "Compare" {
@@ -96,7 +96,7 @@ fn assign_reg(mut cuda_context.KernelPrinter kp, cuda_types.RegValue into, cuda_
     kp.line("mov.§ §, §;"(sfx, into.reg, v.reg))
 }
 
-fn clear_var_caches(mut cuda_context.KernelPrinter kp, int v) → void {
+fn clear_var_caches(mut cuda_context.KernelPrinter kp, signed v) → void {
     mut map<string, string> keep_lb ← empty
     let string needle ← ":§:"(v)
 
@@ -107,7 +107,7 @@ fn clear_var_caches(mut cuda_context.KernelPrinter kp, int v) → void {
     }
 
     kp.load_bases ← keep_lb
-    mut map<int, string> keep_io ← empty
+    mut map<signed, string> keep_io ← empty
     let string pfx ← "§:"(v)
 
     for from kp.index_offsets.keys() let k {
@@ -119,7 +119,7 @@ fn clear_var_caches(mut cuda_context.KernelPrinter kp, int v) → void {
     }
 
     kp.index_offsets ← keep_io
-    mut map<int, cuda_context.SwarFact> keep_sw ← empty
+    mut map<signed, cuda_context.SwarFact> keep_sw ← empty
 
     for from kp.swar_facts.keys() let k {
         let cuda_context.SwarFact f ← kp.swar_facts.get(k) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }
@@ -132,8 +132,8 @@ fn clear_var_caches(mut cuda_context.KernelPrinter kp, int v) → void {
     kp.swar_facts ← keep_sw
 }
 
-fn clone_locals(map<int, cuda_context.LocalInfo> src) → map<int, cuda_context.LocalInfo> {
-    mut map<int, cuda_context.LocalInfo> out ← empty
+fn clone_locals(map<signed, cuda_context.LocalInfo> src) → map<signed, cuda_context.LocalInfo> {
+    mut map<signed, cuda_context.LocalInfo> out ← empty
 
     for from src.keys() let k {
         out.put(k, src.get(k) ⁇ cuda_context.LocalInfo { kind ← "Value", value ← cuda_types.val("", ""), wide_ty ← "" })
@@ -142,24 +142,24 @@ fn clone_locals(map<int, cuda_context.LocalInfo> src) → map<int, cuda_context.
     return out
 }
 
-fn emit_block(mut cuda_context.KernelPrinter kp, list<int> stmts) → void ⇥ protocol.EmitError {
-    let map<int, cuda_context.LocalInfo> saved ← clone_locals(kp.locals)
+fn emit_block(mut cuda_context.KernelPrinter kp, list<signed> stmts) → void ⇥ protocol.EmitError {
+    let map<signed, cuda_context.LocalInfo> saved ← clone_locals(kp.locals)
     emit_flow_block(mut kp, stmts)
     kp.locals ← saved
 }
 
-fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<int> stmts) → void ⇥ protocol.EmitError {
+fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<signed> stmts) → void ⇥ protocol.EmitError {
     kp.load_bases ← empty
     kp.index_offsets ← empty
     kp.swar_facts ← empty
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ stmts.length() {
-        let int sid ← stmts[i]
+        let signed sid ← stmts[i]
         let body.Node st ← kp.decoded.nodes[sid]
 
         if ¬ kp.fast() and i + 1 ≺ stmts.length() {
-            let int nsid ← stmts[i + 1]
+            let signed nsid ← stmts[i + 1]
             let cuda_facts.SincosPair ∪ none sc ← cuda_facts.adjacent_sincos(kp.decoded.nodes, sid, nsid)
 
             if sc ≢ null {
@@ -212,9 +212,9 @@ fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<int> stmts) → void 
             }
         }
         elif st.kind ≡ "If" and st.children.length() ≡ 3 {
-            let int cond_id ← st.children[0]
-            let list<int> then_s ← kp.decoded.nodes[st.children[1]].children
-            let list<int> else_s ← kp.decoded.nodes[st.children[2]].children
+            let signed cond_id ← st.children[0]
+            let list<signed> then_s ← kp.decoded.nodes[st.children[1]].children
+            let list<signed> else_s ← kp.decoded.nodes[st.children[2]].children
             let bool then_ex ← cuda_facts.block_exits_arm(kp.decoded.nodes, then_s)
             let bool else_ex ← cuda_facts.block_exits_arm(kp.decoded.nodes, else_s)
 
@@ -232,7 +232,7 @@ fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<int> stmts) → void 
             }
         }
         elif (st.kind ≡ "For" or st.kind ≡ "Loop") and st.children.length() ≻ 0 {
-            let int body_id ← st.children[st.children.length() - 1]
+            let signed body_id ← st.children[st.children.length() - 1]
             cuda_facts.invalidate_assigned_in(mut kp.facts, kp.decoded.nodes[body_id].children)
         }
 
@@ -245,7 +245,7 @@ fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<int> stmts) → void 
 }
 
 fn emit_let(mut cuda_context.KernelPrinter kp, body.Node st) → void ⇥ protocol.EmitError {
-    let int val_id ← st.children[0]
+    let signed val_id ← st.children[0]
     let body.Node vn ← kp.decoded.nodes[val_id]
 
     if vn.kind ≡ "Math" and vn.op ≡ "SinCos" and vn.children.length() ≡ 1 {
@@ -321,7 +321,7 @@ fn emit_let(mut cuda_context.KernelPrinter kp, body.Node st) → void ⇥ protoc
         }
 
         if ¬ handled and vn.kind ≡ "Arith" and vn.op ≡ "Shr" {
-            let int cnt ← cuda_expr.immediate_count(kp.decoded.nodes, vn.children[1])
+            let signed cnt ← cuda_expr.immediate_count(kp.decoded.nodes, vn.children[1])
 
             if cnt ≽ 0 and cnt ≺ 32 and cuda_expr.is_word_bitwise(kp, vn.children[0]) {
                 result ← cuda_expr.emit_expr_reduced(mut kp, val_id)
@@ -342,10 +342,10 @@ fn emit_let(mut cuda_context.KernelPrinter kp, body.Node st) → void ⇥ protoc
         }
 
         if ¬ handled {
-            let int mw ← cuda_expr.masked_word_shift_val(kp.decoded.nodes, val_id)
+            let signed mw ← cuda_expr.masked_word_shift_val(kp.decoded.nodes, val_id)
 
             if mw ≽ 0 {
-                let int cnt ← cuda_expr.masked_word_shift_count(kp.decoded.nodes, val_id)
+                let signed cnt ← cuda_expr.masked_word_shift_count(kp.decoded.nodes, val_id)
                 result ← cuda_expr.masked_shift_word(mut kp, mw, cnt)
                 widened ← true
                 handled ← true
@@ -392,7 +392,7 @@ fn emit_let(mut cuda_context.KernelPrinter kp, body.Node st) → void ⇥ protoc
     kp.locals.put(st.var, cuda_context.LocalInfo { kind ← when widened then "Widened" else "Value", value ← result, wide_ty ← wide_ty })
 }
 
-fn emit_stmt(mut cuda_context.KernelPrinter kp, int stmt_id) → void ⇥ protocol.EmitError {
+fn emit_stmt(mut cuda_context.KernelPrinter kp, signed stmt_id) → void ⇥ protocol.EmitError {
     let body.Node st ← kp.decoded.nodes[stmt_id]
 
     switch st.kind {
@@ -481,9 +481,9 @@ fn emit_stmt(mut cuda_context.KernelPrinter kp, int stmt_id) → void ⇥ protoc
             cuda_cells.store_policy(mut kp, addr, v, st.policy, st.policy_ranged, st.policy_lo, st.policy_hi)
         }
         case "If" {
-            let int cond_id ← st.children[0]
-            let list<int> then_s ← kp.decoded.nodes[st.children[1]].children
-            let list<int> else_s ← kp.decoded.nodes[st.children[2]].children
+            let signed cond_id ← st.children[0]
+            let list<signed> then_s ← kp.decoded.nodes[st.children[1]].children
+            let list<signed> else_s ← kp.decoded.nodes[st.children[2]].children
             let cuda_types.RegValue pred ← cuda_expr.emit_expr(mut kp, cond_id)
 
             if pred.ty ≢ "bool" {
@@ -524,13 +524,13 @@ fn emit_stmt(mut cuda_context.KernelPrinter kp, int stmt_id) → void ⇥ protoc
             kp.start_block(end)
         }
         case "For" {
-            let list<int> body_s ← kp.decoded.nodes[st.children[2]].children
+            let list<signed> body_s ← kp.decoded.nodes[st.children[2]].children
             cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
             counted_loop(mut kp, st.var, st.children[0], st.children[1], st.size_node, body_s)
             cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
         }
         case "Loop" {
-            let list<int> body_s ← kp.decoded.nodes[st.children[0]].children
+            let list<signed> body_s ← kp.decoded.nodes[st.children[0]].children
             cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
             let string head ← kp.label()
             let string exit ← kp.label()
@@ -643,7 +643,7 @@ fn emit_stmt(mut cuda_context.KernelPrinter kp, int stmt_id) → void ⇥ protoc
     }
 }
 
-fn counted_loop(mut cuda_context.KernelPrinter kp, int var_id, int from_id, int to_id, int step_wire, list<int> body_s) → void ⇥ protocol.EmitError {
+fn counted_loop(mut cuda_context.KernelPrinter kp, signed var_id, signed from_id, signed to_id, signed step_wire, list<signed> body_s) → void ⇥ protocol.EmitError {
     let cuda_types.RegValue from_v ← cuda_expr.emit_expr(mut kp, from_id)
     let cuda_types.RegValue to_v ← cuda_expr.emit_expr(mut kp, to_id)
 
@@ -667,7 +667,7 @@ fn counted_loop(mut cuda_context.KernelPrinter kp, int var_id, int from_id, int 
     let cuda_types.RegValue more ← kp.fresh("bool")
     kp.line("setp.lt.§ §, §, §;"(cuda_types.ty_suffix(from_v.ty), more.reg, counter.reg, to_v.reg))
     kp.line("@!§ bra §;"(more.reg, exit))
-    let map<int, cuda_context.LocalInfo> saved ← clone_locals(kp.locals)
+    let map<signed, cuda_context.LocalInfo> saved ← clone_locals(kp.locals)
     kp.locals.put(var_id, cuda_context.LocalInfo { kind ← "Value", value ← counter, wide_ty ← "" })
     let cuda_facts.FlowSnapshot snap ← cuda_facts.snapshot_flow(kp.facts)
     cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
@@ -682,7 +682,7 @@ fn counted_loop(mut cuda_context.KernelPrinter kp, int var_id, int from_id, int 
 }
 
 @ public {}
-fn print_stage(sexp.Tree tree, list<program.Scratch> scratch_decls, string tier, string determinism, int subgroup, program.Work kernel, program.Launch launch, body.Body decoded, string entry, string lane_window, cuda_context.PtxModule module) → PrintedStage ⇥ protocol.EmitError {
+fn print_stage(sexp.Tree tree, list<program.Scratch> scratch_decls, string tier, string determinism, signed subgroup, program.Work kernel, program.Launch launch, body.Body decoded, string entry, string lane_window, cuda_context.PtxModule module) → PrintedStage ⇥ protocol.EmitError {
     mut cuda_context.KernelPrinter kp ← cuda_context.new_kernel_printer(tree, scratch_decls, tier, determinism, subgroup, kernel, launch, decoded, entry, lane_window, module)
     emit_flow_block(mut kp, decoded.roots)
     let bool ends_ret ← decoded.roots.length() ≻ 0 and decoded.nodes[decoded.roots[decoded.roots.length() - 1]].kind ≡ "Return"

@@ -63,7 +63,7 @@ import from "norma:console"
 # (whitelist: lista/methodi-copiae.fab).
 
 main {
-    let _ res ← [1, 2, 3, 4, 5] ∷ list<int>
+    let _ res ← [1, 2, 3, 4, 5] ∷ list<signed>
     let _ addita ← res.added(6)
     let _ sectio ← res.slice(1, 4) ⊥ [0]
     let _ primaduo ← res.take(2) ⊥ [0]
@@ -78,10 +78,10 @@ main {
     console.out ⇇ "§\n"(omissaduo)
     console.out ⇇ "§\n"(inversa)
     console.out ⇇ "§\n"(ordinata)
-    let list<int> sectiofallax ← res.slice(1, 9) ⊥ [0]
-    let list<int> primafallax ← res.take(9) ⊥ [0]
-    let list<int> fenestra ← res[0 ‥ 2]
-    mut list<int> mutata ← res[0 ‥ 2]
+    let list<signed> sectiofallax ← res.slice(1, 9) ⊥ [0]
+    let list<signed> primafallax ← res.take(9) ⊥ [0]
+    let list<signed> fenestra ← res[0 ‥ 2]
+    mut list<signed> mutata ← res[0 ‥ 2]
     mutata[0] ← 99
     console.out ⇇ "§\n"(sectiofallax)
     console.out ⇇ "§\n"(primafallax)

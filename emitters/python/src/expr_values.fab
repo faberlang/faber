@@ -8,7 +8,7 @@ import from "./hir"
 import from "./state"
 
 @ public
-fn bounded_capacity(state.Emitter em, int type_atom) → int ⇥ string {
+fn bounded_capacity(state.Emitter em, signed type_atom) → signed ⇥ string {
     let _ node ← em.type_node(type_atom)
     let _ fields ← em.kids(node)
 
@@ -29,14 +29,14 @@ fn bounded_capacity(state.Emitter em, int type_atom) → int ⇥ string {
 }
 
 @ public
-fn capacity_guard(string val, int cap, string msg) → string ⇥ string {
+fn capacity_guard(string val, signed cap, string msg) → string ⇥ string {
     if cap ≺ 0 then throw "unsupported dynamic bounded capacity"
 
     return "(lambda _v: (_ for _ in ()).throw(_Failure(§, 65, 'ERR017')) if len(_v) > § else _v)(§)"(state.literal(msg), cap, val)
 }
 
 @ public
-fn guard_bounded_text_from(state.Emitter em, string src_tag, int target_atom, string rendered) → string ⇥ string {
+fn guard_bounded_text_from(state.Emitter em, string src_tag, signed target_atom, string rendered) → string ⇥ string {
     let _ dst_tag ← em.tag(em.type_node(target_atom))
 
     if dst_tag ≡ "bounded-ascii" {
@@ -59,12 +59,12 @@ fn guard_bounded_text_from(state.Emitter em, string src_tag, int target_atom, st
 }
 
 @ public
-fn guard_bounded_text(state.Emitter em, int target_atom, string rendered) → string ⇥ string {
+fn guard_bounded_text(state.Emitter em, signed target_atom, string rendered) → string ⇥ string {
     return guard_bounded_text_from(em, "", target_atom, rendered)
 }
 
 @ public
-fn byte_width_info(state.Emitter em, int type_atom) → list<string> ⇥ string {
+fn byte_width_info(state.Emitter em, signed type_atom) → list<string> ⇥ string {
     let _ node ← em.type_node(type_atom)
     let _ tag ← em.tag(node)
     let _ fields ← em.kids(node)
@@ -115,7 +115,7 @@ fn byte_width_info(state.Emitter em, int type_atom) → list<string> ⇥ string 
 }
 
 @ public
-fn decimal_word_store(state.Emitter em, int target, string expr_code, string context) → string ⇥ string {
+fn decimal_word_store(state.Emitter em, signed target, string expr_code, string context) → string ⇥ string {
     let _ node ← em.type_node(target)
     let _ tag ← em.tag(node)
 
@@ -149,7 +149,7 @@ fn decimal_word_store(state.Emitter em, int target, string expr_code, string con
 }
 
 @ public
-fn bits_width(state.Emitter em, int type_atom) → int {
+fn bits_width(state.Emitter em, signed type_atom) → signed {
     let _ node ← em.type_node(type_atom)
     let _ fields ← em.kids(node)
 
@@ -169,7 +169,7 @@ fn bits_width(state.Emitter em, int type_atom) → int {
 }
 
 @ public
-fn bits_text_encoding(int width) → string {
+fn bits_text_encoding(signed width) → string {
     if width ≡ 8 then return "utf-8"
 
     if width ≡ 16 then return "utf-16-le"
@@ -180,8 +180,8 @@ fn bits_text_encoding(int width) → string {
 }
 
 @ public
-fn vec_mat_elem(state.Emitter em, int type_atom) → string ⇥ string {
-    mut int ty ← em.type_node(type_atom)
+fn vec_mat_elem(state.Emitter em, signed type_atom) → string ⇥ string {
+    mut signed ty ← em.type_node(type_atom)
 
     if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
 
@@ -215,8 +215,8 @@ fn vec_mat_elem(state.Emitter em, int type_atom) → string ⇥ string {
 }
 
 @ public
-fn vec_dim(state.Emitter em, int type_atom) → int ⇥ string {
-    mut int ty ← em.type_node(type_atom)
+fn vec_dim(state.Emitter em, signed type_atom) → signed ⇥ string {
+    mut signed ty ← em.type_node(type_atom)
 
     if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
 
@@ -243,8 +243,8 @@ fn vec_dim(state.Emitter em, int type_atom) → int ⇥ string {
 }
 
 @ public
-fn mat_dims(state.Emitter em, int type_atom) → list<int> ⇥ string {
-    mut int ty ← em.type_node(type_atom)
+fn mat_dims(state.Emitter em, signed type_atom) → list<signed> ⇥ string {
+    mut signed ty ← em.type_node(type_atom)
 
     if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
 
@@ -263,7 +263,7 @@ fn mat_dims(state.Emitter em, int type_atom) → list<int> ⇥ string {
 
     if em.tag(tuple_node) ≢ "tuple" or dims.length() ≢ 3 then throw "unsupported matrix shape"
 
-    mut list<int> out ← []
+    mut list<signed> out ← []
 
     for range 1 ‥ 3 let i {
         let _ d ← hir.parse_int_atom(em.tree, dims[i])
@@ -311,7 +311,7 @@ fn elem_zero(string el) → string {
 }
 
 @ public
-fn elem_bit_width(state.Emitter em, int elem_atom) → int {
+fn elem_bit_width(state.Emitter em, signed elem_atom) → signed {
     let _ node ← em.type_node(elem_atom)
     let _ tag ← em.tag(node)
     let _ fields ← em.kids(node)
@@ -355,7 +355,7 @@ fn elem_bit_width(state.Emitter em, int elem_atom) → int {
 }
 
 @ public
-fn elem_is_signed(state.Emitter em, int elem_atom) → bool {
+fn elem_is_signed(state.Emitter em, signed elem_atom) → bool {
     let _ node ← em.type_node(elem_atom)
     let _ tag ← em.tag(node)
     let _ fields ← em.kids(node)
@@ -374,12 +374,12 @@ fn elem_is_signed(state.Emitter em, int elem_atom) → bool {
 }
 
 @ public
-fn is_bits_tag(state.Emitter em, int elem_atom) → bool {
+fn is_bits_tag(state.Emitter em, signed elem_atom) → bool {
     return em.tag(em.type_node(elem_atom)) ≡ "bits"
 }
 
 @ public
-fn list_elem_expr(state.Emitter em, int src_atom, int dst_atom) → string ⇥ string {
+fn list_elem_expr(state.Emitter em, signed src_atom, signed dst_atom) → string ⇥ string {
     let _ src_ty ← em.type_name(hir.parse_int_atom(em.tree, src_atom))
     let _ dst_ty ← em.type_name(hir.parse_int_atom(em.tree, dst_atom))
     let _ src_node ← em.type_node(src_atom)
@@ -514,7 +514,7 @@ fn list_elem_expr(state.Emitter em, int src_atom, int dst_atom) → string ⇥ s
 }
 
 @ public
-fn nonzero_float_literal(state.Emitter em, int node) → bool {
+fn nonzero_float_literal(state.Emitter em, signed node) → bool {
     let _ ks ← em.kids(node)
 
     if em.tag(node) ≢ "expression" or ks.length() ≺ 5 then return false
@@ -539,7 +539,7 @@ fn nonzero_float_literal(state.Emitter em, int node) → bool {
 }
 
 @ public
-fn exact_float_expr(state.Emitter em, int node) → string ⇥ string {
+fn exact_float_expr(state.Emitter em, signed node) → string ⇥ string {
     let _ ks ← em.kids(node)
 
     if em.tag(node) ≢ "expression" or ks.length() ≺ 5 then return ""
@@ -595,7 +595,7 @@ fn exact_float_expr(state.Emitter em, int node) → string ⇥ string {
 }
 
 @ public
-fn expr_operand_type(state.Emitter em, int node) → string {
+fn expr_operand_type(state.Emitter em, signed node) → string {
     let _ ty ← em.operand_type(node)
 
     if ty ≢ "" then return ty
@@ -604,7 +604,7 @@ fn expr_operand_type(state.Emitter em, int node) → string {
 
     if ks.length() ≺ 4 then return ""
 
-    mut int tn ← em.type_node(ks[3])
+    mut signed tn ← em.type_node(ks[3])
 
     if em.tag(tn) ≡ "ref" and em.kids(tn).length() ≡ 3 then tn ← em.type_node(em.kids(tn)[2])
 
@@ -614,28 +614,28 @@ fn expr_operand_type(state.Emitter em, int node) → string {
 }
 
 @ public
-fn tensor_elem(state.Emitter em, int type_atom) → string ⇥ string {
+fn tensor_elem(state.Emitter em, signed type_atom) → string ⇥ string {
     return em.tensor_element(type_atom)
 }
 
 @ public
-fn tensor_dims(state.Emitter em, int type_atom) → list<string> ⇥ string {
+fn tensor_dims(state.Emitter em, signed type_atom) → list<string> ⇥ string {
     return em.dimensions(type_atom)
 }
 
 @ public
-fn tensor_shape_str(state.Emitter em, int type_atom) → string ⇥ string {
+fn tensor_shape_str(state.Emitter em, signed type_atom) → string ⇥ string {
     let _ dims ← tensor_dims(em, type_atom)
     return "[§]"(dims.join(", "))
 }
 
 @ public
-fn is_modular_operand(state.Emitter em, int expr_node) → bool {
+fn is_modular_operand(state.Emitter em, signed expr_node) → bool {
     let _ ks ← em.kids(expr_node)
 
     if ks.length() ≺ 4 then return false
 
-    mut int ty ← em.type_node(ks[3])
+    mut signed ty ← em.type_node(ks[3])
 
     if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
 
@@ -643,7 +643,7 @@ fn is_modular_operand(state.Emitter em, int expr_node) → bool {
 }
 
 @ public
-fn is_modular_expr(state.Emitter em, int expr_node) → bool {
+fn is_modular_expr(state.Emitter em, signed expr_node) → bool {
     if is_modular_operand(em, expr_node) then return true
 
     let _ ks ← em.kids(expr_node)
@@ -665,7 +665,7 @@ fn is_modular_expr(state.Emitter em, int expr_node) → bool {
 }
 
 @ public
-fn integer_op(state.Emitter em, int result, string op, string left, string right, bool modular_div) → string ⇥ string {
+fn integer_op(state.Emitter em, signed result, string op, string left, string right, bool modular_div) → string ⇥ string {
     let _ ty ← em.type_node(result)
     let _ kind ← em.tag(ty)
 
@@ -798,8 +798,8 @@ fn text_lit(string raw) → string ⇥ string {
 }
 
 @ public
-fn find_struct_fields(state.Emitter em, int target_atom) → list<int> {
-    mut int ty ← em.type_node(target_atom)
+fn find_struct_fields(state.Emitter em, signed target_atom) → list<signed> {
+    mut signed ty ← em.type_node(target_atom)
 
     if em.tag(ty) ≡ "applied" {
         let _ applied ← em.kids(ty)
@@ -841,7 +841,7 @@ fn find_struct_fields(state.Emitter em, int target_atom) → list<int> {
 }
 
 @ public
-fn natural_default_expr(state.Emitter em, int type_atom, string ctx, int depth) → string ⇥ string {
+fn natural_default_expr(state.Emitter em, signed type_atom, string ctx, signed depth) → string ⇥ string {
     let _ ty ← em.type_name(hir.parse_int_atom(em.tree, type_atom))
 
     if ["int", "ranged-int", "witness-ranged-int"].contains(ty) then return "0"
@@ -876,7 +876,7 @@ fn natural_default_expr(state.Emitter em, int type_atom, string ctx, int depth) 
 }
 
 @ public
-fn contains_value_type(state.Emitter em, int type_atom, int depth coalesce 0) → bool {
+fn contains_value_type(state.Emitter em, signed type_atom, signed depth coalesce 0) → bool {
     if depth ≽ 6 then return false
 
     let _ ty_node ← em.type_node(type_atom)
@@ -938,7 +938,7 @@ fn find_trapped_variants(state.Emitter em) → list<string> ⇥ string {
 }
 
 @ public
-fn unbox_value_expr(state.Emitter em, int target_atom, string var_expr, string ctx, int depth coalesce 0) → string ⇥ string {
+fn unbox_value_expr(state.Emitter em, signed target_atom, string var_expr, string ctx, signed depth coalesce 0) → string ⇥ string {
     let _ target ← hir.parse_int_atom(em.tree, target_atom)
     let _ dst_node ← em.type_node(target_atom)
     let _ dst_tag ← em.tag(dst_node)
@@ -1058,7 +1058,7 @@ fn value_show_expr(string expr, string words) → string {
 }
 
 @ public
-fn json_value(state.Emitter em, int node) → string ⇥ string {
+fn json_value(state.Emitter em, signed node) → string ⇥ string {
     let _ tag ← em.tag(node)
     let _ kids ← em.kids(node)
 
@@ -1133,7 +1133,7 @@ fn json_value(state.Emitter em, int node) → string ⇥ string {
     throw "unsupported json literal " + tag
 }
 
-fn find_struct_decl(state.Emitter em, int type_atom) → int {
+fn find_struct_decl(state.Emitter em, signed type_atom) → signed {
     let _ tnode ← hir.resolve_alias_node(em.tree, em.types, hir.parse_int_atom(em.tree, type_atom))
     let _ tks ← em.kids(tnode)
 
@@ -1164,7 +1164,7 @@ fn find_struct_decl(state.Emitter em, int type_atom) → int {
     return -1
 }
 
-fn json_field_wire_name(state.Emitter em, int anns_node, string default_name) → string {
+fn json_field_wire_name(state.Emitter em, signed anns_node, string default_name) → string {
     if hir.is_nil(em.tree, anns_node) or em.tag(anns_node) ≢ "annotations" then return default_name
 
     let _ anns ← em.kids(anns_node)
@@ -1202,7 +1202,7 @@ fn json_field_wire_name(state.Emitter em, int anns_node, string default_name) �
     return default_name
 }
 
-fn json_encode_field_expr(state.Emitter em, int type_atom, string var_expr, int depth) → string ⇥ string {
+fn json_encode_field_expr(state.Emitter em, signed type_atom, string var_expr, signed depth) → string ⇥ string {
     if depth ≻ 8 then return var_expr
 
     let _ tnode ← hir.resolve_alias_node(em.tree, em.types, hir.parse_int_atom(em.tree, type_atom))
@@ -1242,7 +1242,7 @@ fn json_encode_field_expr(state.Emitter em, int type_atom, string var_expr, int 
 }
 
 @ public
-fn json_encode_struct(state.Emitter em, int type_atom, string src_expr, int depth coalesce 0) → string ⇥ string {
+fn json_encode_struct(state.Emitter em, signed type_atom, string src_expr, signed depth coalesce 0) → string ⇥ string {
     let _ sdecl ← find_struct_decl(em, type_atom)
 
     if sdecl ≺ 0 then return ""
@@ -1268,7 +1268,7 @@ fn json_encode_struct(state.Emitter em, int type_atom, string src_expr, int dept
     return "(lambda _o: {§})(§)"(pairs.join(", "), src_expr)
 }
 
-fn json_decode_field_expr(state.Emitter em, int type_atom, string var_expr, string ctx, int depth) → string ⇥ string {
+fn json_decode_field_expr(state.Emitter em, signed type_atom, string var_expr, string ctx, signed depth) → string ⇥ string {
     if depth ≻ 8 then return var_expr
 
     let _ tnode ← hir.resolve_alias_node(em.tree, em.types, hir.parse_int_atom(em.tree, type_atom))
@@ -1335,7 +1335,7 @@ fn json_decode_field_expr(state.Emitter em, int type_atom, string var_expr, stri
 }
 
 @ public
-fn json_decode_struct(state.Emitter em, int type_atom, string src_expr, string ctx, int depth coalesce 0) → string ⇥ string {
+fn json_decode_struct(state.Emitter em, signed type_atom, string src_expr, string ctx, signed depth coalesce 0) → string ⇥ string {
     let _ sdecl ← find_struct_decl(em, type_atom)
 
     if sdecl ≺ 0 then return ""
@@ -1367,7 +1367,7 @@ fn json_decode_struct(state.Emitter em, int type_atom, string src_expr, string c
     return "(lambda _j: _Object(§, {§}, §) if isinstance(_j, dict) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(state.literal(owner), pairs.join(", "), state.literal(label), src_expr)
 }
 
-fn find_binding_name_in(state.Emitter em, int node, int target_def) → string {
+fn find_binding_name_in(state.Emitter em, signed node, signed target_def) → string {
     if target_def ≺ 0 or hir.is_nil(em.tree, node) then return ""
 
     let _ tag ← em.tag(node)
@@ -1387,7 +1387,7 @@ fn find_binding_name_in(state.Emitter em, int node, int target_def) → string {
 }
 
 @ public
-fn find_shadowed_namespace(state.Emitter em, int target_def, string operation) → string {
+fn find_shadowed_namespace(state.Emitter em, signed target_def, string operation) → string {
     if target_def ≺ 0 then return ""
 
     let _ mod_node ← hir.find_child_by_tag(em.tree, em.tree.root, "module")
@@ -1439,7 +1439,7 @@ fn find_shadowed_namespace(state.Emitter em, int target_def, string operation) �
 }
 
 @ public
-fn find_enum_ordering(state.Emitter em, int expr_id) → string ⇥ string {
+fn find_enum_ordering(state.Emitter em, signed expr_id) → string ⇥ string {
     let _ tep ← hir.find_child_by_tag(em.tree, em.tree.root, "tensor-edge-policies")
 
     if tep ≺ 0 then return ""
@@ -1486,7 +1486,7 @@ fn is_seq_type(string ty) → bool {
 }
 
 @ public
-fn float_round_custom(int exp_bits, int mant_bits, string expr) → string {
+fn float_round_custom(signed exp_bits, signed mant_bits, string expr) → string {
     let _ bias ← (1 ⇐ (exp_bits - 1)) - 1
     let _ max_exp ← (1 ⇐ exp_bits) - 1 - bias
     let _ min_exp ← 1 - bias
@@ -1495,8 +1495,8 @@ fn float_round_custom(int exp_bits, int mant_bits, string expr) → string {
 }
 
 @ public
-fn complex_elem(state.Emitter em, int type_atom) → string ⇥ string {
-    mut int ty ← em.type_node(type_atom)
+fn complex_elem(state.Emitter em, signed type_atom) → string ⇥ string {
+    mut signed ty ← em.type_node(type_atom)
 
     if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
 
@@ -1528,8 +1528,8 @@ fn complex_elem(state.Emitter em, int type_atom) → string ⇥ string {
 }
 
 @ public
-fn complex_is_narrow(state.Emitter em, int type_atom) → bool {
-    mut int ty ← em.type_node(type_atom)
+fn complex_is_narrow(state.Emitter em, signed type_atom) → bool {
+    mut signed ty ← em.type_node(type_atom)
 
     if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
 
@@ -1577,8 +1577,8 @@ fn complex_wrap(string el, string expr) → string {
         let _ sp ← el.split(":")
 
         if sp.length() ≡ 3 {
-            let _ eb ← sp[1] ↦ int ⊥ 0
-            let _ mb ← sp[2] ↦ int ⊥ 0
+            let _ eb ← sp[1] ↦ signed ⊥ 0
+            let _ mb ← sp[2] ↦ signed ⊥ 0
 
             if eb ≻ 0 and mb ≽ 0 then return "(lambda _z: complex(§, §))(§)"(float_round_custom(eb, mb, "_z.real"), float_round_custom(eb, mb, "_z.imag"), expr)
         }

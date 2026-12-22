@@ -9,7 +9,7 @@ use crate::driver::{Config, ModuleCompileRequest, Session};
 use crate::test_support::diagnostic_arg_eq;
 
 const SOURCE: &str =
-    "functio f(lista<numerus, magnitudo 1…∞> a) → lista<numerus, magnitudo 1…∞> { redde a }\nincipit {\n}\n";
+    "functio f(lista<signatus, magnitudo 1…∞> a) → lista<signatus, magnitudo 1…∞> { redde a }\nincipit {\n}\n";
 
 fn compile_source(target: Target) -> crate::CompileResult {
     let session = Session::new(

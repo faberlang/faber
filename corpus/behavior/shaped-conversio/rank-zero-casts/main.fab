@@ -16,10 +16,10 @@ main {
     let tensor<float, []> g ← f ↠ float
     let tensor<i32, []> h ← g ↠ i32 via trunc
     console.out ⇇ "§\n"(h.length())
-    let list<int> values ← [7, -2]
-    let tensor<int, [2]> backed ← values ↦ tensor<int, [2]>
+    let list<signed> values ← [7, -2]
+    let tensor<signed, [2]> backed ← values ↦ tensor<signed, [2]>
     let tensor<float, [2]> converted ← backed ↠ float
-    let tensor<int, [2]> restored ← converted ↠ int via trunc
+    let tensor<signed, [2]> restored ← converted ↠ signed via trunc
     console.out ⇇ "§\n"(restored[0] + restored[1])
 }
 

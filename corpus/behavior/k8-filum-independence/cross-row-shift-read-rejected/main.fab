@@ -8,8 +8,8 @@ diagnostics = ["E0884"]
 # read sits one row down is a neighbor read and stays refused.
 
 incipit {
-    varia tensor<numerus, [3]> rows ← vacua
-    varia tensor<numerus, [3, 4]> scratch ← vacua
+    varia tensor<signatus, [3]> rows ← vacua
+    varia tensor<signatus, [3, 4]> scratch ← vacua
 
     itera ex rows apud [i] filum lane sit row {
         itera ante 3 sit j {

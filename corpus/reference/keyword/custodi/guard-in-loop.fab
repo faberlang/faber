@@ -45,7 +45,7 @@ import from "norma:console"
 #   ok
 #   8
 
-fn f(int a, string s) → string {
+fn f(signed a, string s) → string {
     guard {
         if a ≺ 0 {
             return "neg"
@@ -58,8 +58,8 @@ fn f(int a, string s) → string {
     return "ok"
 }
 
-fn g(int a) → int {
-    mut int t ← 0
+fn g(signed a) → signed {
+    mut signed t ← 0
 
     for exclusive a let i {
         guard {

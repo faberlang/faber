@@ -15,4 +15,4 @@ diagnostic = "E0987"
 check_only = true
 
 +++ faber
-fn inspect(mut int x) readonly → int { return x }
+fn inspect(mut signed x) readonly → signed { return x }

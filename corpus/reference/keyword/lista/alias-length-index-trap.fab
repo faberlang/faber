@@ -40,13 +40,13 @@ import from "norma:console"
 # See also: lista, alias-on-bind, range-index-oob
 # =============================================================================
 
-fn shrink(mut list<int> zs) → void {
+fn shrink(mut list<signed> zs) → void {
     zs.remove_last()
 }
 
 main {
-    mut list<int> ys ← [1, 2, 3]
-    let list<int> xs ← ys
+    mut list<signed> ys ← [1, 2, 3]
+    let list<signed> xs ← ys
 
     for exclusive xs.length() let i {
         shrink(mut ys)

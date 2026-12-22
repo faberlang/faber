@@ -9,13 +9,13 @@ import from "norma:console"
 
 main {
     let bool flag ← true
-    let int ∪ none present ← when flag then (reduce via max exclusive 0) else (reduce via sum exclusive 3)
+    let signed ∪ none present ← when flag then (reduce via max exclusive 0) else (reduce via sum exclusive 3)
     console.out ⇇ "§\n"(present)
 
-    let int ∪ none absent ← when false then (reduce via max exclusive 0) else (reduce via sum exclusive 3)
+    let signed ∪ none absent ← when false then (reduce via max exclusive 0) else (reduce via sum exclusive 3)
     console.out ⇇ "§\n"(absent)
 
-    let int ∪ none both ← when false then (reduce via max exclusive 0) else (reduce via min exclusive 0)
+    let signed ∪ none both ← when false then (reduce via max exclusive 0) else (reduce via min exclusive 0)
     console.out ⇇ "§\n"(both)
 }
 

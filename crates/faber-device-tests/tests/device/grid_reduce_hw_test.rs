@@ -46,11 +46,11 @@ fn mx<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [4]> out) → voi
 }
 
 @ cli "c4-grid-reduce-sync"
-@ operand int rows
-@ operand int cols
+@ operand signed rows
+@ operand signed cols
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
+    let signed rows ← args.rows
+    let signed cols ← args.cols
     let size R ← rows
     let size C ← cols
     mut tensor<f32, [R, C]> src ← tf32[R, C] {}
@@ -261,7 +261,7 @@ fn scale2(tensor<f32, [1]> src, mut tensor<f32, [1]> out) → void {
 
 main args argv {
     let string arg ← argv.get(0) coalesce "1"
-    let int n ← arg ↦ int ⊥ 1
+    let signed n ← arg ↦ signed ⊥ 1
     let size N ← n
     mut tensor<f32, [N]> t ← tf32[N] {}
     for range 0‥N let i {
@@ -499,8 +499,8 @@ fn grouped<size H, size W>(tensor<f32, [H, W]> x, tensor<u8, [H, W]> codes, mut 
 }
 
 main args argv {
-    let int h ← (argv.get(0) coalesce "1") ↦ int ⊥ 1
-    let int w ← (argv.get(1) coalesce "1") ↦ int ⊥ 1
+    let signed h ← (argv.get(0) coalesce "1") ↦ signed ⊥ 1
+    let signed w ← (argv.get(1) coalesce "1") ↦ signed ⊥ 1
     let size H ← h
     let size W ← w
     mut tensor<f32, [H, W]> x ← tf32[H, W] {}

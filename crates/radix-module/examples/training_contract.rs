@@ -228,7 +228,7 @@ fn check_scale(session: &Session, count: usize) -> Result<(), String> {
         }
         write!(&mut source, "p{index:05}: record<w: tensor<f32, [2]>>").map_err(|err| err.to_string())?;
     }
-    source.push_str(">, step: int>\nfn inspect(Model model) → int { return model.step }\n");
+    source.push_str(">, step: int>\nfn inspect(Model model) → signed { return model.step }\n");
     let start = Instant::now();
     let mut unit = analyze(session, "generated-training-scale.fab", &source)?;
     let analysis_ms = start.elapsed().as_secs_f64() * 1_000.0;

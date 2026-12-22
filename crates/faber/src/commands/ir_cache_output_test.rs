@@ -760,7 +760,7 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     // Run 10: input source file change invalidates both IR and output cache.
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\nmain {\n  let int x ← 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\nmain {\n  let signed x ← 1\n}\n",
     )
     .unwrap();
     let out10 = dir.path().join("out10");

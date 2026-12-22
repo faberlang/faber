@@ -88,11 +88,11 @@ fn a_wrapped_numeric_target_with_a_hint_is_rejected_as_the_wrapper() {
     // N7d: the wrapped numeric spelling is retired whole, so the wrapper
     // diagnostic fires first; no hint diagnostic follows on the recovered type.
     for source in [
-        "sit _ n ← s ↦ numerus<u32, hex>",
-        "sit _ n ← s ↦ numerus<u32, Bits>",
+        "sit _ n ← s ↦ signatus<u32, hex>",
+        "sit _ n ← s ↦ signatus<u32, Bits>",
         "sit _ n ← s ↦ fractus<f64, Bits>",
-        "sit _ n ← s ↦ numerus<u32, hex> ⊥ 0",
-        "sit _ n ← s ↦ numerus<u32, _>",
+        "sit _ n ← s ↦ signatus<u32, hex> ⊥ 0",
+        "sit _ n ← s ↦ signatus<u32, _>",
     ] {
         crate::test_support::assert_parse_error_id_la(
             source,
@@ -176,7 +176,7 @@ fn via_after_a_type_argument_target_keeps_the_type_arguments() {
 #[test]
 fn via_stays_an_identifier_outside_the_clause() {
     let result = parse_ok_la(
-        "sit _ via ← 4\nsit _ next ← via + 1\nfunctio f(numerus via) → numerus {\n    redde via\n}\n",
+        "sit _ via ← 4\nsit _ next ← via + 1\nfunctio f(signatus via) → signatus {\n    redde via\n}\n",
     );
     let next = initializer(&result, 1);
     let ExprKind::Binary(binary) = &next.kind else {
@@ -189,7 +189,7 @@ fn via_stays_an_identifier_outside_the_clause() {
 fn a_statement_starting_with_via_after_a_conversion_is_a_new_statement() {
     // The clause is claimed only on the conversion's own line, so a following
     // line that begins with the identifier `via` does not join the conversion.
-    let result = parse_ok_la("sit _ k ← s ↦ numerus\nsit _ via ← k\n");
+    let result = parse_ok_la("sit _ k ← s ↦ signatus\nsit _ via ← k\n");
     let conversion = conversion(initializer(&result, 0));
     assert!(conversion.via.is_none());
     let program = result.program.as_ref().expect("program");
@@ -198,7 +198,7 @@ fn a_statement_starting_with_via_after_a_conversion_is_a_new_statement() {
 
 #[test]
 fn a_via_call_after_a_conversion_line_is_a_new_statement() {
-    let result = parse_ok_la("sit _ k ← s ↦ numerus\nvia(k)\n");
+    let result = parse_ok_la("sit _ k ← s ↦ signatus\nvia(k)\n");
     let conversion = conversion(initializer(&result, 0));
     assert!(conversion.via.is_none());
     let program = result.program.as_ref().expect("program");

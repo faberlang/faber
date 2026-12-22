@@ -15,7 +15,7 @@ numbers = "@demo/numbers"
 import from "norma:console"
 
 @ answer 'numbers:float-or-text'
-fn reply(int value) → float ∪ string {
+fn reply(signed value) → float ∪ string {
     if value ≺ 0 then return "127"
 
     return value ↦ float

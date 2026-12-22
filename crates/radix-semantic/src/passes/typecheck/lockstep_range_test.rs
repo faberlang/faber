@@ -168,7 +168,7 @@ fn mixed_range_and_list_keeps_length_diagnostic() {
 #[test]
 fn interval_valued_collection_lockstep_remains_refused() {
     crate::test_support::assert_rejects_with_id_la(
-        "incipit { sit intervallum<numerus> r ← 0 ‥ 3
+        "incipit { sit intervallum<signatus> r ← 0 ‥ 3
  itera ex r cum r sit a cum b { } }",
         radix_diagnostics::DiagnosticId::ForLoopSourceNotIterable,
     );
@@ -413,7 +413,7 @@ fn lockstep_english_mixed_later_axis_reports_exact_large_count() {
 /// unchanged for the eventual target; other targets keep the named refusal.
 #[test]
 fn dynamic_mixed_tensor_range_reductions_are_guarded_or_refused_by_name() {
-    let source = "fn probe(tensor<int, [2]> a, int n) → int { return reduce via sum from a with exclusive n let x with i { return x + i } }\nmain {}";
+    let source = "fn probe(tensor<signed, [2]> a, signed n) → signed { return reduce via sum from a with exclusive n let x with i { return x + i } }\nmain {}";
     let admitted = [
         Target::HirC,
         Target::HirFaber,
@@ -480,7 +480,8 @@ fn mixed_tensor_range_reduction_mismatch_reports_authored_lengths() {
             "0",
         ),
     ] {
-        let source = format!("fn probe(tensor<int, [2]> a) → int {{ return {head} }}\nmain {{}}");
+        let source =
+            format!("fn probe(tensor<signed, [2]> a) → signed {{ return {head} }}\nmain {{}}");
         for target in [
             Target::HirRust,
             Target::HirC,
@@ -523,9 +524,9 @@ fn lockstep_invalid_step_precedes_static_mismatch_in_pipeline() {
         "incipit { itera ante 2 cum ante 3 cum ante 0 per 0 sit a cum b cum c { } }",
         "incipit { nota reducta via summa ante 2 cum ante 3 cum ante 0 per 0 sit a cum b cum c { redde a } }",
         "incipit { itera ante 2 cum ante 3 cum ante 0 per (1 - 1) sit a cum b cum c { } }",
-        "incipit { varia numerus k ← 0
+        "incipit { varia signatus k ← 0
  itera ante 2 cum ante 3 cum ante 0 per k sit a cum b cum c { } }",
-        "incipit { varia numerus k ← 0
+        "incipit { varia signatus k ← 0
  nota reducta via summa ante 2 cum ante 3 cum ante 0 per k sit a cum b cum c { redde a } }",
     ] {
         let result = crate::test_support::analyze_source_for_target_la(source, Target::MirClif);
@@ -546,8 +547,8 @@ fn lockstep_invalid_step_precedes_static_mismatch_in_pipeline() {
 #[test]
 fn mixed_range_lengths_follow_written_direction() {
     for dynamic in [
-        "functio walk(lista<numerus> xs, numerus n) → vacuum { itera ab n ‥ 0 cum xs sit i cum x { } }",
-        "functio walk(lista<numerus> xs, numerus n) → vacuum { itera ex xs cum 0 ‥ n sit x cum i { } }",
+        "functio walk(lista<signatus> xs, signatus n) → vacuum { itera ab n ‥ 0 cum xs sit i cum x { } }",
+        "functio walk(lista<signatus> xs, signatus n) → vacuum { itera ex xs cum 0 ‥ n sit x cum i { } }",
     ] {
         for target in [Target::MirAmd, Target::MirMetal] {
             let result = crate::test_support::analyze_source_for_target_la(dynamic, target);
@@ -582,7 +583,7 @@ fn mixed_range_lengths_follow_written_direction() {
             "incipit { itera ex [1, 2, 3] cum 1 … 3 sit x cum i { } }",
             "incipit { itera ab 0 … 10 per 5 cum [1, 2, 3] sit i cum x { } }",
             "incipit { itera ex [1, 2, 3] cum -3 ‥ 0 sit x cum i { } }",
-            "incipit { sit lista<numerus> xs ← [] itera ante -3 cum xs sit i cum x { } }",
+            "incipit { sit lista<signatus> xs ← [] itera ante -3 cum xs sit i cum x { } }",
         ] {
             let result = crate::test_support::analyze_source_for_target_la(source, target);
             assert!(result.success(), "{target:?}: {:?}", result.diagnostics);
@@ -683,14 +684,14 @@ fn lockstep_written_direction_lengths_in_pipeline() {
         "incipit { itera retro 0 ‥ 3 cum ante 3 sit a cum b { } }",
         "incipit { itera ab 3 … 3 cum usque 0 sit a cum b { } }",
         "incipit { itera ante -1 cum ante 0 sit a cum b { } }",
-        "functio t() → numerus { redde reducta via summa retro 0 … 10 per 5 cum ante 3 sit x cum y { redde x + y } }",
+        "functio t() → signatus { redde reducta via summa retro 0 … 10 per 5 cum ante 3 sit x cum y { redde x + y } }",
     ] {
         let result = crate::test_support::analyze_source_for_target_la(source, Target::MirClif);
         assert!(result.success(), "{source}: {:?}", result.diagnostics);
     }
     for source in [
         "incipit { itera ex [1, 2] cum [1, 2, 3] cum retro 0 ‥ 0 per 0 sit a cum b cum c { } }",
-        "incipit { varia numerus k ← 0 itera ex [1, 2] cum [1, 2, 3] cum retro 0 ‥ 0 per k sit a cum b cum c { } }",
+        "incipit { varia signatus k ← 0 itera ex [1, 2] cum [1, 2, 3] cum retro 0 ‥ 0 per k sit a cum b cum c { } }",
         "incipit { nota reducta via summa ante 2 cum ante 3 cum retro 0 ‥ 0 per 0 sit a cum b cum c { redde a } }",
     ] {
         let result = crate::test_support::analyze_source_for_target_la(source, Target::MirClif);
@@ -715,7 +716,7 @@ fn wide_mixed_tensor_range_reductions() {
                 ),
             ] {
                 let source = format!(
-                    "fn probe(tensor<int, [2]> a) → int {{ return reduce via sum {head} }}\nmain {{}}"
+                    "fn probe(tensor<signed, [2]> a) → signed {{ return reduce via sum {head} }}\nmain {{}}"
                 );
                 let mut config = crate::PassConfig::for_target(target);
                 config.locale_pack = Some(
@@ -740,7 +741,7 @@ fn wide_mixed_tensor_range_reductions() {
                 assert_eq!(args, [("expected", expected), ("actual", actual)]);
             }
         }
-        for carrier in ["i128", "u64", "u128", "int", "i64", "u32"] {
+        for carrier in ["i128", "u64", "u128", "signed", "i64", "u32"] {
             for head in [
                 "from a with exclusive n let x with i { return x }",
                 "exclusive n with a let i with x { return x }",
@@ -748,7 +749,7 @@ fn wide_mixed_tensor_range_reductions() {
                 "from a with exclusive n step n let x with i { return x }",
             ] {
                 let source = format!(
-                    "fn probe(tensor<int, [2]> a, {carrier} n) → int {{ return reduce via sum {head} }}\nmain {{}}"
+                    "fn probe(tensor<signed, [2]> a, {carrier} n) → signed {{ return reduce via sum {head} }}\nmain {{}}"
                 );
                 let mut config = crate::PassConfig::for_target(target);
                 config.locale_pack = Some(
@@ -813,7 +814,7 @@ fn descending_joined_reduction_lengths_follow_runtime_direction() {
         ("from a with 5 ‥ 1 step 2", "2", "2"),
     ] {
         let source = format!(
-            "fn probe(tensor<int, [2]> a) → int {{ return reduce via sum {head} let x with i {{ return x + i }} }} main {{}}"
+            "fn probe(tensor<signed, [2]> a) → signed {{ return reduce via sum {head} let x with i {{ return x + i }} }} main {{}}"
         );
         let result = crate::test_support::analyze_source_with_config(&source, config());
         if expected == actual {

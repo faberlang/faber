@@ -7,6 +7,6 @@ diagnostics = ["E0972"]
 importa ex "norma:console"
 
 incipit {
-sit numerus a ← -9223372036854775809
+sit signatus a ← -9223372036854775809
 console.out ⇇ "§\n"( a)
 }

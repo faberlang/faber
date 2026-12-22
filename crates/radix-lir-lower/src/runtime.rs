@@ -2435,7 +2435,7 @@ impl FnLowerer<'_> {
         match self.types.get(peeled) {
             Type::Primitive(Primitive::None) => Some(VALOR_CLASS_NIHIL),
             Type::Primitive(Primitive::Bool) => Some(VALOR_CLASS_BIVALENS),
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
             | Type::SizedNumeric(Primitive::Int, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_) => Some(VALOR_CLASS_NUMERUS),

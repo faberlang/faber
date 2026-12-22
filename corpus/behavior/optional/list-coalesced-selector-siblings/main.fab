@@ -7,19 +7,19 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fallback() → list<int> {
+fn fallback() → list<signed> {
     return [7]
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ys ← [2]
-    mut list<int> ∪ none view ← when false then xs else ys
-    mut list<int> first ← view coalesce fallback()
+    mut list<signed> xs ← [1]
+    mut list<signed> ys ← [2]
+    mut list<signed> ∪ none view ← when false then xs else ys
+    mut list<signed> first ← view coalesce fallback()
     view ← when true then xs else ys
-    mut list<int> second ← view coalesce fallback()
-    mut list<int> third ← view coalesce fallback()
-    let list<int> ∪ none peer ← third
+    mut list<signed> second ← view coalesce fallback()
+    mut list<signed> third ← view coalesce fallback()
+    let list<signed> ∪ none peer ← third
     first.append(3)
     console.out ⇇ "§\n"(xs.length())
     console.out ⇇ "§\n"(ys.length())

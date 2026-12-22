@@ -9,13 +9,13 @@ import from "norma:console"
 
 const set<string> EXPLICIT = ["a", "b", "a"] ↦ set<string>
 const set<string> DIRECT = ["x", "y"]
-const set<int> EMPTY = []
+const set<signed> EMPTY = []
 
 fn has_key(string k) → bool {
     return k ∈ EXPLICIT
 }
 
-fn count_via_ref(ref set<string> s) → int {
+fn count_via_ref(ref set<string> s) → signed {
     return s.length()
 }
 
@@ -29,7 +29,7 @@ main {
     console.out ⇇ "§\n"(EMPTY.length())
     console.out ⇇ "§\n"(EMPTY.is_empty())
     console.out ⇇ "§\n"(count_via_ref(EXPLICIT))
-    mut int total_len ← 0
+    mut signed total_len ← 0
 
     for from EXPLICIT let item {
         total_len ← total_len + item.length()

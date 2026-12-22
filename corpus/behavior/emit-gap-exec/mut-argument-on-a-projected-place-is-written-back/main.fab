@@ -11,25 +11,25 @@ import from "norma:console"
 # A `mut` argument that is a list element or a field changes the value stored
 # there.
 class Holder {
-    mut list<int> xs = [1, 2, 3]
+    mut list<signed> xs = [1, 2, 3]
 }
 
-fn five(mut int n) → void {
+fn five(mut signed n) → void {
     n ← 5
 }
 
-fn first(mut list<int> xs) → void {
+fn first(mut list<signed> xs) → void {
     xs[0] ← 7
 }
 
 main {
-    mut list<int> xs ← [1, 2, 3]
+    mut list<signed> xs ← [1, 2, 3]
     five(mut xs[1])
     console.out ⇇ "§\n"(xs)
     mut Holder h ← Holder {}
     first(mut h.xs)
     console.out ⇇ "§\n"(h.xs)
-    mut list<list<int>> rows ← [[1], [2]]
+    mut list<list<signed>> rows ← [[1], [2]]
     first(mut rows[1])
     console.out ⇇ "§\n"(rows)
 }

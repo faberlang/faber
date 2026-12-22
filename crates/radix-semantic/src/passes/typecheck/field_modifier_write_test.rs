@@ -20,10 +20,10 @@ use crate::test_support;
 
 const PUNCTUM: &str = "\
 genus Punctum {
-    sit numerus x
-    varia numerus y
-    varia numerus w
-    sit lista<numerus> xs
+    sit signatus x
+    varia signatus y
+    varia signatus w
+    sit lista<signatus> xs
 }
 
 ";
@@ -57,7 +57,7 @@ fn place_write_through_constant_field_is_rejected_like_the_binding_form() {
     );
     test_support::assert_rejects_with_id_and_args_la(
         concat!(
-            "genus Intus {\n    varia numerus y\n}\n\n",
+            "genus Intus {\n    varia signatus y\n}\n\n",
             "genus Foris {\n    sit Intus intus\n}\n\n",
             "incipit {\n    varia Foris f ← Foris { intus = Intus { y = 1 } }\n    f.intus.y ← 2\n}",
         ),
@@ -174,13 +174,13 @@ fn imported_constant_field_reassignment_is_rejected() {
 fn mut_argument_through_constant_field_is_rejected() {
     let decls = "\
 genus Cap {
-    sit numerus x
-    varia numerus y
-    sit lista<numerus> xs
-    varia lista<numerus> ys
+    sit signatus x
+    varia signatus y
+    sit lista<signatus> xs
+    varia lista<signatus> ys
 }
 
-functio bump(in numerus n) → vacuum {
+functio bump(in signatus n) → vacuum {
     n ← 9
 }
 ";
@@ -207,15 +207,15 @@ functio bump(in numerus n) → vacuum {
 fn overlapping_mut_arguments_through_a_literal_field_are_rejected() {
     let decls = "\
 genus Cap {
-    varia numerus y
-    varia numerus w
+    varia signatus y
+    varia signatus w
 }
 
-functio duo(in numerus a, in numerus b) → vacuum {
+functio duo(in signatus a, in signatus b) → vacuum {
     a ← b
 }
 
-functio pair(varia Cap c, in numerus n) → vacuum {
+functio pair(varia Cap c, in signatus n) → vacuum {
     c.y ← n
 }
 ";

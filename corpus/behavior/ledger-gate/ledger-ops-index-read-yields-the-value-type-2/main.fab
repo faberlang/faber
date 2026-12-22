@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio f(tabulae<textus, numerus> l) → vacuum {
-    sit numerus v ← l["a"]
+functio f(tabulae<textus, signatus> l) → vacuum {
+    sit signatus v ← l["a"]
     console.out ⇇ "§\n"(v)
 }

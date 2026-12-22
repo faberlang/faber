@@ -10,11 +10,11 @@ import from "norma:console"
 # A named function passed as an argument is a callable value the callee invokes:
 # a plain `(int) → int` parameter, and a failable `(int) → int ⇥ string`
 # parameter whose error the callee catches.
-fn twice(int x) → int {
+fn twice(signed x) → signed {
     return x * 2
 }
 
-fn checked(int x) → int ⇥ string {
+fn checked(signed x) → signed ⇥ string {
     if x ≺ 0 {
         throw "negative"
     }
@@ -22,11 +22,11 @@ fn checked(int x) → int ⇥ string {
     return x + 1
 }
 
-fn apply((int) → int f, int x) → int {
+fn apply((signed) → signed f, signed x) → signed {
     return f(x)
 }
 
-fn apply_checked((int) → int ⇥ string f, int x) → int {
+fn apply_checked((signed) → signed ⇥ string f, signed x) → signed {
     do {
         return f(x)
     }

@@ -6,6 +6,6 @@ importar desde "norma:console"
 
 # Fault: text literal bound to a number-typed binding (SEM010).
 inicio {
-  sea entero tipo_erróneo ← "hola"
+  sea signado tipo_erróneo ← "hola"
   console.out ⇇ "§\n"( tipo_erróneo)
 }

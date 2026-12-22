@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1392"]
 
 +++ faber
-functio relabel(numerus n) → fractus {
+functio relabel(signatus n) → fractus {
     redde n ∷ fractus
 }

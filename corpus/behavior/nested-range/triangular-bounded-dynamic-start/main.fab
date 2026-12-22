@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int bodies ← 4
+    let signed bodies ← 4
 
     for exclusive bodies let i {
         for range i + 1 ‥ bodies let j {

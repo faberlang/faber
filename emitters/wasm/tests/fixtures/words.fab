@@ -8,7 +8,7 @@ main {
     let b8 value ← 192
     let wrapping<u32> x ← 4294967295
     let wrapping<u64> y ← 18446744073709551615
-    let int too_big ← 259
+    let signed too_big ← 259
     console.write_line("§"(∼ value))
     console.write_line("§"(x + 2))
     console.write_line("§"(x ⇒ 31))

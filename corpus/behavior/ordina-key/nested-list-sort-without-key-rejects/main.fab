@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 incipit {
-    varia lista<lista<numerus>> xss ← [[2, 1], [1]]
+    varia lista<lista<signatus>> xss ← [[2, 1], [1]]
     xss.ordina()
 }

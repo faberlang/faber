@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1502"]
 
 +++ faber
-genus P { varia numerus x = 0 }
+genus P { varia signatus x = 0 }
 functio f(lista<P> ps) {
     itera ex ps sit q { q.x ← 7 }
 }

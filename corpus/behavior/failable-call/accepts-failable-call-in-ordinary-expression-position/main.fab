@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio fail() → numerus ⇥ textus {
+functio fail() → signatus ⇥ textus {
     iace "bad"
 }
 
-functio caller() → numerus ⇥ textus {
+functio caller() → signatus ⇥ textus {
     redde fail()
 }

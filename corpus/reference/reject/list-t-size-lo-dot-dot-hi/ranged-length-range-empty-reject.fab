@@ -33,6 +33,6 @@ import from "norma:console"
 #   • Writing 4‥4 for exactly four; write 4…4, or list<int, [4]>.
 
 main {
-    let list<int, [4 ‥ 4]> xs ← [1, 2, 3, 4]
+    let list<signed, [4 ‥ 4]> xs ← [1, 2, 3, 4]
     console.out ⇇ "§\n"(xs)
 }

@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Tab {
-    const list<int> D = [4, 5]
+    const list<signed> D = [4, 5]
 }
 
 main {

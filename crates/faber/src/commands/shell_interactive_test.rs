@@ -91,10 +91,10 @@ fn strip_markdown_fences_handles_fenced_and_plain_snippets() {
         "main {\n    print \"hi\"\n}\n"
     );
 
-    let plain_fence = "```\r\nlet int x ← 1\r\nprint x\r\n```";
+    let plain_fence = "```\r\nlet signed x ← 1\r\nprint x\r\n```";
     assert_eq!(
         strip_markdown_fences(plain_fence),
-        "let int x ← 1\nprint x\n"
+        "let signed x ← 1\nprint x\n"
     );
 
     let four_ticks = "````fab\nprint \"nested ``` ok\"\n````";
@@ -114,7 +114,7 @@ fn strip_markdown_fences_handles_fenced_and_plain_snippets() {
 fn classify_snippet_distinguishes_wrap_raw_and_test_only_across_locales() {
     // Bare English statements wrap in `main`.
     assert_eq!(
-        classify_snippet("let int x ← 2 + 3\nprint x\n", "en"),
+        classify_snippet("let signed x ← 2 + 3\nprint x\n", "en"),
         PasteMode::Wrap
     );
     assert_eq!(
@@ -140,7 +140,7 @@ fn classify_snippet_distinguishes_wrap_raw_and_test_only_across_locales() {
     );
     assert_eq!(
         classify_snippet(
-            "fn double(int x) → int {\n    return x * 2\n}\nmain {\n    print double(2)\n}\n",
+            "fn double(signed x) → signed {\n    return x * 2\n}\nmain {\n    print double(2)\n}\n",
             "en"
         ),
         PasteMode::Raw
@@ -165,7 +165,7 @@ fn classify_snippet_distinguishes_wrap_raw_and_test_only_across_locales() {
     // Test-only snippets auto-dispatch to `faber test`.
     assert_eq!(
         classify_snippet(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn add(int a, int b) → int {\n    return a + b\n}\n\n+++ faber test\ntest \"add\" {\n    assert add(1, 2) ≡ 3\n}\n",
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn add(signed a, signed b) → signed {\n    return a + b\n}\n\n+++ faber test\ntest \"add\" {\n    assert add(1, 2) ≡ 3\n}\n",
             "en"
         ),
         PasteMode::TestOnly
@@ -216,7 +216,7 @@ fn prepare_test_source_prepends_locale_header_only_when_needed() {
         prepare_test_source("proba \"a\" {\n    adfirma verum\n}\n", "la"),
         "+++ toml\nlocale = \"la\"\n\n+++ faber\nproba \"a\" {\n    adfirma verum\n}\n"
     );
-    let structured_no_header = "+++ faber\n@ publica\nfunctio f() → numerus { redde 1 }\n\n+++ faber test\nproba \"f\" { adfirma f() ≡ 1 }\n";
+    let structured_no_header = "+++ faber\n@ publica\nfunctio f() → signatus { redde 1 }\n\n+++ faber test\nproba \"f\" { adfirma f() ≡ 1 }\n";
     assert_eq!(
         prepare_test_source(structured_no_header, "la"),
         format!("+++ toml\nlocale = \"la\"\n\n{structured_no_header}")
@@ -233,7 +233,7 @@ fn prepare_test_source_prepends_locale_header_only_when_needed() {
         prepare_test_source(shebang_without_locale, "la"),
         "#!/usr/bin/env fsh\n+++ toml\nlocale = \"la\"\n\n+++ faber test\nproba \"a\" { adfirma verum }\n"
     );
-    let implicit_with_test = "@ publica\nfunctio f() → numerus { redde 1 }\n\n+++ faber test\nproba \"f\" { adfirma f() ≡ 1 }\n";
+    let implicit_with_test = "@ publica\nfunctio f() → signatus { redde 1 }\n\n+++ faber test\nproba \"f\" { adfirma f() ≡ 1 }\n";
     assert_eq!(
         prepare_test_source(implicit_with_test, "la"),
         format!("+++ toml\nlocale = \"la\"\n\n+++ faber\n{implicit_with_test}")
@@ -291,8 +291,9 @@ fn paste_decoder_handles_chunked_bracketed_paste_utf8_and_editing() {
     let mut stream = Vec::new();
     // 1. Bracketed paste with Unicode glyphs, CRLF, and a non-end escape sequence inside.
     stream.extend_from_slice(PASTE_START);
-    stream
-        .extend_from_slice("let int x ← 42\r\nprint \"→ \x1b[31m≡\x1b[0m\"\rprint «ok»".as_bytes());
+    stream.extend_from_slice(
+        "let signed x ← 42\r\nprint \"→ \x1b[31m≡\x1b[0m\"\rprint «ok»".as_bytes(),
+    );
     stream.extend_from_slice(PASTE_END);
     // 2. Typed command with arrow key (ignored) + backspace over multi-byte char + Enter.
     stream.extend_from_slice(b":loca\x1b[A\xc3\xa9\x7fle la\r\n");
@@ -310,7 +311,7 @@ fn paste_decoder_handles_chunked_bracketed_paste_utf8_and_editing() {
         decoder
             .read_event(&mut reader, Some(&mut echo))
             .expect("paste event"),
-        InputEvent::Paste("let int x ← 42\nprint \"→ \x1b[31m≡\x1b[0m\"\nprint «ok»".to_owned())
+        InputEvent::Paste("let signed x ← 42\nprint \"→ \x1b[31m≡\x1b[0m\"\nprint «ok»".to_owned())
     );
     assert_eq!(
         decoder
@@ -342,17 +343,17 @@ fn interactive_session_paste_rerun_save_test_locale_and_manual_paste() {
 
     // 1. Pasting fenced bare statements strips fences and runs wrapped in `en`.
     let step = session.handle_event(
-        InputEvent::Paste("```faber\nlet int n ← 7\nprint n\n```".to_owned()),
+        InputEvent::Paste("```faber\nlet signed n ← 7\nprint n\n```".to_owned()),
         &mut out,
         &mut err,
         &mut runner,
     );
     assert_eq!(step, SessionStep::Continue);
-    assert_eq!(session.last_snippet(), Some("let int n ← 7\nprint n\n"));
+    assert_eq!(session.last_snippet(), Some("let signed n ← 7\nprint n\n"));
     assert_eq!(
         runner.calls.last(),
         Some(&RecordedCall::Snippet {
-            source: "let int n ← 7\nprint n\n".to_owned(),
+            source: "let signed n ← 7\nprint n\n".to_owned(),
             mode: PasteMode::Wrap,
             locale_override: Some("en".to_owned()),
             args: Vec::new(),
@@ -370,7 +371,7 @@ fn interactive_session_paste_rerun_save_test_locale_and_manual_paste() {
     assert_eq!(
         runner.calls.last(),
         Some(&RecordedCall::Snippet {
-            source: "let int n ← 7\nprint n\n".to_owned(),
+            source: "let signed n ← 7\nprint n\n".to_owned(),
             mode: PasteMode::Wrap,
             locale_override: Some("en".to_owned()),
             args: vec![

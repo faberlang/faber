@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn marked(int start) generator → int {
+fn marked(signed start) generator → signed {
     console.out ⇇ "before\n"
     yield start
     console.out ⇇ "between\n"
@@ -16,12 +16,12 @@ fn marked(int start) generator → int {
     console.out ⇇ "after\n"
 }
 
-fn pure() generator → int {
+fn pure() generator → signed {
     yield 1
     yield 2
 }
 
-fn argument() → int {
+fn argument() → signed {
     console.out ⇇ "argument\n"
     return 1
 }
@@ -70,7 +70,7 @@ main {
         console.out ⇇ "§\n"(n)
     }
 
-    let list<int> collected ← marked(1) ↦ list<int>
+    let list<signed> collected ← marked(1) ↦ list<signed>
     console.out ⇇ "collected §\n"(collected.length())
 }
 

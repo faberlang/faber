@@ -6,7 +6,7 @@ diagnostics = ["E1069"]
 importa ex "norma:console"
 
 incipit {
-    fixum numerus a = 10000000000000
+    fixum signatus a = 10000000000000
     sit u8 x ← a * a * a
     console.out ⇇ "§\n"(x)
 }

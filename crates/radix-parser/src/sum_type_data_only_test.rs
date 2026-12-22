@@ -23,15 +23,15 @@ fn assert_single_issue(source: &str, id: radix_diagnostics::DiagnosticId) {
 #[test]
 fn function_inside_ordo_is_sum_type_function() {
     assert_single_issue(
-        "ordo Color {\n    rubrum,\n    functio f() → numerus { redde 1 }\n}\n",
+        "ordo Color {\n    rubrum,\n    functio f() → signatus { redde 1 }\n}\n",
         radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
     assert_single_issue(
-        "ordo Color {\n    functio f() → numerus { redde 1 }\n    rubrum\n}\n",
+        "ordo Color {\n    functio f() → signatus { redde 1 }\n    rubrum\n}\n",
         radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
     assert_single_issue(
-        "ordo Color {\n    rubrum\n    functio f() → numerus { redde 1 }\n}\n",
+        "ordo Color {\n    rubrum\n    functio f() → signatus { redde 1 }\n}\n",
         radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
     assert_single_issue(
@@ -79,7 +79,7 @@ fn implet_on_sum_type_header_is_sum_type_implements() {
 #[test]
 fn recovery_resumes_after_the_rejected_member() {
     let result = parse_program_la(
-        "ordo Color {\n    rubrum,\n    functio f() → numerus { redde 1 }\n}\nfunctio g() → numerus { redde 2 }\n",
+        "ordo Color {\n    rubrum,\n    functio f() → signatus { redde 1 }\n}\nfunctio g() → signatus { redde 2 }\n",
     );
     assert_eq!(result.errors.len(), 1, "got {:?}", result.errors);
     let program = result.program.expect("program");

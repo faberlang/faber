@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus Punctum {
-    varia numerus x
+    varia signatus x
 }
 
 functio f(de Punctum p, Punctum q) → vacuum {

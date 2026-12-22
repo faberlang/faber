@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Cache { let int n }
+class Cache { let signed n }
 
 fn put(mut Cache ∪ none a) → void {
     a ← Cache { n = 7 }

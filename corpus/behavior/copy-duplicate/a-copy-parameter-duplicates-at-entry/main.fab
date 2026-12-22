@@ -10,14 +10,14 @@ import from "norma:console"
 
 # A `copy` parameter is a deep duplicate at entry: the callee's append never
 # reaches the caller's list.
-fn take(copy list<int> xs) → int {
-    mut list<int> fresh ← xs
+fn take(copy list<signed> xs) → signed {
+    mut list<signed> fresh ← xs
     fresh.append(5)
     return fresh.length()
 }
 
 main {
-    let list<int> a ← [1, 2]
+    let list<signed> a ← [1, 2]
     console.out ⇇ "§\n"(take(copy a))
     console.out ⇇ "§\n"(a.length())
 }

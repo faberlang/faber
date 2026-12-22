@@ -59,15 +59,15 @@ fn is_assign_op(string word) → bool {
     return word ≡ "←" or word ≡ "=" or word ≡ "+=" or word ≡ "-=" or word ≡ "*=" or word ≡ "/=" or word ≡ "%="
 }
 
-fn brace_delta_outside_literals(string line) → int {
+fn brace_delta_outside_literals(string line) → signed {
     ref list<b8> bs ← line.bytes()
-    mut int delta ← 0
-    mut int quote ← 0
+    mut signed delta ← 0
+    mut signed quote ← 0
     mut bool in_guil ← false
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ bs.length() {
-        let int b ← (bs[i] ↦ u8) ↦ int
+        let signed b ← (bs[i] ↦ u8) ↦ signed
 
         if in_guil {
             if b ≡ 92 and i + 1 ≺ bs.length() {
@@ -76,9 +76,9 @@ fn brace_delta_outside_literals(string line) → int {
             }
 
             if b ≡ 0xC2 and i + 1 ≺ bs.length() {
-                let int ni ← i + 1
+                let signed ni ← i + 1
 
-                if ((bs[ni] ↦ u8) ↦ int) ≡ 0xBB {
+                if ((bs[ni] ↦ u8) ↦ signed) ≡ 0xBB {
                     in_guil ← false
                     i ← i + 2
                     continue
@@ -106,9 +106,9 @@ fn brace_delta_outside_literals(string line) → int {
         if b ≡ 35 then break
 
         if b ≡ 0xC2 and i + 1 ≺ bs.length() {
-            let int ni ← i + 1
+            let signed ni ← i + 1
 
-            if ((bs[ni] ↦ u8) ↦ int) ≡ 0xAB {
+            if ((bs[ni] ↦ u8) ↦ signed) ≡ 0xAB {
                 in_guil ← true
                 i ← i + 2
                 continue
@@ -138,7 +138,7 @@ fn normalize_block_blank_lines(list<string> body_lines) → list<string> {
     mut list<string> out ← []
     mut list<bool> seen_stmt ← [false]
     mut list<bool> last_block ← [false]
-    mut int depth ← 0
+    mut signed depth ← 0
 
     for from body_lines let raw {
         let string trimmed ← raw.trim()
@@ -147,7 +147,7 @@ fn normalize_block_blank_lines(list<string> body_lines) → list<string> {
 
         if trimmed.starts_with("}") {
             out.append(raw)
-            let int d ← brace_delta_outside_literals(trimmed)
+            let signed d ← brace_delta_outside_literals(trimmed)
             depth ← depth + d
 
             if depth ≺ 0 {
@@ -184,10 +184,10 @@ fn normalize_block_blank_lines(list<string> body_lines) → list<string> {
             last_block[depth] ← is_block
         }
 
-        let int d ← brace_delta_outside_literals(trimmed)
+        let signed d ← brace_delta_outside_literals(trimmed)
 
         if d ≻ 0 {
-            mut int k ← 0
+            mut signed k ← 0
 
             for ∞ while k ≺ d {
                 depth ↑
@@ -270,9 +270,9 @@ fn has_module_qualifier(string text, string mod_name) → bool {
 
     if ¬ text.contains(needle) then return false
 
-    let int nlen ← needle.length()
-    let int tlen ← text.length()
-    mut int pos ← 0
+    let signed nlen ← needle.length()
+    let signed tlen ← text.length()
+    mut signed pos ← 0
 
     for ∞ while pos + nlen ≼ tlen {
         let string seg ← text.slice(pos, pos + nlen) ⊥ ""
@@ -599,12 +599,12 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 }
 
 @ public
-fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, bool prefer_multi_module) → EmitUnitResult {
+fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<signed> root_fun_ids, bool prefer_multi_module) → EmitUnitResult {
     return emit_lowered_unit_with_provider(mut cenv, root_fun_ids, prefer_multi_module, "")
 }
 
 @ public
-fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, bool prefer_multi_module, string library_provider) → EmitUnitResult {
+fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<signed> root_fun_ids, bool prefer_multi_module, string library_provider) → EmitUnitResult {
     let bool use_prov ← library_provider.length() ≻ 0
     let string alias_prefix ← when use_prov then (library_provider.replace("-", "_") + "_") else ""
     let string types_alias ← when use_prov then (alias_prefix + "types") else "types"
@@ -620,7 +620,7 @@ fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> r
             mut list<string> msegs ← []
 
             if segs.length() ≻ 2 {
-                mut int si ← 1
+                mut signed si ← 1
 
                 for ∞ while si ≺ segs.length() - 1 {
                     let string s ← segs[si]
@@ -658,7 +658,7 @@ fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> r
                 mut list<string> msegs ← []
 
                 if segs.length() ≻ 2 {
-                    mut int si ← 1
+                    mut signed si ← 1
 
                     for ∞ while si ≺ segs.length() - 1 {
                         let string s ← segs[si]
@@ -756,7 +756,7 @@ fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> r
 }
 
 @ public
-fn build_item_name_table(body_lower.CoreLowerEnv cenv, list<int> root_fun_ids) → naming.ItemNameTable {
+fn build_item_name_table(body_lower.CoreLowerEnv cenv, list<signed> root_fun_ids) → naming.ItemNameTable {
     mut map<string, bool> is_root ← empty
 
     for from root_fun_ids let fid {

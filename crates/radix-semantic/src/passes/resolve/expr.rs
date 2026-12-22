@@ -898,7 +898,13 @@ fn resolve_est_type_target(
     }
     let handled = match &ty.kind {
         TypeExprKind::Named(name, params) if params.is_empty() => {
-            check_est_named_value_target(resolver, interner, name, errors)
+            if ty.builtin_head.is_some_and(|head| {
+                radix_types::BuiltinTypeHead::from_syntax(head).is_resolvable_builtin_head()
+            }) {
+                false
+            } else {
+                check_est_named_value_target(resolver, interner, name, errors)
+            }
         }
         TypeExprKind::Qualified(path, params) if params.is_empty() => {
             check_est_qualified_value_target(resolver, path, errors)

@@ -7,18 +7,18 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fallback() → list<int> {
+fn fallback() → list<signed> {
     console.out ⇇ "§\n"("fallback")
     return [7, 8, 9]
 }
 
-fn choose(list<int> ∪ none value) → list<int> {
+fn choose(list<signed> ∪ none value) → list<signed> {
     return value coalesce fallback()
 }
 
 main {
-    let list<int> ∪ none present ← [1, 2]
-    let list<int> ∪ none absent ← null
+    let list<signed> ∪ none present ← [1, 2]
+    let list<signed> ∪ none absent ← null
     console.out ⇇ "§\n"(choose(present).length())
     console.out ⇇ "§\n"(choose(absent).length())
     console.out ⇇ "§\n"(choose(present).length())

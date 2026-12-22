@@ -31,7 +31,7 @@ import from "norma:console"
 #   • Repeating a member while widening a list: write `[par, impar, tertius]`,
 #     never `[par, impar, par]`.
 
-fn tag<via P ∈ [par, impar, par] = par>(int x) → int {
+fn tag<via P ∈ [par, impar, par] = par>(signed x) → signed {
     return x
 }
 

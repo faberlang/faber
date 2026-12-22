@@ -8,7 +8,7 @@ import from "norma:console"
 # elif chains, early returns, nested loops, a ternary, and calls inside
 # conditions.
 
-fn classify(int n) → int {
+fn classify(signed n) → signed {
     if n ≺ 0 then return -1
     elif n ≡ 0 then return 0
     elif n ≺ 10 then return 1
@@ -27,7 +27,7 @@ main {
     }
 
     console.print("§"(classify(40)))
-    mut int pairs ← 0
+    mut signed pairs ← 0
 
     for exclusive 4 let a {
         for range a ‥ 4 let b {

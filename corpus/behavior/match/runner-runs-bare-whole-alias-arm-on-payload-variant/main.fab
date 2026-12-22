@@ -10,12 +10,12 @@ import from "norma:console"
 
 union Ev {
     Hit {
-        int vis
+        signed vis
     },
     Quiet
 }
 
-fn describe(Ev e) → int {
+fn describe(Ev e) → signed {
     match e {
         case Hit as whole {
             return 1
@@ -26,7 +26,7 @@ fn describe(Ev e) → int {
     }
 }
 
-fn decompose(Ev e) → int {
+fn decompose(Ev e) → signed {
     match e {
         case Hit let vis {
             return vis

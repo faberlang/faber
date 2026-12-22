@@ -1114,7 +1114,7 @@ fn scoped_libraries_with_same_package_name_coexist_under_owner_dirs() {
     let mut transport = MemoryTransport::new();
 
     for (owner, value) in [("foo", 11), ("bar", 29)] {
-        let math_src = format!("@ public\nfn value() → int {{ return {value} }}\n");
+        let math_src = format!("@ public\nfn value() → signed {{ return {value} }}\n");
         let archive = build_tar_gz(&[
             (
                 "util-1.0.0/faber.toml",

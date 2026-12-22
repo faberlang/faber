@@ -37,7 +37,7 @@ main {
     let value version_val ← value.get(doc, "version")
     let value id_val ← value.find(doc, "id")
     let string name ↤ name_val ⊥ "missing"
-    let int version ↤ version_val ⊥ 0
+    let signed version ↤ version_val ⊥ 0
     let string id ↤ id_val ⊥ "missing"
 
     do {

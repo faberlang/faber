@@ -48,7 +48,7 @@ fn expect_error(errors: &[SemanticError], id: DiagnosticId, expected_args: &[(&s
 
 fn lora(annotations: &str) -> String {
     format!(
-        "{annotations}\nfunctio loss(tf32[2] a, tf32[2] b, numerus n) → tf32[2] {{\n    redde a ⊙ b\n}}\n"
+        "{annotations}\nfunctio loss(tf32[2] a, tf32[2] b, signatus n) → tf32[2] {{\n    redde a ⊙ b\n}}\n"
     )
 }
 

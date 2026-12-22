@@ -40,7 +40,7 @@ import from "norma:console" let { print }
 main {
     print("hello")
     print("§"(8.0.cbrt()))
-    let int n ← 3
+    let signed n ← 3
     print("§"(n * 2))
 }
 

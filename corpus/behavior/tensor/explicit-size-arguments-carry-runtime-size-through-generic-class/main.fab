@@ -36,7 +36,7 @@ fn vec<size N>(list<b8> raw, tensor<f32, [N]> shape) → tensor<f32, [N]> ⇥ st
     }
 }
 
-fn load<size D, size F>(list<b8> v, list<b8> m, tensor<f32, [D]> dw, tensor<f32, [F]> fw, int layers) → Weights<size D, size F> ⇥ string {
+fn load<size D, size F>(list<b8> v, list<b8> m, tensor<f32, [D]> dw, tensor<f32, [F]> fw, signed layers) → Weights<size D, size F> ⇥ string {
     mut list<Layer<size D, size F>> ls ← []
 
     for exclusive layers let n {
@@ -46,7 +46,7 @@ fn load<size D, size F>(list<b8> v, list<b8> m, tensor<f32, [D]> dw, tensor<f32,
     return Weights<size D, size F> { out_norm = vec(v, dw), layers = ls }
 }
 
-fn serve(int d, int f, list<b8> v, list<b8> m) → void ⇥ string {
+fn serve(signed d, signed f, list<b8> v, list<b8> m) → void ⇥ string {
     let size D ← d
     let size F ← f
     let tensor<f32, [size D]> dw ← tf32[size D] {}

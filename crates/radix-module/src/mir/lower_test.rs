@@ -217,7 +217,7 @@ functio maior(d64 a, d64 b) → bivalens {
 fn lowers_decimal_integer_ordering_at_the_d64_scaled_carrier() {
     let dump = dump_source(
         r"
-functio maior(d64 a, numerus n) → bivalens {
+functio maior(d64 a, signatus n) → bivalens {
     redde a ≻ n
 }
 ",
@@ -269,7 +269,7 @@ functio exacta() → d64 {
 ",
     );
     assert!(
-        dump.contains("const int 9223372036854775807"),
+        dump.contains("const signed 9223372036854775807"),
         "the exact scaled carrier must reach MIR:\n{dump}"
     );
     assert!(
@@ -298,10 +298,10 @@ functio aequalis(d64 a, d64 b) → bivalens {
 fn queue_and_stack_methods_lower_to_core_collection_walkers() {
     let queue = dump_source(
         r"incipit {
-    varia queue<numerus> q ← vacua
+    varia queue<signatus> q ← vacua
     q.appende(1)
-    sit numerus ∪ nihil item ← q.decapita()
-    sit numerus size ← q.longitudo()
+    sit signatus ∪ nihil item ← q.decapita()
+    sit signatus size ← q.longitudo()
     nota item
     nota size
 }",
@@ -396,7 +396,7 @@ fn lowers_top_level_static_as_entry_prefix_local() {
     // representation.
     let dump = dump_source(
         r"
-fixum numerus age = 25
+fixum signatus age = 25
 
 incipit {
     nota age
@@ -405,7 +405,7 @@ incipit {
     );
 
     assert!(dump.contains("let _0: ty#1"));
-    assert!(dump.contains("_0 = const int 25: ty#1"));
+    assert!(dump.contains("_0 = const signed 25: ty#1"));
     assert!(dump.contains("runtime diagnostic nota(_0)"));
     assert!(!dump.contains("top-level const"));
 }
@@ -414,8 +414,8 @@ incipit {
 fn top_level_const_constant_lowers_like_the_static_including_the_hole() {
     // st1 R1/R2: `fixum T X = e` and `fixum _ X = e` at top level are the
     // same constant the `generis` spelling names; `_` infers the type.
-    let static_dump = dump_source("fixum numerus age = 25\n\nincipit {\n    nota age\n}\n");
-    for spelling in ["fixum numerus age = 25", "fixum _ age = 25"] {
+    let static_dump = dump_source("fixum signatus age = 25\n\nincipit {\n    nota age\n}\n");
+    for spelling in ["fixum signatus age = 25", "fixum _ age = 25"] {
         let dump = dump_source(&format!("{spelling}\n\nincipit {{\n    nota age\n}}\n"));
         assert_eq!(dump, static_dump, "{spelling}");
     }
@@ -426,16 +426,16 @@ fn lowers_top_level_static_paths_inside_functions() {
     // design note retired top-level `fixum`; the top-level equivalent is `generis`.
     let dump = dump_source(
         r"
-fixum numerus answer = 42
+fixum signatus answer = 42
 
-functio readAnswer() → numerus {
+functio readAnswer() → signatus {
     redde answer
 }
 ",
     );
 
     assert!(dump.contains("let _0: ty#1"));
-    assert!(dump.contains("_0 = const int 42: ty#1"));
+    assert!(dump.contains("_0 = const signed 42: ty#1"));
     assert!(dump.contains("return _0"));
     assert!(!dump.contains("path that does not resolve to a local value"));
 }
@@ -450,7 +450,7 @@ fn top_level_conversion_init_rejects_as_top_level_binding() {
     // There is no static equivalent for this fixture; assert the rejection.
     let session = Session::new(la_config().with_target(Target::HirTypeScript));
     let source = r#"
-sit numerus answer ↤ "42"
+sit signatus answer ↤ "42"
 
 incipit {
     nota answer
@@ -490,7 +490,7 @@ functio atomic_ops(varia atomic<i32> cell, i32 value) → bivalens {
 
 #[test]
 fn lowers_function_params_into_mir_params() {
-    let dump = dump_source("functio saluta(textus nomen, numerus aetas) {}");
+    let dump = dump_source("functio saluta(textus nomen, signatus aetas) {}");
 
     assert_eq!(
         dump,
@@ -511,7 +511,7 @@ function f0 -> ty#5 {
 
 #[test]
 fn lowers_function_params_as_mir_locals() {
-    let unit = analyze("functio saluta(textus nomen, numerus aetas) {}");
+    let unit = analyze("functio saluta(textus nomen, signatus aetas) {}");
     let program = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .map(|lowered| lowered.validated.into_parts().0)
         .expect("MIR lowering succeeds");
@@ -528,13 +528,13 @@ fn lowers_function_params_as_mir_locals() {
 #[test]
 fn scalar_mut_param_preserves_in_mode_through_mir_lowering() {
     let source = r#"
-functio duplica(varia numerus value) → vacuum {
+functio duplica(varia signatus value) → vacuum {
     value ← value * 2
 }
 
 incipit {
     nota "mutabile"
-    varia numerus value ← 3
+    varia signatus value ← 3
     duplica(varia value)
     nota value
     nota "salve"
@@ -562,13 +562,13 @@ fn scalar_mut_param_write_is_visible_to_the_caller() {
     use crate::mir::clif_harness_test::{ClifRunRequest, run_source_clif_jit};
 
     let source = r#"
-functio duplica(varia numerus value) → vacuum {
+functio duplica(varia signatus value) → vacuum {
     value ← value * 2
 }
 
 incipit {
     nota "mutabile"
-    varia numerus value ← 3
+    varia signatus value ← 3
     duplica(varia value)
     nota value
     nota "salve"
@@ -806,8 +806,8 @@ function f0 -> ty#3 {
 #[test]
 fn lowers_empty_to_empty_collection_aggregates() {
     let dump = dump_source(
-        r"functio inanes() → numerus {
-  sit lista<numerus> numeri ← vacua
+        r"functio inanes() → signatus {
+  sit lista<signatus> numeri ← vacua
   sit tabula<textus, numerus> pondera ← vacua
   sit copia<textus> nomina ← vacua
   redde 0
@@ -824,7 +824,7 @@ fn lowers_empty_to_empty_collection_aggregates() {
 #[test]
 fn lowers_tensor_empty_to_rank_zero_aggregate() {
     let dump = dump_source(
-        r"functio empty_tensor() → numerus {
+        r"functio empty_tensor() → signatus {
   sit tensor<f32, []> grid ← vacua
   redde 0
 }",
@@ -837,8 +837,8 @@ fn lowers_tensor_empty_to_rank_zero_aggregate() {
 fn lowers_class_method_calls_with_explicit_receiver_param() {
     let dump = dump_source(
         r"genus Capsa {
-  varia numerus n = 1
-  functio value() → numerus { redde ego.n }
+  varia signatus n = 1
+  functio value() → signatus { redde ego.n }
 }
 
 incipit {
@@ -873,13 +873,13 @@ fn lowers_coalesce_with_effectful_fallback_to_a_nil_branch() {
     // fallback must lower into its own block behind a nil check.
     let dump = dump_source(
         r"
-functio forte() → numerus ∪ nihil { redde nulla }
-functio latus() → numerus {
+functio forte() → signatus ∪ nihil { redde nulla }
+functio latus() → signatus {
     nota 1
     redde 9
 }
 incipit {
-  sit numerus x ← forte() vel latus()
+  sit signatus x ← forte() vel latus()
   nota x
 }",
     );
@@ -937,7 +937,7 @@ incipit {
 // object literals, a retired feature now that bare `{ }` is JSON value.
 #[test]
 fn materializes_constant_int_return_with_type() {
-    let dump = dump_source("functio unum() → numerus { redde 1 }");
+    let dump = dump_source("functio unum() → signatus { redde 1 }");
     assert_eq!(
         dump,
         "\
@@ -945,7 +945,7 @@ function f0 -> ty#1 {
   temps:
     %0: ty#1
   bb0:
-    %0 = const int 1: ty#1
+    %0 = const signed 1: ty#1
     return %0
 }
 "
@@ -992,7 +992,7 @@ functio log() → nihil {
 // ===========================================================================
 
 fn failable_function_dump_renders_alternate_exit_type() {
-    let dump = dump_source(r#"functio fail() → numerus ⇥ textus { iace "bad" }"#);
+    let dump = dump_source(r#"functio fail() → signatus ⇥ textus { iace "bad" }"#);
 
     assert!(dump.starts_with("function f0 -> ty#1 ⇥ ty#0 {\n"));
     assert!(dump.contains("  temps:\n    %0: ty#0\n"));
@@ -1003,7 +1003,7 @@ fn failable_function_dump_renders_alternate_exit_type() {
 #[test]
 fn lowers_throw_to_return_error() {
     let dump = dump_source(
-        r#"functio divide(numerus a, numerus b) → numerus ⇥ textus {
+        r#"functio divide(signatus a, signatus b) → signatus ⇥ textus {
   si b ≡ 0 ergo iace "division by zero"
   redde a / b
 }"#,
@@ -1020,10 +1020,10 @@ fn lowers_throw_to_return_error() {
 fn lowers_failable_call_in_alternate_exit_function_to_return_error_edge() {
     let dump = dump_source(
         r#"
-functio fail() → numerus ⇥ textus { iace "bad" }
+functio fail() → signatus ⇥ textus { iace "bad" }
 
-functio caller() → numerus ⇥ textus {
-    sit numerus x ← fail()
+functio caller() → signatus ⇥ textus {
+    sit signatus x ← fail()
     redde x + 1
 }
 "#,
@@ -1071,7 +1071,7 @@ fn lowers_mori_to_abort_runtime_call_and_unreachable() {
 
 #[test]
 fn lowers_params_and_local_reads_into_places() {
-    let dump = dump_source("functio idem(numerus n) → numerus { redde n }");
+    let dump = dump_source("functio idem(signatus n) → signatus { redde n }");
 
     assert_eq!(
         dump,
@@ -1090,7 +1090,7 @@ function f0 -> ty#1 {
 
 #[test]
 fn lowers_locals_assignment_and_binary_ops() {
-    let dump = dump_source("functio computa() → numerus { varia numerus x ← 1 x ← x + 2 redde x }");
+    let dump = dump_source("functio computa() → signatus { varia signatus x ← 1 x ← x + 2 redde x }");
 
     assert_eq!(
         dump,
@@ -1102,8 +1102,8 @@ function f0 -> ty#1 {
     %0: ty#1
     %1: ty#1
   bb0:
-    _0 = const int 1: ty#1
-    %0 = _0 + const int 2: ty#1
+    _0 = const signed 1: ty#1
+    %0 = _0 + const signed 2: ty#1
     %1 = runtime convert runtime ty#1 -> ty#1(%0) -> ty#1
     _0 = %1: ty#1
     return _0
@@ -1114,13 +1114,13 @@ function f0 -> ty#1 {
 
 #[test]
 fn lowers_postfix_increment_and_decrement() {
-    let dump = dump_source("functio computa() → numerus { varia numerus x ← 1 x ↑ x ↓ redde x }");
+    let dump = dump_source("functio computa() → signatus { varia signatus x ← 1 x ↑ x ↓ redde x }");
 
     // The successor lands through the slot's checked store (cap2, ruling 17).
-    assert!(dump.contains("%0 = _0 + const int 1: ty#1"));
+    assert!(dump.contains("%0 = _0 + const signed 1: ty#1"));
     assert!(dump.contains("%1 = runtime convert runtime ty#1 -> ty#1(%0) -> ty#1"));
     assert!(dump.contains("_0 = %1: ty#1"));
-    assert!(dump.contains("%2 = _0 - const int 1: ty#1"));
+    assert!(dump.contains("%2 = _0 - const signed 1: ty#1"));
     assert!(dump.contains("%3 = runtime convert runtime ty#1 -> ty#1(%2) -> ty#1"));
     assert!(dump.contains("_0 = %3: ty#1"));
 }
@@ -1128,8 +1128,8 @@ fn lowers_postfix_increment_and_decrement() {
 #[test]
 fn lowers_postfix_increment_evaluates_index_once() {
     let dump = dump_source(
-        r"functio f() → numerus { redde 0 }
-functio bump(varia lista<numerus> xs) {
+        r"functio f() → signatus { redde 0 }
+functio bump(varia lista<signatus> xs) {
   xs[f()] ↑
 }",
     );
@@ -1168,7 +1168,7 @@ function f0 -> ty#3 {
 fn lowers_canonical_predicate_replacements_to_mir_primitives() {
     let dump = dump_source(
         r"
-functio pred(numerus n, fractus f, bivalens flag, textus ∪ nihil maybe) → bivalens {
+functio pred(signatus n, fractus f, bivalens flag, textus ∪ nihil maybe) → bivalens {
     sit _ positive ← n ≻ 0
     sit _ negative ← f ≺ 0
     sit _ enabled ← flag ≡ verum
@@ -1179,8 +1179,8 @@ functio pred(numerus n, fractus f, bivalens flag, textus ∪ nihil maybe) → bi
 ",
     );
 
-    assert!(dump.contains("%0 = _0 > const int 0: ty#3"));
-    assert!(dump.contains("%1 = _1 < const int 0: ty#3"));
+    assert!(dump.contains("%0 = _0 > const signed 0: ty#3"));
+    assert!(dump.contains("%1 = _1 < const signed 0: ty#3"));
     assert!(dump.contains("%2 = _2 == const bool true: ty#3"));
     assert!(dump.contains("%3 = _2 == const bool false: ty#3"));
     assert!(dump.contains("%4 = is_nil _3: ty#3"));
@@ -1197,8 +1197,8 @@ fn lowers_is_type_check_to_runner_dispatched_variant_tag_intrinsic() {
     let dump = dump_source(
         r"
 functio check(valor v) → bivalens {
-    sit _ positive ← v ⊨ numerus
-    sit _ negative ← v ⊭ numerus
+    sit _ positive ← v ⊨ signatus
+    sit _ negative ← v ⊭ signatus
     redde positive et negative
 }
 ",
@@ -1209,12 +1209,12 @@ functio check(valor v) → bivalens {
     // est number lowers to a positive variant-tag type check
     assert!(
         dump.contains("type_check positive=true"),
-        "est numerus should lower to a positive type check"
+        "est signatus should lower to a positive type check"
     );
     // non est number lowers to a negated variant-tag type check
     assert!(
         dump.contains("type_check positive=false"),
-        "non est numerus should lower to a negated type check"
+        "non est signatus should lower to a negated type check"
     );
 }
 
@@ -1308,8 +1308,9 @@ fn lowers_copy_into_of_a_view_source_with_one_call() {
 
 #[test]
 fn lowers_direct_calls_to_definition_callees() {
-    let dump =
-        dump_source("functio duplex(numerus n) → numerus { redde n * 2 } functio usa() → numerus { redde duplex(4) }");
+    let dump = dump_source(
+        "functio duplex(signatus n) → signatus { redde n * 2 } functio usa() → signatus { redde duplex(4) }",
+    );
 
     assert_eq!(
         dump,
@@ -1323,7 +1324,7 @@ function f0 -> ty#1 {
     %0: ty#1
     %1: ty#1
   bb0:
-    %0 = _0 * const int 2: ty#1
+    %0 = _0 * const signed 2: ty#1
     %1 = runtime convert runtime ty#1 -> ty#1(%0) -> ty#1
     return %1
 }
@@ -1332,7 +1333,7 @@ function f1 -> ty#1 {
   temps:
     %0: ty#1
   bb0:
-    %0 = call def#4096(const int 4)
+    %0 = call def#4096(const signed 4)
     return %0
 }
 "
@@ -1377,7 +1378,7 @@ function f0 -> ty#5 {
 
 #[test]
 fn lowers_non_empty_entry_block_as_synthetic_function_body() {
-    let dump = dump_source(r"incipit { sit numerus n ← 1 + 2 }");
+    let dump = dump_source(r"incipit { sit signatus n ← 1 + 2 }");
 
     assert_eq!(
         dump,
@@ -1388,7 +1389,7 @@ function f0 -> ty#5 {
   temps:
     %0: ty#1
   bb0:
-    %0 = const int 1 + const int 2: ty#1
+    %0 = const signed 1 + const signed 2: ty#1
     _0 = %0: ty#1
     return
 }
@@ -1402,14 +1403,14 @@ fn lowers_main_exit_tail_as_int_returning_entry() {
 
     assert!(
         !dump.starts_with("function f0 -> ty#5"),
-        "an int exitus tail makes the entry non-vacuum; the dump must not open with the vacuum entry header:\n{dump}"
+        "an signed exitus tail makes the entry non-vacuum; the dump must not open with the vacuum entry header:\n{dump}"
     );
     assert!(
         dump.starts_with("function f0 -> ty#1 {"),
-        "the int-returning entry header pins ty#1 (numerus):\n{dump}"
+        "the int-returning entry header pins ty#1 (signatus):\n{dump}"
     );
     assert!(
-        dump.contains("const int 3"),
+        dump.contains("const signed 3"),
         "the exitus tail is evaluated inside the entry body:\n{dump}"
     );
     assert!(
@@ -1426,11 +1427,11 @@ fn lowers_non_integer_exit_tail_keeps_void_entry() {
 
     assert!(
         dump.starts_with("function f0 -> ty#5 {"),
-        "a non-int exitus tail keeps the vacuum entry header:\n{dump}"
+        "a non-signed exitus tail keeps the vacuum entry header:\n{dump}"
     );
     assert!(
         !dump.contains("return %"),
-        "a non-int tail is never returned; the entry ends with a bare return:\n{dump}"
+        "a non-signed tail is never returned; the entry ends with a bare return:\n{dump}"
     );
 }
 
@@ -1552,7 +1553,7 @@ fn ignores_top_level_type_metadata_items() {
 // ===========================================================================
 
 fn lowers_if_to_branch_and_join_blocks() {
-    let dump = dump_source("functio signum(numerus n) → numerus { si n ≻ 0 ergo redde n redde 0 }");
+    let dump = dump_source("functio signum(signatus n) → signatus { si n ≻ 0 ergo redde n redde 0 }");
 
     assert_eq!(
         dump,
@@ -1566,12 +1567,12 @@ function f0 -> ty#1 {
     %0: ty#3
     %1: ty#1
   bb0:
-    %0 = _0 > const int 0: ty#3
+    %0 = _0 > const signed 0: ty#3
     branch %0 bb1 bb2
   bb1:
     return _0
   bb2:
-    %1 = const int 0: ty#1
+    %1 = const signed 0: ty#1
     return %1
 }
 "
@@ -1580,7 +1581,7 @@ function f0 -> ty#1 {
 
 #[test]
 fn lowers_expression_valued_if_into_shared_destination() {
-    let dump = dump_source("functio positum(numerus n) → numerus { sit numerus x ← n ≻ 0 ✓ 1 ✗ 0 redde x }");
+    let dump = dump_source("functio positum(signatus n) → signatus { sit signatus x ← n ≻ 0 ✓ 1 ✗ 0 redde x }");
 
     assert_eq!(
         dump,
@@ -1594,13 +1595,13 @@ function f0 -> ty#1 {
   temps:
     %0: ty#3
   bb0:
-    %0 = _0 > const int 0: ty#3
+    %0 = _0 > const signed 0: ty#3
     branch %0 bb1 bb2
   bb1:
-    _1 = const int 1: ty#1
+    _1 = const signed 1: ty#1
     goto bb3
   bb2:
-    _1 = const int 0: ty#1
+    _1 = const signed 0: ty#1
     goto bb3
   bb3:
     return _1
@@ -1613,7 +1614,7 @@ function f0 -> ty#1 {
 fn lowers_literal_switch_to_switch_terminator() {
     let dump = dump_source(
         r#"
-functio status(numerus code) → textus {
+functio status(signatus code) → textus {
     elige code {
         casu 200 { redde "ok" }
         casu 404 { redde "missing" }
@@ -1623,8 +1624,8 @@ functio status(numerus code) → textus {
 "#,
     );
 
-    assert!(dump.contains("switch _0 [const int 200: bb"));
-    assert!(dump.contains("const int 404: bb"));
+    assert!(dump.contains("switch _0 [const signed 200: bb"));
+    assert!(dump.contains("const signed 404: bb"));
     assert!(dump.contains("default bb"));
     assert!(!dump.contains("discerne before switch MIR lowering"));
 }
@@ -1640,7 +1641,7 @@ mod discerne_tests;
 fn lowers_struct_construction_and_field_read() {
     let dump = dump_source(
         r#"
-genus Persona { varia textus nomen varia numerus aetas }
+genus Persona { varia textus nomen varia signatus aetas }
 functio nomen() → textus {
     sit Persona p ← Persona { nomen = "Ada", aetas = 36 }
     redde p.nomen
@@ -1651,7 +1652,7 @@ functio nomen() → textus {
     assert!(dump.contains("construct struct def#"));
     assert!(dump.contains("sym#"));
     assert!(dump.contains("const string sym#"));
-    assert!(dump.contains("const int 36"));
+    assert!(dump.contains("const signed 36"));
     assert!(dump.contains("return _0.sym#"));
 }
 
@@ -1659,8 +1660,8 @@ functio nomen() → textus {
 fn lowers_struct_construction_field_defaults() {
     let dump = dump_source(
         r#"
-genus Persona { varia textus nomen varia numerus aetas = 0 }
-functio aetas() → numerus {
+genus Persona { varia textus nomen varia signatus aetas = 0 }
+functio aetas() → signatus {
     sit Persona p ← Persona { nomen = "Ada" }
     redde p.aetas
 }
@@ -1669,7 +1670,7 @@ functio aetas() → numerus {
 
     assert!(dump.contains("construct struct def#"));
     assert!(dump.contains("const string sym#"));
-    assert!(dump.contains("const int 0"));
+    assert!(dump.contains("const signed 0"));
     assert!(dump.contains("return _0.sym#"));
 }
 
@@ -1677,17 +1678,17 @@ functio aetas() → numerus {
 fn lowers_array_spread_and_index_read() {
     let dump = dump_source(
         r"
-functio primus() → numerus {
-    sit lista<numerus> xs ← [1, 2]
-    sit lista<numerus> ys ← [0, sparge xs]
+functio primus() → signatus {
+    sit lista<signatus> xs ← [1, 2]
+    sit lista<signatus> ys ← [0, sparge xs]
     redde ys[0]
 }
 ",
     );
 
     assert!(dump.contains("construct array"));
-    assert!(dump.contains("[const int 0, ..._0]"));
-    assert!(dump.contains("return _1[const int 0]"));
+    assert!(dump.contains("[const signed 0, ..._0]"));
+    assert!(dump.contains("return _1[const signed 0]"));
 }
 
 #[test]
@@ -1698,7 +1699,7 @@ fn lowers_array_literal_with_spread_of_inferred_lists() {
     // expected-element check, not by MIR lowering.
     let dump = dump_source(
         r"
-functio build() → lista<numerus> {
+functio build() → lista<signatus> {
     sit _ a ← [1, 2]
     sit _ b ← [3, 4]
     sit _ c ← [0, sparge a, sparge b, 5]
@@ -1708,7 +1709,7 @@ functio build() → lista<numerus> {
     );
 
     assert!(dump.contains("construct array"));
-    assert!(dump.contains("[const int 0, ..._"));
+    assert!(dump.contains("[const signed 0, ..._"));
 }
 
 #[test]
@@ -1724,8 +1725,8 @@ incipit {
 
     assert!(dump.contains("construct map"));
     assert!(dump.contains("construct array"));
-    assert!(dump.contains("=> const int 1"));
-    assert!(dump.contains("=> const int 2"));
+    assert!(dump.contains("=> const signed 1"));
+    assert!(dump.contains("=> const signed 2"));
     assert!(!dump.contains("nested JSON valor before nested aggregate MIR lowering"));
     assert!(!dump.contains("path that does not resolve to a local value"));
 }
@@ -1735,19 +1736,19 @@ incipit {
 fn lowers_map_and_set_construction() {
     let map_dump = dump_source(
         r#"
-functio lectio() → numerus {
+functio lectio() → signatus {
     sit tabula<textus, numerus> xs ← { "a": 1, "b": 2 }
     redde xs["a"]
 }
 "#,
     );
     assert!(map_dump.contains("construct map"));
-    assert!(map_dump.contains("=> const int 1"));
+    assert!(map_dump.contains("=> const signed 1"));
     assert!(map_dump.contains("return _0[const string sym#"));
 
-    let set_dump = dump_source("functio setum() → copia<numerus> { redde [1, 2] ∷ copia<numerus> }");
+    let set_dump = dump_source("functio setum() → copia<signatus> { redde [1, 2] ∷ copia<signatus> }");
     assert!(set_dump.contains("construct set"));
-    assert!(set_dump.contains("[const int 1, const int 2]"));
+    assert!(set_dump.contains("[const signed 1, const signed 2]"));
 }
 
 #[test]
@@ -1864,8 +1865,8 @@ main {
 fn lowers_field_and_index_assignment_places() {
     let field_dump = dump_source(
         r#"
-genus Persona { varia textus nomen varia numerus aetas }
-functio muta() → numerus {
+genus Persona { varia textus nomen varia signatus aetas }
+functio muta() → signatus {
     varia Persona p ← Persona { nomen = "Ada", aetas = 36 }
     p.aetas ← 37
     redde p.aetas
@@ -1873,19 +1874,19 @@ functio muta() → numerus {
 "#,
     );
     assert!(field_dump.contains("_0.sym#"));
-    assert!(field_dump.contains("= const int 37"));
+    assert!(field_dump.contains("= const signed 37"));
 
     let index_dump = dump_source(
         r"
-functio muta() → numerus {
-    varia lista<numerus> xs ← [1, 2]
+functio muta() → signatus {
+    varia lista<signatus> xs ← [1, 2]
     xs[0] ← 5
     redde xs[0]
 }
 ",
     );
-    assert!(index_dump.contains("_0[const int 0] = const int 5"));
-    assert!(index_dump.contains("return _0[const int 0]"));
+    assert!(index_dump.contains("_0[const signed 0] = const signed 5"));
+    assert!(index_dump.contains("return _0[const signed 0]"));
 }
 
 #[test]
@@ -2077,7 +2078,7 @@ fn lowers_non_null_method_call_with_store_back_only_for_receiver_writes() {
     let write_dump = dump_source(
         r"
 functio f() → vacuum {
-    varia lista<numerus> ∪ nihil xs ← [1]
+    varia lista<signatus> ∪ nihil xs ← [1]
     xs!appende(1)
 }
 ",
@@ -2088,7 +2089,7 @@ functio f() → vacuum {
 
     let read_dump = dump_source(
         r"
-functio f(lista<numerus> ∪ nihil xs) → numerus {
+functio f(lista<signatus> ∪ nihil xs) → signatus {
     redde xs!longitudo()
 }
 ",
@@ -2162,11 +2163,11 @@ fn mut_nominal_struct_with_tagged_union_field_gets_recursive_zero_init() {
         r"
 discretio Statio { Trainabilis, Gelida }
 genus Parametrum {
-    varia numerus versio
+    varia signatus versio
     varia f32 lentus
     varia Statio statio
 }
-functio f() → numerus {
+functio f() → signatus {
     varia Parametrum p2
     redde 1
 }
@@ -2181,7 +2182,7 @@ functio f() → numerus {
         dump.contains("construct variant def#"),
         "statio field zero must construct the first variant"
     );
-    assert!(dump.contains("const int 0"), "numerus field zero");
+    assert!(dump.contains("const signed 0"), "signatus field zero");
     assert!(dump.contains("const float 0.0"), "f32 field zero through the sized typed temp");
     assert!(!dump.contains("type zero-init before MIR lowering completed"));
 }
@@ -2197,7 +2198,7 @@ fn lowers_sized_numeric_mut_zero_init_through_typed_temp() {
     // "type zero-init before MIR lowering completed" diagnostic.
     let dump = dump_source(
         r"
-functio f() → numerus {
+functio f() → signatus {
     varia f32 x
     varia u8 y
     redde 1
@@ -2210,7 +2211,7 @@ functio f() → numerus {
         "f32 zero must go through the sized typed temp: {dump}"
     );
     assert!(
-        dump.contains("%1 = const int 0"),
+        dump.contains("%1 = const signed 0"),
         "u8 zero must go through the sized typed temp: {dump}"
     );
     assert!(!dump.contains("type zero-init before MIR lowering completed"), "{dump}");
@@ -2224,7 +2225,7 @@ fn lowers_policy_float_mut_zero_init_through_typed_temp() {
     // "type zero-init before MIR lowering completed" diagnostic.
     let dump = dump_source(
         r"
-functio f() → numerus {
+functio f() → signatus {
     varia exactus<f32> x
     varia saturatus<f64> y
     redde 1
@@ -2244,7 +2245,7 @@ functio f() → numerus {
 fn refuses_ranged_float_mut_zero_init() {
     let unit = analyze(
         r"
-functio f() → numerus {
+functio f() → signatus {
     varia exactus<f64, 1.0…2.0> x
     redde 1
 }
@@ -2314,7 +2315,7 @@ functio nomina(Condicio s) → textus {
 fn lowers_all_returning_boolean_match_without_fallthrough_return() {
     let dump = dump_source(
         r#"
-functio signum(bivalens b) → numerus {
+functio signum(bivalens b) → signatus {
     discerne b {
         casu verum { redde 1 }
         casu falsum { redde 0 }
@@ -2334,9 +2335,9 @@ functio signum(bivalens b) → numerus {
 fn lowers_all_returning_type_test_match_without_fallthrough_return() {
     let dump = dump_source(
         r#"
-functio mensura(numerus ∪ textus u) → numerus {
+functio mensura(signatus ∪ textus u) → signatus {
     discerne u {
-        casu numerus sit n { redde n }
+        casu signatus sit n { redde n }
         casu textus sit s { redde 0 }
     }
 }
@@ -2404,7 +2405,7 @@ functio log(textus name) → vacuum {
 fn lowers_multi_arg_diagnostics_to_unary_runtime_calls() {
     let dump = dump_source(
         r#"
-functio log(textus name, numerus age) → vacuum {
+functio log(textus name, signatus age) → vacuum {
     nota "Name:", name, "Age:", age
 }
 "#,
@@ -2419,7 +2420,7 @@ functio log(textus name, numerus age) → vacuum {
 fn lowers_assert_to_assert_runtime_intrinsics() {
     let dump = dump_source(
         r#"
-functio check(textus name, numerus count) → vacuum {
+functio check(textus name, signatus count) → vacuum {
     adfirma count ≻ 0
     adfirma name ≢ "" mori "name must not be empty"
 }
@@ -2463,7 +2464,7 @@ fn lowers_format_conversion_collection_and_provider_runtime_intrinsics() {
     assert!(conversion_dump.contains("hints [sym#"));
     assert!(conversion_dump.contains("recovery"));
 
-    let collection_dump = dump_source(r"functio count(lista<numerus> xs) → numerus { redde xs.longitudo() }");
+    let collection_dump = dump_source(r"functio count(lista<signatus> xs) → signatus { redde xs.longitudo() }");
     assert!(collection_dump.contains("runtime collection length(_0)"));
     assert!(!collection_dump.contains(".len"));
 
@@ -2506,8 +2507,8 @@ incipit {
     sit fractus chained ← x.addita(1.0).multiplicata(3.0)
     varia fractus acc ← 10.0
     acc.adde(5.0)
-    sit numerus mask ← 12
-    sit numerus bits ← mask.coniuncta(10)
+    sit signatus mask ← 12
+    sit signatus bits ← mask.coniuncta(10)
     nota chained
     nota acc
     nota bits
@@ -2519,7 +2520,7 @@ incipit {
     assert!(dump.contains("%1 = %0 * const float 3.0"));
     assert!(dump.contains("%2 = _2 + const float 5.0"));
     assert!(dump.contains("_2 = %2"));
-    assert!(dump.contains("%3 = _3 & const int 10"));
+    assert!(dump.contains("%3 = _3 & const signed 10"));
     assert!(!dump.contains("method call before runtime/provider MIR lowering"));
 }
 
@@ -2556,7 +2557,7 @@ fn rejects_unsupported_runtime_method_shapes() {
     let diagnostics = crate::driver::analyze_source(
         &session,
         "test.fab",
-        r"functio malum(lista<numerus> xs) → numerus { redde xs.praepone(1) }",
+        r"functio malum(lista<signatus> xs) → signatus { redde xs.praepone(1) }",
         AnalyzeRequest::default(),
     )
     .map(|_| ())
@@ -2616,7 +2617,7 @@ fn lowers_imported_nominal_method_to_provider_runtime_call() {
         "test.fab",
         r#"
 importa ex "demo:lib" demo
-functio legebatur(demo.Sample value) → numerus {
+functio legebatur(demo.Sample value) → signatus {
     redde value.metire()
 }
 "#,
@@ -2646,8 +2647,8 @@ fn lowers_cross_family_scalar_conversion_to_a_runtime_convert() {
     // keep no conversion.
     let dump = dump_source(
         r"
-functio ascriptiones() → numerus ⇥ textus {
-  sit numerus truncatum ← 1.9 ↦ numerus via trunc
+functio ascriptiones() → signatus ⇥ textus {
+  sit signatus truncatum ← 1.9 ↦ signatus via trunc
   sit i8 saturatum ← 300.0 ↦ i8 via trunc
   sit i32 idem ← 7 ∷ i32
   redde truncatum
@@ -2667,7 +2668,7 @@ fn lowers_collection_runtime_methods_to_intrinsics() {
     let dump = dump_source(
         r"
 incipit {
-    varia lista<numerus> items ← vacua
+    varia lista<signatus> items ← vacua
     items.appende(1)
     nota items.longitudo()
     nota items.primus()
@@ -2686,7 +2687,7 @@ fn lowers_list_mutatio_methods() {
     let dump = dump_source(
         r"
 incipit {
-    varia _ res ← [3, 1, 2] ∷ lista<numerus>
+    varia _ res ← [3, 1, 2] ∷ lista<signatus>
     res.appende(4)
     sit _ primusremotus ← res.decapita()
     sit _ ultimusremotus ← res.detrahe()
@@ -2712,25 +2713,25 @@ fn lowers_list_sort_direction_policy_and_forwarded_clones() {
         .expect("English locale pack");
     let source = r#"
 class Item {
-    mut int key
+    mut signed key
 }
 
-fn order_copy<via Dir ∈ [asc, desc]>(list<int> xs) → list<int> {
+fn order_copy<via Dir ∈ [asc, desc]>(list<signed> xs) → list<signed> {
     return xs.sorted<via Dir>()
 }
 
-fn order_in_place<via Dir ∈ [asc, desc]>(mut list<int> xs) {
+fn order_in_place<via Dir ∈ [asc, desc]>(mut list<signed> xs) {
     xs.sort<via Dir>()
 }
 
 main {
-    mut list<int> xs ← [3, 1, 2]
+    mut list<signed> xs ← [3, 1, 2]
     xs.sort<via desc>()
-    let list<int> ys ← xs.sorted<via desc>()
+    let list<signed> ys ← xs.sorted<via desc>()
     mut list<Item> items ← [Item { key = 2 }, Item { key = 1 }]
     items.sort<via desc>(fn (Item item) ∴ item.key)
-    let list<int> fwd_asc ← order_copy<via asc>(xs)
-    let list<int> fwd_desc ← order_copy<via desc>(xs)
+    let list<signed> fwd_asc ← order_copy<via asc>(xs)
+    let list<signed> fwd_desc ← order_copy<via desc>(xs)
     order_in_place<via desc>(mut xs)
     print ys.length(), fwd_asc.length(), fwd_desc.length()
 }
@@ -2826,7 +2827,7 @@ fn lowers_list_copy_view_methods() {
     let dump = dump_source(
         r"
 incipit {
-    sit _ res ← [1, 2, 3, 4, 5] ∷ lista<numerus>
+    sit _ res ← [1, 2, 3, 4, 5] ∷ lista<signatus>
     sit _ sectio ← res.sectio(1, 4)
     sit _ primaduo ← res.prima(2)
     sit _ ultimaduo ← res.ultima(2)
@@ -3041,8 +3042,8 @@ fn lowers_set_runtime_methods_to_intrinsics() {
     let dump = dump_source(
         r"
 incipit {
-    varia copia<numerus> left ← vacua
-    varia copia<numerus> right ← vacua
+    varia copia<signatus> left ← vacua
+    varia copia<signatus> right ← vacua
     left.adde(1)
     right.adde(2)
     nota left.habet(1)
@@ -3080,9 +3081,9 @@ fn lowers_set_inclusion_glyphs_to_collection_ops() {
     let dump = dump_source(
         r"
 incipit {
-    varia copia<numerus> left ← vacua
+    varia copia<signatus> left ← vacua
     left.adde(1)
-    varia copia<numerus> right ← vacua
+    varia copia<signatus> right ← vacua
     right.adde(1)
     right.adde(2)
     nota left ⊂ right
@@ -3105,11 +3106,11 @@ fn lowers_value_and_range_clamp_methods_to_interval_clamp() {
     let dump = dump_source(
         r"
 incipit {
-    sit intervallum<numerus> bounds ← 0‥10
-    sit numerus exclusive ← bounds.clamp(15)
-    sit numerus inclusive ← (0…10).clamp(15)
-    sit intervallum<numerus> wide ← 0…20
-    sit intervallum<numerus> narrowed ← wide.clamp(bounds)
+    sit intervallum<signatus> bounds ← 0‥10
+    sit signatus exclusive ← bounds.clamp(15)
+    sit signatus inclusive ← (0…10).clamp(15)
+    sit intervallum<signatus> wide ← 0…20
+    sit intervallum<signatus> narrowed ← wide.clamp(bounds)
     nota exclusive
     nota inclusive
     nota narrowed
@@ -3125,7 +3126,7 @@ fn lowers_range_clamp_to_interval_clamp() {
     let dump = dump_source(
         r"
 incipit {
-    sit intervallum<numerus> wide ← 0‥10
+    sit intervallum<signatus> wide ← 0‥10
     nota wide.clamp(2…8)
 }
 ",
@@ -3268,7 +3269,7 @@ fn lowers_numeric_runtime_methods_to_intrinsics() {
     let dump = dump_source(
         r"
 incipit {
-    sit numerus n ← -7
+    sit signatus n ← -7
     nota n.abs()
     nota n.sign()
     nota n.minimus(3)
@@ -3438,8 +3439,8 @@ functio privata_helper(f32 value) → f32 {
 #[test]
 fn lowers_map_callback_to_result_element_type() {
     let dump = dump_source(
-        r#"functio labels(lista<numerus> xs) → lista<textus> {
-  redde xs.mappata(functio (numerus x) → textus ∴ "§"(x))
+        r#"functio labels(lista<signatus> xs) → lista<textus> {
+  redde xs.mappata(functio (signatus x) → textus ∴ "§"(x))
 }"#,
     );
 
@@ -3451,8 +3452,8 @@ fn lowers_map_callback_to_result_element_type() {
 #[test]
 fn lowers_captured_collection_callback_environment() {
     let dump = dump_source(
-        r"functio scale(lista<numerus> xs, numerus factor) → lista<numerus> {
-  redde xs.mappata(functio (numerus x) ∴ x * factor)
+        r"functio scale(lista<signatus> xs, signatus factor) → lista<signatus> {
+  redde xs.mappata(functio (signatus x) ∴ x * factor)
 }",
     );
 
@@ -3465,8 +3466,8 @@ fn lowers_captured_collection_callback_environment() {
 #[test]
 fn lowers_list_reduce_with_synthetic_reducer() {
     let dump = dump_source(
-        r"functio total(lista<numerus> xs) → numerus {
-  redde xs.reducta(functio (numerus acc, numerus x) ∴ acc + x, 0)
+        r"functio total(lista<signatus> xs) → signatus {
+  redde xs.reducta(functio (signatus acc, signatus x) ∴ acc + x, 0)
 }",
     );
 
@@ -3480,8 +3481,8 @@ fn lowers_list_reduce_with_synthetic_reducer() {
 #[test]
 fn lowers_list_cumulate_with_synthetic_reducer() {
     let dump = dump_source(
-        r"functio prefixes(lista<numerus> xs) → lista<numerus> {
-  redde xs.cumulata(functio (numerus acc, numerus x) ∴ acc + x, 0)
+        r"functio prefixes(lista<signatus> xs) → lista<signatus> {
+  redde xs.cumulata(functio (signatus acc, signatus x) ∴ acc + x, 0)
 }",
     );
 
@@ -3680,15 +3681,15 @@ incipit {
 fn const_deferred_local_declares_without_zero_init() {
     let dump = dump_source(
         r"
-functio scale(bivalens compact, numerus base) → numerus {
-    sit numerus factor
+functio scale(bivalens compact, signatus base) → signatus {
+    sit signatus factor
     si compact { factor ← 10 } secus { factor ← 100 }
     redde base * factor
 }
 ",
     );
     assert!(dump.contains("let _"));
-    assert!(!dump.contains("_0 = const int 0"));
+    assert!(!dump.contains("_0 = const signed 0"));
 }
 
 #[test]
@@ -3755,7 +3756,7 @@ fn lowers_multi_arm_nullable_optional_struct_field_to_nil_zero() {
     let source = r#"
 genus User {
     varia textus name
-    varia textus ∪ numerus ∪ nihil tag sponte
+    varia textus ∪ signatus ∪ nihil tag sponte
 }
 incipit {
     sit User u ← User { name = "Ada" }
@@ -3800,7 +3801,7 @@ incipit {
 fn lowers_optional_prefix_before_defaulted_param() {
     let dump = dump_source(
         r"
-functio f(textus ∪ nihil a vel nulla, numerus b vel 1) → numerus {
+functio f(textus ∪ nihil a vel nulla, signatus b vel 1) → signatus {
     redde b
 }
 incipit {
@@ -3809,7 +3810,7 @@ incipit {
 ",
     );
     assert!(dump.contains("const nil"));
-    assert!(dump.contains("const int 1"));
+    assert!(dump.contains("const signed 1"));
 }
 
 #[test]
@@ -3820,14 +3821,14 @@ incipit {
 fn lowers_callable_closure_values_and_indirect_calls() {
     let dump = dump_source(
         r"incipit {
-  sit _ duplica ← functio (numerus x) ∴ x * 2
+  sit _ duplica ← functio (signatus x) ∴ x * 2
   nota duplica(5)
 }",
     );
     assert!(dump.contains("const function"));
     assert!(dump.contains("%0 = const function f1"), "{dump}");
     assert!(dump.contains("_0 = %0"), "{dump}");
-    assert!(dump.contains("call _0(const int 5)"));
+    assert!(dump.contains("call _0(const signed 5)"));
     assert!(!dump.contains("closures before callable-value MIR lowering"));
     assert!(!dump.contains("indirect calls before callable-value MIR lowering"));
 }
@@ -3837,7 +3838,7 @@ fn lowers_captured_closure_environment_layout() {
     let dump = dump_source(
         r"incipit {
   sit _ base ← 10
-  sit _ adde ← functio (numerus x) ∴ x + base
+  sit _ adde ← functio (signatus x) ∴ x + base
   nota adde(5)
 }",
     );
@@ -3845,7 +3846,7 @@ fn lowers_captured_closure_environment_layout() {
     assert!(dump.contains("closure f"), "{dump}");
     assert!(dump.contains(".env"), "{dump}");
     assert!(dump.contains("call closure f"), "{dump}");
-    assert!(dump.contains("env env1 via %0(const int 5)"), "{dump}");
+    assert!(dump.contains("env env1 via %0(const signed 5)"), "{dump}");
     assert!(!dump.contains("path that does not resolve to a local value"), "{dump}");
 }
 
@@ -3854,7 +3855,7 @@ fn lowers_failable_captured_closure_call_to_try_call() {
     let dump = dump_source(
         r"incipit {
   sit _ base ← 10
-  sit _ adde ← functio (numerus x) → numerus ⇥ textus ∴ x + base
+  sit _ adde ← functio (signatus x) → signatus ⇥ textus ∴ x + base
   fac {
     sit _ value ← adde(5)
     nota value
@@ -3874,7 +3875,7 @@ fn validates_captured_closure_callee_environment_function_match() {
     let unit = analyze(
         r"incipit {
   sit _ base ← 10
-  sit _ adde ← functio (numerus x) ∴ x + base
+  sit _ adde ← functio (signatus x) ∴ x + base
   nota adde(5)
 }",
     );
@@ -3908,7 +3909,7 @@ fn lowers_nested_captured_closure_environment_layout() {
     let dump = dump_source(
         r"incipit {
   sit _ base ← 10
-  sit _ maker ← functio (numerus y) ∴ functio (numerus z) ∴ z + y + base
+  sit _ maker ← functio (signatus y) ∴ functio (signatus z) ∴ z + y + base
   sit _ adde ← maker(2)
   nota adde(5)
 }",
@@ -3916,8 +3917,8 @@ fn lowers_nested_captured_closure_environment_layout() {
     assert!(dump.matches("construct closure_env env").count() >= 2, "{dump}");
     assert!(dump.contains(".env"), "{dump}");
     assert!(dump.contains("call closure f"), "{dump}");
-    assert!(dump.contains("env env1 via %0(const int 2)"), "{dump}");
-    assert!(dump.contains("call _2(const int 5)"), "{dump}");
+    assert!(dump.contains("env env1 via %0(const signed 2)"), "{dump}");
+    assert!(dump.contains("call _2(const signed 5)"), "{dump}");
     assert!(!dump.contains("path that does not resolve to a local value"), "{dump}");
 }
 
@@ -3943,7 +3944,7 @@ fn rejects_legacy_typed_call_statement_for_mir() {
 #[test]
 fn lowers_yield_yield_in_cursor_function() {
     let dump = dump_source(
-        r"functio stream() fiunt → numerus {
+        r"functio stream() fiunt → signatus {
   cede 1
   cede 2
 }
@@ -3959,10 +3960,10 @@ incipit {
 fn lowers_function_typed_class_field_call_as_value_callee() {
     let dump = dump_source(
         r"genus H {
-  varia (numerus) → numerus f
+  varia (signatus) → signatus f
 }
 incipit {
-  sit _ h ← H { f = functio (numerus x) ∴ x + 100 }
+  sit _ h ← H { f = functio (signatus x) ∴ x + 100 }
   nota h.f(1)
   sit _ g ← h.f
   nota g(2)
@@ -3972,8 +3973,8 @@ incipit {
         !dump.contains("method call before runtime/provider MIR lowering"),
         "a function-typed genus field call lowers as a value call:\n{dump}"
     );
-    assert!(dump.contains("const int 1"), "both call arguments lower:\n{dump}");
-    assert!(dump.contains("const int 2"), "both call arguments lower:\n{dump}");
+    assert!(dump.contains("const signed 1"), "both call arguments lower:\n{dump}");
+    assert!(dump.contains("const signed 2"), "both call arguments lower:\n{dump}");
     assert!(dump.contains("call "), "the value call is emitted:\n{dump}");
 }
 
@@ -3981,10 +3982,10 @@ incipit {
 fn arrowless_do_closure_head_lowers_without_return_clause() {
     let dump = dump_source(
         r"incipit {
-  sit (numerus) → vacuum p ← functio (numerus n) { nota n }
+  sit (signatus) → vacuum p ← functio (signatus n) { nota n }
   p(5)
-  varia numerus total ← 0
-  sit (numerus) → vacuum adde ← functio (numerus n) { total ← total + n }
+  varia signatus total ← 0
+  sit (signatus) → vacuum adde ← functio (signatus n) { total ← total + n }
   adde(21)
   nota total
 }",
@@ -3998,7 +3999,7 @@ fn arrowless_do_closure_head_lowers_without_return_clause() {
         "the capturing closure lowers:\n{dump}"
     );
     assert!(dump.contains("call closure f"), "the capturing closure call lowers:\n{dump}");
-    assert!(dump.contains("const int 21"), "the argument literal lowers:\n{dump}");
+    assert!(dump.contains("const signed 21"), "the argument literal lowers:\n{dump}");
 }
 
 #[test]
@@ -4113,7 +4114,7 @@ discretio Resultatus<T> {
     Err { textus nuntius }
 }
 
-functio describe(Resultatus<numerus> r) → textus {
+functio describe(Resultatus<signatus> r) → textus {
     discerne r {
         casu Ok sit valor { redde "ok: §"(valor) }
         casu Err sit nuntius { redde "err: §"(nuntius) }
@@ -4225,10 +4226,10 @@ fn sparse_shape_lowers_to_tensor_shape_and_validates() {
 fn stage3_mir_closeout_preserves_interval_and_channel_operations() {
     let interval = dump_source(
         r"incipit {
-    sit intervallum<numerus> left ← 0‥6
-    sit intervallum<numerus> right ← 4…10
+    sit intervallum<signatus> left ← 0‥6
+    sit intervallum<signatus> right ← 4…10
     sit _ overlap ← left.inter(right)
-    sit _ values ← left ↦ lista<numerus>
+    sit _ values ← left ↦ lista<signatus>
     nota overlap, values
 }",
     );
@@ -4291,7 +4292,7 @@ incipit {
 #[test]
 fn collection_length_keeps_integer_call_result_when_context_is_nullable() {
     let source = r"
-functio count(lista<fractus> values) → numerus ∪ nihil {
+functio count(lista<fractus> values) → signatus ∪ nihil {
     redde values.longitudo()
 }
 ";
@@ -4341,7 +4342,7 @@ functio count(lista<fractus> values) → numerus ∪ nihil {
 #[test]
 fn narrowed_nullable_collection_projection_emits_valid_mir() {
     let source = r"
-functio first(lista<numerus> ∪ nihil values) → numerus {
+functio first(lista<signatus> ∪ nihil values) → signatus {
     si values ⊭ nihil {
         redde values[0]
     }
@@ -4411,7 +4412,7 @@ kernel fill<size N>(mut tensor<f32, [N]> output) → void {
     }
 }
 
-fn fill_scratch<size D, size Q>(mut Scratch<int, D, Q> scratch) → void {
+fn fill_scratch<size D, size Q>(mut Scratch<signed, D, Q> scratch) → void {
     fill(mut scratch.hidden)
     fill(mut scratch.partial)
 }
@@ -4423,7 +4424,7 @@ fn identity<T>(T value) → T {
 main {
     mut tensor<f32, [4]> hidden ← tf32[4] {}
     mut tensor<f32, [2]> partial ← tf32[2] {}
-    mut Scratch<int, 4, 2> scratch ← Scratch<int, 4, 2> {
+    mut Scratch<signed, 4, 2> scratch ← Scratch<signed, 4, 2> {
         label = 7, hidden = hidden, partial = partial
     }
     fill_scratch(mut scratch)
@@ -4474,7 +4475,7 @@ functio identitas<T>(T x) → T {
 incipit {
     sit _ a ← identitas<textus>("creata")
     sit _ b ← identitas<textus>("iterum")
-    sit _ c ← identitas<numerus>(7)
+    sit _ c ← identitas<signatus>(7)
     nota a
     nota b
     nota c
@@ -4559,7 +4560,7 @@ functio duplum<T>(T x) → T {
 }
 
 incipit {
-    sit numerus v ← duplum<numerus>(7)
+    sit signatus v ← duplum<signatus>(7)
     nota v
 }
 ",
@@ -4802,11 +4803,11 @@ fn runtime_shape_origins_share_generic_instance_but_keep_call_witnesses() {
     let source = r#"+++
 locale = "en"
 +++
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
-fn require_extent<size N>(ref tf32[N] value) → int {
+fn require_extent<size N>(ref tf32[N] value) → signed {
     return 7
 }
 
@@ -5059,17 +5060,17 @@ incipit {
 #[test]
 fn mir_nested_shape_generic_monomorphization_still_rejects_truly_unbound_child() {
     let source = r"
-functio inner<magnitudo N>() → numerus {
+functio inner<magnitudo N>() → signatus {
     redde 1
 }
 
-functio outer<magnitudo N>(tensor<f32, [N]> x) → numerus {
+functio outer<magnitudo N>(tensor<f32, [N]> x) → signatus {
     redde inner()
 }
 
 incipit {
     sit tensor<f32, [4]> x ← vacua
-    sit numerus value ← outer(x)
+    sit signatus value ← outer(x)
     nota value
 }
 ";
@@ -5151,14 +5152,14 @@ fn vertex_annotation_requires_contract_even_on_a_kernel() {
 #[test]
 fn vertex_method_annotation_requires_a_contract() {
     assert_stage_annotation_requires_contract(
-        "genus Renderer {\n  varia numerus dummy = 0\n  @ vertex\n  functio draw() → vacuum { redde }\n}",
+        "genus Renderer {\n  varia signatus dummy = 0\n  @ vertex\n  functio draw() → vacuum { redde }\n}",
     );
 }
 
 #[test]
 fn fragment_method_annotation_requires_a_contract() {
     assert_stage_annotation_requires_contract(
-        "genus Renderer {\n  varia numerus dummy = 0\n  @ fragment\n  functio shade() → vacuum { redde }\n}",
+        "genus Renderer {\n  varia signatus dummy = 0\n  @ fragment\n  functio shade() → vacuum { redde }\n}",
     );
 }
 
@@ -5553,10 +5554,10 @@ fn async_only_await_const_binds_payload_carrier() {
 #[test]
 fn return_await_awaits_promise_and_returns_payload() {
     let source = r"
-functio fetch() fiet → numerus {
+functio fetch() fiet → signatus {
     redde 42
 }
-functio forward() fiet → numerus {
+functio forward() fiet → signatus {
     redde exspecta fetch()
 }
 incipit fiet {
@@ -5746,7 +5747,7 @@ fn conversion_assign_lowers_through_shared_conversion_owner() {
     // `count ↤ "42"` must lower through the shared `↦` conversion owner
     // (`lower_conversio`) exactly once, then store into the destination place
     // exactly once — no codegen-only rewrite duplicating evaluation.
-    let dump = dump_source("incipit {\n  varia numerus count ← 0\n  count ↤ \"42\"\n}\n");
+    let dump = dump_source("incipit {\n  varia signatus count ← 0\n  count ↤ \"42\"\n}\n");
     assert!(
         dump.contains("runtime convert runtime"),
         "↤ must lower through the shared conversion owner:\n{dump}"
@@ -5768,7 +5769,7 @@ fn conversion_assign_lowers_through_shared_conversion_owner() {
 fn conversion_assign_typed_init_lowers_single_convert_then_store() {
     // `sit numerus n ↤ "42"`: the destination is the local being declared;
     // convert the source to the written type once, store once.
-    let dump = dump_source("incipit {\n  sit numerus n ↤ \"42\"\n}\n");
+    let dump = dump_source("incipit {\n  sit signatus n ↤ \"42\"\n}\n");
     assert_eq!(
         count_occurrences(&dump, "runtime convert runtime"),
         1,
@@ -5785,7 +5786,7 @@ fn conversion_assign_typed_init_lowers_single_convert_then_store() {
 #[test]
 fn conversion_assign_recovery_lowers_through_conversion_recovery_slot() {
     // `⊥` default travels through the same conversion intrinsic as `↦`.
-    let dump = dump_source("incipit {\n  varia numerus count ← 0\n  count ↤ \"x\" ⊥ 0\n}\n");
+    let dump = dump_source("incipit {\n  varia signatus count ← 0\n  count ↤ \"x\" ⊥ 0\n}\n");
     assert!(
         dump.contains("runtime convert runtime"),
         "↤ with recovery must lower through the conversion owner:\n{dump}"
@@ -5803,7 +5804,7 @@ fn conversion_assign_call_recovery_is_deferred_out_of_the_main_flow() {
     // conversion succeeds (fallback-not-run-on-success; the runner invokes it
     // lazily at the failure point).
     let dump = dump_source(
-        "functio fb() → numerus {\n  redde 0\n}\nincipit {\n  varia numerus count ← 0\n  count ↤ \"42\" ⊥ fb()\n}\n",
+        "functio fb() → signatus {\n  redde 0\n}\nincipit {\n  varia signatus count ← 0\n  count ↤ \"42\" ⊥ fb()\n}\n",
     );
     let body = first_block_body(&dump);
     assert!(
@@ -5821,8 +5822,8 @@ fn conversion_recovery_with_branching_fallback_validates_as_a_recovery_region() 
     // prior work: a `⊥` fallback with its own branches (`c ✓ fb() ✗ 0`)
     // lowers into a detached multi-block recovery region; validation must
     // accept the whole region, not only its tail block.
-    let source = "functio fb() → numerus {\n  redde 7\n}\nincipit {\n  sit bivalens c ← verum\n  \
-                  sit numerus n ← \"x\" ↦ numerus ⊥ (c ✓ fb() ✗ 0)\n  nota n\n}\n";
+    let source = "functio fb() → signatus {\n  redde 7\n}\nincipit {\n  sit bivalens c ← verum\n  \
+                  sit signatus n ← \"x\" ↦ signatus ⊥ (c ✓ fb() ✗ 0)\n  nota n\n}\n";
     let unit = analyze(source);
     let lowered =
         lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("MIR lowering succeeds");
@@ -5834,7 +5835,7 @@ fn conversion_recovery_with_branching_fallback_validates_as_a_recovery_region() 
 fn conversion_assign_chain_lowers_inner_then_outer_conversion() {
     // Right-associated chain `a ↤ b ↤ "42"`: the inner conversion feeds the
     // outer conversion; exactly two conversions, one store per link.
-    let dump = dump_source("incipit {\n  varia numerus a ← 0\n  varia numerus b ← 0\n  a ↤ b ↤ \"42\"\n}\n");
+    let dump = dump_source("incipit {\n  varia signatus a ← 0\n  varia signatus b ← 0\n  a ↤ b ↤ \"42\"\n}\n");
     assert_eq!(
         count_occurrences(&dump, "runtime convert runtime"),
         2,
@@ -5867,20 +5868,20 @@ fn sequential_reduction_sum_integer_term_folds_int_zero() {
     );
     assert!(!dump.contains("unsupported"), "no unsupported surface:\n{dump}");
     assert!(
-        dump.contains("const int 0"),
-        "numerus accumulator zero-init must be present:\n{dump}"
+        dump.contains("const signed 0"),
+        "signatus accumulator zero-init must be present:\n{dump}"
     );
 }
 
 #[test]
 fn grouped_arg_extremum_lowers_optional_winner_coordinates() {
-    let source = r"functio winners(tensor<numerus, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [3]> {
+    let source = r"functio winners(tensor<signatus, [3]> values, tensor<signatus, [3]> keys) → tensor<signatus ∪ nihil, [3]> {
     redde reducta via argmaxima ex values apud [i] pro [keys[i]]
 }
-functio axis_winners(tensor<numerus, [2, 3]> values) → tensor<numerus ∪ nihil, [2]> {
+functio axis_winners(tensor<signatus, [2, 3]> values) → tensor<signatus ∪ nihil, [2]> {
     redde values.argmaxima(axis 1)
 }
-functio filled(tensor<numerus, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus, [3]> {
+functio filled(tensor<signatus, [3]> values, tensor<signatus, [3]> keys) → tensor<signatus, [3]> {
     redde reducta via argminima ex values apud [i] pro [keys[i]] vel singula -1
 }";
     let unit = analyze(source);
@@ -5919,9 +5920,9 @@ locale = "la"
 
 +++ faber
 incipit {
-    sit lista<numerus> flat ← [1, 5, 5, 4, 2, 9, 1, 3, 3, 6, 6, 6]
-    sit tensor<numerus, [2, 2, 3]> xs ← flat ↦ tensor<numerus, [2, 2, 3]>
-    sit tensor<numerus ∪ nihil, [2, 2]> winners ← reducta via argmaxima ex xs apud [i, j, k] pro [i, j]
+    sit lista<signatus> flat ← [1, 5, 5, 4, 2, 9, 1, 3, 3, 6, 6, 6]
+    sit tensor<signatus, [2, 2, 3]> xs ← flat ↦ tensor<signatus, [2, 2, 3]>
+    sit tensor<signatus ∪ nihil, [2, 2]> winners ← reducta via argmaxima ex xs apud [i, j, k] pro [i, j]
     nota winners
 }"#;
     let out = run_source_clif_jit(&ClifRunRequest::latin("grouped-arg-extrema-rank-three.fab", source));
@@ -5988,7 +5989,7 @@ functio k(tensor<f32, [256]> a) → f32 {
 #[test]
 fn list_elementwise_dynamic_pair_lowers_to_array_mir_op() {
     let dump = dump_source(
-        r"functio addita(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+        r"functio addita(lista<signatus> a, lista<signatus> b) → lista<signatus> {
     redde a + b
 }",
     );
@@ -6006,7 +6007,7 @@ fn list_elementwise_dynamic_pair_lowers_to_array_mir_op() {
 #[test]
 fn list_elementwise_literal_bounds_take_the_runtime_op() {
     let dump = dump_source(
-        r"functio addita(lista<numerus, magnitudo 3> a, lista<numerus, magnitudo 3> b) → lista<numerus, magnitudo 3> {
+        r"functio addita(lista<signatus, magnitudo 3> a, lista<signatus, magnitudo 3> b) → lista<signatus, magnitudo 3> {
     redde a + b
 }",
     );
@@ -6024,11 +6025,11 @@ fn list_elementwise_literal_bounds_take_the_runtime_op() {
 fn minmax_infix_clamp_surfaces_route_through_method_twins() {
     let dump = dump_source(
         r"
-functio scalar(numerus value, numerus bound) → numerus {
+functio scalar(signatus value, signatus bound) → signatus {
     redde value ⊔ bound
 }
 
-functio collection(lista<numerus> values, numerus bound) → lista<numerus> {
+functio collection(lista<signatus> values, signatus bound) → lista<signatus> {
     redde values ⊔ bound
 }
 
@@ -6036,7 +6037,7 @@ functio tensorium(tensor<f32, [3]> values, f32 bound) → tensor<f32, [3]> {
     redde values ⊔ bound
 }
 
-functio chained(lista<numerus> values, numerus lower, numerus upper) → lista<numerus> {
+functio chained(lista<signatus> values, signatus lower, signatus upper) → lista<signatus> {
     redde values ⊔ lower ⊓ upper
 }
 ",
@@ -6083,10 +6084,10 @@ fn vector_constant_index_lowers_to_a_lane_projection() {
 // ──────────────────────────────────────────────────────────────────────
 
 const VECTOR_LANE_SELECT_SOURCE: &str = r"
-functio pick(vector<f32, magnitudo 3> v, numerus i) → f32 {
+functio pick(vector<f32, magnitudo 3> v, signatus i) → f32 {
     redde v[i]
 }
-functio store(numerus i) → vector<f32, magnitudo 3> {
+functio store(signatus i) → vector<f32, magnitudo 3> {
     varia vector<f32, magnitudo 3> u ← [0.0, 0.0, 0.0] ↦ vector<f32, magnitudo 3>
     u[i] ← 4.0
     redde u
@@ -6141,11 +6142,11 @@ fn bounded_append_inside_do_catch_lowers_through_a_failable_helper() {
     let dump = dump_source(
         r"
 functio exemplo() → vacuum {
-    varia lista<numerus, magnitudo 2> xs ← [1, 2]
+    varia lista<signatus, magnitudo 2> xs ← [1, 2]
     fac { xs.appende(3) } cape err { nota err }
-    varia queue<numerus, magnitudo 2> q ← vacua
+    varia queue<signatus, magnitudo 2> q ← vacua
     fac { q.appende(3) } cape err { nota err }
-    varia stack<numerus, magnitudo 2> s ← vacua
+    varia stack<signatus, magnitudo 2> s ← vacua
     fac { s.appende(3) } cape err { nota err }
 }
 ",
@@ -6172,19 +6173,19 @@ fn bounded_append_in_a_failable_function_propagates_on_the_declared_channel() {
     // function through its declared channel, where a caller's handler catches it.
     let source = r"
 functio grow_list() → vacuum ⇥ textus {
-    varia lista<numerus, magnitudo 2> xs ← vacua
+    varia lista<signatus, magnitudo 2> xs ← vacua
     xs.appende(1)
     xs.appende(2)
     xs.appende(3)
 }
 functio grow_queue() → vacuum ⇥ textus {
-    varia queue<numerus, magnitudo 2> q ← vacua
+    varia queue<signatus, magnitudo 2> q ← vacua
     q.appende(1)
     q.appende(2)
     q.appende(3)
 }
 functio grow_stack() → vacuum ⇥ textus {
-    varia stack<numerus, magnitudo 2> s ← vacua
+    varia stack<signatus, magnitudo 2> s ← vacua
     s.appende(1)
     s.appende(2)
     s.appende(3)
@@ -6238,7 +6239,7 @@ fn bounded_append_without_a_recovery_route_keeps_the_bare_operation() {
     let dump = dump_source(
         r"
 incipit {
-    varia lista<numerus, magnitudo 2> xs ← [1, 2]
+    varia lista<signatus, magnitudo 2> xs ← [1, 2]
     xs.appende(3)
 }
 ",
@@ -6259,11 +6260,11 @@ fn bounded_sink_on_a_mut_parameter_propagates_on_the_declared_channel() {
     let source = r#"+++
 locale = "en"
 +++
-fn grow(mut list<int, size 2> xs) → void ⇥ string {
+fn grow(mut list<signed, size 2> xs) → void ⇥ string {
     xs.sink(3)
 }
 main {
-    mut list<int, size 2> xs ← [1, 2]
+    mut list<signed, size 2> xs ← [1, 2]
     do {
         grow(mut xs)
         print "no overflow"
@@ -6322,7 +6323,7 @@ locale = "en"
 +++
 main {
     let _ a ← {"a": 1} ∷ map<string, int>
-    let _ b ← {"a": null} ∷ map<string, int ∪ none>
+    let _ b ← {"a": null} ∷ map<string, signed ∪ none>
     print a
     print b
 }
@@ -6347,8 +6348,8 @@ locale = "en"
 @ json
 class Record {
     @ json { name = «a\\b» }
-    mut int slashed
-    mut int plain
+    mut signed slashed
+    mut signed plain
 }
 "#;
     let unit = analyze(source);
@@ -6435,7 +6436,7 @@ functio fac<T, magnitudo Figura>(T x) → tensor<T, Figura> {
 }
 
 incipit {
-    sit tensor<numerus, [2, 2]> u ← fac(5)
+    sit tensor<signatus, [2, 2]> u ← fac(5)
     nota u.longitudo()
 }
 "#;
@@ -6474,15 +6475,15 @@ fn generic_size_class_argument_binds_the_caller_size_index() {
 class Session<size C> {
     mut list<tensor<f32, [C, 4]>> ka
     mut tensor<f32, [2, C]> sc
-    mut int length
+    mut signed length
 }
 
-fn feed<size C>(mut Session<size C> s, int n) → int {
+fn feed<size C>(mut Session<size C> s, signed n) → signed {
     s.length ← s.length + n
     return s.length
 }
 
-fn run(int capacity) → void {
+fn run(signed capacity) → void {
     let size C ← capacity
     let tensor<f32, [2, C]> sc ← tf32[2, C] {}
     mut list<tensor<f32, [C, 4]>> ka ← empty
@@ -6577,16 +6578,16 @@ fn generic_size_class_argument_instance_body_uses_the_size() {
 class Session<size C> {
     mut list<tensor<f32, [C, 4]>> ka
     mut tensor<f32, [2, C]> sc
-    mut int length
+    mut signed length
 }
 
-fn feed<size C>(mut Session<size C> s, int n) → int {
+fn feed<size C>(mut Session<size C> s, signed n) → signed {
     s.sc ← tf32[2, C] {}
     s.length ← s.length + n
     return s.length
 }
 
-fn run(int capacity) → void {
+fn run(signed capacity) → void {
     let size C ← capacity
     let tensor<f32, [2, C]> sc ← tf32[2, C] {}
     mut list<tensor<f32, [C, 4]>> ka ← empty
@@ -6620,7 +6621,7 @@ functio make<T, magnitudo Figura>(T x) → tensor<T, Figura> {
 }
 
 incipit {
-    sit tensor<numerus, [2, 2]> u ← make<numerus, magnitudo [2, 2]>(5)
+    sit tensor<signatus, [2, 2]> u ← make<signatus, magnitudo [2, 2]>(5)
     nota u.longitudo()
 }
 "#;
@@ -6733,15 +6734,15 @@ class Weights<size D> {
     let tensor<f32, [D]> out_norm
 }
 
-fn build(int d) → (int) → int {
+fn build(signed d) → (signed) → signed {
     let size D ← d
     let tensor<f32, [D]> n ← tf32[D] {}
     let Weights<size D> w ← Weights<size D> { out_norm = n }
-    return fn (int ignored) → int ∴ w.out_norm.length()
+    return fn (signed ignored) → signed ∴ w.out_norm.length()
 }
 
 main {
-    let (int) → int count ← build(3)
+    let (signed) → signed count ← build(3)
     print count(0)
 }
 "#;
@@ -6761,20 +6762,20 @@ class Weights<size D> {
     let tensor<f32, [D]> out_norm
 }
 
-fn width<size D>(Weights<size D> w, int k) → int {
+fn width<size D>(Weights<size D> w, signed k) → signed {
     let tensor<f32, [D]> scratch ← tf32[D] {}
     return scratch.length() + k
 }
 
-fn build(int d) → (int) → int {
+fn build(signed d) → (signed) → signed {
     let size D ← d
     let tensor<f32, [D]> n ← tf32[D] {}
     let Weights<size D> w ← Weights<size D> { out_norm = n }
-    return fn (int k) → int ∴ width(w, k)
+    return fn (signed k) → signed ∴ width(w, k)
 }
 
 main {
-    let (int) → int run ← build(3)
+    let (signed) → signed run ← build(3)
     print run(5)
 }
 "#;
@@ -6793,19 +6794,19 @@ main {
 #[test]
 fn closure_passing_a_captured_size_as_a_hidden_size_argument() {
     let source = r#"
-fn extent<size N>() → int {
+fn extent<size N>() → signed {
     let tensor<f32, [N]> scratch ← tf32[N] {}
     return scratch.length()
 }
 
-fn build(int d) → (int) → int {
+fn build(signed d) → (signed) → signed {
     let size D ← d
     let tensor<f32, [D]> n ← tf32[D] {}
-    return fn (int k) → int ∴ extent<size D>() + n.length() + k
+    return fn (signed k) → signed ∴ extent<size D>() + n.length() + k
 }
 
 main {
-    let (int) → int run ← build(3)
+    let (signed) → signed run ← build(3)
     print run(5)
 }
 "#;
@@ -6823,18 +6824,18 @@ main {
 #[test]
 fn closure_capturing_a_size_named_only_as_an_explicit_size_argument() {
     let source = r#"
-fn extent<size N>() → int {
+fn extent<size N>() → signed {
     let tensor<f32, [N]> scratch ← tf32[N] {}
     return scratch.length()
 }
 
-fn build(int d) → (int) → int {
+fn build(signed d) → (signed) → signed {
     let size D ← d
-    return fn (int k) → int ∴ extent<size D>() + k
+    return fn (signed k) → signed ∴ extent<size D>() + k
 }
 
 main {
-    let (int) → int run ← build(3)
+    let (signed) → signed run ← build(3)
     print run(5)
 }
 "#;
@@ -6858,21 +6859,21 @@ class Weights<size D> {
 }
 
 class Model {
-    let (int) → string run
-    let (int) → int count
+    let (signed) → string run
+    let (signed) → signed count
 }
 
-fn use_weights<size D>(Weights<size D> w, int k) → string {
+fn use_weights<size D>(Weights<size D> w, signed k) → string {
     return "k=§"(k)
 }
 
-fn build(int d) → Model {
+fn build(signed d) → Model {
     let size D ← d
     let tensor<f32, [D]> n ← tf32[D] {}
     let Weights<size D> w ← Weights<size D> { out_norm = n }
     return Model {
-        run = fn (int k) → string ∴ use_weights(w, k),
-        count = fn (int ignored) → int ∴ w.out_norm.length()
+        run = fn (signed k) → string ∴ use_weights(w, k),
+        count = fn (signed ignored) → signed ∴ w.out_norm.length()
     }
 }
 
@@ -6908,13 +6909,13 @@ fn text_slice_return_into_nullable_result_lowers_without_a_contract_diagnostic()
     // intrinsic contract instead of `text slice result is not textus`.
     let session = Session::new(Config::default().with_target(Target::HirTypeScript));
     let source = r#"
-fn element_tag(string text, int a) → string ∪ none {
+fn element_tag(string text, signed a) → string ∪ none {
     return text.at(a) ⊥ null
 }
-fn tag_catch(string text, int a, int b) → string ∪ none {
+fn tag_catch(string text, signed a, signed b) → string ∪ none {
     do { return text.slice(a, b) } catch err { return null }
 }
-fn main() → int { return 0 }
+fn main() → signed { return 0 }
 "#;
     let unit = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
         .expect("analysis succeeds");
@@ -7045,7 +7046,7 @@ main {
     let _ c8 ← outer_opt(v, v)
     print c1 ⊨ none
     print c2 ⊨ none
-    print c3 ⊨ int
+    print c3 ⊨ signed
     print c4 ⊨ none
     print c5 ⊨ none
     print c6 ⊨ none
@@ -7131,8 +7132,8 @@ fn char_classification_multi_scalar_literal_receiver_is_rejected() {
 fn alias_class_head_construction_lowers_struct() {
     let source = r#"
 class C<T> { let T value }
-type SV = C<int>
-fn build() → int {
+type SV = C<signed>
+fn build() → signed {
     let SV sv ← SV { value = 7 }
     return sv.value
 }
@@ -7149,7 +7150,7 @@ fn build() → int {
 fn alias_record_identity_ascription_lowers() {
     let source = r#"
 type R = record<value: int>
-fn read() → int {
+fn read() → signed {
     let record<value: int> original ← record<value: int> { value = 7 }
     let R copy ← original ∷ R
     return copy.value
@@ -7165,19 +7166,19 @@ fn read() → int {
 #[test]
 fn alias_collection_identity_ascription_lowers() {
     let source = r#"
-type Numbers = list<int>
+type Numbers = list<signed>
 type NumbersAgain = Numbers
 type Vec2 = vector<f32, size 2>
-type Unique = set<int>
+type Unique = set<signed>
 type Scores = map<string, int>
 fn read() {
-    let list<int> xs ← [7, 8]
+    let list<signed> xs ← [7, 8]
     let NumbersAgain ys ← xs ∷ NumbersAgain
     print ys
     let vector<f32, size 2> v ← [1.0, 2.0] ↦ vector<f32, size 2>
     let Vec2 w ← v ∷ Vec2
     print w[1]
-    let set<int> s ← [3, 4, 3]
+    let set<signed> s ← [3, 4, 3]
     let Unique t ← s ∷ Unique
     print t.length(), t.has(4)
     let map<string, int> m ← { "a": 10 }
@@ -7409,7 +7410,7 @@ main {
 
 #[test]
 fn lowers_range_inclusion_methods_and_glyphs_to_validated_mir() {
-    let source = r"fn check(range<int> a, range<int> b) → bool {
+    let source = r"fn check(range<signed> a, range<signed> b) → bool {
     let bool g1 ← a ⊂ b
     let bool g2 ← a ⊆ b
     let bool g3 ← a ⊃ b
@@ -7512,7 +7513,7 @@ fn lowers_forwarded_rope_layout_policy_parameter_for_both_layouts() {
     let source = r#"
 fn apply_rope<size D, via Layout ∈ [interleaved, half]>(
     tensor<f32, [4]> x,
-    int pos,
+    signed pos,
     tensor<f32, [1, 2, 3]> table
 ) → tensor<f32, [4]> {
     return x.rope<size D, via Layout>(pos, table)
@@ -7520,7 +7521,7 @@ fn apply_rope<size D, via Layout ∈ [interleaved, half]>(
 
 fn outer_rope<size D, via L ∈ [interleaved, half]>(
     tensor<f32, [4]> x,
-    int pos,
+    signed pos,
     tensor<f32, [1, 2, 3]> table
 ) → tensor<f32, [4]> {
     return apply_rope<size D, via L>(x, pos, table)

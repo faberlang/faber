@@ -10,7 +10,7 @@ locale = "en"
 +++
 enum Strategy { summa, custom }
 @ public
-fn tag<via V ∈ Strategy>(int x) → int { return x }
+fn tag<via V ∈ Strategy>(signed x) → signed { return x }
 "#,
     )
     .unwrap();
@@ -150,7 +150,7 @@ fn listed_nominal_member_selects_literally_across_locales() {
     // locales, so an English caller selects `sum` literally and rejects `summa`.
     fs::write(
         root.join("lib.fab"),
-        "+++\nlocale = \"la\"\n+++\n@ publica\ngenus Box<via V ∈ [sum]> {\n    varia numerus x\n}\n",
+        "+++\nlocale = \"la\"\n+++\n@ publica\ngenus Box<via V ∈ [sum]> {\n    varia signatus x\n}\n",
     )
     .unwrap();
     let session = crate::driver::Session::new(frontmatter_locale_config());

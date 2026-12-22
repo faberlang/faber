@@ -40,7 +40,7 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const BODY: &str = "fn f(list<int, size 4‥8> a, list<int, size 4…8> b, list<int, size 0…∞> c, list<int, size 4> d, list<int, size 0…8> e, list<int, size 1…∞> g, list<int, size 2‥3> h, list<int> i, list<b8, size 0…8> j, list<b8, size 2‥6> m) → int {\n    return a.length() + b.length() + c.length() + d.length() + e.length() + g.length() + h.length() + i.length() + j.length() + m.length()\n}\n\nfn k<size N>(list<int, size N> xs) → int {\n    return xs.length()\n}\n\nmain {\n    let list<int, size 4‥8> a ← [1, 2, 3, 4]\n    let list<int, size 0…∞> c ← [1]\n    let list<int, size 4> d ← [1, 2, 3, 4]\n    print a\n    print c\n    print d\n}\n";
+const BODY: &str = "fn f(list<signed, size 4‥8> a, list<signed, size 4…8> b, list<signed, size 0…∞> c, list<signed, size 4> d, list<signed, size 0…8> e, list<signed, size 1…∞> g, list<signed, size 2‥3> h, list<signed> i, list<b8, size 0…8> j, list<b8, size 2‥6> m) → signed {\n    return a.length() + b.length() + c.length() + d.length() + e.length() + g.length() + h.length() + i.length() + j.length() + m.length()\n}\n\nfn k<size N>(list<signed, size N> xs) → signed {\n    return xs.length()\n}\n\nmain {\n    let list<signed, size 4‥8> a ← [1, 2, 3, 4]\n    let list<signed, size 0…∞> c ← [1]\n    let list<signed, size 4> d ← [1, 2, 3, 4]\n    print a\n    print c\n    print d\n}\n";
 
 fn en_source() -> String {
     format!("+++\nlocale = \"en\"\n+++\n{BODY}")
@@ -50,24 +50,24 @@ fn en_source() -> String {
 fn en_format_canonicalizes_range_spacing_and_keeps_authored_bounds() {
     let formatted = reemit(&en_source(), "en");
     for spelled in [
-        "list<int, [4 ‥ 8]> a,",
-        "list<int, [4 … 8]> b,",
-        "list<int, [0 … ∞]> c",
-        "list<int, [4]> d",
-        "list<int, [0 … 8]> e",
-        "list<int, [1 … ∞]> g",
-        "list<int, [2 ‥ 3]> h",
-        "list<int> i,",
+        "list<signed, [4 ‥ 8]> a,",
+        "list<signed, [4 … 8]> b,",
+        "list<signed, [0 … ∞]> c",
+        "list<signed, [4]> d",
+        "list<signed, [0 … 8]> e",
+        "list<signed, [1 … ∞]> g",
+        "list<signed, [2 ‥ 3]> h",
+        "list<signed> i,",
         "list<b8, [0 … 8]> j,",
         "list<b8, [2 ‥ 6]> m)",
-        "list<int, [N]> xs",
-        "let list<int, [4 ‥ 8]> a ← [1, 2, 3, 4]",
-        "let list<int, [0 … ∞]> c ← [1]",
-        "let list<int, [4]> d ← [1, 2, 3, 4]",
+        "list<signed, [N]> xs",
+        "let list<signed, [4 ‥ 8]> a ← [1, 2, 3, 4]",
+        "let list<signed, [0 … ∞]> c ← [1]",
+        "let list<signed, [4]> d ← [1, 2, 3, 4]",
     ] {
         assert!(formatted.contains(spelled), "missing `{spelled}` in:\n{formatted}");
     }
-    for rewritten in ["[4 … 7]", "[2 … 2]", "[8]>", "list<int> c"] {
+    for rewritten in ["[4 … 7]", "[2 … 2]", "[8]>", "list<signed> c"] {
         assert!(!formatted.contains(rewritten), "`{rewritten}` appeared in:\n{formatted}");
     }
 }
@@ -82,9 +82,9 @@ fn re_emission_is_a_fixed_point() {
 #[test]
 fn en_to_la_round_trip_keeps_the_range_in_canonical_brackets() {
     let la = reemit(&en_source(), "la");
-    assert!(la.contains("lista<numerus, [4 ‥ 8]> a"), "{la}");
-    assert!(la.contains("lista<numerus, [4 … 8]> b"), "{la}");
-    assert!(la.contains("lista<numerus, [0 … ∞]> c"), "{la}");
-    assert!(la.contains("lista<numerus, [0 … 8]> e"), "{la}");
+    assert!(la.contains("lista<signatus, [4 ‥ 8]> a"), "{la}");
+    assert!(la.contains("lista<signatus, [4 … 8]> b"), "{la}");
+    assert!(la.contains("lista<signatus, [0 … ∞]> c"), "{la}");
+    assert!(la.contains("lista<signatus, [0 … 8]> e"), "{la}");
     assert_eq!(reemit(&la, "en"), reemit(&en_source(), "en"));
 }

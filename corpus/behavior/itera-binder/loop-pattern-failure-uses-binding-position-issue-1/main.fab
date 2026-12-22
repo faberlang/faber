@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1082"]
 
 +++ faber
-functio bad(iuncta<numerus> pair) → vacuum {
+functio bad(iuncta<signatus> pair) → vacuum {
     sit [a, b] ← pair
     tacet
 }

@@ -16,6 +16,6 @@ check_only = true
 
 +++ faber
 
-fn unknown_word(list<int> xs) → void {
+fn unknown_word(list<signed> xs) → void {
     for from xs thread f { }
 }

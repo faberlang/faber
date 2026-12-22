@@ -64,7 +64,7 @@ fn wire_digest_from_artifact_matches_unit_digest_and_restores_fields() {
     let unit = analyze_source(
         &session,
         "main.fab",
-        "fn f(int x) → int { return x + 1 }\n",
+        "fn f(signed x) → signed { return x + 1 }\n",
         AnalyzeRequest::default(),
     )
     .expect("analyze unit");

@@ -12,6 +12,6 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia copia<numerus> xs ← vacua
+    varia copia<signatus> xs ← vacua
     console.out ⇇ "§\n"(1 ∈ xs)
 }

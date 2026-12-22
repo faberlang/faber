@@ -19,7 +19,7 @@ check_only = true
 # shape of the lista that the loop is walking. Methods are checked; a bracket
 # store is the unchecked "developer knows best" form.
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
 
     itera ex xs sit x {
         xs.appende(x)

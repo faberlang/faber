@@ -51,16 +51,16 @@ fn is_supported_sync_console_method(string mname) → bool {
 }
 
 @ public
-fn emit_console_sink_target_name(sexp.Tree htree, int sink_node) → string {
-    let list<int> sks ← hir.kids_or_empty(htree, sink_node)
+fn emit_console_sink_target_name(sexp.Tree htree, signed sink_node) → string {
+    let list<signed> sks ← hir.kids_or_empty(htree, sink_node)
 
     if sks.length() ≺ 3 then return "out"
 
-    let list<int> tks ← hir.kids_or_empty(htree, sks[1])
+    let list<signed> tks ← hir.kids_or_empty(htree, sks[1])
 
     if tks.length() ≺ 5 then return "out"
 
-    let list<int> fks ← hir.kids_or_empty(htree, tks[4])
+    let list<signed> fks ← hir.kids_or_empty(htree, tks[4])
 
     if fks.length() ≺ 3 then return "out"
 
@@ -144,11 +144,11 @@ fn is_legacy_route_opener_kind(string ok, string elem_kind) → bool {
 }
 
 @ public
-fn is_legacy_route_opener_expr(sexp.Tree htree, int opener_node, string ok, string elem_kind) → bool {
+fn is_legacy_route_opener_expr(sexp.Tree htree, signed opener_node, string ok, string elem_kind) → bool {
     if opener_node ≺ 0 or hir.is_nil(htree, opener_node) then return true
 
     if ok ≡ "unsupported" or ok ≡ "value" {
-        let list<int> oks ← hir.kids_or_empty(htree, opener_node)
+        let list<signed> oks ← hir.kids_or_empty(htree, opener_node)
 
         if oks.length() ≺ 5 then return false
 
@@ -163,14 +163,14 @@ fn is_legacy_route_opener_expr(sexp.Tree htree, int opener_node, string ok, stri
 fn type_kind_in_unit(
     list<sexp.Tree> trees,
     list<ug.UnitInfo> units,
-    int uid,
-    int ty_id
+    signed uid,
+    signed ty_id
 ) → string {
     if uid ≺ 0 or uid ≽ units.length() then return "void"
 
     let sexp.Tree htree ← trees[units[uid].tree_idx]
-    let list<int> tns ← units[uid].type_nodes
-    mut list<int> rts ← copy units[uid].resolved_types
+    let list<signed> tns ← units[uid].type_nodes
+    mut list<signed> rts ← copy units[uid].resolved_types
     mut list<string> tks ← copy units[uid].type_kinds
     return et.type_kind(htree, tns, mut rts, mut tks, ty_id)
 }
@@ -178,17 +178,17 @@ fn type_kind_in_unit(
 @ public
 fn option_elem_ty_id(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id
-) → int {
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id
+) → signed {
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
     if nid ≺ 0 then return -1
 
     let string head ← hir.head_sym(htree, nid)
-    let int kn ← hir.kid_count(htree, nid)
+    let signed kn ← hir.kid_count(htree, nid)
 
     if head ≡ "option" and kn ≽ 2 {
         return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
@@ -196,7 +196,7 @@ fn option_elem_ty_id(
 
     if head ≡ "union" {
         for range 1 ‥ kn let i {
-            let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
+            let signed mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
 
             if ¬et.is_none_type(htree, type_nodes, mty) then return mty
         }
@@ -207,13 +207,13 @@ fn option_elem_ty_id(
 
 fn map_type_param_id(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id,
-    int kid_idx
-) → int {
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id,
+    signed kid_idx
+) → signed {
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
     if nid ≺ 0 or (hir.head_sym(htree, nid) ≢ "map" and hir.head_sym(htree, nid) ≢ "ledger") or hir.kid_count(htree, nid) ≼ kid_idx then return -1
 
@@ -222,12 +222,12 @@ fn map_type_param_id(
 
 fn set_elem_ty_id(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id
-) → int {
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id
+) → signed {
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
     if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "set" or hir.kid_count(htree, nid) ≺ 2 then return -1
 
@@ -238,13 +238,13 @@ fn find_struct_idx_for_type(
     mb.WasmModule mod,
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
-    int uid,
-    int ty_id
-) → int {
+    signed uid,
+    signed ty_id
+) → signed {
     if uid ≺ 0 or uid ≽ units.length() then return -1
 
     let sexp.Tree htree ← trees[units[uid].tree_idx]
-    let int sdef ← et.struct_def_of_type(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+    let signed sdef ← et.struct_def_of_type(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
 
     if sdef ≡ -1 then return -1
 
@@ -256,9 +256,9 @@ fn build_route_type_desc(
     mb.WasmModule mod,
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
-    int uid,
-    int ty_id,
-    int depth
+    signed uid,
+    signed ty_id,
+    signed depth
 ) → string {
     if ty_id ≺ 0 then return "{\"k\":\"void\"}"
 
@@ -282,12 +282,12 @@ fn build_route_type_desc(
     if tk ≡ "inf" then return "{\"k\":\"inf\"}"
 
     if tk ≡ "wide" {
-        let int ww ← et.wide_width(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+        let signed ww ← et.wide_width(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
         return «{"k":"wide","w":§}»(when ww ≻ 0 then ww else 128)
     }
 
     if tk ≡ "int" {
-        let int bw ← et.word_width(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+        let signed bw ← et.word_width(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
 
         if bw ≻ 0 {
             return «{"k":"word","w":§}»(bw)
@@ -301,15 +301,15 @@ fn build_route_type_desc(
             return "{\"k\":\"list\",\"hc\":1,\"ek\":{\"k\":\"word\",\"w\":8}}"
         }
 
-        let int ety ← et.array_elem_type(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+        let signed ety ← et.array_elem_type(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
         let string ek ← type_kind_in_unit(trees, units, uid, ety)
         let string edesc ← build_route_type_desc(mod, trees, mut units, uid, ety, depth + 1)
         return «{"k":"list","hc":§,"ek":§}»(es.host_kind_code(ek), edesc)
     }
 
     if tk ≡ "map" {
-        let int kty ← map_type_param_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id, 1)
-        let int vty ← map_type_param_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id, 2)
+        let signed kty ← map_type_param_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id, 1)
+        let signed vty ← map_type_param_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id, 2)
         let string kk ← type_kind_in_unit(trees, units, uid, kty)
         let string vk ← type_kind_in_unit(trees, units, uid, vty)
         let string kdesc ← build_route_type_desc(mod, trees, mut units, uid, kty, depth + 1)
@@ -318,21 +318,21 @@ fn build_route_type_desc(
     }
 
     if tk ≡ "set" {
-        let int ety ← set_elem_ty_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+        let signed ety ← set_elem_ty_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
         let string ek ← type_kind_in_unit(trees, units, uid, ety)
         let string edesc ← build_route_type_desc(mod, trees, mut units, uid, ety, depth + 1)
         return «{"k":"set","hc":§,"ek":§}»(es.host_kind_code(ek), edesc)
     }
 
     if tk ≡ "option" {
-        let int ety ← option_elem_ty_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+        let signed ety ← option_elem_ty_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
         let string ek ← type_kind_in_unit(trees, units, uid, ety)
         let string edesc ← build_route_type_desc(mod, trees, mut units, uid, ety, depth + 1)
         return «{"k":"opt","hc":§,"ek":§}»(es.host_kind_code(ek), edesc)
     }
 
     if tk ≡ "struct" {
-        let int sidx ← find_struct_idx_for_type(mod, trees, mut units, uid, ty_id)
+        let signed sidx ← find_struct_idx_for_type(mod, trees, mut units, uid, ty_id)
 
         if sidx ≺ 0 or sidx ≽ mod.structs.length() then return "{\"k\":\"any\"}"
 
@@ -341,7 +341,7 @@ fn build_route_type_desc(
         mut string fk ← ""
 
         for range 0 ‥ sm.field_names.length() let i {
-            let int fty ← when i ≺ sm.field_ty_ids.length() then sm.field_ty_ids[i] else -1
+            let signed fty ← when i ≺ sm.field_ty_ids.length() then sm.field_ty_ids[i] else -1
             let string fkind ← type_kind_in_unit(trees, units, sm.unit_id, fty)
             fk ← fk + es.struct_field_eq_char(fkind)
             let string fdesc ← build_route_type_desc(mod, trees, mut units, sm.unit_id, fty, depth + 1)
@@ -357,11 +357,11 @@ fn build_route_type_desc(
 @ public
 fn emit_typed_route_call_tail(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
     string tk,
-    int res_wty
+    signed res_wty
 ) → void {
     st.call(mod.imp_route_call_typed)
 
@@ -380,7 +380,7 @@ fn emit_typed_route_call_tail(
             eha.emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
         }
         else {
-            let int tmp ← st.alloc_local(-1, res_wty)
+            let signed tmp ← st.alloc_local(-1, res_wty)
             st.local_set(tmp)
             eha.emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
             st.local_get(tmp)

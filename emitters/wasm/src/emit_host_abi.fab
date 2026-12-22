@@ -27,7 +27,7 @@ import from "./protocol"
 import from "./units" let ug
 
 @ public
-fn same_display_tokens(list<ug.UnitInfo> units, int uid_a, int uid_b) → bool {
+fn same_display_tokens(list<ug.UnitInfo> units, signed uid_a, signed uid_b) → bool {
     let ug.UnitInfo a ← units[uid_a]
     let ug.UnitInfo b ← units[uid_b]
     return a.display_true ≡ b.display_true and a.display_false ≡ b.display_false and a.display_none ≡ b.display_none and a.display_tuple ≡ b.display_tuple
@@ -49,7 +49,7 @@ fn emit_unit_display_tokens_init(
     list<ug.UnitInfo> units,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int uid
+    signed uid
 ) → void {
     let ug.UnitInfo u ← units[uid]
     es.emit_text_const(mut st, mut mod, u.display_true)
@@ -62,7 +62,7 @@ fn emit_unit_display_tokens_init(
 @ public
 fn emit_call_fn_decl(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
     es.FnDecl fd
@@ -80,15 +80,15 @@ fn emit_call_fn_decl(
 @ public
 fn emit_restore_display_tokens(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int ret_wty
+    signed ret_wty
 ) → void {
     if ¬has_mixed_display_tokens(units) then return
 
     if ret_wty ≢ 0 {
-        let int tmp ← st.alloc_local(-1, ret_wty)
+        let signed tmp ← st.alloc_local(-1, ret_wty)
         st.local_set(tmp)
         emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
         st.local_get(tmp)
@@ -99,11 +99,11 @@ fn emit_restore_display_tokens(
 }
 
 @ public
-fn has_annotation(sexp.Tree htree, int annots_node, string target_name) → bool {
-    let list<int> ks ← hir.kids_or_empty(htree, annots_node)
+fn has_annotation(sexp.Tree htree, signed annots_node, string target_name) → bool {
+    let list<signed> ks ← hir.kids_or_empty(htree, annots_node)
 
     for range 1 ‥ ks.length() let i {
-        let list<int> aks ← hir.kids_or_empty(htree, ks[i])
+        let list<signed> aks ← hir.kids_or_empty(htree, ks[i])
 
         if aks.length() ≽ 2 and hir.atom_text(htree, aks[1]) ≡ target_name then return true
     }
@@ -112,20 +112,20 @@ fn has_annotation(sexp.Tree htree, int annots_node, string target_name) → bool
 }
 
 @ public
-fn extract_ad_field(sexp.Tree htree, int annots_node, string field_name) → string {
-    let list<int> ks ← hir.kids_or_empty(htree, annots_node)
+fn extract_ad_field(sexp.Tree htree, signed annots_node, string field_name) → string {
+    let list<signed> ks ← hir.kids_or_empty(htree, annots_node)
 
     for range 1 ‥ ks.length() let i {
-        let list<int> aks ← hir.kids_or_empty(htree, ks[i])
+        let list<signed> aks ← hir.kids_or_empty(htree, ks[i])
 
         if aks.length() ≽ 3 and hir.atom_text(htree, aks[1]) ≡ "ad" {
-            let list<int> fks ← hir.kids_or_empty(htree, aks[2])
+            let list<signed> fks ← hir.kids_or_empty(htree, aks[2])
 
             for range 1 ‥ fks.length() let j {
-                let list<int> fk ← hir.kids_or_empty(htree, fks[j])
+                let list<signed> fk ← hir.kids_or_empty(htree, fks[j])
 
                 if fk.length() ≽ 3 and hir.atom_text(htree, fk[1]) ≡ field_name {
-                    let list<int> vks ← hir.kids_or_empty(htree, fk[2])
+                    let list<signed> vks ← hir.kids_or_empty(htree, fk[2])
 
                     if vks.length() ≽ 2 {
                         return hir.string_atom_text(htree, vks[1])
@@ -139,19 +139,19 @@ fn extract_ad_field(sexp.Tree htree, int annots_node, string field_name) → str
 }
 
 @ public
-fn extract_ad_route(sexp.Tree htree, int annots_node) → string {
+fn extract_ad_route(sexp.Tree htree, signed annots_node) → string {
     let string authored ← extract_ad_field(htree, annots_node, "authored_route")
     return when authored.length() ≻ 0 then authored else extract_ad_field(htree, annots_node, "route")
 }
 
 @ public
-fn extract_ad_canonical_route(sexp.Tree htree, int annots_node) → string {
+fn extract_ad_canonical_route(sexp.Tree htree, signed annots_node) → string {
     let string canonical ← extract_ad_field(htree, annots_node, "route")
     return when canonical.length() ≻ 0 then canonical else extract_ad_route(htree, annots_node)
 }
 
 @ public
-fn find_answer_fn(list<es.AnswerRoute> answer_routes, string route_name) → int {
+fn find_answer_fn(list<es.AnswerRoute> answer_routes, string route_name) → signed {
     for from answer_routes let ar {
         if ar.route ≡ route_name or ar.canonical_route ≡ route_name then return ar.fn_decl_idx
     }
@@ -161,7 +161,7 @@ fn find_answer_fn(list<es.AnswerRoute> answer_routes, string route_name) → int
 
 @ public
 fn assign_final_fn_indices(mb.WasmModule mod, mut list<es.FnDecl> fn_decls) → void {
-    let int base_idx ← mod.imports.length()
+    let signed base_idx ← mod.imports.length()
 
     for range 0 ‥ fn_decls.length() let i {
         let es.FnDecl fd ← fn_decls[i]
@@ -194,7 +194,7 @@ fn emit_answer_dispatcher(
     list<es.FnDecl> fn_decls,
     mut mb.WasmModule mod
 ) → void {
-    let int tidx ← mod.add_type([binary.VAL_I32, binary.VAL_I32], [binary.VAL_I32])
+    let signed tidx ← mod.add_type([binary.VAL_I32, binary.VAL_I32], [binary.VAL_I32])
     mut es.FnState st ← es.new_fn_state([], 2, binary.VAL_I32, -1, 0, false, es.empty_pair_analysis())
     let bool mixed_display ← has_mixed_display_tokens(units)
 
@@ -266,7 +266,7 @@ fn emit_answer_dispatcher(
     }
 
     st.i32_const(-1)
-    let int fidx ← mod.add_func(tidx, st.extra_locals, st.code)
+    let signed fidx ← mod.add_func(tidx, st.extra_locals, st.code)
     mod.add_export("__faber_answer", binary.KIND_FUNC, fidx)
 }
 
@@ -288,12 +288,12 @@ fn emit_export_wrapper(list<ug.UnitInfo> units, mut mb.WasmModule mod, es.FnDecl
     }
 
     st.call(fd.wasm_fn_idx)
-    let int fidx ← mod.add_func(fd.type_idx, st.extra_locals, st.code)
+    let signed fidx ← mod.add_func(fd.type_idx, st.extra_locals, st.code)
     mod.add_export(fd.name, binary.KIND_FUNC, fidx)
 }
 
 @ public
-fn route_opener_kind_code(string ok, string elem_kind) → int {
+fn route_opener_kind_code(string ok, string elem_kind) → signed {
     if ok ≡ "int" then return 1
 
     if ok ≡ "float" then return 2
@@ -316,7 +316,7 @@ fn route_opener_kind_code(string ok, string elem_kind) → int {
 }
 
 @ public
-fn emit_route_opener_bits_cast(mut es.FnState st, int kind_code) → void {
+fn emit_route_opener_bits_cast(mut es.FnState st, signed kind_code) → void {
     if kind_code ≡ 2 {
         st.op(binary.OP_I64_REINTERPRET_F64)
     }
@@ -328,13 +328,13 @@ fn emit_route_opener_bits_cast(mut es.FnState st, int kind_code) → void {
 @ public
 fn emit_host_route_call_op(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
     mut es.EmitErr err,
     string tk,
     string elem_kind,
-    int res_wty
+    signed res_wty
 ) → void {
     if tk ≡ "void" {
         st.call(mod.imp_route_call_void)
@@ -372,7 +372,7 @@ fn emit_host_route_call_op(
             emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
         }
         else {
-            let int tmp ← st.alloc_local(-1, res_wty)
+            let signed tmp ← st.alloc_local(-1, res_wty)
             st.local_set(tmp)
             emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
             st.local_get(tmp)
@@ -381,8 +381,8 @@ fn emit_host_route_call_op(
 }
 
 @ public
-fn host_format_import(mb.WasmModule mod, list<string> kinds) → int {
-    let int n ← kinds.length()
+fn host_format_import(mb.WasmModule mod, list<string> kinds) → signed {
+    let signed n ← kinds.length()
 
     if n ≡ 1 and kinds[0] ≡ "int" then return mod.imp_format_i64
 
@@ -407,23 +407,23 @@ fn emit_pending_trampoline(
     mut mb.WasmModule mod,
     list<ec.PendingTrampoline> pending_trampolines,
     list<es.FnDecl> fn_decls,
-    int ti
+    signed ti
 ) → void {
     let ec.PendingTrampoline pt ← pending_trampolines[ti]
     let es.FnDecl fd ← fn_decls[pt.fn_decl_idx]
-    mut list<int> params ← [binary.VAL_I32]
+    mut list<signed> params ← [binary.VAL_I32]
 
     for from fd.param_types let pty {
         params.append(pty)
     }
 
-    mut list<int> results ← []
+    mut list<signed> results ← []
 
     if fd.ret_wasm_type ≢ 0 {
         results.append(fd.ret_wasm_type)
     }
 
-    let int tidx ← mod.add_type(params, results)
+    let signed tidx ← mod.add_type(params, results)
     mut es.FnState st ← es.new_fn_state([], params.length(), fd.ret_wasm_type, fd.ret_ty_id, 0, fd.is_failable, es.empty_pair_analysis())
 
     if has_mixed_display_tokens(units) {
@@ -435,15 +435,15 @@ fn emit_pending_trampoline(
     }
 
     st.call(fd.wasm_fn_idx)
-    let int fidx ← mod.add_func(tidx, st.extra_locals, st.code)
+    let signed fidx ← mod.add_func(tidx, st.extra_locals, st.code)
     mod.set_table_slot(pt.table_idx, fidx)
 }
 
 @ public
-fn describe_pair_init_expr(sexp.Tree htree, int expr_node) → string {
+fn describe_pair_init_expr(sexp.Tree htree, signed expr_node) → string {
     if hir.kid_count(htree, expr_node) ≺ 5 then return "malformed"
 
-    let int body ← hir.kid_at(htree, expr_node, 4)
+    let signed body ← hir.kid_at(htree, expr_node, 4)
     let string head ← hir.head_sym(htree, body)
 
     if head ≡ "path" and hir.kid_count(htree, body) ≽ 2 {
@@ -451,7 +451,7 @@ fn describe_pair_init_expr(sexp.Tree htree, int expr_node) → string {
     }
 
     if head ≡ "literal" and hir.kid_count(htree, body) ≽ 2 {
-        let int inner ← hir.kid_at(htree, body, 1)
+        let signed inner ← hir.kid_at(htree, body, 1)
 
         if hir.kid_count(htree, inner) ≽ 2 {
             return «literal:§:§»(hir.head_sym(htree, inner), hir.atom_text(htree, hir.kid_at(htree, inner, 1)))
@@ -509,7 +509,7 @@ fn format_pair_analysis_json(sexp.Tree htree, string fn_name, pe.PairAnalysis pa
 }
 
 @ public
-fn route_value_literal_kind_code(string lkind) → int {
+fn route_value_literal_kind_code(string lkind) → signed {
     if lkind ≡ "integer" then return 1
 
     if lkind ≡ "float" then return 2
@@ -524,7 +524,7 @@ fn is_console_module_key(string key) → bool {
     return key ≡ "norma:console" or key ≡ "faber:console" or key ≡ "norma:console#deprecated-io" or key ≡ "faber:console#deprecated-io"
 }
 
-fn append_console_def_unique(mut ug.UnitInfo u, int def_id) → void {
+fn append_console_def_unique(mut ug.UnitInfo u, signed def_id) → void {
     if def_id ≺ 0 then return
 
     for from u.console_defs let d {
@@ -535,14 +535,14 @@ fn append_console_def_unique(mut ug.UnitInfo u, int def_id) → void {
 }
 
 fn populate_unit_console_imports(sexp.Tree htree, mut ug.UnitInfo u) → void {
-    let int n ← hir.kid_count(htree, u.items_node)
+    let signed n ← hir.kid_count(htree, u.items_node)
 
     for range 1 ‥ n let i {
-        let int item_node ← hir.kid_at(htree, u.items_node, i)
+        let signed item_node ← hir.kid_at(htree, u.items_node, i)
 
         if hir.kid_count(htree, item_node) ≺ 5 then continue
 
-        let int payload ← hir.kid_at(htree, item_node, 4)
+        let signed payload ← hir.kid_at(htree, item_node, 4)
 
         if hir.head_sym(htree, payload) ≢ "import" or hir.kid_count(htree, payload) ≺ 5 then continue
 
@@ -554,11 +554,11 @@ fn populate_unit_console_imports(sexp.Tree htree, mut ug.UnitInfo u) → void {
 
         if is_selective then continue
 
-        let int iks_node ← hir.kid_at(htree, payload, 3)
-        let int iks_n ← hir.kid_count(htree, iks_node)
+        let signed iks_node ← hir.kid_at(htree, payload, 3)
+        let signed iks_n ← hir.kid_count(htree, iks_node)
 
         for range 1 ‥ iks_n let j {
-            let int entry_node ← hir.kid_at(htree, iks_node, j)
+            let signed entry_node ← hir.kid_at(htree, iks_node, j)
 
             if hir.kid_count(htree, entry_node) ≺ 2 then continue
 
@@ -570,14 +570,14 @@ fn populate_unit_console_imports(sexp.Tree htree, mut ug.UnitInfo u) → void {
 fn populate_unit_console_libraries(sexp.Tree htree, mut ug.UnitInfo u) → void {
     if u.libraries_node ≺ 0 then return
 
-    let int bindings_node ← hir.find_child_by_tag(htree, u.libraries_node, "bindings")
+    let signed bindings_node ← hir.find_child_by_tag(htree, u.libraries_node, "bindings")
 
     if bindings_node ≺ 0 then return
 
-    let int n ← hir.kid_count(htree, bindings_node)
+    let signed n ← hir.kid_count(htree, bindings_node)
 
     for range 1 ‥ n let i {
-        let int row_node ← hir.kid_at(htree, bindings_node, i)
+        let signed row_node ← hir.kid_at(htree, bindings_node, i)
 
         if hir.kid_count(htree, row_node) ≺ 4 then continue
 
@@ -592,14 +592,14 @@ fn populate_unit_console_libraries(sexp.Tree htree, mut ug.UnitInfo u) → void 
 fn populate_unit_console_module_bindings(sexp.Tree htree, mut ug.UnitInfo u) → void {
     if u.resolver_node ≺ 0 then return
 
-    let int mb_node ← hir.find_child_by_tag(htree, u.resolver_node, "module-bindings")
+    let signed mb_node ← hir.find_child_by_tag(htree, u.resolver_node, "module-bindings")
 
     if mb_node ≺ 0 then return
 
-    let int n ← hir.kid_count(htree, mb_node)
+    let signed n ← hir.kid_count(htree, mb_node)
 
     for range 1 ‥ n let i {
-        let int row_node ← hir.kid_at(htree, mb_node, i)
+        let signed row_node ← hir.kid_at(htree, mb_node, i)
 
         if hir.kid_count(htree, row_node) ≺ 3 then continue
 
@@ -625,26 +625,26 @@ fn populate_console_defs(list<sexp.Tree> trees, mut list<ug.UnitInfo> units) →
 fn validate_console_sink(
     sexp.Tree htree,
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.EmitErr err,
-    int sink_node
-) → int {
-    let list<int> sks ← hir.kids_or_empty(htree, sink_node)
+    signed sink_node
+) → signed {
+    let list<signed> sks ← hir.kids_or_empty(htree, sink_node)
 
     if sks.length() ≺ 3 {
         err.set_err("wasm_malformed_sink", "sink-into", "malformed sink-into expression in HIR")
         return -1
     }
 
-    let list<int> tks ← hir.kids_or_empty(htree, sks[1])
+    let list<signed> tks ← hir.kids_or_empty(htree, sks[1])
 
     if tks.length() ≺ 5 {
         err.set_err("wasm_unsupported_sink_not_yet", "sink-into", "only console sink fields are supported by faber-emit-wasm")
         return -1
     }
 
-    let int target_body ← tks[4]
-    let list<int> fks ← hir.kids_or_empty(htree, target_body)
+    let signed target_body ← tks[4]
+    let list<signed> fks ← hir.kids_or_empty(htree, target_body)
 
     if fks.length() ≺ 3 or hir.head_sym(htree, target_body) ≢ "field" {
         err.set_err("wasm_unsupported_sink_not_yet", "sink-into", "only console sink fields are supported by faber-emit-wasm")
@@ -658,15 +658,15 @@ fn validate_console_sink(
         return -1
     }
 
-    let list<int> rks ← hir.kids_or_empty(htree, fks[1])
+    let list<signed> rks ← hir.kids_or_empty(htree, fks[1])
 
     if rks.length() ≺ 5 or hir.head_sym(htree, rks[4]) ≢ "path" {
         err.set_err("wasm_unsupported_sink_not_yet", sink_name, "console sink receiver is not a namespace binding")
         return -1
     }
 
-    let list<int> pks ← hir.kids_or_empty(htree, rks[4])
-    let int rdef ← when pks.length() ≽ 2 then hir.decode_def_id(htree, pks[1]) else -1
+    let list<signed> pks ← hir.kids_or_empty(htree, rks[4])
+    let signed rdef ← when pks.length() ≽ 2 then hir.decode_def_id(htree, pks[1]) else -1
     mut bool is_console ← false
 
     for from units[cur_unit].console_defs let d {
@@ -687,62 +687,62 @@ fn validate_console_sink(
 @ public
 fn infer_array_elem_kind(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
-    int arr_node
+    signed arr_node
 ) → string {
-    let list<int> ks ← hir.kids_or_empty(htree, arr_node)
+    let list<signed> ks ← hir.kids_or_empty(htree, arr_node)
 
     if ks.length() ≺ 2 then return "string"
 
-    let list<int> elk ← hir.kids_or_empty(htree, ks[1])
+    let list<signed> elk ← hir.kids_or_empty(htree, ks[1])
 
     if elk.length() ≺ 2 then return "string"
 
-    let list<int> eks ← hir.kids_or_empty(htree, elk[1])
-    let int ety ← when eks.length() ≽ 4 then hir.parse_int_atom(htree, eks[3]) else -1
+    let list<signed> eks ← hir.kids_or_empty(htree, elk[1])
+    let signed ety ← when eks.length() ≽ 4 then hir.parse_int_atom(htree, eks[3]) else -1
     return et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ety)
 }
 
 fn is_bounded_bytes_index_expr(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    list<int> aeks
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    list<signed> aeks
 ) → bool {
     if aeks.length() ≺ 5 then return false
 
-    let int body ← aeks[4]
+    let signed body ← aeks[4]
 
     if hir.head_sym(htree, body) ≢ "index" or hir.kid_count(htree, body) ≺ 2 then return false
 
-    let int recv ← hir.kid_at(htree, body, 1)
+    let signed recv ← hir.kid_at(htree, body, 1)
 
     if hir.kid_count(htree, recv) ≺ 4 then return false
 
-    let int rty ← hir.parse_int_atom(htree, hir.kid_at(htree, recv, 3))
+    let signed rty ← hir.parse_int_atom(htree, hir.kid_at(htree, recv, 3))
     return et.is_bounded_bytes(htree, type_nodes, mut resolved_types, rty)
 }
 
 @ public
 fn is_unsigned_64_bits_type(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id
 ) → bool {
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
     if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 then return false
 
-    let int wnode ← hir.kid_at(htree, nid, 2)
+    let signed wnode ← hir.kid_at(htree, nid, 2)
 
     if hir.atom_text(htree, wnode) ≡ "u64" then return true
 
     if hir.head_sym(htree, wnode) ≡ "unsigned-bits" and hir.kid_count(htree, wnode) ≽ 2 {
-        let int w ← hir.parse_int_atom(htree, hir.kid_at(htree, wnode, 1))
+        let signed w ← hir.parse_int_atom(htree, hir.kid_at(htree, wnode, 1))
         return w ≻ 0 and w ≼ 64
     }
 
@@ -752,16 +752,16 @@ fn is_unsigned_64_bits_type(
 @ public
 fn format_arg_kinds(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
-    list<int> aks
+    list<signed> aks
 ) → list<string> {
     mut list<string> kinds ← []
 
     for range 1 ‥ aks.length() let i {
-        let list<int> aeks ← hir.kids_or_empty(htree, aks[i])
-        let int aty ← when aeks.length() ≽ 4 then hir.parse_int_atom(htree, aeks[3]) else -1
+        let list<signed> aeks ← hir.kids_or_empty(htree, aks[i])
+        let signed aty ← when aeks.length() ≽ 4 then hir.parse_int_atom(htree, aeks[3]) else -1
 
         let string bk ← et.bits_display_kind(htree, type_nodes, mut resolved_types, aty)
         let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, aty)

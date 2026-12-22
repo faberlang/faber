@@ -14,7 +14,7 @@ import from "norma:console"
 
 # Recursion past the runner's call depth limit stops with a named runner
 # diagnostic instead of a native stack overflow abort; nothing prints first.
-fn down(int n) → int {
+fn down(signed n) → signed {
     if n ≼ 0 then return 0
 
     return 1 + down(n - 1)

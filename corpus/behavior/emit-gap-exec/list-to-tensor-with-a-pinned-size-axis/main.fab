@@ -20,7 +20,7 @@ main {
     console.out ⇇ "§\n"(t[1])
     console.out ⇇ "§\n"(t.length())
     console.out ⇇ "§\n"(t.sum())
-    let list<int, [1]> dims ← t.shape()
+    let list<signed, [1]> dims ← t.shape()
     console.out ⇇ "§\n"(dims)
     let tensor<f32, [3]> short ← lift<size 3>([1.0, 2.0])
     console.out ⇇ "§\n"(short.sum())

@@ -29,7 +29,7 @@ kernel scale_unsafe(f32 x) unsafe → f32 {
     return x * 2.0
 }
 
-fn tier_count() → int {
+fn tier_count() → signed {
     return 3
 }
 

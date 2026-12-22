@@ -28,7 +28,7 @@ impl KeywordSurface for LaSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Int) => "signatus",
             TypeBindingKind::Primitive(Primitive::Float) => "fractus",
             TypeBindingKind::ParamSigned => "signatus",
             TypeBindingKind::ParamUnsigned => "insignatus",
@@ -283,11 +283,11 @@ fn intervallum_form_keeps_step_argument() {
 
     assert_eq!(
         render_at(&codegen, &declared_site(1), stepped, &LaSurface),
-        "intervallum<numerus, 2>"
+        "intervallum<signatus, 2>"
     );
     assert_eq!(
         render_at(&codegen, &declared_site(2), bare, &LaSurface),
-        "intervallum<numerus>"
+        "intervallum<signatus>"
     );
 }
 

@@ -151,7 +151,7 @@ fn corpus_cli_arguments_keep_usage_identity_and_negative_operand() {
         r#"
 @ cli "tool"
 @ option verbose short "v" long "verbose" type bool
-@ operand int count
+@ operand signed count
 main args args {}
 "#,
     )
@@ -181,7 +181,7 @@ main args args {}
     let source = r#"
 @ cli "tool"
 @ option digit short "7" long "digit" type bool
-@ operand int count
+@ operand signed count
 main args args {}
 "#;
     std::fs::write(dir.join("main.fab"), source).unwrap();

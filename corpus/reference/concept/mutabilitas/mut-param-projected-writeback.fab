@@ -42,11 +42,11 @@ import from "norma:console"
 #   while the rest of the record is untouched.
 
 class Box {
-    mut int count = 0
+    mut signed count = 0
     mut string label = "alpha"
 }
 
-fn setseven(mut int n) → void {
+fn setseven(mut signed n) → void {
     n ← 7
 }
 

@@ -15,7 +15,7 @@ diagnostics = ["E1965"]
 check_only = true
 
 +++ faber
-kernel step(int x) arena → int {
+kernel step(signed x) arena → signed {
     return x
 }
 

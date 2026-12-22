@@ -6,13 +6,13 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio fetch() fiet → numerus {
+functio fetch() fiet → signatus {
     redde 7
 }
 
-functio caller() fiet → numerus {
+functio caller() fiet → signatus {
     si verum {
-        sit numerus n ↢ fetch()
+        sit signatus n ↢ fetch()
         redde n
     }
 

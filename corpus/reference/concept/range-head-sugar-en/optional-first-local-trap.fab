@@ -22,7 +22,7 @@ import from "norma:console"
 
 main {
     console.out ⇇ "§\n"(reduce via first inclusive 1 let k {
-        let int x ← 1 / (1 - k)
+        let signed x ← 1 / (1 - k)
         return x ≻ 0
     })
 }

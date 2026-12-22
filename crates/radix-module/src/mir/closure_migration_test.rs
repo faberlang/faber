@@ -5,7 +5,7 @@ use super::dump_source;
 #[test]
 fn lowers_collection_higher_order_methods_with_synthetic_closures() {
     let dump = dump_source(
-        r"functio evens(lista<numerus> xs) → lista<numerus> { redde xs.filtrata(functio (numerus x) ∴ x % 2 ≡ 0) }",
+        r"functio evens(lista<signatus> xs) → lista<signatus> { redde xs.filtrata(functio (signatus x) ∴ x % 2 ≡ 0) }",
     );
 
     assert!(dump.contains("runtime collection length"));
@@ -17,8 +17,8 @@ fn lowers_collection_higher_order_methods_with_synthetic_closures() {
 #[test]
 fn lowers_nested_collection_higher_order_synthetic_closures() {
     let dump = dump_source(
-        r"functio counts(lista<numerus> xs) → lista<numerus> {
-  redde xs.mappata(functio (numerus x) ∴ [x].filtrata(functio (numerus y) ∴ y ≽ 0).longitudo())
+        r"functio counts(lista<signatus> xs) → lista<signatus> {
+  redde xs.mappata(functio (signatus x) ∴ [x].filtrata(functio (signatus y) ∴ y ≽ 0).longitudo())
 }",
     );
 

@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0882"]
 
 +++ faber
-functio f<T>(tensor<numerus, T> value) → vacuum {}
+functio f<T>(tensor<signatus, T> value) → vacuum {}

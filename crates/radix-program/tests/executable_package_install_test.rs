@@ -22,7 +22,7 @@ fn plugin(name: &str, roles: &str) -> PathBuf {
     .unwrap();
     std::fs::write(
         source.join("src/hello.fab"),
-        "@ public\nfn hello() → int {\n  return 1\n}\n",
+        "@ public\nfn hello() → signed {\n  return 1\n}\n",
     )
     .unwrap();
     std::fs::write(source.join("src/odin.fab"), "# plugin entry\n").unwrap();
@@ -47,7 +47,7 @@ fn hybrid() -> PathBuf {
     .unwrap();
     std::fs::write(
         source.join("src/hello.fab"),
-        "@ public\nfn hello() → int {\n  return 1\n}\n",
+        "@ public\nfn hello() → signed {\n  return 1\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -630,7 +630,7 @@ fn installed_lifter_is_discovered_and_its_output_passes_checked_preparation() {
     .unwrap();
     let lifter = faber_cli::lift::discover_in("wenyan", &[home.join("lifters")]).unwrap();
     let input = temp.path().join("foreign.wy");
-    std::fs::write(&input, "@ public\nfn hello() → int {\n  return 1\n}\n").unwrap();
+    std::fs::write(&input, "@ public\nfn hello() → signed {\n  return 1\n}\n").unwrap();
     let lifted =
         faber_cli::lift::lift_source(&lifter, Stdio::from(std::fs::File::open(&input).unwrap()))
             .unwrap();
@@ -654,7 +654,7 @@ fn installed_lifter_is_discovered_and_its_output_passes_checked_preparation() {
     )
     .unwrap();
     // The lifter boundary validates the envelope only; the compiler checks the program.
-    std::fs::write(&input, "@ public\nfn broken( → int {\n").unwrap();
+    std::fs::write(&input, "@ public\nfn broken( → signed {\n").unwrap();
     let lifted =
         faber_cli::lift::lift_source(&lifter, Stdio::from(std::fs::File::open(&input).unwrap()))
             .unwrap();
@@ -863,7 +863,7 @@ fn each_declared_entry_is_built_and_verified_separately() {
     assert_eq!(verified.get(), 1, "only the emitter declares capabilities");
     let lifter = faber_cli::lift::discover_in("wenyan", &[home.join("lifters")]).unwrap();
     let input = temp.path().join("foreign.wy");
-    std::fs::write(&input, "@ public\nfn hello() → int {\n  return 1\n}\n").unwrap();
+    std::fs::write(&input, "@ public\nfn hello() → signed {\n  return 1\n}\n").unwrap();
     let lifted =
         faber_cli::lift::lift_source(&lifter, Stdio::from(std::fs::File::open(&input).unwrap()))
             .unwrap();

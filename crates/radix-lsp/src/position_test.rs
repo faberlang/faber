@@ -7,7 +7,7 @@ fn line_index_handles_lf_crlf_and_non_bmp_utf16_columns() {
     // Line 0: "a←🎉b\r\n"
     // UTF-8 bytes: 'a'(1) + '←'(3) + '🎉'(4) + 'b'(1) + '\r'(1) + '\n'(1) = 11 bytes
     // UTF-16 units: 'a'(1) + '←'(1) + '🎉'(2) + 'b'(1) = 5 units
-    let source = "a←🎉b\r\nlet int x ← 1\n";
+    let source = "a←🎉b\r\nlet signed x ← 1\n";
     let index = LineIndex::new(source);
     assert_eq!(index.line_count(), 3);
 
@@ -189,7 +189,7 @@ fn spanless_diagnostic_uses_valid_raw_line_or_document_start() {
 
 #[test]
 fn apply_range_edit_replaces_utf16_slice() {
-    let source = "let string s ← \"🎉\"\nlet int x ← 1\n";
+    let source = "let string s ← \"🎉\"\nlet signed x ← 1\n";
     let updated = apply_range_edit(
         source,
         Range {
@@ -205,5 +205,5 @@ fn apply_range_edit_replaces_utf16_slice() {
         "42",
     )
     .expect("valid edit");
-    assert_eq!(updated, "let string s ← \"🎉\"\nlet int x ← 42\n");
+    assert_eq!(updated, "let string s ← \"🎉\"\nlet signed x ← 42\n");
 }

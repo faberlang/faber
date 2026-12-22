@@ -132,8 +132,8 @@ kind = "bin"
     src.join("main.fab")
 }
 
-const COMPTIME_UTIL: &str = "+++\nlocale = \"en\"\n+++\n\n@ public\nconst int BASE = 5\n\n@ public\nfn seven() \u{2192} int { return 7 }\n";
-const COMPTIME_MAIN: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./util\" util\n\nconst int A = comptime {\n    return util.BASE + 1\n}\n\nconst int B = comptime {\n    return util.seven()\n}\n\nmain {\n    print A\n    print B\n}\n";
+const COMPTIME_UTIL: &str = "+++\nlocale = \"en\"\n+++\n\n@ public\nconst signed BASE = 5\n\n@ public\nfn seven() \u{2192} int { return 7 }\n";
+const COMPTIME_MAIN: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./util\" util\n\nconst signed A = comptime {\n    return util.BASE + 1\n}\n\nconst signed B = comptime {\n    return util.seven()\n}\n\nmain {\n    print A\n    print B\n}\n";
 
 /// Two-module package whose entry holds `comptime` initializers that read the
 /// sibling's constant and call its function: the sites that only a linked
@@ -325,7 +325,7 @@ kind = "bin"
     fs::write(
         src.join("main.fab"),
         r#"union Forma {
-    Numerus { int v },
+    Numerus { signed v },
     Textus { string v }
 }
 
@@ -740,8 +740,8 @@ fn cross_module_comptime_bundle_stays_unevaluated() {
 }
 
 const COMPTIME_PROVIDER_UTIL: &str =
-    "+++\nlocale = \"en\"\n+++\n\n@ public\nconst int BASE = comptime {\n    return 5\n}\n";
-const COMPTIME_IMPORTER_MAIN: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./util\" util\n\nconst int D = comptime {\n    return util.BASE * 2\n}\n\nmain {\n    print D\n}\n";
+    "+++\nlocale = \"en\"\n+++\n\n@ public\nconst signed BASE = comptime {\n    return 5\n}\n";
+const COMPTIME_IMPORTER_MAIN: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./util\" util\n\nconst signed D = comptime {\n    return util.BASE * 2\n}\n\nmain {\n    print D\n}\n";
 
 /// Package whose provider exports a `comptime` constant and whose entry reads
 /// it through its own `comptime` site: the importer-constant resolution the

@@ -17,15 +17,15 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus cum_clausura ← reducta ex [1, 2, 3] fer 0 ut acc sit x {
-        sit (numerus) → numerus scala ← functio (numerus v) → numerus {
+    sit signatus cum_clausura ← reducta ex [1, 2, 3] fer 0 ut acc sit x {
+        sit (signatus) → signatus scala ← functio (signatus v) → signatus {
             redde v * 10
         }
         redde acc + scala(x)
     }
     console.out ⇇ "§\n"(cum_clausura)
 
-    sit numerus siste_in_itera ← reducta ex [1, 2, 3] fer 0 ut acc sit x {
+    sit signatus siste_in_itera ← reducta ex [1, 2, 3] fer 0 ut acc sit x {
         itera ex [1, 2, 3] sit k {
             si x + k ≡ 5 {
                 siste
@@ -36,9 +36,9 @@ incipit {
     }
     console.out ⇇ "§\n"(siste_in_itera)
 
-    sit lista<lista<numerus>> ordines ← [[2, 3, -1, 9], [4, -1, 8], [-1, 7], [100]]
-    sit numerus nidificata ← reducta ex ordines fer 0 ut total sit ordo {
-        sit numerus summa_ordinis ← reducta ex ordo fer 0 ut acc sit x {
+    sit lista<lista<signatus>> ordines ← [[2, 3, -1, 9], [4, -1, 8], [-1, 7], [100]]
+    sit signatus nidificata ← reducta ex ordines fer 0 ut total sit ordo {
+        sit signatus summa_ordinis ← reducta ex ordo fer 0 ut acc sit x {
             si x ≺ 0 {
                 siste
             }

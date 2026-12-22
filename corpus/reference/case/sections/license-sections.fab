@@ -21,7 +21,7 @@ Licensed under the Apache License, Version 2.0.
 +++ faber
 import from "norma:console"
 
-fn double(int n) → int {
+fn double(signed n) → signed {
     return n + n
 }
 

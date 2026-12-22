@@ -12,7 +12,7 @@ const PARAMS: &str = "varia tensor<f32, [4]> t ← vacua\n";
 #[test]
 fn put_runtime_index_outside_main_without_a_handler_is_rejected() {
     test_support::assert_rejects_with_id_la(
-        &format!("functio put(numerus i) → vacuum {{\n    {PARAMS}    t.ponde([i], 2.0)\n}}\n"),
+        &format!("functio put(signatus i) → vacuum {{\n    {PARAMS}    t.ponde([i], 2.0)\n}}\n"),
         radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
@@ -20,21 +20,21 @@ fn put_runtime_index_outside_main_without_a_handler_is_rejected() {
 #[test]
 fn put_runtime_index_in_main_may_abort_unhandled() {
     let _ = test_support::analyze_ok_la(&format!(
-        "incipit {{\n    {PARAMS}    sit numerus i ← 1\n    t.ponde([i], 2.0)\n}}\n"
+        "incipit {{\n    {PARAMS}    sit signatus i ← 1\n    t.ponde([i], 2.0)\n}}\n"
     ));
 }
 
 #[test]
 fn put_runtime_index_in_a_function_declaring_error_exit_checks() {
     let _ = test_support::analyze_ok_la(&format!(
-        "functio put(numerus i) → vacuum ⇥ textus {{\n    {PARAMS}    t.ponde([i], 2.0)\n}}\n"
+        "functio put(signatus i) → vacuum ⇥ textus {{\n    {PARAMS}    t.ponde([i], 2.0)\n}}\n"
     ));
 }
 
 #[test]
 fn put_runtime_index_reaches_a_catch_handler() {
     let _ = test_support::analyze_ok_la(&format!(
-        "functio put(numerus i) → vacuum {{\n    {PARAMS}    fac {{\n        t.ponde([i], 2.0)\n    }} cape err {{\n        nota err\n    }}\n}}\n"
+        "functio put(signatus i) → vacuum {{\n    {PARAMS}    fac {{\n        t.ponde([i], 2.0)\n    }} cape err {{\n        nota err\n    }}\n}}\n"
     ));
 }
 
@@ -84,7 +84,7 @@ fn put_literal_out_of_range_does_not_also_demand_a_handler() {
 fn put_list_variable_index_stays_failable() {
     test_support::assert_rejects_with_id_la(
         &format!(
-            "functio put() → vacuum {{\n    {PARAMS}    sit lista<numerus> idx ← [1]\n    t.ponde(idx, 2.0)\n}}\n"
+            "functio put() → vacuum {{\n    {PARAMS}    sit lista<signatus> idx ← [1]\n    t.ponde(idx, 2.0)\n}}\n"
         ),
         radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );

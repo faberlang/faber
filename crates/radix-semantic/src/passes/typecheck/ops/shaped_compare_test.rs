@@ -190,11 +190,11 @@ fn both_scalar_broadcast_directions_propagate_literal_type_and_preserve_order() 
 #[test]
 fn non_shaped_operands_rejected_with_structured_diagnostic() {
     for src in [
-        "functio f(copia<numerus> a, copia<numerus> b) → bivalens { redde a ⊏ b }",
-        "functio f(intervallum<numerus> a, intervallum<numerus> b) → bivalens { redde a ⊏ b }",
-        "functio f(lista<numerus> a, lista<numerus> b) → bivalens { redde a ⊏ b }",
+        "functio f(copia<signatus> a, copia<signatus> b) → bivalens { redde a ⊏ b }",
+        "functio f(intervallum<signatus> a, intervallum<signatus> b) → bivalens { redde a ⊏ b }",
+        "functio f(lista<signatus> a, lista<signatus> b) → bivalens { redde a ⊏ b }",
         "functio f(textus a, textus b) → bivalens { redde a ⊏ b }",
-        "functio f(numerus a, numerus b) → bivalens { redde a ⊏ b }",
+        "functio f(signatus a, signatus b) → bivalens { redde a ⊏ b }",
         "functio f(f32 a, f32 b) → bivalens { redde a ⊏ b }",
     ] {
         assert_rejects_shaped_compare_la(src, DiagnosticId::ShapedCompareRequiresShaped, "⊏");

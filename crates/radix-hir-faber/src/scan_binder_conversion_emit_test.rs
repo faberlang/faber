@@ -33,7 +33,8 @@ impl KeywordSurface for LaSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
+            TypeBindingKind::Primitive(Primitive::Int) => "signatus",
             TypeBindingKind::Primitive(Primitive::Float) => "fractus",
             TypeBindingKind::Primitive(Primitive::Ascii) => "ascii",
             _ => "type",
@@ -63,7 +64,7 @@ fn scan_head_conversion_reemits_tail_and_skips_only_its_local() {
 
 #[test]
 fn conversion_tail_preserves_hint_and_recovery() {
-    let source = "functio f(numerus n) → ascii[1] { redde n ↦ ascii[1] via code ⊥ '?' }";
+    let source = "functio f(signatus n) → ascii[1] { redde n ↦ ascii[1] via code ⊥ '?' }";
     let mut parsed = parse(lex(source));
     assert!(parsed.success(), "{:?}", parsed.errors);
     let program = parsed.program.take().expect("program");

@@ -551,7 +551,7 @@ fn rope_rejects_non_int_pos_const() {
     assert!(
         errors
             .iter()
-            .any(|e| e.contains("tensor rope pos must be an int constant or temp")),
+            .any(|e| e.contains("tensor rope pos must be an signed constant or temp")),
         "expected rope position constant-kind error, got: {errors:?}"
     );
 }
@@ -601,7 +601,7 @@ fn rope_rejects_fractional_float_dim_const() {
     assert!(
         errors
             .iter()
-            .any(|e| e.contains("rope dim must be an int constant or temp")),
+            .any(|e| e.contains("rope dim must be an signed constant or temp")),
         "expected rope dim constant-kind error, got: {errors:?}"
     );
 }
@@ -1235,7 +1235,7 @@ fn absolute_signum_plain_number_receiver_valid_for_all_ops() {
         let errors = validate(&program, &types);
         assert!(
             errors.is_empty(),
-            "expected a valid numerus receiver for {op:?}, got: {errors:?}"
+            "expected a valid signatus receiver for {op:?}, got: {errors:?}"
         );
     }
 }
@@ -1251,7 +1251,7 @@ fn absolute_signum_sized_number_receiver_valid_for_all_ops() {
         let errors = validate(&program, &types);
         assert!(
             errors.is_empty(),
-            "expected a valid sized-numerus receiver for {op:?}, got: {errors:?}"
+            "expected a valid sized-signatus receiver for {op:?}, got: {errors:?}"
         );
     }
 }
@@ -1855,7 +1855,7 @@ fn indexed_gather_and_scatter_validate_axis_ids_and_arity() {
             assert!(
                 validate(&program, &types)
                     .iter()
-                    .any(|e| e.contains("axis must be a nonnegative int constant"))
+                    .any(|e| e.contains("axis must be a nonnegative signed constant"))
             );
             let MirStatementKind::RuntimeCall { call, .. } =
                 &mut program.functions[0].blocks[0].statements[0].kind
@@ -1868,7 +1868,7 @@ fn indexed_gather_and_scatter_validate_axis_ids_and_arity() {
                 assert!(
                     validate(&program, &types)
                         .iter()
-                        .any(|e| e.contains("policy must be an int constant from 0 to 4"))
+                        .any(|e| e.contains("policy must be an signed constant from 0 to 4"))
                 );
                 let MirStatementKind::RuntimeCall { call, .. } =
                     &mut program.functions[0].blocks[0].statements[0].kind

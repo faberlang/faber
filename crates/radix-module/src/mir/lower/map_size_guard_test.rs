@@ -49,7 +49,7 @@ fn loop_with_bracket_store_on_the_same_map_carries_one_size_guard() {
 #[test]
 fn loop_without_a_bracket_store_carries_no_size_guard() {
     let source = program(
-        "mut map<string, int> m ← { \"a\": 1 }\nmut int total ← 0\nfor from m let v {\ntotal ← total + v\n}\nprint total",
+        "mut map<string, int> m ← { \"a\": 1 }\nmut signed total ← 0\nfor from m let v {\ntotal ← total + v\n}\nprint total",
     );
     assert_eq!(panic_calls("map-guard-none.fab", &source), 0);
 }
@@ -78,7 +78,7 @@ fn adding_bracket_store_loop_traps_with_the_size_message() {
     // Direct potentially-growing bracket stores (`m["b"] ← v`) are rejected at
     // check time with E1192; an existing-key bracket store still arms the
     // runtime size guard so indirect growth through a callee traps cleanly.
-    let source = "+++\nlocale = \"en\"\n+++\nfn add_key(mut map<string, int> target, int v) → void {\n    target[\"b\"] ← v\n}\nmain {\n    mut map<string, int> m ← { \"a\": 1 }\n    for from m at [k] let v {\n        m[k] ← v\n        add_key(mut m, v)\n        print \"stored\"\n    }\n    print \"unreached\"\n}\n";
+    let source = "+++\nlocale = \"en\"\n+++\nfn add_key(mut map<string, int> target, signed v) → void {\n    target[\"b\"] ← v\n}\nmain {\n    mut map<string, int> m ← { \"a\": 1 }\n    for from m at [k] let v {\n        m[k] ← v\n        add_key(mut m, v)\n        print \"stored\"\n    }\n    print \"unreached\"\n}\n";
     let out = run_source_clif_jit(&ClifRunRequest::new("map-guard-trap.fab", source));
     assert!(!out.compile_failed, "compile failed: {}", out.stderr);
     assert_ne!(out.exit_code, Some(0), "an adding store must trap, not return");

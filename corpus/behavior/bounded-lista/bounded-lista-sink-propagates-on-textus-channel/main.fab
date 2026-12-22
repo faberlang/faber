@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 functio grow() → vacuum ⇥ textus {
-    varia lista<numerus, [8]> xs ← vacua
+    varia lista<signatus, [8]> xs ← vacua
     xs.immerge(1)
 }
 

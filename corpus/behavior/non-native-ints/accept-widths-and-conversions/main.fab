@@ -72,7 +72,7 @@ fn host_packed_tensor_ops(list<b32> words, list<b8> bytes) → list<b32> ⇥ str
     read_packed_generic(t_words, mut out_f32)
     let tensor<unsigned[6], [2, 8]> round_bytes ← back_bytes ↦ tensor<unsigned[6], [2, 8]> via be
 
-    if (g_s ↦ int) + (g_u ↦ int) + (host_mut[[1]] ↦ int) ≻ 0 then return round_bytes ↦ list<b32>
+    if (g_s ↦ signed) + (g_u ↦ signed) + (host_mut[[1]] ↦ signed) ≻ 0 then return round_bytes ↦ list<b32>
 
     return back_words
 }

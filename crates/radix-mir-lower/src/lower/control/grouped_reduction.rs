@@ -97,7 +97,7 @@ fn filum_reduce_result_form(
         return true;
     }
     match types.get(result_ty) {
-        Type::Primitive(Primitive::Float | Primitive::Int)
+        Type::Primitive(Primitive::Float | Primitive::Int | Primitive::Signed)
         | Type::SizedNumeric(Primitive::Float | Primitive::Int, _) => true,
         Type::Primitive(Primitive::Bool) if form != MirFilumForm::Declared => true,
         Type::Tensor(_, _) if grid && grouped_scalar_op => true,
@@ -207,7 +207,7 @@ impl FunctionBuilder<'_> {
                         let float = matches!(source,
                             Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64));
                         let int = matches!(target,
-                            Type::SizedNumeric(Primitive::Int, _) | Type::Primitive(Primitive::Int));
+                            Type::SizedNumeric(Primitive::Int, _) | Type::Primitive(Primitive::Int | Primitive::Signed));
                         let f32_to_i64 = matches!(source,
                             Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32))
                             && matches!(target,

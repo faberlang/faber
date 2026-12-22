@@ -12,13 +12,13 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int count ← 0
-    mut int a ← 0
-    mut int b ← 0
+    mut signed count ← 0
+    mut signed a ← 0
+    mut signed b ← 0
     # string → int conversion, then store
     count ↤ "42"
     # typed initializer: convert to the written type (scalars, tensors, vectors, bytes)
-    let int typed ↤ "7"
+    let signed typed ↤ "7"
     let tensor<f32, [4]> weights ↤ [1.0, 1.5, 2.0, -3.0]
     let list<b8> raw ↤ weights via le
     # ⊥ default stored only on conversion failure

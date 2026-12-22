@@ -81,9 +81,9 @@ fn glyph_comparisons_are_accepted() {
 #[test]
 fn generic_angle_brackets_are_untouched() {
     for source in [
-        "sit lista<numerus> xs ← []",
-        "sit tabula<textus, lista<numerus>> m ← {}",
-        "sit _ n ← f<numerus>(x)",
+        "sit lista<signatus> xs ← []",
+        "sit tabula<textus, lista<signatus>> m ← {}",
+        "sit _ n ← f<signatus>(x)",
     ] {
         assert!(retired(source).is_empty(), "{source}");
     }
@@ -92,8 +92,14 @@ fn generic_angle_brackets_are_untouched() {
 #[test]
 fn comparison_inside_a_generic_argument_list_still_reports() {
     // The comparison sits in the call's argument, not between the angle brackets.
-    assert_eq!(retired("sit _ n ← f<numerus>(a < b)"), vec![pair("<", "≺")]);
-    assert_eq!(retired("sit _ n ← f<numerus>(a > b)"), vec![pair(">", "≻")]);
+    assert_eq!(
+        retired("sit _ n ← f<signatus>(a < b)"),
+        vec![pair("<", "≺")]
+    );
+    assert_eq!(
+        retired("sit _ n ← f<signatus>(a > b)"),
+        vec![pair(">", "≻")]
+    );
 }
 
 #[test]

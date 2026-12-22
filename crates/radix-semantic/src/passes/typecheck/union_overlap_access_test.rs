@@ -91,13 +91,13 @@ fn field_type_mismatch_names_each_member() {
     test_support::assert_rejects_with_id_and_args_la(
         concat!(
             "genus Circulus {\n    varia fractus area\n}\n\n",
-            "genus Quadratum {\n    varia numerus area\n}\n\n",
+            "genus Quadratum {\n    varia signatus area\n}\n\n",
             "functio f(Circulus ∪ Quadratum x) → fractus { redde x.area }",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberDiffers,
         &[
             DiagnosticArg::new("member", "area"),
-            DiagnosticArg::new("detail", "`fractus` in Circulus, `numerus` in Quadratum"),
+            DiagnosticArg::new("detail", "`fractus` in Circulus, `signatus` in Quadratum"),
         ],
     );
 }
@@ -107,7 +107,7 @@ fn field_write_type_mismatch_is_rejected() {
     test_support::assert_rejects_with_id_la(
         concat!(
             "genus Circulus {\n    varia fractus area\n}\n\n",
-            "genus Quadratum {\n    varia numerus area\n}\n\n",
+            "genus Quadratum {\n    varia signatus area\n}\n\n",
             "functio f(Circulus ∪ Quadratum x) {\n    varia Circulus ∪ Quadratum y ← x\n    y.area ← 1\n}",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberDiffers,
@@ -119,7 +119,7 @@ fn method_signature_mismatch_names_each_member() {
     test_support::assert_rejects_with_id_and_args_la(
         concat!(
             "genus Circulus {\n    functio area() → fractus { redde 1.0 }\n}\n\n",
-            "genus Quadratum {\n    functio area() → numerus { redde 1 }\n}\n\n",
+            "genus Quadratum {\n    functio area() → signatus { redde 1 }\n}\n\n",
             "functio f(Circulus ∪ Quadratum x) → fractus { redde x.area() }",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberDiffers,
@@ -127,7 +127,7 @@ fn method_signature_mismatch_names_each_member() {
             DiagnosticArg::new("member", "area"),
             DiagnosticArg::new(
                 "detail",
-                "`() → fractus` in Circulus, `() → numerus` in Quadratum",
+                "`() → fractus` in Circulus, `() → signatus` in Quadratum",
             ),
         ],
     );

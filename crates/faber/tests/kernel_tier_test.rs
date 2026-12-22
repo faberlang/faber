@@ -129,7 +129,7 @@ fn a_tier_on_a_non_kernel_declaration_refuses_by_name() {
     let file = dir.join("class.fab");
     fs::write(
         &file,
-        "+++\nlocale = \"en\"\n+++\n@ kernel relaxed\nclass P {\n    let int a\n}\n",
+        "+++\nlocale = \"en\"\n+++\n@ kernel relaxed\nclass P {\n    let signed a\n}\n",
     )
     .expect("write fixture");
     let output = faber(&["check", file.to_str().expect("utf8 path")]);

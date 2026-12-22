@@ -39,8 +39,8 @@ test "method call on a size parameter class runs" {
 }
 
 test "method calls on a type parameter class run with result substitution" {
-    let Cista<int> b ← Cista { item = 7 }
+    let Cista<signed> b ← Cista { item = 7 }
     b.put(41)
-    let int x ← b.get()
+    let signed x ← b.get()
     assert x ≡ 41
 }

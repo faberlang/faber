@@ -15,7 +15,7 @@ diagnostics = ["E0924"]
 check_only = true
 
 +++ faber
-fn mismatch() → int {
+fn mismatch() → signed {
     return reduce via sum exclusive -3 with 0 ‥ 3 let i with j {
         return i + j
     }

@@ -5,13 +5,13 @@ fn list_argsort_executes_on_clif_jit() {
     let source = r#"+++
 locale = "en"
 +++
-fn verify() → int {
-    let list<int> xs ← [30, 10, 20, 10]
-    let list<int> indices ← xs.argsort()
-    let list<int> descending ← xs.argsort<via desc>()
-    let list<int> vacant ← []
-    let list<int> a ← vacant.argsort()
-    let list<int> b ← vacant.argsort<via desc>()
+fn verify() → signed {
+    let list<signed> xs ← [30, 10, 20, 10]
+    let list<signed> indices ← xs.argsort()
+    let list<signed> descending ← xs.argsort<via desc>()
+    let list<signed> vacant ← []
+    let list<signed> a ← vacant.argsort()
+    let list<signed> b ← vacant.argsort<via desc>()
     if indices[0] ≢ 1 or indices[1] ≢ 3 or indices[2] ≢ 2 or indices[3] ≢ 0 { return 1 }
     if descending[0] ≢ 0 or descending[1] ≢ 2 or descending[2] ≢ 1 or descending[3] ≢ 3 { return 2 }
     if xs[0] ≢ 30 or xs[1] ≢ 10 or xs[2] ≢ 20 or xs[3] ≢ 10 { return 3 }
@@ -19,9 +19,9 @@ fn verify() → int {
     return 0
 }
 main {
-    let int result ← verify()
-    let list<int> guard ← [0]
-    let int check ← guard[result]
+    let signed result ← verify()
+    let list<signed> guard ← [0]
+    let signed check ← guard[result]
 }
 "#;
     faber_cli::package::register_clif_runtime();

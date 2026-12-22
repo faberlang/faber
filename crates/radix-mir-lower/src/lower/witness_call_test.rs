@@ -138,7 +138,7 @@ fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
     assert_eq!(
         shape.return_ty.semantic_id(),
         builder.types.primitive(Primitive::Int),
-        "the shape extent is materialized directly as numerus without f64 conversion"
+        "the shape extent is materialized directly as signatus without f64 conversion"
     );
     assert_eq!(
         call.args[2],
@@ -247,7 +247,7 @@ fn a_parameter_low_end_also_binds_at_the_call_site() {
     assert_eq!(
         shape.return_ty.semantic_id(),
         builder.types.primitive(Primitive::Int),
-        "the low shape extent is materialized directly as numerus without f64 conversion"
+        "the low shape extent is materialized directly as signatus without f64 conversion"
     );
     assert_eq!(call.args[1], MirOperand::Temp(shape_temp), "lo is the integer sibling extent");
     assert_eq!(

@@ -96,16 +96,16 @@ const CASES: &[Case] = &[
     accept(4, "sit [a, ceteri rest] ← values"),
     trailing(4, "array_binding_pattern", "sit [a, ceteri rest,] ← values"),
     // 5. function parameters
-    accept(5, "functio f(numerus a, numerus b) → vacuum { }"),
+    accept(5, "functio f(signatus a, signatus b) → vacuum { }"),
     trailing(
         5,
         "function_parameters",
-        "functio f(numerus a, numerus b,) → vacuum { }",
+        "functio f(signatus a, signatus b,) → vacuum { }",
     ),
     missing(
         5,
         "function_parameters",
-        "functio f(numerus a numerus b) → vacuum { }",
+        "functio f(signatus a signatus b) → vacuum { }",
     ),
     // 6. genus implet list
     accept(6, "genus Animal implet Canens, Currens { }"),
@@ -126,12 +126,12 @@ const CASES: &[Case] = &[
     // 8. discretio payload fields (declaration block)
     accept(
         8,
-        "discretio Color { Rubrum { numerus red numerus green } }",
+        "discretio Color { Rubrum { signatus red signatus green } }",
     ),
     inserted(
         8,
         "discretio_payload",
-        "discretio Color { Rubrum { numerus red, numerus green } }",
+        "discretio Color { Rubrum { signatus red, signatus green } }",
     ),
     // 9. discretio variants
     accept(9, "discretio Color { Rubrum, Viridis }"),
@@ -212,34 +212,34 @@ functio f() → vacuum { }"#,
         r#"sit _ e ← finge Bonum { nuntius = "x" extra = 1 }"#,
     ),
     // 17. iuncta elements
-    accept(17, r#"sit _ pair ← iuncta<textus, numerus> ["salve", 42]"#),
+    accept(17, r#"sit _ pair ← iuncta<textus, signatus> ["salve", 42]"#),
     trailing(
         17,
         "iuncta_elements",
-        r#"sit _ pair ← iuncta<textus, numerus> ["salve", 42,]"#,
+        r#"sit _ pair ← iuncta<textus, signatus> ["salve", 42,]"#,
     ),
     missing(
         17,
         "iuncta_elements",
-        r#"sit _ pair ← iuncta<textus, numerus> ["salve" 42]"#,
+        r#"sit _ pair ← iuncta<textus, signatus> ["salve" 42]"#,
     ),
     // 18. anonymous function parameter lists
-    accept(18, "sit _ f ← functio (numerus a, numerus b) ∴ a"),
-    accept(18, "sit _ f ← functio (numerus a) { redde a }"),
+    accept(18, "sit _ f ← functio (signatus a, signatus b) ∴ a"),
+    accept(18, "sit _ f ← functio (signatus a) { redde a }"),
     trailing(
         18,
         "closure_parameters",
-        "sit _ f ← functio (numerus a, numerus b,) ∴ a",
+        "sit _ f ← functio (signatus a, signatus b,) ∴ a",
     ),
     missing(
         18,
         "closure_parameters",
-        "sit _ f ← functio (numerus a numerus b) ∴ a",
+        "sit _ f ← functio (signatus a signatus b) ∴ a",
     ),
     // 19. Anonymous functions nested in a call obey the same comma law.
-    accept(19, "sit _ f ← apply(functio (numerus a, numerus b) ∴ a)"),
-    rejected(19, "sit _ f ← apply(functio (numerus a, numerus b,) ∴ a)"),
-    rejected(19, "sit _ f ← apply(functio (numerus a numerus b) ∴ a)"),
+    accept(19, "sit _ f ← apply(functio (signatus a, signatus b) ∴ a)"),
+    rejected(19, "sit _ f ← apply(functio (signatus a, signatus b,) ∴ a)"),
+    rejected(19, "sit _ f ← apply(functio (signatus a signatus b) ∴ a)"),
     // 20. call arguments
     accept(20, "sit _ x ← f(1, 2)"),
     trailing(20, "call_arguments", "sit _ x ← f(1, 2,)"),
@@ -251,17 +251,17 @@ functio f() → vacuum { }"#,
     // 22. typed object fields
     accept(
         22,
-        "genus Point { varia numerus x = 0 varia numerus y = 0 }\nsit _ p ← Point { x = 10, y = 20 }",
+        "genus Point { varia signatus x = 0 varia signatus y = 0 }\nsit _ p ← Point { x = 10, y = 20 }",
     ),
     trailing(
         22,
         "object_fields",
-        "genus Point { varia numerus x = 0 varia numerus y = 0 }\nsit _ p ← Point { x = 10, y = 20, }",
+        "genus Point { varia signatus x = 0 varia signatus y = 0 }\nsit _ p ← Point { x = 10, y = 20, }",
     ),
     missing(
         22,
         "object_fields",
-        "genus Point { varia numerus x = 0 varia numerus y = 0 }\nsit _ p ← Point { x = 10 y = 20 }",
+        "genus Point { varia signatus x = 0 varia signatus y = 0 }\nsit _ p ← Point { x = 10 y = 20 }",
     ),
     // 23. JSON object members
     accept(23, r#"sit _ v ← { "a": 1, "b": 2 }"#),
@@ -276,16 +276,16 @@ functio f() → vacuum { }"#,
     trailing(24, "json_array_elements", r#"sit _ v ← { "ids": [1, 2,] }"#),
     missing(24, "json_array_elements", r#"sit _ v ← { "ids": [1 2] }"#),
     // 25. type arguments
-    accept(25, r#"sit _ pair ← iuncta<textus, numerus> ["salve", 42]"#),
+    accept(25, r#"sit _ pair ← iuncta<textus, signatus> ["salve", 42]"#),
     trailing(
         25,
         "type_arguments",
-        r#"sit _ pair ← iuncta<textus, numerus,> ["salve", 42]"#,
+        r#"sit _ pair ← iuncta<textus, signatus,> ["salve", 42]"#,
     ),
     missing(
         25,
         "type_arguments",
-        r#"sit _ pair ← iuncta<textus numerus> ["salve", 42]"#,
+        r#"sit _ pair ← iuncta<textus signatus> ["salve", 42]"#,
     ),
     // 26. scriptum arguments
     accept(26, r#"sit _ s ← scriptum("{0} {1}", 1, 2)"#),
@@ -299,11 +299,11 @@ functio f() → vacuum { }"#,
         "functio f(atomic<i32, u32> cell) → vacuum { }",
     ),
     // 28. fiet<T> alternate (comma forbidden; uses ⇥)
-    accept(28, "functio f(fiet<numerus ⇥ textus> future) → vacuum { }"),
+    accept(28, "functio f(fiet<signatus ⇥ textus> future) → vacuum { }"),
     fixed_issue(
         28,
         radix_diagnostics::DiagnosticId::PromiseAlternateUsesExitArrow,
-        "functio f(fiet<numerus, textus> future) → vacuum { }",
+        "functio f(fiet<signatus, textus> future) → vacuum { }",
     ),
     // 29. tensor-family element/figura pair
     accept(29, "functio f(tensor<f32, [2, 3]> value) → vacuum { }"),
@@ -314,28 +314,28 @@ functio f() → vacuum { }"#,
     ),
     rejected(29, "functio f(tensor<f32, [2, 3],> value) → vacuum { }"),
     // 30. named type parameters
-    accept(30, "functio f(iuncta<textus, numerus> pair) → vacuum { }"),
+    accept(30, "functio f(iuncta<textus, signatus> pair) → vacuum { }"),
     trailing(
         30,
         "type_parameters",
-        "functio f(iuncta<textus, numerus,> pair) → vacuum { }",
+        "functio f(iuncta<textus, signatus,> pair) → vacuum { }",
     ),
     missing(
         30,
         "type_parameters",
-        "functio f(iuncta<textus numerus> pair) → vacuum { }",
+        "functio f(iuncta<textus signatus> pair) → vacuum { }",
     ),
     // 31. function-type params
-    accept(31, "typus Op = (numerus, textus) → vacuum"),
+    accept(31, "typus Op = (signatus, textus) → vacuum"),
     trailing(
         31,
         "function_type_parameters",
-        "typus Op = (numerus, textus,) → vacuum",
+        "typus Op = (signatus, textus,) → vacuum",
     ),
     missing(
         31,
         "function_type_parameters",
-        "typus Op = (numerus textus) → vacuum",
+        "typus Op = (signatus textus) → vacuum",
     ),
     // 32. figura dimensions
     accept(32, "functio f(tensor<f32, [2, 3]> value) → vacuum { }"),

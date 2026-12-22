@@ -5,5 +5,5 @@ diagnostics = ["E1429"]
 
 +++ faber
 incipit {
-  sit _ cs ← "abc" ↦ lista<numerus>
+  sit _ cs ← "abc" ↦ lista<signatus>
 }

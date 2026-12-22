@@ -29,11 +29,11 @@ importa ex "norma:console"
 # =============================================================================
 
 genus Punctum {
-    varia numerus x = 0
-    varia numerus y = 0
+    varia signatus x = 0
+    varia signatus y = 0
 }
 
-functio par() → iuncta<numerus, textus> {
+functio par() → iuncta<signatus, textus> {
     redde [3, "c"]
 }
 
@@ -41,17 +41,17 @@ functio origo() → Punctum {
     redde _ { x ← 7, y ← 9 }
 }
 
-functio summa(Punctum p) → numerus {
+functio summa(Punctum p) → signatus {
     redde p.x + p.y
 }
 
 incipit {
-    sit iuncta<numerus, textus> t ← [1, "a"]
+    sit iuncta<signatus, textus> t ← [1, "a"]
     console.out ⇇ "§\n"(t[0])
     console.out ⇇ "§\n"(t[1])
-    sit iuncta<numerus, textus> u ← par()
+    sit iuncta<signatus, textus> u ← par()
     console.out ⇇ "§\n"(u[0])
-    sit iuncta<numerus, numerus> v ← [5, 6]
+    sit iuncta<signatus, signatus> v ← [5, 6]
     console.out ⇇ "§\n"(v[1])
     sit Punctum p ← _ { x ← 1, y ← 2 }
     console.out ⇇ "§\n"(p.x)
@@ -59,9 +59,9 @@ incipit {
     sit Punctum q ← origo()
     console.out ⇇ "§\n"(q.y)
     console.out ⇇ "§\n"(summa(_ { x ← 10, y ← 20 }))
-    sit lista<numerus> xs ← [1, 2, 3]
+    sit lista<signatus> xs ← [1, 2, 3]
     console.out ⇇ "§\n"(xs.longitudo())
-    sit lista<numerus> ys ← [4, 5]
+    sit lista<signatus> ys ← [4, 5]
     console.out ⇇ "§\n"(ys.longitudo())
 }
 

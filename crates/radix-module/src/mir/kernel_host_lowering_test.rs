@@ -148,7 +148,7 @@ fn k<size H, size W>(tensor<f32, [H, W]> t, mut tensor<f32, [H, W]> o) → void 
     }
 }
 main {
-    let int n ← 4
+    let signed n ← 4
     let tf32[size n, size n] a ← tf32[size n, size n] {}.fill(1.5)
     mut tf32[size n, size n] b ← tf32[size n, size n] {}
     k(a, mut b)

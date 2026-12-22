@@ -35,8 +35,8 @@ import from "norma:console"
 
 @ public
 class Tab {
-    const int LIMIT = 7
-    mut int w = 1
+    const signed LIMIT = 7
+    mut signed w = 1
 }
 
 main {

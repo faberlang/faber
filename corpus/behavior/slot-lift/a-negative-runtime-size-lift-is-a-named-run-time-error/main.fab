@@ -15,7 +15,7 @@ import from "norma:console"
 # A runtime size declaration that lifts a negative value is a named
 # run-time error.
 main {
-    mut int h ← -1
+    mut signed h ← -1
     let size H ← h
     console.out ⇇ "§\n"(H)
 }

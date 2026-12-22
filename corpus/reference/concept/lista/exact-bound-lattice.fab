@@ -43,23 +43,23 @@ import from "norma:console"
 # =============================================================================
 
 # Dynamic operands keep the runtime equal-length check on the elementwise path.
-fn dynamic_pair(list<int> left, list<int> right) → list<int> {
+fn dynamic_pair(list<signed> left, list<signed> right) → list<signed> {
     return left + right
 }
 
 main {
-    let list<int> dynamic_left ← [1, 2, 3]
-    let list<int> dynamic_right ← [10, 20, 30]
-    let list<int> dynamic_sum ← dynamic_pair(dynamic_left, dynamic_right)
-    let list<int, [3]> inferred ← [4, 5, 6]
-    let list<int, [3]> explicit ← [7, 8, 9]
+    let list<signed> dynamic_left ← [1, 2, 3]
+    let list<signed> dynamic_right ← [10, 20, 30]
+    let list<signed> dynamic_sum ← dynamic_pair(dynamic_left, dynamic_right)
+    let list<signed, [3]> inferred ← [4, 5, 6]
+    let list<signed, [3]> explicit ← [7, 8, 9]
 
     # Both widening spellings are checked here. The dead branch keeps the
     # runnable output on the current list-literal runner path while the
     # conversion-only source contract remains executable compiler input.
     if false {
-        let list<int, [4]> widened_expression ← dynamic_left ↦ list<int, [4]>
-        mut list<int, [4]> widened_assignment ← [0, 0, 0, 0]
+        let list<signed, [4]> widened_expression ← dynamic_left ↦ list<signed, [4]>
+        mut list<signed, [4]> widened_assignment ← [0, 0, 0, 0]
         widened_assignment ↤ dynamic_left
         console.out ⇇ "§\n"(widened_expression)
         console.out ⇇ "§\n"(widened_assignment)

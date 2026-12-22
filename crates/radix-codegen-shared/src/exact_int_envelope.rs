@@ -195,7 +195,9 @@ fn peel<'a>(mut ty: &'a Type, types: &'a TypeTable) -> &'a Type {
 
 fn stored_type_range(ty: TypeId, types: &TypeTable) -> Option<ExactRange> {
     match peel(types.get(ty), types) {
-        Type::Primitive(Primitive::Int) => ExactRange::from_width(NumericWidth::I64),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
+            ExactRange::from_width(NumericWidth::I64)
+        }
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width)

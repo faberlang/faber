@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio consume(lista<numerus, [3]> xs) → vacuum {
+functio consume(lista<signatus, [3]> xs) → vacuum {
     console.out ⇇ "§\n"(xs)
 }
 

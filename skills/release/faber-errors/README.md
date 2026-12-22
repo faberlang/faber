@@ -36,9 +36,9 @@ Preconditions that callers can reasonably violate belong on the checked error ch
 import from "norma:console" let console
 
 class Account {
-    mut int balance
+    mut signed balance
 
-    fn withdraw(int amount) → int ⇥ string {
+    fn withdraw(signed amount) → signed ⇥ string {
         reject amount ≼ 0 throw "amount must be positive"
         require amount ≼ self.balance throw "insufficient funds"
 
@@ -52,8 +52,8 @@ main {
     mut string summary ← ""
 
     do {
-        let int after_first ← account.withdraw(35)
-        let int after_second ← account.withdraw(90)
+        let signed after_first ← account.withdraw(35)
+        let signed after_second ← account.withdraw(90)
         summary ← "balances: §, §"(after_first, after_second)
     }
     catch err {
@@ -77,7 +77,7 @@ Because the sum is tagged by variant (`returned` vs. `thrown`) rather than an un
 ```fab
 import from "norma:console" let console
 
-fn parse_even(int n) → int ⇥ string {
+fn parse_even(signed n) → signed ⇥ string {
     reject n % 2 ≢ 0 throw "expected an even integer"
     return n / 2
 }

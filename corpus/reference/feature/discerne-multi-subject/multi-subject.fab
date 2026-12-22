@@ -23,10 +23,10 @@ import from "norma:console"
 # variant's fields for that arm only.
 union Shape {
     Circle {
-        int r
+        signed r
     },
     Square {
-        int s
+        signed s
     },
     Dot
 }

@@ -9,18 +9,18 @@ importa ex "norma:console"
 
 genus Res {
     varia textus nomen
-    varia numerus clavis
+    varia signatus clavis
 }
 
 functio nomina(lista<Res> res) → lista<textus> {
     redde res.mappata(functio (Res r) ∴ r.nomen)
 }
 
-functio ordina_loco<via Dir ∈ [ascendens, descendens]>(varia lista<numerus> xs) {
+functio ordina_loco<via Dir ∈ [ascendens, descendens]>(varia lista<signatus> xs) {
     xs.ordina<via Dir>()
 }
 
-functio ordina_copia<via Dir ∈ [ascendens, descendens]>(lista<numerus> xs) → lista<numerus> {
+functio ordina_copia<via Dir ∈ [ascendens, descendens]>(lista<signatus> xs) → lista<signatus> {
     redde xs.ordinata<via Dir>()
 }
 
@@ -29,14 +29,14 @@ functio ordina_clave<via Dir ∈ [ascendens, descendens]>(varia lista<Res> res) 
 }
 
 incipit {
-    varia lista<numerus> a ← [3, 1, 2]
-    varia lista<numerus> b ← [3, 1, 2]
+    varia lista<signatus> a ← [3, 1, 2]
+    varia lista<signatus> b ← [3, 1, 2]
     ordina_loco<via ascendens>(in a)
     ordina_loco<via descendens>(in b)
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)
 
-    sit lista<numerus> fons ← [3, 1, 2]
+    sit lista<signatus> fons ← [3, 1, 2]
     console.out ⇇ "§\n"(ordina_copia<via ascendens>(fons))
     console.out ⇇ "§\n"(ordina_copia<via descendens>(fons))
     console.out ⇇ "§\n"(fons)

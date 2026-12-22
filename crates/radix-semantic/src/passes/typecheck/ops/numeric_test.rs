@@ -148,7 +148,7 @@ fn scalar_arithmetic_and_common_type_reject_incompatible_families() {
         radix_diagnostics::DiagnosticId::PolicyFloatFamilyMismatch,
     );
     assert_rejects_with_id_la(
-        "functio f(bivalens c) → numerus { redde c ✓ 1 ✗ \"x\" }",
+        "functio f(bivalens c) → signatus { redde c ✓ 1 ✗ \"x\" }",
         radix_diagnostics::DiagnosticId::CommonTypeMismatch,
     );
 }

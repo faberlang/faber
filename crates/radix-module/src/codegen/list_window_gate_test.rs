@@ -9,7 +9,7 @@ use crate::driver::{Config, ModuleCompileRequest, Session};
 
 // `nota` is a ruled deprecation (W0064); the legs below assert window
 // admission, so they ignore that warning rather than another output form.
-const SOURCE: &str = "incipit {\n    sit lista<numerus> xs ← [1, 2, 3]\n    nota xs[0‥2]\n}\n";
+const SOURCE: &str = "incipit {\n    sit lista<signatus> xs ← [1, 2, 3]\n    nota xs[0‥2]\n}\n";
 
 fn diagnostic_ids(target: Target) -> Vec<DiagnosticId> {
     let session = Session::new(

@@ -6,12 +6,12 @@ locale = "en"
 import from "norma:console"
 
 class TwoInts {
-    mut int a = 2
-    mut int b = 3
+    mut signed a = 2
+    mut signed b = 3
 }
 
 class Alerter {
-    mut int count = 0
+    mut signed count = 0
 }
 
 class HotkeySpec {
@@ -23,7 +23,7 @@ class Cfg {
 }
 
 class Tracker {
-    mut int count = 0
+    mut signed count = 0
 }
 
 class State {
@@ -39,7 +39,7 @@ class Msg {
     mut State st = State {}
 }
 
-fn bump(mut int a, int b) → void {
+fn bump(mut signed a, signed b) → void {
     a ← a + b
 }
 
@@ -60,7 +60,7 @@ fn run_state(mut State st) → void {
     merge(mut st.left, st.right)
 }
 
-fn handle(mut Msg msg) → int {
+fn handle(mut Msg msg) → signed {
     let Cfg ∪ none c ← msg.st.config
 
     if c ≡ null {
@@ -80,7 +80,7 @@ main {
     run_state(mut st)
 
     mut Msg msg ← Msg { st ← st }
-    let int tracked ← handle(mut msg)
+    let signed tracked ← handle(mut msg)
     console.out ⇇ "§ § § §\n"(t.a, st.alerter.count, st.left.length(), tracked)
 }
 

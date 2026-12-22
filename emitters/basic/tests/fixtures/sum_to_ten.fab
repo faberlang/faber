@@ -4,9 +4,9 @@ locale = "en"
 +++ faber
 import from "norma:console"
 # diffcheck: run
-fn sum_to(int n) → int {
-    mut int total ← 0
-    mut int i ← 1
+fn sum_to(signed n) → signed {
+    mut signed total ← 0
+    mut signed i ← 1
 
     for ∞ while i ≼ n {
         total ← total + i

@@ -5,15 +5,15 @@ locale = "en"
 check_only = true
 
 +++ faber
-class C { let int spread }
+class C { let signed spread }
 
-fn forma() → int { return 1 }
+fn forma() → signed { return 1 }
 
 main {
-    mut int schema ← 1
+    mut signed schema ← 1
     schema ← schema + 1
     let C c ← C { spread ← forma() }
     let forma patch ← `hello`
-    let int sin ← 1
+    let signed sin ← 1
     let f64 x ← 1.0.sin()
 }

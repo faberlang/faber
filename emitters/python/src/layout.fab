@@ -119,7 +119,7 @@ fn dependencies(list<value> edges, map<string, string> names) → string ⇥ str
 
 # A directory module may contain children. A flat module may not shadow them.
 @ public
-fn module_names(list<string> sources, list<list<string>> identities, int start) → map<string, string> ⇥ string {
+fn module_names(list<string> sources, list<list<string>> identities, signed start) → map<string, string> ⇥ string {
     mut map<string, string> names ← {}
     mut list<string> seen ← ["main", "_faber_error"]
     mut list<string> flat ← ["main", "_faber_error"]

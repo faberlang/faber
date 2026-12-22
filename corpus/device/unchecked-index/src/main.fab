@@ -16,11 +16,11 @@ kernel shifted<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst, i32 shift
 }
 
 @ cli { name = "unchecked-index" }
-@ operand { type = int, binding = n }
-@ operand { type = int, binding = shift }
+@ operand { type = signed, binding = n }
+@ operand { type = signed, binding = shift }
 main args args {
-    let int n ← args.n
-    let int shift ← args.shift
+    let signed n ← args.n
+    let signed shift ← args.shift
     let size N ← n
     mut tensor<f32, [size N]> src ← tf32[size N] {}
 

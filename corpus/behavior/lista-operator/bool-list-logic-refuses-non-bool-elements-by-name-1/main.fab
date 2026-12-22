@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1113"]
 
 +++ faber
-functio both(lista<numerus> a, lista<bivalens> b) → lista<bivalens> {
+functio both(lista<signatus> a, lista<bivalens> b) → lista<bivalens> {
     redde a et b
 }

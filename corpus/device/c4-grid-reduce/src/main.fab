@@ -57,11 +57,11 @@ kernel mxh<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [4]> out) �
 }
 
 @ cli { name = "c4-grid-reduce" }
-@ operand { type = int, binding = rows }
-@ operand { type = int, binding = cols }
+@ operand { type = signed, binding = rows }
+@ operand { type = signed, binding = cols }
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
+    let signed rows ← args.rows
+    let signed cols ← args.cols
     let size R ← rows
     let size C ← cols
     mut tensor<f32, [size R, size C]> wavy ← tf32[size R, size C] {}

@@ -505,6 +505,6 @@ fn null_in_union_makes_assignable_to_nullable_union() {
     );
     assert!(
         !types.is_assignable(number, text_opt),
-        "numerus should not assign to textus ∪ nihil"
+        "signatus should not assign to textus ∪ nihil"
     );
 }

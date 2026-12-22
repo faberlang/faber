@@ -28,7 +28,7 @@ import from "norma:http/request" let httpreq
 
 import from "norma:process"
 
-fn arg_at(int index, string fallback) → string {
+fn arg_at(signed index, string fallback) → string {
     let list<string> args ← process.argv()
 
     if args.length() ≻ index {
@@ -53,8 +53,8 @@ fn stall_frame() → list<b8> {
 
 main {
     let string mode ← arg_at(0, "sse")
-    let int port ↤ arg_at(1, "18766")
-    let int n ↤ arg_at(2, "8")
+    let signed port ↤ arg_at(1, "18766")
+    let signed n ↤ arg_at(2, "8")
     let server.Listener listener ← server.bind(port)
     console.out ⇇ "§\n"("listening")
     console.out ⇇ "§\n"(port)

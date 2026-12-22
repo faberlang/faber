@@ -202,7 +202,7 @@ fn conversion_check(conversion: &MirConversion, types: &TypeTable) -> Option<Che
 /// cells, decimals and every non-integer type give `None`.
 fn integer_width(ty: MirType, types: &TypeTable) -> Option<NumericWidth> {
     match types.get(ty.semantic_id()) {
-        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericWidth::I64),
         Type::SizedNumeric(Primitive::Int, width)
             if width.is_signed_int() || width.is_unsigned_int() =>
         {

@@ -43,7 +43,7 @@ import from "norma:console"
 #   two lookups, the entry count, then region/year=total rows sorted.
 
 main {
-    mut map<tuple<string, int>, int> sales ← empty
+    mut map<tuple<string, signed>, signed> sales ← empty
     let string east ← "east"
     sales[[east, 2024]] ← 5
     sales[["west", 2024]] ← 7

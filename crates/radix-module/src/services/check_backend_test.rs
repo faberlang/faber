@@ -149,9 +149,9 @@ fn backend_check_defers_only_target_qualified_availability() {
 fn backend_check_selects_legacy_rust_borrow_policy_explicitly() {
     // A typed function-value call retains its argument borrow only under the
     // legacy Rust policy; common mode checks release it at the call boundary.
-    let source = r"fn bl(mut list<int> xs) → void { xs[0] ← 9 }
+    let source = r"fn bl(mut list<signed> xs) → void { xs[0] ← 9 }
 main {
-    mut list<int> a ← [1, 2]
+    mut list<signed> a ← [1, 2]
     let _ f ← bl
     f(mut a)
     print a
@@ -173,9 +173,9 @@ main {
 
 #[test]
 fn backend_check_keeps_common_access_errors() {
-    let source = r"fn bl(mut list<int> xs) → void { xs[0] ← 9 }
+    let source = r"fn bl(mut list<signed> xs) → void { xs[0] ← 9 }
 main {
-    let list<int> a ← [1, 2]
+    let list<signed> a ← [1, 2]
     bl(mut a)
 }";
     let common = check_diagnostics_for_source("common-check.fab", source, false);
@@ -187,12 +187,12 @@ main {
             .any(|d| d.diagnostic_id == Some(DiagnosticId::MutArgumentNotWritable))
     );
 
-    let aliased = r"fn pair(mut list<int> a, mut list<int> b) → void {
+    let aliased = r"fn pair(mut list<signed> a, mut list<signed> b) → void {
     a[0] ← 1
     b[0] ← 2
 }
 main {
-    mut list<int> xs ← [1, 2]
+    mut list<signed> xs ← [1, 2]
     pair(mut xs, mut xs)
 }";
     let common = check_diagnostics_for_source("common-check.fab", aliased, false);
@@ -252,7 +252,7 @@ fn explicit_target_bindings_without_target_explicit_do_not_inherit_inactive_stag
 
     let app_path = dir.path().join("app.fab");
     let app_source = "+++\nlocale = \"en\"\n+++\n\nimport from \"triga:shader\"\n\n\
-                      @ Vertex\nfn unlit_vertex(int x) → int {\n    return x\n}\n";
+                      @ Vertex\nfn unlit_vertex(signed x) → signed {\n    return x\n}\n";
     std::fs::write(&app_path, app_source).expect("write app");
 
     struct LibraryHomeGuard(Option<std::path::PathBuf>);

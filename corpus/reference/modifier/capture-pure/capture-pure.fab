@@ -19,28 +19,28 @@ import from "norma:console"
 # capture / pure — Capturing and effect-free callable modifiers.
 # =============================================================================
 
-fn magic(int x) pure → int {
-    mut int y ← x * 2
+fn magic(signed x) pure → signed {
+    mut signed y ← x * 2
     return y + 1
 }
 
-fn apply((int) capture → int f, int x) → int {
+fn apply((signed) capture → signed f, signed x) → signed {
     return f(x)
 }
 
-type QualifiedCallback = (int) capture pure → int
+type QualifiedCallback = (signed) capture pure → signed
 
 main {
-    let int offset ← 0
-    let (int) capture pure → int f ← fn (int x) capture pure → int ∴ magic(x) + offset
+    let signed offset ← 0
+    let (signed) capture pure → signed f ← fn (signed x) capture pure → signed ∴ magic(x) + offset
     console.out ⇇ "§\n"(f(5))
     console.out ⇇ "§\n"(apply(f, 10))
     console.out ⇇ "§\n"(apply(magic, 3))
-    let QualifiedCallback ∪ none opt ← fn (int x) capture pure → int ∴ x + 100 + offset
+    let QualifiedCallback ∪ none opt ← fn (signed x) capture pure → signed ∴ x + 100 + offset
 
     if opt ⊭ none then console.out ⇇ "§\n"(opt(1))
 
-    let string ∪ (int) capture pure → int mixed ← fn (int x) capture pure → int ∴ x + 200 + offset
+    let string ∪ (signed) capture pure → signed mixed ← fn (signed x) capture pure → signed ∴ x + 200 + offset
 
     if mixed ⊨ string then console.out ⇇ "§\n"(mixed)
     else then console.out ⇇ "§\n"(mixed(2))

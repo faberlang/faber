@@ -33,7 +33,7 @@ import from "norma:console"
 #   • Writing a constant's name as an end; write its value.
 
 main {
-    let int n ← 3
-    let list<int, [1 ‥ n]> xs ← [1]
+    let signed n ← 3
+    let list<signed, [1 ‥ n]> xs ← [1]
     console.out ⇇ "§\n"(xs)
 }

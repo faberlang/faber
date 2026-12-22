@@ -12,23 +12,23 @@ diagnostics = ["E1765"]
 import from "norma:json/lexer" lexer
 
 @ public
-fn before_three(int n) → bool {
+fn before_three(signed n) → bool {
     return n ≺ 3
 }
 
 @ public
-fn nonzero(int n) → bool {
+fn nonzero(signed n) → bool {
     return n ≢ 0
 }
 
 @ public
-fn at_three(int n) → bool {
+fn at_three(signed n) → bool {
     return n ≡ 3
 }
 
 @ public
-fn digit_count() → int {
-    mut int total ← 0
+fn digit_count() → signed {
+    mut signed total ← 0
 
     for exclusive 2 let i while lexer.is_digit(49) {
         total ← total + 1

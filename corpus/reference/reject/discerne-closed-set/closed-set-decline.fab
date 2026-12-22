@@ -27,24 +27,24 @@ check_only = true
 #   • a union member:  match v { case int let n ... case string let s ... }
 
 # A length bound is not a member of list<int>.
-fn classify(list<int> values) → string {
+fn classify(list<signed> values) → string {
     match values {
-        case list<int, [4]> {
+        case list<signed, [4]> {
             return "short"
         }
-        case list<int> {
+        case list<signed> {
             return "family"
         }
     }
 }
 
 # An integer width is not a member of int.
-fn width(int n) → string {
+fn width(signed n) → string {
     match n {
         case u32 let w {
             return "u32"
         }
-        case int {
+        case signed {
             return "int"
         }
     }

@@ -11,8 +11,8 @@ importa ex "norma:console"
 # A stored intervallum value answers membership with its own bounds and
 # exclusivity, not those of a literal range.
 incipit {
-    sit intervallum<numerus> half ← 0 ‥ 4
-    sit intervallum<numerus> closed ← 0 … 4
+    sit intervallum<signatus> half ← 0 ‥ 4
+    sit intervallum<signatus> closed ← 0 … 4
 
     si 3 ∈ half {
         console.out ⇇ "§\n"("yes")

@@ -18,12 +18,12 @@ importa ex "norma:console"
 functio elige_valorem(bivalens redde, bivalens x) → bivalens {
     si x ∴ redde secus ∴ falsum
 }
-functio dupla(numerus x) → numerus ∴ x * 2
+functio dupla(signatus x) → signatus ∴ x * 2
 incipit {
     console.out ⇇ "§\n"(elige_valorem(verum, verum))
     console.out ⇇ "§\n"(elige_valorem(verum, falsum))
     console.out ⇇ "§\n"(dupla(3))
-    sit lista<numerus> xs ← [3, 1, 2]
+    sit lista<signatus> xs ← [3, 1, 2]
     console.out ⇇ "§\n"(ordinata via ascendens ex xs sit x ∴ -x)
 }
 

@@ -6,7 +6,7 @@ diagnostics = ["E0909"]
 +++ faber
 importa ex "norma:console"
 
-functio mixed(numerus m, numerus n) → vacuum {
+functio mixed(signatus m, signatus n) → vacuum {
     itera ante m, ab n sit i, j {
         console.out ⇇ "§\n"(i)
     }

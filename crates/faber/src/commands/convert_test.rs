@@ -447,7 +447,7 @@ locale = "en"
 +++
 main {
     let trapping<i32, -2‥3> signed ← 2
-    let list<int, size 1…8> values ← [1, 2]
+    let list<signed, size 1…8> values ← [1, 2]
 }
 "#,
     )
@@ -464,7 +464,7 @@ main {
         "converted policy range must pad its glyph:\n{converted}"
     );
     assert!(
-        converted.contains("lista<numerus, magnitudo 1 … 8>"),
+        converted.contains("lista<signatus, magnitudo 1 … 8>"),
         "converted list range must pad its glyph:\n{converted}"
     );
 }
@@ -485,7 +485,7 @@ fn convert_uses_manifest_import_path_templates() {
     .expect("write manifest");
     fs::write(
         shared.join("params.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nconst int STEPS = 1\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nconst signed STEPS = 1\n",
     )
     .expect("write shared module");
     let path = src.join("main.fab");
@@ -514,14 +514,14 @@ fn convert_uses_manifest_import_path_templates() {
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_interval_print_revalidates_stepped_value_in_latin() {
     let converted = convert_corpus_fixture_to_latin("reference/type/range/print.fab");
-    assert!(converted.contains("intervallum<numerus, 3> stepped"));
+    assert!(converted.contains("intervallum<signatus, 3> stepped"));
 }
 
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_interval_stepped_value_revalidates_in_latin() {
     let converted = convert_corpus_fixture_to_latin("reference/type/intervallum/stepped-value.fab");
-    assert!(converted.contains("intervallum<numerus, 2> evens"));
+    assert!(converted.contains("intervallum<signatus, 2> evens"));
 }
 
 fn convert_corpus_fixture_to_latin(relative: &str) -> String {
@@ -682,7 +682,7 @@ fn convert_stdin_to_english_localizes_latin_source() {
     let (stdout, stderr, success) = run_faber_convert_stdin("en", source);
     assert!(success, "faber convert --stdin must succeed: {stderr}");
     assert!(
-        stdout.contains("fn gradus(int x)"),
+        stdout.contains("fn gradus(signed x)"),
         "convert --stdin --to en must emit the English surface:\n{stdout}"
     );
     assert!(
@@ -719,7 +719,7 @@ fn convert_untagged_english_stdin_to_latin_without_from() {
         "output must declare la: {stdout}"
     );
     assert!(
-        stdout.contains("functio pack(numerus n"),
+        stdout.contains("functio pack(signatus n"),
         "target output must use the Latin surface:\n{stdout}"
     );
 }
@@ -752,9 +752,9 @@ fn convert_directory_resolves_each_source_locale_before_emitting_one_target() {
     let english_output = fs::read_to_string(&english).expect("read English output");
     let latin_output = fs::read_to_string(&latin).expect("read Latin output");
     assert!(english_output.contains("locale = \"en\""));
-    assert!(english_output.contains("fn pack(int n"));
+    assert!(english_output.contains("fn pack(signed n"));
     assert!(latin_output.contains("locale = \"en\""));
-    assert!(latin_output.contains("fn gradus(int x)"));
+    assert!(latin_output.contains("fn gradus(signed x)"));
 }
 
 /// Conversion rewrites the frontmatter locale with the emitted body so the
@@ -779,7 +779,7 @@ fn convert_rewrites_frontmatter_to_target_locale() {
         "converted frontmatter must declare the target locale:\n{output}"
     );
     assert!(
-        output.contains("fn gradus(int x)"),
+        output.contains("fn gradus(signed x)"),
         "converted body must use the target locale:\n{output}"
     );
 }
@@ -838,7 +838,7 @@ fn convert_from_override_reads_mislabeled_english_source() {
     let stdout = String::from_utf8(output.stdout).expect("utf8 converted source");
     assert!(stdout.contains("locale = \"la\""));
     assert!(
-        stdout.contains("functio pack(numerus n"),
+        stdout.contains("functio pack(signatus n"),
         "--from en must parse English and emit Latin:\n{stdout}"
     );
 }
@@ -877,8 +877,8 @@ locale = "en"
 +++
 type Word = wrapping<u32>
 
-fn forms() → int {
-    let int scalar_long ← 1
+fn forms() → signed {
+    let signed scalar_long ← 1
     let u32 scalar_short ← 2
     let list<u32> list_long ← empty
     let list<u32> list_middle ← empty
@@ -919,7 +919,7 @@ fn convert_preserves_authored_type_forms_en_to_la() {
     );
 
     assert!(
-        output.contains("sit numerus scalar_long"),
+        output.contains("sit signatus scalar_long"),
         "scalar L0 must stay long:\n{output}"
     );
     assert!(
@@ -973,7 +973,7 @@ fn convert_preserves_three_way_list_forms_en_to_la() {
         r#"+++
 locale = "en"
 +++
-fn lists() → int {
+fn lists() → signed {
     let list<u32> long_form ← empty
     let list<u32> child_short ← empty
     let lu32 root_short ← empty
@@ -1063,10 +1063,10 @@ main {
     let ascii[1] big ← 'A'
     let u16 a ← raw[0‥2] ↦ u16 via le
     let f16 b ← a ↦ b16 ↦ f16
-    let int c ← "ff" ↦ i32 via hex ⊥ 0
+    let signed c ← "ff" ↦ i32 via hex ⊥ 0
     let u32 d ← big ↦ u32 via code
     let string[1] e ← 65 ↦ string[1] via code ⊥ "?"
-    let int via ← c
+    let signed via ← c
     print via
 }
 "#;
@@ -1100,7 +1100,7 @@ fn convert_keeps_hints_in_the_via_clause() {
         "no hint stays a type argument:\n{formatted}"
     );
     assert!(
-        formatted.contains("let int via ← c") && formatted.contains("print via"),
+        formatted.contains("let signed via ← c") && formatted.contains("print via"),
         "`via` stays an ordinary name:\n{formatted}"
     );
     assert!(latin.contains("↦ u16 via le"), "{latin}");
@@ -1159,7 +1159,7 @@ fn convert_rejects_the_retired_type_argument_hint_pointing_at_the_clause() {
     // is the wrapper diagnostic; the `char` head keeps the hint diagnostic.
     for (source, issue) in [
         (
-            "main {\n    let int c ← \"ff\" ↦ int<i32, hex> ⊥ 0\n}\n",
+            "main {\n    let signed c ← \"ff\" ↦ signed<i32, hex> ⊥ 0\n}\n",
             "numeric_wrapper_retired",
         ),
         (
@@ -1763,7 +1763,7 @@ fn convert_counts_refused_files_and_never_writes_them() {
 fn convert_en_to_la_to_en_preserves_inline_comments() {
     let dir = tempfile::tempdir().expect("create inline-comment fixture root");
     let path = dir.path().join("inline-comment.fab");
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass Box { # class opener\n    let int count # class field\n}\nfn retained() → int { # body opener\n    let int answer ← 1 # let comment\n    return answer # return comment\n} # function end\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass Box { # class opener\n    let signed count # class field\n}\nfn retained() → signed { # body opener\n    let signed answer ← 1 # let comment\n    return answer # return comment\n} # function end\n";
     fs::write(&path, source).expect("write inline-comment fixture");
 
     let latin_output = run_convert(&[
@@ -1997,15 +1997,15 @@ fn convert_es_round_trips_between_en_es_and_la() {
     let path = Path::new("roundtrip_es.fab");
     let source = concat!(
         "+++\nlocale = \"en\"\n+++\n",
-        "fn classify(int value) → bool {\n",
+        "fn classify(signed value) → bool {\n",
         "    if value ≻ 0 {\n",
         "        return true\n",
         "    } else {\n",
         "        return false\n",
         "    }\n",
         "}\n\n",
-        "fn countdown(int start) → int {\n",
-        "    mut int current ← start\n",
+        "fn countdown(signed start) → signed {\n",
+        "    mut signed current ← start\n",
         "    for ∞ while current ≻ 0 {\n",
         "        current ← current - 1\n",
         "    }\n",
@@ -2013,7 +2013,7 @@ fn convert_es_round_trips_between_en_es_and_la() {
         "}\n\n",
         "main {\n",
         "    let bool ok ← classify(3)\n",
-        "    let int done ← countdown(2)\n",
+        "    let signed done ← countdown(2)\n",
         "    assert ok\n",
         "    assert done ≡ 0\n",
         "}\n",
@@ -2040,7 +2040,7 @@ fn convert_es_round_trips_between_en_es_and_la() {
         (
             "la",
             &[
-                "functio classify(numerus value) → bivalens",
+                "functio classify(signatus value) → bivalens",
                 "redde verum",
                 "secus",
                 "redde falsum",
@@ -2064,7 +2064,7 @@ fn convert_es_round_trips_between_en_es_and_la() {
         (
             "en",
             &[
-                "fn classify(int value) → bool",
+                "fn classify(signed value) → bool",
                 "return true",
                 "else",
                 "return false",
@@ -2116,15 +2116,15 @@ fn convert_pt_br_round_trips_between_en_pt_br_and_la() {
     let path = Path::new("roundtrip_pt_br.fab");
     let source = concat!(
         "+++\nlocale = \"en\"\n+++\n",
-        "fn classify(int value) → bool {\n",
+        "fn classify(signed value) → bool {\n",
         "    if value ≻ 0 {\n",
         "        return true\n",
         "    } else {\n",
         "        return false\n",
         "    }\n",
         "}\n\n",
-        "fn countdown(int start) → int {\n",
-        "    mut int current ← start\n",
+        "fn countdown(signed start) → signed {\n",
+        "    mut signed current ← start\n",
         "    for ∞ while current ≻ 0 {\n",
         "        current ← current - 1\n",
         "    }\n",
@@ -2132,7 +2132,7 @@ fn convert_pt_br_round_trips_between_en_pt_br_and_la() {
         "}\n\n",
         "main {\n",
         "    let bool ok ← classify(3)\n",
-        "    let int done ← countdown(2)\n",
+        "    let signed done ← countdown(2)\n",
         "    assert ok\n",
         "    assert done ≡ 0\n",
         "}\n",
@@ -2159,7 +2159,7 @@ fn convert_pt_br_round_trips_between_en_pt_br_and_la() {
         (
             "la",
             &[
-                "functio classify(numerus value) → bivalens",
+                "functio classify(signatus value) → bivalens",
                 "redde verum",
                 "secus",
                 "redde falsum",
@@ -2183,7 +2183,7 @@ fn convert_pt_br_round_trips_between_en_pt_br_and_la() {
         (
             "en",
             &[
-                "fn classify(int value) → bool",
+                "fn classify(signed value) → bool",
                 "return true",
                 "else",
                 "return false",
@@ -2235,15 +2235,15 @@ fn convert_de_round_trips_between_en_de_and_la() {
     let path = Path::new("roundtrip_de.fab");
     let source = concat!(
         "+++\nlocale = \"en\"\n+++\n",
-        "fn classify(int value) → bool {\n",
+        "fn classify(signed value) → bool {\n",
         "    if value ≻ 0 {\n",
         "        return true\n",
         "    } else {\n",
         "        return false\n",
         "    }\n",
         "}\n\n",
-        "fn countdown(int start) → int {\n",
-        "    mut int current ← start\n",
+        "fn countdown(signed start) → signed {\n",
+        "    mut signed current ← start\n",
         "    for ∞ while current ≻ 0 {\n",
         "        current ← current - 1\n",
         "    }\n",
@@ -2251,7 +2251,7 @@ fn convert_de_round_trips_between_en_de_and_la() {
         "}\n\n",
         "main {\n",
         "    let bool ok ← classify(3)\n",
-        "    let int done ← countdown(2)\n",
+        "    let signed done ← countdown(2)\n",
         "    assert ok\n",
         "    assert done ≡ 0\n",
         "}\n",
@@ -2278,7 +2278,7 @@ fn convert_de_round_trips_between_en_de_and_la() {
         (
             "la",
             &[
-                "functio classify(numerus value) → bivalens",
+                "functio classify(signatus value) → bivalens",
                 "redde verum",
                 "secus",
                 "redde falsum",
@@ -2302,7 +2302,7 @@ fn convert_de_round_trips_between_en_de_and_la() {
         (
             "en",
             &[
-                "fn classify(int value) → bool",
+                "fn classify(signed value) → bool",
                 "return true",
                 "else",
                 "return false",
@@ -2354,15 +2354,15 @@ fn convert_fr_round_trips_between_en_fr_and_la() {
     let path = Path::new("roundtrip_fr.fab");
     let source = concat!(
         "+++\nlocale = \"en\"\n+++\n",
-        "fn classify(int value) → bool {\n",
+        "fn classify(signed value) → bool {\n",
         "    if value ≻ 0 {\n",
         "        return true\n",
         "    } else {\n",
         "        return false\n",
         "    }\n",
         "}\n\n",
-        "fn countdown(int start) → int {\n",
-        "    mut int current ← start\n",
+        "fn countdown(signed start) → signed {\n",
+        "    mut signed current ← start\n",
         "    for ∞ while current ≻ 0 {\n",
         "        current ← current - 1\n",
         "    }\n",
@@ -2370,7 +2370,7 @@ fn convert_fr_round_trips_between_en_fr_and_la() {
         "}\n\n",
         "main {\n",
         "    let bool ok ← classify(3)\n",
-        "    let int done ← countdown(2)\n",
+        "    let signed done ← countdown(2)\n",
         "    assert ok\n",
         "    assert done ≡ 0\n",
         "}\n",
@@ -2397,7 +2397,7 @@ fn convert_fr_round_trips_between_en_fr_and_la() {
         (
             "la",
             &[
-                "functio classify(numerus value) → bivalens",
+                "functio classify(signatus value) → bivalens",
                 "redde verum",
                 "secus",
                 "redde falsum",
@@ -2421,7 +2421,7 @@ fn convert_fr_round_trips_between_en_fr_and_la() {
         (
             "en",
             &[
-                "fn classify(int value) → bool",
+                "fn classify(signed value) → bool",
                 "return true",
                 "else",
                 "return false",
@@ -2473,15 +2473,15 @@ fn convert_ru_round_trips_between_en_ru_and_la() {
     let path = Path::new("roundtrip_ru.fab");
     let source = concat!(
         "+++\nlocale = \"en\"\n+++\n",
-        "fn classify(int value) → bool {\n",
+        "fn classify(signed value) → bool {\n",
         "    if value ≻ 0 {\n",
         "        return true\n",
         "    } else {\n",
         "        return false\n",
         "    }\n",
         "}\n\n",
-        "fn countdown(int start) → int {\n",
-        "    mut int current ← start\n",
+        "fn countdown(signed start) → signed {\n",
+        "    mut signed current ← start\n",
         "    for ∞ while current ≻ 0 {\n",
         "        current ← current - 1\n",
         "    }\n",
@@ -2489,7 +2489,7 @@ fn convert_ru_round_trips_between_en_ru_and_la() {
         "}\n\n",
         "main {\n",
         "    let bool ok ← classify(3)\n",
-        "    let int done ← countdown(2)\n",
+        "    let signed done ← countdown(2)\n",
         "    assert ok\n",
         "    assert done ≡ 0\n",
         "}\n",
@@ -2516,7 +2516,7 @@ fn convert_ru_round_trips_between_en_ru_and_la() {
         (
             "la",
             &[
-                "functio classify(numerus value) → bivalens",
+                "functio classify(signatus value) → bivalens",
                 "redde verum",
                 "secus",
                 "redde falsum",
@@ -2540,7 +2540,7 @@ fn convert_ru_round_trips_between_en_ru_and_la() {
         (
             "en",
             &[
-                "fn classify(int value) → bool",
+                "fn classify(signed value) → bool",
                 "return true",
                 "else",
                 "return false",
@@ -2592,15 +2592,15 @@ fn convert_he_round_trips_between_en_he_and_la() {
     let path = Path::new("roundtrip_he.fab");
     let source = concat!(
         "+++\nlocale = \"en\"\n+++\n",
-        "fn classify(int value) → bool {\n",
+        "fn classify(signed value) → bool {\n",
         "    if value ≻ 0 {\n",
         "        return true\n",
         "    } else {\n",
         "        return false\n",
         "    }\n",
         "}\n\n",
-        "fn countdown(int start) → int {\n",
-        "    mut int current ← start\n",
+        "fn countdown(signed start) → signed {\n",
+        "    mut signed current ← start\n",
         "    for ∞ while current ≻ 0 {\n",
         "        current ← current - 1\n",
         "    }\n",
@@ -2608,7 +2608,7 @@ fn convert_he_round_trips_between_en_he_and_la() {
         "}\n\n",
         "main {\n",
         "    let bool ok ← classify(3)\n",
-        "    let int done ← countdown(2)\n",
+        "    let signed done ← countdown(2)\n",
         "    assert ok\n",
         "    assert done ≡ 0\n",
         "}\n",
@@ -2635,7 +2635,7 @@ fn convert_he_round_trips_between_en_he_and_la() {
         (
             "la",
             &[
-                "functio classify(numerus value) → bivalens",
+                "functio classify(signatus value) → bivalens",
                 "redde verum",
                 "secus",
                 "redde falsum",
@@ -2659,7 +2659,7 @@ fn convert_he_round_trips_between_en_he_and_la() {
         (
             "en",
             &[
-                "fn classify(int value) → bool",
+                "fn classify(signed value) → bool",
                 "return true",
                 "else",
                 "return false",

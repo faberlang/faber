@@ -6,6 +6,6 @@ locale = "en"
 check_only = true
 
 +++ faber
-fn f(int relaxed, int unsafe) → int {
+fn f(signed relaxed, signed unsafe) → signed {
     return relaxed + unsafe
 }

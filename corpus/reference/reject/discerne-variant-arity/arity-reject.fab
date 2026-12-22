@@ -29,13 +29,13 @@ import from "norma:console"
 
 union Shape {
     Rect {
-        int w
-        int h
+        signed w
+        signed h
     },
     Dot
 }
 
-fn area(Shape s) → int {
+fn area(Shape s) → signed {
     match s {
         case Rect let w {
             return w

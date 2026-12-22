@@ -72,7 +72,7 @@ pub use confusables_table::UNICODE_SECURITY_VERSION;
 pub use foreign_surfaces::{
     FOREIGN_IMPORT_FIELD_SURFACES, FOREIGN_KEYWORD_SURFACES, FOREIGN_TYPE_SURFACES,
     lookup_foreign_import_field_surfaces, lookup_foreign_keyword_surfaces,
-    lookup_foreign_type_surfaces, retired_carrier_type_keyword,
+    lookup_foreign_type_surfaces, retired_carrier_type_keyword, retired_int_type_word,
 };
 /// Unified deprecated/retired operator glyph table and edition classifier.
 pub use glyphs::{

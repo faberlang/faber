@@ -7,10 +7,10 @@ check_only = true
 
 +++ faber
 genus Punctum {
-    varia numerus x
+    varia signatus x
 }
 
-functio prend(de Punctum q) → numerus {
+functio prend(de Punctum q) → signatus {
     varia Punctum b ← exemplum q
     redde b.x
 }

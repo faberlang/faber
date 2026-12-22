@@ -241,7 +241,7 @@ fn canonical_default_import_and_following_binding_declaration_stay_distinct() {
         ImportKind::Named { inferred: true, .. }
     ));
 
-    let source = "import from \"./sample\"\nlet int count ← 1";
+    let source = "import from \"./sample\"\nlet signed count ← 1";
     let result = parse_en(source);
     assert!(result.success(), "{:?}", result.errors);
     assert_eq!(result.program.expect("program").statements.len(), 2);
@@ -445,7 +445,7 @@ fn en_selective_import_mistakes_name_braced_binding() {
     }
     assert!(parse_en("import from \"./eval\" let eval").success());
     assert!(parse_en("import from \"./eval\" const eval, parse").success());
-    let next_line_block = parse_en("import from \"./eval\"\n{ let int x ← 1 }\n");
+    let next_line_block = parse_en("import from \"./eval\"\n{ let signed x ← 1 }\n");
     assert!(next_line_block.success(), "{:?}", next_line_block.errors);
     assert_eq!(imports(&next_line_block).len(), 1);
     let next_line_json = parse_en("import from \"./eval\"\n{\"key\": 1}\n");

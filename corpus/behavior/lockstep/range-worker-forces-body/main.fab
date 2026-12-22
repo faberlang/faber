@@ -12,18 +12,18 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
 
     for exclusive -3 with inclusive -1 let i with j {
         total ← total + 100
-        let int value ← 1 / (i + j)
+        let signed value ← 1 / (i + j)
     }
 
     console.out ⇇ "§\n"(total)
 
     for exclusive 3 with reverse 1 … 3 let i with j {
         total ← total + i + j
-        let int value ← 1 / (2 - i)
+        let signed value ← 1 / (2 - i)
     }
 
     console.out ⇇ "§\n"("unreachable")

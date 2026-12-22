@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn check<size N>(tensor<f32, [N]> ∪ none first coalesce null, tensor<f32, [N]> ∪ none second coalesce null, tensor<f32, [N]> ∪ none third coalesce null) → int ⇥ string {
+fn check<size N>(tensor<f32, [N]> ∪ none first coalesce null, tensor<f32, [N]> ∪ none second coalesce null, tensor<f32, [N]> ∪ none third coalesce null) → signed ⇥ string {
     console.out ⇇ "§\n"("entered")
 
     if second ⊭ none {
@@ -17,7 +17,7 @@ fn check<size N>(tensor<f32, [N]> ∪ none first coalesce null, tensor<f32, [N]>
     return 1
 }
 
-fn check_matrix<size N>(tensor<f32, [N, 2]> ∪ none first coalesce null, tensor<f32, [N, 2]> ∪ none second coalesce null) → int ⇥ string {
+fn check_matrix<size N>(tensor<f32, [N, 2]> ∪ none first coalesce null, tensor<f32, [N, 2]> ∪ none second coalesce null) → signed ⇥ string {
     console.out ⇇ "§\n"("matrix entered")
 
     if second ⊭ none {
@@ -28,8 +28,8 @@ fn check_matrix<size N>(tensor<f32, [N, 2]> ∪ none first coalesce null, tensor
 }
 
 main {
-    let int n ← 2
-    let int m ← 3
+    let signed n ← 2
+    let signed m ← 3
     let tensor<f32, [size n]> a ← [1.0, 2.0] ↦ tensor<f32, [size n]>
     let tensor<f32, [size m]> b ← [1.0, 2.0, 3.0] ↦ tensor<f32, [size m]>
     console.out ⇇ "§\n"(check(a, a))

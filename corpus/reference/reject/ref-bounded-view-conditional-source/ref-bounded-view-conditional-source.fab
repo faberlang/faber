@@ -18,9 +18,9 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    varia lista<numerus, [4]> a ← [1]
-    varia lista<numerus, [4]> alia ← [2]
-    de lista<numerus, [4]> b ← a
+    varia lista<signatus, [4]> a ← [1]
+    varia lista<signatus, [4]> alia ← [2]
+    de lista<signatus, [4]> b ← a
     b ← ubi verum ergo a secus alia
     alia[0] ← 9
     console.out ⇇ "§\n"(b[0])

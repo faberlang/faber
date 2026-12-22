@@ -20,10 +20,10 @@ import from "norma:console"
 # Ref genus parameters preserve checked indexing on list fields.
 
 class Shelf {
-    let list<int> values
+    let list<signed> values
 }
 
-fn second(ref Shelf shelf, int i) → int {
+fn second(ref Shelf shelf, signed i) → signed {
     return shelf.values[i]
 }
 

@@ -16,6 +16,6 @@ diagnostic = "E0982"
 check_only = true
 
 +++ faber
-class Holder { let (int) → int cb }
-fn invoke(Holder h) pure → int { return h.cb(1) }
+class Holder { let (signed) → signed cb }
+fn invoke(Holder h) pure → signed { return h.cb(1) }
 main {}

@@ -53,11 +53,11 @@ fn analyze_parts(source: &str) -> (AnalyzedApplicationParts, Interner) {
 #[test]
 fn analyzed_application_builds_coherent_snapshot() {
     let source = r"
-functio add(numerus a, numerus b) → numerus {
+functio add(signatus a, signatus b) → signatus {
   redde a + b
 }
 incipit {
-  sit numerus x ← add(1, 2)
+  sit signatus x ← add(1, 2)
 }
 ";
     let (parts, interner) = analyze_parts(source);
@@ -100,7 +100,7 @@ incipit { }
 #[test]
 fn analyzed_application_records_async_flag() {
     let source = r"
-functio work() fiet → numerus {
+functio work() fiet → signatus {
   redde 1
 }
 incipit { }
@@ -118,7 +118,7 @@ incipit { }
 #[test]
 fn synchronous_cursor_yield_does_not_record_async_flag() {
     let source = r"
-functio numbers() fiunt → numerus {
+functio numbers() fiunt → signatus {
   cede 1
 }
 incipit { }
@@ -139,11 +139,11 @@ incipit { }
 #[test]
 fn qualify_same_base_for_rust_ts_go() {
     let source = r"
-functio id(numerus x) → numerus {
+functio id(signatus x) → signatus {
   redde x
 }
 incipit {
-  sit numerus y ← id(1)
+  sit signatus y ← id(1)
 }
 ";
     let (parts, interner) = analyze_parts(source);
@@ -176,14 +176,14 @@ fn stamp_mismatch_is_fail_closed() {
 #[test]
 fn resolved_uses_record_calls() {
     let source = r"
-functio helper() → numerus {
+functio helper() → signatus {
   redde 1
 }
-functio main() → numerus {
+functio main() → signatus {
   redde helper()
 }
 incipit {
-  sit numerus z ← main()
+  sit signatus z ← main()
 }
 ";
     let (parts, interner) = analyze_parts(source);
@@ -263,10 +263,10 @@ incipit {
 #[test]
 fn function_facts_cover_all_functions() {
     let source = r"
-functio a() → numerus {
+functio a() → signatus {
   redde 1
 }
-functio b() → numerus {
+functio b() → signatus {
   redde a()
 }
 incipit { }
@@ -286,11 +286,11 @@ incipit { }
 #[test]
 fn build_rejects_hard_semantic_errors() {
     let source = r"
-functio add(numerus a, numerus b) → numerus {
+functio add(signatus a, signatus b) → signatus {
   redde a + b
 }
 incipit {
-  sit numerus x ← add(1, 2)
+  sit signatus x ← add(1, 2)
 }
 ";
     let (mut parts, interner) = analyze_parts(source);
@@ -316,9 +316,9 @@ incipit {
 #[test]
 fn build_carries_durable_provenance_into_driver_fields() {
     let source = r"
-functio utitur() → numerus {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+functio utitur() → signatus {
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     redde view.longitudo()
 }
 incipit { }
@@ -354,9 +354,9 @@ fn build_fails_closed_on_incoherent_provenance() {
     // function: build fails closed instead of freezing cross-run facts.
     let (borrowing, interner) = analyze_parts(
         r"
-functio mutator() → in lista<numerus> {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+functio mutator() → in lista<signatus> {
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     redde view
 }
 incipit { }
@@ -364,7 +364,7 @@ incipit { }
     );
     let (other, _other_interner) = analyze_parts(
         r"
-functio alia(numerus n) → numerus {
+functio alia(signatus n) → signatus {
     redde n
 }
 incipit { }
@@ -398,9 +398,9 @@ fn unavailable_region_facts_are_an_absent_required_summary() {
     // facts when the engine itself could not run).
     let (parts, _interner) = analyze_parts(
         r"
-functio mutator() → in lista<numerus> {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+functio mutator() → in lista<signatus> {
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     redde view
 }
 incipit { }
@@ -416,7 +416,7 @@ incipit { }
 
 #[test]
 fn bounded_ref_conditional_return_keeps_both_parameter_origins() {
-    let source = "functio choose(de lista<numerus, [4]> a, de lista<numerus, [4]> b) → de lista<numerus, [4]> {\n    de lista<numerus, [4]> view ← verum ✓ a ✗ b\n    redde view\n}\nincipit {}";
+    let source = "functio choose(de lista<signatus, [4]> a, de lista<signatus, [4]> b) → de lista<signatus, [4]> {\n    de lista<signatus, [4]> view ← verum ✓ a ✗ b\n    redde view\n}\nincipit {}";
     let (parts, interner) = analyze_parts(source);
     let app = AnalyzedApplication::build(parts, &interner)
         .expect("both parameter origins must be representable");
@@ -440,8 +440,8 @@ fn bounded_ref_conditional_return_keeps_both_parameter_origins() {
 fn bounded_return_provenance_retains_receiver_and_parameter() {
     let source = r#"
 genus Holder {
-    varia lista<numerus, magnitudo 4> values
-    functio choose(de lista<numerus, magnitudo 4> other, bivalens flag) → de lista<numerus, magnitudo 4> {
+    varia lista<signatus, magnitudo 4> values
+    functio choose(de lista<signatus, magnitudo 4> other, bivalens flag) → de lista<signatus, magnitudo 4> {
         si flag { redde ego.values }
         redde other
     }

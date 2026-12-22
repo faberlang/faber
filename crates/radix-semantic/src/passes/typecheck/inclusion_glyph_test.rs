@@ -43,7 +43,7 @@ fn assert_rejects_inclusion_id(source: &str, expected: DiagnosticId, op: &str) {
 
 #[test]
 fn set_inclusion_glyphs_lower_to_canonical_methods_with_glyph_mark() {
-    let source = r"fn check(set<int> a, set<int> b) → bool {
+    let source = r"fn check(set<signed> a, set<signed> b) → bool {
     let bool s1 ← a ⊂ b
     let bool s2 ← a ⊆ b
     let bool s3 ← a ⊃ b
@@ -91,14 +91,14 @@ fn set_inclusion_glyphs_lower_to_canonical_methods_with_glyph_mark() {
 
 #[test]
 fn set_inclusion_glyphs_accept_aliases_refs_generics_and_empty_peer() {
-    let source = r"type IntSet = set<int>
+    let source = r"type IntSet = set<signed>
 
 fn generic_sub<T>(set<T> a, set<T> b) → bool {
     return a ⊂ b and a ⊆ b and b ⊃ a and b ⊇ a
 }
 
-fn mixed(IntSet a, set<int> b) → bool {
-    ref set<int> r ← a
+fn mixed(IntSet a, set<signed> b) → bool {
+    ref set<signed> r ← a
     return r ⊆ b and empty ⊆ b and a ⊇ empty
 }";
     let unit = analyze_en(source);
@@ -113,24 +113,27 @@ fn mixed(IntSet a, set<int> b) → bool {
 fn set_inclusion_glyphs_reject_non_set_operands() {
     let cases = [
         (
-            "fn f(list<int> a, list<int> b) → bool { return a ⊂ b }",
+            "fn f(list<signed> a, list<signed> b) → bool { return a ⊂ b }",
             "⊂",
         ),
-        ("fn f(set<int> a, list<int> b) → bool { return a ⊆ b }", "⊆"),
-        ("fn f(set<int> a) → bool { return a ⊆ [1, 2] }", "⊆"),
-        ("fn f(set<int> a) → bool { return [1, 2] ⊆ a }", "⊆"),
+        (
+            "fn f(set<signed> a, list<signed> b) → bool { return a ⊆ b }",
+            "⊆",
+        ),
+        ("fn f(set<signed> a) → bool { return a ⊆ [1, 2] }", "⊆"),
+        ("fn f(set<signed> a) → bool { return [1, 2] ⊆ a }", "⊆"),
         ("fn f(string a, string b) → bool { return a ⊃ b }", "⊃"),
-        ("fn f(int a, int b) → bool { return a ⊇ b }", "⊇"),
+        ("fn f(signed a, signed b) → bool { return a ⊇ b }", "⊇"),
         (
-            "fn f(map<string, int> a, map<string, int> b) → bool { return a ⊆ b }",
+            "fn f(map<string, signed> a, map<string, signed> b) → bool { return a ⊆ b }",
             "⊆",
         ),
         (
-            "fn f(set<int> ∪ none a, set<int> b) → bool { return a ⊆ b }",
+            "fn f(set<signed> ∪ none a, set<signed> b) → bool { return a ⊆ b }",
             "⊆",
         ),
         (
-            "fn f(set<int> a, set<int> ∪ none b) → bool { return a ⊇ b }",
+            "fn f(set<signed> a, set<signed> ∪ none b) → bool { return a ⊇ b }",
             "⊇",
         ),
         ("fn f() → bool { return empty ⊆ 1 }", "⊆"),
@@ -139,7 +142,7 @@ fn set_inclusion_glyphs_reject_non_set_operands() {
         ("fn f() → bool { return [1, 2] ⊇ empty }", "⊇"),
         (
             r"class Box {
-    let int n
+    let signed n
     fn subset(Box other) → bool { return self.n ≺ other.n }
 }
 fn f(Box a, Box b) → bool { return a ⊂ b }",
@@ -192,15 +195,18 @@ fn inclusion_marker_parser_rejects_unknown_suffixes() {
 fn set_inclusion_glyphs_reject_mismatched_set_element_types() {
     let cases = [
         (
-            "fn f(set<int> a, set<string> b) → bool { return a ⊂ b }",
+            "fn f(set<signed> a, set<string> b) → bool { return a ⊂ b }",
             "⊂",
         ),
         (
-            "fn f(set<int> a, set<string> b) → bool { return a ⊆ b }",
+            "fn f(set<signed> a, set<string> b) → bool { return a ⊆ b }",
             "⊆",
         ),
         ("fn f(set<i32> a, set<i64> b) → bool { return a ⊃ b }", "⊃"),
-        ("fn f(set<int> a, set<f64> b) → bool { return a ⊇ b }", "⊇"),
+        (
+            "fn f(set<signed> a, set<f64> b) → bool { return a ⊇ b }",
+            "⊇",
+        ),
     ];
 
     for (source, op) in cases {
@@ -210,7 +216,7 @@ fn set_inclusion_glyphs_reject_mismatched_set_element_types() {
 
 #[test]
 fn range_inclusion_glyphs_lower_to_canonical_methods_with_glyph_mark() {
-    let source = r"fn check(range<int> a, range<int> b) → bool {
+    let source = r"fn check(range<signed> a, range<signed> b) → bool {
     let bool s1 ← a ⊂ b
     let bool s2 ← a ⊆ b
     let bool s3 ← a ⊃ b
@@ -258,9 +264,9 @@ fn range_inclusion_glyphs_lower_to_canonical_methods_with_glyph_mark() {
 
 #[test]
 fn range_inclusion_methods_and_glyphs_accept_matching_bounds_and_aliases() {
-    let source = r"type Span = range<int>
+    let source = r"type Span = range<signed>
 
-fn check(Span a, range<int> b, range<u8> u1, range<u8> u2) → bool {
+fn check(Span a, range<signed> b, range<u8> u1, range<u8> u2) → bool {
     let bool g ← (1 ‥ 5) ⊆ (0 ‥ 10) and a ⊂ b and b ⊃ a and a ⊇ b
     let bool m ← a.subset(b) and a.subseteq(b) and b.supset(a) and b.supseteq(a)
     let bool u ← u1 ⊆ u2 and u1.subset(u2)
@@ -286,15 +292,15 @@ fn range_inclusion_glyphs_reject_mismatched_bounds_and_mixed_set_range() {
             "⊆",
         ),
         (
-            "fn f(range<int> a, range<u8> b) → bool { return a ⊃ b }",
+            "fn f(range<signed> a, range<u8> b) → bool { return a ⊃ b }",
             "⊃",
         ),
         (
-            "fn f(set<int> a, range<int> b) → bool { return a ⊆ b }",
+            "fn f(set<signed> a, range<signed> b) → bool { return a ⊆ b }",
             "⊆",
         ),
         (
-            "fn f(range<int> a, set<int> b) → bool { return a ⊇ b }",
+            "fn f(range<signed> a, set<signed> b) → bool { return a ⊇ b }",
             "⊇",
         ),
     ];
@@ -308,7 +314,7 @@ fn range_inclusion_methods_reject_mismatched_bounds() {
     for source in [
         "fn f(range<i32> a, range<i64> b) → bool { return a.subseteq(b) }",
         "fn f(range<i64> a, range<i32> b) → bool { return a.subset(b) }",
-        "fn f(range<int> a, range<u8> b) → bool { return a.supseteq(b) }",
+        "fn f(range<signed> a, range<u8> b) → bool { return a.supseteq(b) }",
     ] {
         let result = analyze_en(source);
         assert!(

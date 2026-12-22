@@ -37,18 +37,18 @@ import from "norma:console"
 # =============================================================================
 
 class Box {
-    let (int) capture → int apply
-    mut (int) → int fallback
+    let (signed) capture → signed apply
+    mut (signed) → signed fallback
 }
 
 main {
-    mut int offset ← 10
-    mut Box box ← Box { apply = fn (int x) capture → int ∴ x + offset, fallback = fn (int x) → int ∴ x * 2 }
+    mut signed offset ← 10
+    mut Box box ← Box { apply = fn (signed x) capture → signed ∴ x + offset, fallback = fn (signed x) → signed ∴ x * 2 }
     console.out ⇇ "§\n"(box.apply(3))
     offset ← 20
     console.out ⇇ "§\n"(box.apply(3))
     console.out ⇇ "§\n"(box.fallback(4))
-    box.fallback ← fn (int x) → int ∴ x - 1
+    box.fallback ← fn (signed x) → signed ∴ x - 1
     console.out ⇇ "§\n"(box.fallback(4))
 }
 

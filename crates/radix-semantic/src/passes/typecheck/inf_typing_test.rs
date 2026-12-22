@@ -41,7 +41,7 @@ fn assert_rejects(source: &str, expected: DiagnosticId) {
 }
 
 fn in_function(decls: &str, body: &str) -> String {
-    format!("functio f({decls}) → numerus {{\n{body}\nredde 0\n}}\n")
+    format!("functio f({decls}) → signatus {{\n{body}\nredde 0\n}}\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -74,7 +74,7 @@ fn a_negated_big_literal_is_accepted_in_an_inf_slot() {
 
 #[test]
 fn a_literal_beyond_u64_is_out_of_range_everywhere_else() {
-    for slot in ["_ ", "numerus ", "u64 ", "i64 ", "u8 "] {
+    for slot in ["_ ", "signatus ", "u64 ", "i64 ", "u8 "] {
         assert_rejects(
             &format!("incipit {{\nsit {slot}x ← {TWO_TO_64}\nnota x\n}}\n"),
             DiagnosticId::IntLiteralOutOfRange,
@@ -136,10 +136,10 @@ fn a_big_literal_in_a_float_slot_follows_the_float_constant_rule() {
 #[test]
 fn a_big_literal_pattern_on_an_inf_subject_is_a_constant_pattern() {
     test_support::assert_accepts_la(&format!(
-        "functio f(inf x) → numerus {{\nelige x {{\ncasu {TWO_TO_64} {{ redde 1 }}\nceterum {{ redde 0 }}\n}}\n}}\n"
+        "functio f(inf x) → signatus {{\nelige x {{\ncasu {TWO_TO_64} {{ redde 1 }}\nceterum {{ redde 0 }}\n}}\n}}\n"
     ));
     test_support::assert_accepts_la(
-        "functio f(inf x) → numerus {\nelige x {\ncasu 5 { redde 1 }\nceterum { redde 0 }\n}\n}\n",
+        "functio f(inf x) → signatus {\nelige x {\ncasu 5 { redde 1 }\nceterum { redde 0 }\n}\n}\n",
     );
 }
 
@@ -253,7 +253,7 @@ fn u64_with_a_signed_operand_widens_to_i128_and_inf_still_works() {
         Some(NumericWidth::SignedBits(128))
     );
     test_support::assert_accepts_la(
-        "functio f(u64 a, i8 b) → numerus {\nsit _ r ← (a ↦ inf) + b\nnota r\nredde 0 }\n",
+        "functio f(u64 a, i8 b) → signatus {\nsit _ r ← (a ↦ inf) + b\nnota r\nredde 0 }\n",
     );
 }
 
@@ -261,7 +261,7 @@ fn u64_with_a_signed_operand_widens_to_i128_and_inf_still_works() {
 fn inf_widens_into_nothing_implicitly_a_bounded_slot_takes_a_checked_narrowing() {
     // The implicit store of ruling 38: accepted, a trap at run time.
     test_support::assert_accepts_la("functio f(inf a) → u8 {\nsit u8 z ← a\nredde z\n}\n");
-    test_support::assert_accepts_la("functio f(inf a) → numerus {\nredde a\n}\n");
+    test_support::assert_accepts_la("functio f(inf a) → signatus {\nredde a\n}\n");
     // Policy-word slots take the destination-keyed store: the implicit node
     // applies the slot's own wrap or clamp, and its target is the slot type,
     // as store_policy_test pins.
@@ -269,7 +269,7 @@ fn inf_widens_into_nothing_implicitly_a_bounded_slot_takes_a_checked_narrowing()
         ("modulus<u8>", Type::ModularWord(NumericWidth::U8)),
         ("saturatus<u8>", Type::SaturatingWord(NumericWidth::U8)),
     ] {
-        let source = format!("functio f(inf a) → numerus {{\nsit {slot} z ← a\nredde 0\n}}\n");
+        let source = format!("functio f(inf a) → signatus {{\nsit {slot} z ← a\nredde 0\n}}\n");
         let fixture = test_support::analyze_ok_la(&source);
         let hir = fixture.hir.as_ref().expect("hir");
         let mut stores = ImplicitStores::default();
@@ -396,7 +396,7 @@ fn a_bounded_integer_converts_into_inf_and_never_fails() {
 
 #[test]
 fn inf_into_a_bounded_trapping_integer_is_failable() {
-    for target in ["u8", "i64", "u64", "numerus"] {
+    for target in ["u8", "i64", "u64", "signatus"] {
         assert_rejects(
             &conversion("inf a", target, &format!("a ↦ {target}")),
             DiagnosticId::FailableConversionRequiresHandler,
@@ -428,9 +428,9 @@ fn a_float_into_inf_fails_only_at_nan_and_infinity() {
     );
     test_support::assert_accepts_la(&conversion("fractus a", "inf", "a ↦ inf via trunc ⊥ 0"));
     // A finite constant is proven.
-    test_support::assert_accepts_la(&conversion("numerus a", "inf", "3.5 ↦ inf via trunc"));
+    test_support::assert_accepts_la(&conversion("signatus a", "inf", "3.5 ↦ inf via trunc"));
     assert_rejects(
-        &conversion("numerus a", "inf", "∞ ↦ inf via trunc"),
+        &conversion("signatus a", "inf", "∞ ↦ inf via trunc"),
         DiagnosticId::FailableConversionRequiresHandler,
     );
 }
@@ -443,7 +443,7 @@ fn d64_into_inf_never_fails_and_inf_into_d64_is_checked() {
         DiagnosticId::FailableConversionRequiresHandler,
     );
     test_support::assert_accepts_la(&conversion("inf a", "d64", "a ↦ d64 ⊥ 0"));
-    test_support::assert_accepts_la(&conversion("numerus a", "d64", "5 ↦ d64"));
+    test_support::assert_accepts_la(&conversion("signatus a", "d64", "5 ↦ d64"));
 }
 
 #[test]
@@ -508,7 +508,7 @@ fn inf_has_no_bits_view() {
 fn a_fact_ascription_widens_into_inf_and_holds_any_constant() {
     test_support::assert_accepts_la(&conversion("u8 a", "inf", "a ∷ inf"));
     test_support::assert_accepts_la(&conversion("u64 a", "inf", "a ∷ inf"));
-    test_support::assert_accepts_la(&conversion("numerus a", "inf", "5 ∷ inf"));
+    test_support::assert_accepts_la(&conversion("signatus a", "inf", "5 ∷ inf"));
     assert_rejects(
         &conversion("inf a", "u64", "a ∷ u64"),
         DiagnosticId::NumericAscriptionRequiresConversion,
@@ -614,6 +614,6 @@ fn a_big_literal_normalises_to_canonical_decimal_in_hir() {
 #[test]
 fn a_big_literal_pattern_on_an_inf_subject_match_is_accepted() {
     test_support::assert_accepts_la(&format!(
-        "functio f(inf x) → numerus {{\nelige x {{\ncasu {TWO_TO_64} ergo redde 1\ncasu -{TWO_TO_64} ergo redde 2\nceterum ergo redde 0\n}}\n}}\n"
+        "functio f(inf x) → signatus {{\nelige x {{\ncasu {TWO_TO_64} ergo redde 1\ncasu -{TWO_TO_64} ergo redde 2\nceterum ergo redde 0\n}}\n}}\n"
     ));
 }

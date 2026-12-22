@@ -14,12 +14,12 @@ import from "norma:console"
 
 # Softmax needs at least one entry per row: a zero-width last axis ends the
 # run instead of producing an empty or NaN result.
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
 main {
-    let int n ← runtime_extent(0)
+    let signed n ← runtime_extent(0)
     let tf32[2, size n] x ← tf32[2, size n] {}
     console.out ⇇ "§\n"("before")
     let tf32[2, size n] y ← x.softmax()

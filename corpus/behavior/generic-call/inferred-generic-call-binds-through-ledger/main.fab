@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio peek_ledger<T>(tabulae<textus, T> m) → numerus {
+functio peek_ledger<T>(tabulae<textus, T> m) → signatus {
     redde 0
 }
 
-functio caller(tabulae<textus, numerus> m) → numerus {
+functio caller(tabulae<textus, signatus> m) → signatus {
     redde peek_ledger(m)
 }

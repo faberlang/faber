@@ -5,7 +5,7 @@ diagnostics = ["E0877"]
 
 +++ faber
 implendum Comparabile<T> {
-    functio confer(T alius) → numerus
+    functio confer(T alius) → signatus
 }
 
-functio f<T implet Comparabile<T>>(T a) → numerus { redde a.confer("x") }
+functio f<T implet Comparabile<T>>(T a) → signatus { redde a.confer("x") }

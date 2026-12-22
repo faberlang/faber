@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int ∪ none absent ← null
+    let signed ∪ none absent ← null
     console.out ⇇ "§ § §\n"(1, absent, true)
 }
 

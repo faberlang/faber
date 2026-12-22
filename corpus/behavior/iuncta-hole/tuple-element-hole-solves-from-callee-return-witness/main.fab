@@ -11,8 +11,8 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio make_pair() → iuncta<f32, numerus> {
-    redde iuncta<f32, numerus> [1.0, 2]
+functio make_pair() → iuncta<f32, signatus> {
+    redde iuncta<f32, signatus> [1.0, 2]
 }
 
 incipit {

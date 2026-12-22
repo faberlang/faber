@@ -34,6 +34,6 @@ functio make_maybe() → Maybe {
     redde finge Some { value = "salve" } ∷ Maybe
 }
 
-functio use_contract(Contract value) → numerus {
+functio use_contract(Contract value) → signatus {
     redde 1
 }

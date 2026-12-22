@@ -33,7 +33,7 @@ fn write_flat_n_module_package(root: &Path, total_modules: usize) {
         // from average and sum_doc_bytes.
         let body_lines = 40 + (idx % 4) * 15;
         let mut src = format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule {mod_name}\n\n@ public\nfn compute(int x) → int {{\n    mut int acc ← x\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule {mod_name}\n\n@ public\nfn compute(signed x) → signed {{\n    mut signed acc ← x\n"
         );
         for step in 0..body_lines {
             let delta = ((idx + step) % 7) + 1;
@@ -433,7 +433,7 @@ fn late_module_rational_failure_leaves_no_manifest_and_never_invokes_plugin() {
     .unwrap();
     std::fs::write(
         pkg.join("src/a_clean.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn ok() → int { return 1 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn ok() → signed { return 1 }\n",
     )
     .unwrap();
     std::fs::write(

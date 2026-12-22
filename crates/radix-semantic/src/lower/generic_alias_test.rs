@@ -14,16 +14,16 @@ fn generic_alias_expansion_accepts_applied_uses() {
         r#"type Pairs<T> = list<T>
 type Table<K, V> = map<K, V>
 
-fn count(Pairs<int> p) → int {
+fn count(Pairs<signed> p) → signed {
     return p.length()
 }
 
 main {
-    let Pairs<int> p ← [1, 2]
+    let Pairs<signed> p ← [1, 2]
     print p.length()
     print count(p)
     print p
-    mut Table<string, int> t ← empty
+    mut Table<string, signed> t ← empty
     t.put("a", 1)
     print t.length()
 }"#,

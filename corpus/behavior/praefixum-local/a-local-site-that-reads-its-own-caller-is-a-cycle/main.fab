@@ -4,11 +4,11 @@ locale = "la"
 diagnostics = ["E0580"]
 
 +++ faber
-fixum numerus SUMMA = praefixum {
+fixum signatus SUMMA = praefixum {
     redde ima()
 }
-functio ima() → numerus {
-    fixum numerus k = praefixum {
+functio ima() → signatus {
+    fixum signatus k = praefixum {
         redde SUMMA
     }
     redde k

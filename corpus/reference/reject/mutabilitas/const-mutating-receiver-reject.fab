@@ -22,10 +22,10 @@ check_only = true
 # is read-only, so each call below is a SEM020 reject; bind `mut` to mutate.
 
 main {
-    let map<string, int> m ← { "a": 1 }
+    let map<string, signed> m ← { "a": 1 }
     m.put("b", 2)
-    let set<int> s ← empty
+    let set<signed> s ← empty
     s.add(2)
-    let queue<int> q ← empty
+    let queue<signed> q ← empty
     q.append(1)
 }

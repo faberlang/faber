@@ -7,18 +7,18 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn add_one(int self) → int {
+fn add_one(signed self) → signed {
     return self + 1
 }
 
-fn from_let() → int {
-    let int self ← 10
-    let int ego ← 2
+fn from_let() → signed {
+    let signed self ← 10
+    let signed ego ← 2
     return self + ego
 }
 
-fn from_mut() → int {
-    mut int self ← 3
+fn from_mut() → signed {
+    mut signed self ← 3
 
     if true {
         self ← self + 4

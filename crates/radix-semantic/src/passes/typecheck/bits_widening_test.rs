@@ -51,7 +51,7 @@ fn bits_widening_unsigned_narrowing_signed_and_float_rows_stay_refused() {
 fn bits_widening_with_a_scalar_via_clause_is_refused() {
     for source in [
         "functio f(b8 a) → u16 { redde a ↦ u16 via le }",
-        "functio f(b8 a) → numerus { redde a ↦ numerus via le }",
+        "functio f(b8 a) → signatus { redde a ↦ signatus via le }",
     ] {
         test_support::assert_rejects_with_id_la(source, DiagnosticId::BitsViaClauseNotAllowed);
     }
@@ -60,8 +60,8 @@ fn bits_widening_with_a_scalar_via_clause_is_refused() {
 #[test]
 fn bits_widening_to_int_fits_by_construction_below_64_bits() {
     for source in [
-        "functio f(b8 a) → numerus { redde a ↦ numerus }",
-        "functio f(bits[63] a) → numerus { redde a ↦ numerus }",
+        "functio f(b8 a) → signatus { redde a ↦ signatus }",
+        "functio f(bits[63] a) → signatus { redde a ↦ signatus }",
     ] {
         test_support::assert_accepts_la(source);
     }
@@ -70,17 +70,17 @@ fn bits_widening_to_int_fits_by_construction_below_64_bits() {
 #[test]
 fn bits_widening_to_int_at_64_bits_and_above_requires_a_failure_route() {
     test_support::assert_rejects_with_id_la(
-        "functio f(b64 a) → numerus { redde a ↦ numerus }",
+        "functio f(b64 a) → signatus { redde a ↦ signatus }",
         DiagnosticId::FailableConversionRequiresHandler,
     );
     test_support::assert_rejects_with_id_la(
-        "functio f(bits[129] a) → numerus { redde a ↦ numerus }",
+        "functio f(bits[129] a) → signatus { redde a ↦ signatus }",
         DiagnosticId::FailableConversionRequiresHandler,
     );
     for source in [
-        "functio f(b64 a) → numerus { redde (a ↦ numerus ⊥ 0) }",
-        "functio f(bits[129] a) → numerus { redde (a ↦ numerus ⊥ 0) }",
-        "functio f(bits[64] a) → numerus ⇥ textus { redde a ↦ numerus }",
+        "functio f(b64 a) → signatus { redde (a ↦ signatus ⊥ 0) }",
+        "functio f(bits[129] a) → signatus { redde (a ↦ signatus ⊥ 0) }",
+        "functio f(bits[64] a) → signatus ⇥ textus { redde a ↦ signatus }",
     ] {
         test_support::assert_accepts_la(source);
     }
@@ -105,37 +105,37 @@ fn generic_bits_to_int_checks_each_specialization() {
         ("magnitudo W", "bits[W + 1]", "magnitudo {previous}"),
     ] {
         for (width, body, channel, expected) in [
-            (63, "redde a ↦ numerus", "", None),
+            (63, "redde a ↦ signatus", "", None),
             (
                 64,
-                "redde a ↦ numerus",
+                "redde a ↦ signatus",
                 "",
                 Some(DiagnosticId::FailableConversionRequiresHandler),
             ),
-            (64, "redde (a ↦ numerus ⊥ 0)", "", None),
-            (64, "redde a ↦ numerus", " ⇥ textus", None),
-            (63, "redde a ↦ numerus", " ⇥ numerus", None),
+            (64, "redde (a ↦ signatus ⊥ 0)", "", None),
+            (64, "redde a ↦ signatus", " ⇥ textus", None),
+            (63, "redde a ↦ signatus", " ⇥ signatus", None),
             (
                 64,
-                "redde a ↦ numerus",
-                " ⇥ numerus",
+                "redde a ↦ signatus",
+                " ⇥ signatus",
                 Some(DiagnosticId::ConversionFailureChannelFaultRequired),
             ),
             (
                 64,
-                "sit _ r ← capta { a ↦ numerus }\n nota r\n redde 0",
+                "sit _ r ← capta { a ↦ signatus }\n nota r\n redde 0",
                 "",
                 None,
             ),
             (
                 64,
-                "fac { redde a ↦ numerus } cape err { redde 0 }",
+                "fac { redde a ↦ signatus } cape err { redde 0 }",
                 "",
                 None,
             ),
             (
                 64,
-                "fac { nota a ↦ numerus } cape err { }\n redde a ↦ numerus",
+                "fac { nota a ↦ signatus } cape err { }\n redde a ↦ signatus",
                 "",
                 Some(DiagnosticId::FailableConversionRequiresHandler),
             ),
@@ -143,13 +143,13 @@ fn generic_bits_to_int_checks_each_specialization() {
             let witness = witness
                 .replace("{width}", &width.to_string())
                 .replace("{previous}", &(width - 1).to_string());
-            let caller_channel = if channel == " ⇥ numerus" {
-                " ⇥ numerus"
+            let caller_channel = if channel == " ⇥ signatus" {
+                " ⇥ signatus"
             } else {
                 " ⇥ textus"
             };
             let source = format!(
-                "functio g<{generic}>({argument} a) → numerus{channel} {{ {body} }}\nfunctio caller(bits[{width}] a) → numerus{caller_channel} {{ redde g<{witness}>(a) }}"
+                "functio g<{generic}>({argument} a) → signatus{channel} {{ {body} }}\nfunctio caller(bits[{width}] a) → signatus{caller_channel} {{ redde g<{witness}>(a) }}"
             );
             let mut fixture = test_support::analyze_source_la(&source);
             assert!(
@@ -199,7 +199,7 @@ fn generic_bits_to_int_checks_each_specialization() {
     }
     for width in [63, 64] {
         let source = format!(
-            "@ radix lane \"air\"\nfunctio g<bits B>(B a) → numerus {{ redde a ↦ numerus }}\nfunctio caller(bits[{width}] a) → numerus {{ redde g<bits[{width}]>(a) }}"
+            "@ radix lane \"air\"\nfunctio g<bits B>(B a) → signatus {{ redde a ↦ signatus }}\nfunctio caller(bits[{width}] a) → signatus {{ redde g<bits[{width}]>(a) }}"
         );
         let fixture =
             test_support::analyze_source_for_target_la(&source, radix_target::Target::MirWasm);
@@ -226,15 +226,15 @@ fn generic_bits_to_int_checks_each_specialization() {
         }
     }
     for source in [
-        "functio f<bits B>(B a) → numerus { redde a ↦ numerus via le }",
-        "functio f<magnitudo W>(bits[W] a) → numerus { redde a ↦ numerus via le }",
+        "functio f<bits B>(B a) → signatus { redde a ↦ signatus via le }",
+        "functio f<magnitudo W>(bits[W] a) → signatus { redde a ↦ signatus via le }",
     ] {
         test_support::assert_rejects_with_id_la(source, DiagnosticId::BitsViaClauseNotAllowed);
     }
     for source in [
-        "functio f<bits B>(numerus a) → B { redde a ↦ B }",
-        "functio f<magnitudo W>(numerus a) → bits[W] { redde a ↦ bits[W] }",
-        "functio f<bits B>(lista<B> a) → lista<numerus> { redde a ↦ lista<numerus> }",
+        "functio f<bits B>(signatus a) → B { redde a ↦ B }",
+        "functio f<magnitudo W>(signatus a) → bits[W] { redde a ↦ bits[W] }",
+        "functio f<bits B>(lista<B> a) → lista<signatus> { redde a ↦ lista<signatus> }",
     ] {
         test_support::assert_rejects_with_id_la(source, DiagnosticId::BitsConversionWidthMismatch);
     }
@@ -243,15 +243,15 @@ fn generic_bits_to_int_checks_each_specialization() {
 #[test]
 fn bits_widening_param_and_symbolic_to_int_are_admitted_at_definition() {
     for source in [
-        "functio f<bits B>(B a) → numerus { redde a ↦ numerus }",
-        "functio f<bits B>(B a) → numerus { redde (a ↦ numerus ⊥ 0) }",
-        "functio f<magnitudo W>(bits[W] a) → numerus { redde a ↦ numerus }",
+        "functio f<bits B>(B a) → signatus { redde a ↦ signatus }",
+        "functio f<bits B>(B a) → signatus { redde (a ↦ signatus ⊥ 0) }",
+        "functio f<magnitudo W>(bits[W] a) → signatus { redde a ↦ signatus }",
     ] {
         test_support::assert_accepts_la(source);
     }
     for source in [
         "functio f<bits B>(B a) → fractus { redde a ↦ fractus }",
-        "functio f<bits B>(numerus a) → B { redde a ↦ B }",
+        "functio f<bits B>(signatus a) → B { redde a ↦ B }",
         "functio f<magnitudo W>(bits[W] a) → fractus { redde a ↦ fractus }",
     ] {
         test_support::assert_rejects_with_id_la(source, DiagnosticId::BitsConversionWidthMismatch);

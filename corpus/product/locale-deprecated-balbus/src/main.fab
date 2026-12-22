@@ -13,7 +13,7 @@ import from "norma:console"
 
 @ public
 fn has_match(list<str_old> items, str_old target, bool ∪ none fallback) → bool {
-    let int each_kw ← 1
+    let signed each_kw ← 1
     mut bool matched ← fallback or_else items.has_old(target)
     旧词 from items let item {
         if item ≡ target {

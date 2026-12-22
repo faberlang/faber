@@ -9,13 +9,13 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus n ← 200
-    sit numerus over ← 300
-    sit numerus under ← -5
-    sit numerus neg ← -200
+    sit signatus n ← 200
+    sit signatus over ← 300
+    sit signatus under ← -5
+    sit signatus neg ← -200
     sit saturatus<u8> level ← n ↦ saturatus<u8>
     console.out ⇇ "§\n"(level + 100)
-    console.out ⇇ "§\n"(level ↦ numerus)
+    console.out ⇇ "§\n"(level ↦ signatus)
     console.out ⇇ "§\n"(over ↦ saturatus<u8>)
     console.out ⇇ "§\n"(under ↦ saturatus<u8>)
     console.out ⇇ "§\n"(neg ↦ saturatus<i8>)

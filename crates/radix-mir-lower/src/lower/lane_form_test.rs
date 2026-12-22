@@ -581,7 +581,7 @@ fn an_int_to_int_binder_conversion_and_widening_pass_the_node_gate() {
     let lowered = builder.lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid);
     assert!(
         lowered.is_some(),
-        "a safe int→float widening must still specialize: {:?}",
+        "a safe signed→float widening must still specialize: {:?}",
         builder.errors
     );
     assert!(

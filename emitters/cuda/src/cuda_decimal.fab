@@ -65,7 +65,7 @@ fn store_decimal_param(mut cuda_context.KernelPrinter kp, string name, cuda_type
     kp.line("st.param.b32 [§+20], §;"(name, parts[2]))
 }
 
-fn call_decimal(mut cuda_context.KernelPrinter kp, string func, list<cuda_types.RegValue> args, list<int> words) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn call_decimal(mut cuda_context.KernelPrinter kp, string func, list<cuda_types.RegValue> args, list<signed> words) → cuda_types.RegValue ⇥ protocol.EmitError {
     kp.module.uses_decimal ← true
     let cuda_types.RegValue out ← new_decimal(mut kp)
     let list<string> parts ← decimal_parts(kp, out)
@@ -174,7 +174,7 @@ fn require_decimal(cuda_types.RegValue v) → cuda_types.RegValue ⇥ protocol.E
     return v
 }
 
-fn rounding_code(string mode) → int {
+fn rounding_code(string mode) → signed {
     switch mode {
         case "Trunc" {
             return 0
@@ -323,7 +323,7 @@ fn emit_decimal(mut cuda_context.KernelPrinter kp, string op, string cmp_name, s
                 throw protocol.not_yet("a decimal to an integer that is not i64 or u64")
             }
 
-            let int unsigned ← when to_ty ≡ "U64" then 1 else 0
+            let signed unsigned ← when to_ty ≡ "U64" then 1 else 0
             return call_decimal(mut kp, "kir_dec_to_int", [a], [rounding_code(mode), unsigned])
         }
         case "Mantissa" {

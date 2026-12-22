@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn slice_unit_step(ascii a, int i) → ascii[1] {
+fn slice_unit_step(ascii a, signed i) → ascii[1] {
     return a.slice(i, i + 1) ⊥ '?'
 }
 
@@ -17,7 +17,7 @@ main {
     let ascii[3] mid ← raw[2 ‥ 5]
     let ascii[3] incl ← raw[2 … 4]
 
-    let int n ← 5
+    let signed n ← 5
     let ascii dyn_slice ← raw.slice(1, n) ⊥ ''
     let ascii dyn_win ← raw[1 ‥ n]
     let ascii[1] unit ← slice_unit_step(raw, 3)
@@ -28,7 +28,7 @@ main {
     let ascii[1] c1 ← 'z'
     let ascii[1] c2 ← c1
 
-    let () capture → int cap ← fn () capture → int ∴ s6.length() + prefix.length()
+    let () capture → signed cap ← fn () capture → signed ∴ s6.length() + prefix.length()
 
     console.out ⇇ "§ § §\n"(prefix, mid, incl)
     console.out ⇇ "§ § §\n"(dyn_slice, dyn_win, unit)

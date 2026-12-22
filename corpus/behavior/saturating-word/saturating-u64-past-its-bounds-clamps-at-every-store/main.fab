@@ -8,7 +8,7 @@ class Meter {
     mut saturating<u64> level
 }
 
-fn add(saturating<u64> value, int step) → saturating<u64> {
+fn add(saturating<u64> value, signed step) → saturating<u64> {
     return value + step
 }
 

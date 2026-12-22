@@ -35,7 +35,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    mut map<string, int> stock ← { "pear": 3, "apple": 5, "fig": 1 }
+    mut map<string, signed> stock ← { "pear": 3, "apple": 5, "fig": 1 }
 
     for from stock at [name] let count {
         stock[name] ← count * 10

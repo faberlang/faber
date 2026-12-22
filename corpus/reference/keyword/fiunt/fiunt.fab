@@ -54,7 +54,7 @@ itself be awaited before it is produced. The call returns an
 +++ faber
 import from "norma:console"
 
-fn stream() generator → int {
+fn stream() generator → signed {
     yield 1
     yield 2
 }

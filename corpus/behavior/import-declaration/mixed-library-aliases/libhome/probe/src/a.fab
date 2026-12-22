@@ -6,4 +6,4 @@ import from "probe:x" let { value }
 import from "probe:b" let { other }
 
 @ public
-fn result() → int { return value() + other() }
+fn result() → signed { return value() + other() }

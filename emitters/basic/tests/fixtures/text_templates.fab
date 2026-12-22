@@ -10,8 +10,8 @@ import from "norma:console"
 
 main {
     let string who ← "world"
-    let int n ← 7
-    let int neg ← 0 - 3
+    let signed n ← 7
+    let signed neg ← 0 - 3
     console.print("§"("hello §"(who)))
     console.print("§"("n=§ x=§"(n, who)))
     console.print("§"("neg=§"(neg)))

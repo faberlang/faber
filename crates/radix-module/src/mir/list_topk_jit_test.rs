@@ -33,7 +33,7 @@ fn list_topk_corpus_runs_on_clif_jit() {
     let xs = [30_i64, 10, 20, 10];
     for (case, pair) in pairs.iter().enumerate() {
         let body = body
-            .replace("main {", "fn probe() → tuple<list<int>, list<int>> {")
+            .replace("main {", "fn probe() → tuple<list<signed>, list<signed>> {")
             .replace("\n}", &format!("\n    return [{pair}]\n}}\nmain {{}}"));
         let source = format!("+++\nlocale = \"en\"\n+++\n{body}");
         let session = crate::Session::new(
@@ -108,7 +108,7 @@ fn list_topk_negative_count_traps_on_clif_jit() {
             .collect::<Vec<_>>()
             .join("\n");
         let body = body
-            .replace("main {", "fn probe() → tuple<list<int>, list<int>> {")
+            .replace("main {", "fn probe() → tuple<list<signed>, list<signed>> {")
             .replace("\n}", "\n    return [values, indices]\n}\nmain {}");
         let source = format!("+++\nlocale = \"en\"\n+++\n{body}");
         faber_cli::package::register_clif_runtime();

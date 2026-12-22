@@ -9,42 +9,42 @@ import from "./binary"
 
 @ public
 class TypeSig {
-    let list<int> params
-    let list<int> results
+    let list<signed> params
+    let list<signed> results
 }
 
 @ public
 class ImportEntry {
     let string mod_name
     let string field_name
-    let int type_idx
+    let signed type_idx
 }
 
 @ public
 class ExportEntry {
     let string name
-    let int kind
-    let int idx
+    let signed kind
+    let signed idx
 }
 
 @ public
 class FuncBody {
-    let int type_idx
-    let list<int> extra_locals
-    let list<int> code
+    let signed type_idx
+    let list<signed> extra_locals
+    let list<signed> code
 }
 
 @ public
 class StructMeta {
-    let int unit_id
-    let int def_id
-    let int genus_id
+    let signed unit_id
+    let signed def_id
+    let signed genus_id
     let string name
     let list<string> field_names
-    let list<int> field_types
-    let list<int> field_opt_codes
-    let list<int> field_ty_ids
-    let int ctor_import_idx
+    let list<signed> field_types
+    let list<signed> field_opt_codes
+    let list<signed> field_ty_ids
+    let signed ctor_import_idx
     mut bool is_json
     mut list<string> field_wire_keys
     mut list<bool> field_is_opt
@@ -56,350 +56,350 @@ class WasmModule {
     mut list<ImportEntry> imports
     mut list<FuncBody> funcs
     mut list<ExportEntry> exports
-    mut list<int> data_bytes
+    mut list<signed> data_bytes
     mut list<string> interned_strings
-    mut list<int> interned_offsets
-    mut list<int> interned_lengths
+    mut list<signed> interned_offsets
+    mut list<signed> interned_lengths
     mut list<StructMeta> structs
-    mut list<int> table_funcs
+    mut list<signed> table_funcs
 
     # Cached import function indices
-    mut int imp_print_text
-    mut int imp_print_i64
-    mut int imp_print_f64
-    mut int imp_print_bool
-    mut int imp_set_display_tokens
-    mut int imp_diagnostic_nota_i1
-    mut int imp_diagnostic_nota_i64
-    mut int imp_diagnostic_nota_f64
-    mut int imp_diagnostic_nota_ptr
-    mut int imp_text_from_mem
-    mut int imp_text_from_i64
-    mut int imp_text_from_f64
-    mut int imp_text_from_bool
-    mut int imp_text_concat
-    mut int imp_text_eq
-    mut int imp_text_cmp
-    mut int imp_text_bytes
-    mut int imp_bytes_text
-    mut int imp_array_lookup
-    mut int imp_array_extend
-    mut int imp_wide_parse
-    mut int imp_wide_int
-    mut int imp_wide_narrow
-    mut int imp_wide_narrow_store
-    mut int imp_wide_op
-    mut int imp_wide_text
-    mut int imp_word_text
-    mut int imp_checked_unsigned
-    mut int imp_checked_unsigned_store
-    mut int imp_saturate_i64
-    mut int imp_saturate_wide
-    mut int imp_saturate_inf
-    mut int imp_wide_u64
-    mut int imp_bits_from_f16
-    mut int imp_f16_from_bits
-    mut int imp_array_set_cap
-    mut int imp_bytes_to_bounded
-    mut int imp_scalar_to_bytes
-    mut int imp_bytes_to_scalar
-    mut int imp_map_set_ordered
-    mut int imp_text_length
-    mut int imp_text_uppercase
-    mut int imp_text_lowercase
-    mut int imp_text_trim
-    mut int imp_text_contains
-    mut int imp_text_starts_with
-    mut int imp_text_ends_with
-    mut int imp_text_replace
-    mut int imp_text_slice
-    mut int imp_text_split
-    mut int imp_text_find
-    mut int imp_text_get
-    mut int imp_text_at
-    mut int imp_text_escape
-    mut int imp_text_chars
-    mut int imp_text_char_class
-    mut int imp_text_is_empty
-    mut int imp_text_parse_integer
-    mut int imp_text_parse_integer_radix
-    mut int imp_text_parse_float
-    mut int imp_f64_to_int
-    mut int imp_assert
-    mut int imp_assert_message
-    mut int imp_trap
-    mut int imp_option_none
-    mut int imp_option_some
-    mut int imp_option_some_f64
-    mut int imp_option_is_present
-    mut int imp_option_get
-    mut int imp_option_get_f64
-    mut int imp_option_get_or
-    mut int imp_option_get_or_f64
-    mut int imp_format_i64
-    mut int imp_format_i64_i64
-    mut int imp_format_f64
-    mut int imp_format_text
-    mut int imp_format_1_ptr_to_ptr
-    mut int imp_format_text_text
-    mut int imp_format_text_text_text
-    mut int imp_set_is_subset
-    mut int imp_set_is_superset
-    mut int imp_map_new
-    mut int imp_map_set
-    mut int imp_map_put
-    mut int imp_map_put_f64
-    mut int imp_map_get
-    mut int imp_map_get_f64
-    mut int imp_inf_int
-    mut int imp_inf_u64
-    mut int imp_inf_from_wide
-    mut int imp_inf_from_text
-    mut int imp_inf_from_f64
-    mut int imp_inf_to_f64
-    mut int imp_inf_to_int
-    mut int imp_inf_to_wide
-    mut int imp_inf_neg
-    mut int imp_inf_bitnot
-    mut int imp_inf_binop
-    mut int imp_inf_compare
-    mut int imp_inf_text
-    mut int imp_map_contains
-    mut int imp_map_length
-    mut int imp_map_is_empty
-    mut int imp_map_delete
-    mut int imp_set_new
-    mut int imp_set_from_array
-    mut int imp_array_from_set
-    mut int imp_set_add
-    mut int imp_set_contains
-    mut int imp_set_delete
-    mut int imp_set_length
-    mut int imp_set_is_empty
-    mut int imp_set_union
-    mut int imp_set_intersection
-    mut int imp_set_difference
-    mut int imp_set_symmetric_difference
-    mut int imp_array_new
-    mut int imp_array_push
-    mut int imp_array_push_f64
-    mut int imp_array_length
-    mut int imp_array_is_empty
-    mut int imp_array_get
-    mut int imp_array_get_f64
-    mut int imp_array_set
-    mut int imp_array_set_f64
-    mut int imp_array_contains
-    mut int imp_array_contains_f64
-    mut int imp_interval_new
-    mut int imp_interval_contains
-    mut int imp_interval_start
-    mut int imp_interval_end
-    mut int imp_interval_step
-    mut int imp_interval_inclusive
-    mut int imp_array_reverse
-    mut int imp_array_sort
-    mut int imp_array_sort_by_keys
-    mut int imp_array_sum_i64
-    mut int imp_array_sum_f64
-    mut int imp_array_join
-    mut int imp_array_added
-    mut int imp_array_added_f64
-    mut int imp_array_at
-    mut int imp_array_at_f64
-    mut int imp_array_insert
-    mut int imp_array_insert_f64
-    mut int imp_array_swap
-    mut int imp_array_remove_first
-    mut int imp_array_remove_last
-    mut int imp_array_drop
-    mut int imp_array_take
-    mut int imp_array_take_last
-    mut int imp_array_arg_extremum
-    mut int imp_array_bisect
-    mut int imp_array_bisect_f64
-    mut int imp_array_argsort
-    mut int imp_array_maximum_i64
-    mut int imp_array_minimum_i64
-    mut int imp_array_maximum_f64
-    mut int imp_array_minimum_f64
-    mut int imp_array_first
-    mut int imp_array_first_f64
-    mut int imp_array_last
-    mut int imp_array_last_f64
-    mut int imp_array_slice
-    mut int imp_route_call_void
-    mut int imp_route_call_i64
-    mut int imp_route_call_f64
-    mut int imp_route_call_bool
-    mut int imp_route_call_text
-    mut int imp_route_call_list_i64
-    mut int imp_route_call_list_f64
-    mut int imp_route_call_list_text
-    mut int imp_f64_math_u1
-    mut int imp_f64_math_b2
-    mut int imp_err_enter
-    mut int imp_err_leave
-    mut int imp_err_throw
-    mut int imp_err_throw_text
-    mut int imp_err_is_set
-    mut int imp_err_take
-    mut int imp_map_keys
-    mut int imp_map_values
-    mut int imp_aggregate_eq
-    mut int imp_format_spec_i64
-    mut int imp_format_spec_f64
-    mut int imp_format_spec_text
-    mut int imp_format_spec_inf
-    mut int imp_format_spec_wide
-    mut int imp_fuzzy_eq_i64
-    mut int imp_exact_eq_num
-    mut int imp_inf_fuzzy_eq
-    mut int imp_f64_ldexp
-    mut int imp_i64_pow
-    mut int imp_genus_id
-    mut int imp_field_get_i64
-    mut int imp_field_get_f64
-    mut int imp_field_get_i32
-    mut int imp_field_set_i64
-    mut int imp_field_set_f64
-    mut int imp_field_set_i32
-    mut int imp_closure_new
-    mut int imp_closure_fn
-    mut int imp_closure_env
-    mut int imp_regex_compile
-    mut int imp_regex_literal
-    mut int imp_regex_text
-    mut int imp_regex_matches
-    mut int imp_regex_find
-    mut int imp_regex_find_all
-    mut int imp_regex_split
-    mut int imp_regex_replace
-    mut int imp_regex_replace_each
-    mut int imp_match_text
-    mut int imp_match_start
-    mut int imp_match_end
-    mut int imp_match_group
-    mut int imp_match_named
-    mut int imp_option_text
-    mut int imp_array_text
-    mut int imp_val_null
-    mut int imp_val_bool
-    mut int imp_val_i64
-    mut int imp_val_f64
-    mut int imp_val_text
-    mut int imp_val_array_new
-    mut int imp_val_array_push
-    mut int imp_val_map_new
-    mut int imp_val_map_put
-    mut int imp_val_to_json
-    mut int imp_json_to_val
-    mut int imp_val_is
-    mut int imp_val_from_desc
-    mut int imp_val_to_desc
-    mut int imp_instant_from_text
-    mut int imp_instant_text
-    mut int imp_schema_register
-    mut int imp_display_desc
-    mut int imp_console_read_line
-    mut int imp_console_read_all
-    mut int imp_console_read_bytes
-    mut int imp_console_write_bytes
-    mut int imp_console_write_partial
-    mut int imp_console_write_stderr
-    mut int imp_console_is_tty
-    mut int imp_console_tty_size
-    mut int imp_console_tty_raw
-    mut int imp_console_tty_key
-    mut int imp_route_call_typed
-    mut int imp_tuple_new
-    mut int imp_tuple_set
-    mut int imp_tuple_get
-    mut int imp_complex_new
-    mut int imp_complex_part
-    mut int imp_complex_op
-    mut int imp_complex_abs
-    mut int imp_qstack_new
-    mut int imp_qstack_from_list
-    mut int imp_qstack_to_list
-    mut int imp_qstack_push
-    mut int imp_qstack_pop
-    mut int imp_qstack_arith
-    mut int imp_heap_new
-    mut int imp_heap_push
-    mut int imp_heap_pop
-    mut int imp_heap_peek
-    mut int imp_collection_copy
-    mut int imp_set_exit_code
-    mut int imp_cli_argv
-    mut int imp_cli_parse
-    mut int imp_cli_has
-    mut int imp_cli_get_i64
-    mut int imp_cli_get_ptr
-    mut int imp_d64_from_str
-    mut int imp_d64_from_i64
-    mut int imp_d64_from_f64
-    mut int imp_d64_from_inf
-    mut int imp_d64_to_i64
-    mut int imp_d64_to_f64
-    mut int imp_d64_to_inf
-    mut int imp_d64_to_string
-    mut int imp_d64_format_spec
-    mut int imp_d64_store
-    mut int imp_d64_binop
-    mut int imp_d64_cmp
-    mut int imp_d64_unary
-    mut int imp_d64_store_site
-    mut int imp_ranged_store
-    mut int imp_array_sum_checked
-    mut int imp_vec_from_list
-    mut int imp_vec_to_list
-    mut int imp_vec_get_f64
-    mut int imp_vec_get_i64
-    mut int imp_vec_set_f64
-    mut int imp_vec_set_i64
-    mut int imp_vec_binop
-    mut int imp_vec_unary
-    mut int imp_vec_select
-    mut int imp_vec_cast
-    mut int imp_vec_text
-    mut int imp_ten_new
-    mut int imp_ten_from_list
-    mut int imp_ten_to_list
-    mut int imp_ten_get_f64
-    mut int imp_ten_get_i64
-    mut int imp_ten_set_f64
-    mut int imp_ten_set_i64
-    mut int imp_ten_slice
-    mut int imp_ten_binop
-    mut int imp_ten_unary
-    mut int imp_ten_reduce
-    mut int imp_ten_norm
-    mut int imp_ten_text
+    mut signed imp_print_text
+    mut signed imp_print_i64
+    mut signed imp_print_f64
+    mut signed imp_print_bool
+    mut signed imp_set_display_tokens
+    mut signed imp_diagnostic_nota_i1
+    mut signed imp_diagnostic_nota_i64
+    mut signed imp_diagnostic_nota_f64
+    mut signed imp_diagnostic_nota_ptr
+    mut signed imp_text_from_mem
+    mut signed imp_text_from_i64
+    mut signed imp_text_from_f64
+    mut signed imp_text_from_bool
+    mut signed imp_text_concat
+    mut signed imp_text_eq
+    mut signed imp_text_cmp
+    mut signed imp_text_bytes
+    mut signed imp_bytes_text
+    mut signed imp_array_lookup
+    mut signed imp_array_extend
+    mut signed imp_wide_parse
+    mut signed imp_wide_int
+    mut signed imp_wide_narrow
+    mut signed imp_wide_narrow_store
+    mut signed imp_wide_op
+    mut signed imp_wide_text
+    mut signed imp_word_text
+    mut signed imp_checked_unsigned
+    mut signed imp_checked_unsigned_store
+    mut signed imp_saturate_i64
+    mut signed imp_saturate_wide
+    mut signed imp_saturate_inf
+    mut signed imp_wide_u64
+    mut signed imp_bits_from_f16
+    mut signed imp_f16_from_bits
+    mut signed imp_array_set_cap
+    mut signed imp_bytes_to_bounded
+    mut signed imp_scalar_to_bytes
+    mut signed imp_bytes_to_scalar
+    mut signed imp_map_set_ordered
+    mut signed imp_text_length
+    mut signed imp_text_uppercase
+    mut signed imp_text_lowercase
+    mut signed imp_text_trim
+    mut signed imp_text_contains
+    mut signed imp_text_starts_with
+    mut signed imp_text_ends_with
+    mut signed imp_text_replace
+    mut signed imp_text_slice
+    mut signed imp_text_split
+    mut signed imp_text_find
+    mut signed imp_text_get
+    mut signed imp_text_at
+    mut signed imp_text_escape
+    mut signed imp_text_chars
+    mut signed imp_text_char_class
+    mut signed imp_text_is_empty
+    mut signed imp_text_parse_integer
+    mut signed imp_text_parse_integer_radix
+    mut signed imp_text_parse_float
+    mut signed imp_f64_to_int
+    mut signed imp_assert
+    mut signed imp_assert_message
+    mut signed imp_trap
+    mut signed imp_option_none
+    mut signed imp_option_some
+    mut signed imp_option_some_f64
+    mut signed imp_option_is_present
+    mut signed imp_option_get
+    mut signed imp_option_get_f64
+    mut signed imp_option_get_or
+    mut signed imp_option_get_or_f64
+    mut signed imp_format_i64
+    mut signed imp_format_i64_i64
+    mut signed imp_format_f64
+    mut signed imp_format_text
+    mut signed imp_format_1_ptr_to_ptr
+    mut signed imp_format_text_text
+    mut signed imp_format_text_text_text
+    mut signed imp_set_is_subset
+    mut signed imp_set_is_superset
+    mut signed imp_map_new
+    mut signed imp_map_set
+    mut signed imp_map_put
+    mut signed imp_map_put_f64
+    mut signed imp_map_get
+    mut signed imp_map_get_f64
+    mut signed imp_inf_int
+    mut signed imp_inf_u64
+    mut signed imp_inf_from_wide
+    mut signed imp_inf_from_text
+    mut signed imp_inf_from_f64
+    mut signed imp_inf_to_f64
+    mut signed imp_inf_to_int
+    mut signed imp_inf_to_wide
+    mut signed imp_inf_neg
+    mut signed imp_inf_bitnot
+    mut signed imp_inf_binop
+    mut signed imp_inf_compare
+    mut signed imp_inf_text
+    mut signed imp_map_contains
+    mut signed imp_map_length
+    mut signed imp_map_is_empty
+    mut signed imp_map_delete
+    mut signed imp_set_new
+    mut signed imp_set_from_array
+    mut signed imp_array_from_set
+    mut signed imp_set_add
+    mut signed imp_set_contains
+    mut signed imp_set_delete
+    mut signed imp_set_length
+    mut signed imp_set_is_empty
+    mut signed imp_set_union
+    mut signed imp_set_intersection
+    mut signed imp_set_difference
+    mut signed imp_set_symmetric_difference
+    mut signed imp_array_new
+    mut signed imp_array_push
+    mut signed imp_array_push_f64
+    mut signed imp_array_length
+    mut signed imp_array_is_empty
+    mut signed imp_array_get
+    mut signed imp_array_get_f64
+    mut signed imp_array_set
+    mut signed imp_array_set_f64
+    mut signed imp_array_contains
+    mut signed imp_array_contains_f64
+    mut signed imp_interval_new
+    mut signed imp_interval_contains
+    mut signed imp_interval_start
+    mut signed imp_interval_end
+    mut signed imp_interval_step
+    mut signed imp_interval_inclusive
+    mut signed imp_array_reverse
+    mut signed imp_array_sort
+    mut signed imp_array_sort_by_keys
+    mut signed imp_array_sum_i64
+    mut signed imp_array_sum_f64
+    mut signed imp_array_join
+    mut signed imp_array_added
+    mut signed imp_array_added_f64
+    mut signed imp_array_at
+    mut signed imp_array_at_f64
+    mut signed imp_array_insert
+    mut signed imp_array_insert_f64
+    mut signed imp_array_swap
+    mut signed imp_array_remove_first
+    mut signed imp_array_remove_last
+    mut signed imp_array_drop
+    mut signed imp_array_take
+    mut signed imp_array_take_last
+    mut signed imp_array_arg_extremum
+    mut signed imp_array_bisect
+    mut signed imp_array_bisect_f64
+    mut signed imp_array_argsort
+    mut signed imp_array_maximum_i64
+    mut signed imp_array_minimum_i64
+    mut signed imp_array_maximum_f64
+    mut signed imp_array_minimum_f64
+    mut signed imp_array_first
+    mut signed imp_array_first_f64
+    mut signed imp_array_last
+    mut signed imp_array_last_f64
+    mut signed imp_array_slice
+    mut signed imp_route_call_void
+    mut signed imp_route_call_i64
+    mut signed imp_route_call_f64
+    mut signed imp_route_call_bool
+    mut signed imp_route_call_text
+    mut signed imp_route_call_list_i64
+    mut signed imp_route_call_list_f64
+    mut signed imp_route_call_list_text
+    mut signed imp_f64_math_u1
+    mut signed imp_f64_math_b2
+    mut signed imp_err_enter
+    mut signed imp_err_leave
+    mut signed imp_err_throw
+    mut signed imp_err_throw_text
+    mut signed imp_err_is_set
+    mut signed imp_err_take
+    mut signed imp_map_keys
+    mut signed imp_map_values
+    mut signed imp_aggregate_eq
+    mut signed imp_format_spec_i64
+    mut signed imp_format_spec_f64
+    mut signed imp_format_spec_text
+    mut signed imp_format_spec_inf
+    mut signed imp_format_spec_wide
+    mut signed imp_fuzzy_eq_i64
+    mut signed imp_exact_eq_num
+    mut signed imp_inf_fuzzy_eq
+    mut signed imp_f64_ldexp
+    mut signed imp_i64_pow
+    mut signed imp_genus_id
+    mut signed imp_field_get_i64
+    mut signed imp_field_get_f64
+    mut signed imp_field_get_i32
+    mut signed imp_field_set_i64
+    mut signed imp_field_set_f64
+    mut signed imp_field_set_i32
+    mut signed imp_closure_new
+    mut signed imp_closure_fn
+    mut signed imp_closure_env
+    mut signed imp_regex_compile
+    mut signed imp_regex_literal
+    mut signed imp_regex_text
+    mut signed imp_regex_matches
+    mut signed imp_regex_find
+    mut signed imp_regex_find_all
+    mut signed imp_regex_split
+    mut signed imp_regex_replace
+    mut signed imp_regex_replace_each
+    mut signed imp_match_text
+    mut signed imp_match_start
+    mut signed imp_match_end
+    mut signed imp_match_group
+    mut signed imp_match_named
+    mut signed imp_option_text
+    mut signed imp_array_text
+    mut signed imp_val_null
+    mut signed imp_val_bool
+    mut signed imp_val_i64
+    mut signed imp_val_f64
+    mut signed imp_val_text
+    mut signed imp_val_array_new
+    mut signed imp_val_array_push
+    mut signed imp_val_map_new
+    mut signed imp_val_map_put
+    mut signed imp_val_to_json
+    mut signed imp_json_to_val
+    mut signed imp_val_is
+    mut signed imp_val_from_desc
+    mut signed imp_val_to_desc
+    mut signed imp_instant_from_text
+    mut signed imp_instant_text
+    mut signed imp_schema_register
+    mut signed imp_display_desc
+    mut signed imp_console_read_line
+    mut signed imp_console_read_all
+    mut signed imp_console_read_bytes
+    mut signed imp_console_write_bytes
+    mut signed imp_console_write_partial
+    mut signed imp_console_write_stderr
+    mut signed imp_console_is_tty
+    mut signed imp_console_tty_size
+    mut signed imp_console_tty_raw
+    mut signed imp_console_tty_key
+    mut signed imp_route_call_typed
+    mut signed imp_tuple_new
+    mut signed imp_tuple_set
+    mut signed imp_tuple_get
+    mut signed imp_complex_new
+    mut signed imp_complex_part
+    mut signed imp_complex_op
+    mut signed imp_complex_abs
+    mut signed imp_qstack_new
+    mut signed imp_qstack_from_list
+    mut signed imp_qstack_to_list
+    mut signed imp_qstack_push
+    mut signed imp_qstack_pop
+    mut signed imp_qstack_arith
+    mut signed imp_heap_new
+    mut signed imp_heap_push
+    mut signed imp_heap_pop
+    mut signed imp_heap_peek
+    mut signed imp_collection_copy
+    mut signed imp_set_exit_code
+    mut signed imp_cli_argv
+    mut signed imp_cli_parse
+    mut signed imp_cli_has
+    mut signed imp_cli_get_i64
+    mut signed imp_cli_get_ptr
+    mut signed imp_d64_from_str
+    mut signed imp_d64_from_i64
+    mut signed imp_d64_from_f64
+    mut signed imp_d64_from_inf
+    mut signed imp_d64_to_i64
+    mut signed imp_d64_to_f64
+    mut signed imp_d64_to_inf
+    mut signed imp_d64_to_string
+    mut signed imp_d64_format_spec
+    mut signed imp_d64_store
+    mut signed imp_d64_binop
+    mut signed imp_d64_cmp
+    mut signed imp_d64_unary
+    mut signed imp_d64_store_site
+    mut signed imp_ranged_store
+    mut signed imp_array_sum_checked
+    mut signed imp_vec_from_list
+    mut signed imp_vec_to_list
+    mut signed imp_vec_get_f64
+    mut signed imp_vec_get_i64
+    mut signed imp_vec_set_f64
+    mut signed imp_vec_set_i64
+    mut signed imp_vec_binop
+    mut signed imp_vec_unary
+    mut signed imp_vec_select
+    mut signed imp_vec_cast
+    mut signed imp_vec_text
+    mut signed imp_ten_new
+    mut signed imp_ten_from_list
+    mut signed imp_ten_to_list
+    mut signed imp_ten_get_f64
+    mut signed imp_ten_get_i64
+    mut signed imp_ten_set_f64
+    mut signed imp_ten_set_i64
+    mut signed imp_ten_slice
+    mut signed imp_ten_binop
+    mut signed imp_ten_unary
+    mut signed imp_ten_reduce
+    mut signed imp_ten_norm
+    mut signed imp_ten_text
 
-    fn add_type(list<int> params, list<int> results) → int {
+    fn add_type(list<signed> params, list<signed> results) → signed {
         for range 0 ‥ self.types.length() let i {
             let TypeSig sig ← self.types[i]
 
             if list_eq(sig.params, params) and list_eq(sig.results, results) then return i
         }
 
-        let int idx ← self.types.length()
+        let signed idx ← self.types.length()
         self.types.append(TypeSig { params ← params, results ← results })
         return idx
     }
 
-    fn add_import(string mod_name, string field_name, list<int> params, list<int> results) → int {
-        let int tidx ← self.add_type(params, results)
-        let int fidx ← self.imports.length()
+    fn add_import(string mod_name, string field_name, list<signed> params, list<signed> results) → signed {
+        let signed tidx ← self.add_type(params, results)
+        let signed fidx ← self.imports.length()
         self.imports.append(ImportEntry { mod_name ← mod_name, field_name ← field_name, type_idx ← tidx })
         return fidx
     }
 
     fn register_core_imports() → void {
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
-        let int f64 ← binary.VAL_F64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
+        let signed f64 ← binary.VAL_F64
 
         self.imp_print_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_text", [i32], [])
         self.imp_print_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_i64", [i64], [])
@@ -574,9 +574,9 @@ class WasmModule {
     fn register_tensor_imports() → void {
         if self.imp_ten_new ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
-        let int f64 ← binary.VAL_F64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
+        let signed f64 ← binary.VAL_F64
         self.imp_ten_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_new", [i32, i32, i32, f64, i64], [i32])
         self.imp_ten_from_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_from_list", [i32, i32, i32, i32], [i32])
         self.imp_ten_to_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_to_list", [i32, i32, i32], [i32])
@@ -595,9 +595,9 @@ class WasmModule {
     fn register_vector_imports() → void {
         if self.imp_vec_from_list ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
-        let int f64 ← binary.VAL_F64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
+        let signed f64 ← binary.VAL_F64
         self.imp_vec_from_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_from_list", [i32, i32, i32, i32], [i32])
         self.imp_vec_to_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_to_list", [i32], [i32])
         self.imp_vec_get_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_get_f64", [i32, i64, i64], [f64])
@@ -616,9 +616,9 @@ class WasmModule {
     fn register_word_imports() → void {
         if self.imp_text_bytes ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
-        let int f64 ← binary.VAL_F64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
+        let signed f64 ← binary.VAL_F64
         self.imp_text_bytes ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_bytes", [i32], [i32])
         self.imp_bytes_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_bytes_text", [i32], [i32])
         self.imp_array_lookup ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_lookup", [i32, i64], [i32])
@@ -647,9 +647,9 @@ class WasmModule {
     fn register_aggregate_imports() → void {
         if self.imp_field_get_i64 ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
-        let int f64 ← binary.VAL_F64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
+        let signed f64 ← binary.VAL_F64
 
         self.imp_genus_id ← self.add_import("faber_aggregate", "genus_id", [i32], [i32])
         self.imp_field_get_i64 ← self.add_import("faber_aggregate", "field_i32_to_i64", [i32, i32], [i64])
@@ -663,7 +663,7 @@ class WasmModule {
     fn register_closure_imports() → void {
         if self.imp_closure_new ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
+        let signed i32 ← binary.VAL_I32
         self.imp_closure_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_closure_new", [i32, i32], [i32])
         self.imp_closure_fn ← self.add_import("faber_rt_v1", "__faber_rt_v1_closure_fn", [i32], [i32])
         self.imp_closure_env ← self.add_import("faber_rt_v1", "__faber_rt_v1_closure_env", [i32], [i32])
@@ -672,8 +672,8 @@ class WasmModule {
     fn register_regex_imports() → void {
         if self.imp_regex_compile ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
         self.imp_regex_compile ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_compile", [i32], [i32])
         self.imp_regex_literal ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_literal", [i32], [i32])
         self.imp_regex_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_text", [i32], [i32])
@@ -693,7 +693,7 @@ class WasmModule {
     fn register_display_imports() → void {
         if self.imp_option_text ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
+        let signed i32 ← binary.VAL_I32
         self.imp_option_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_text", [i32, i32], [i32])
         self.imp_array_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_text", [i32, i32], [i32])
     }
@@ -701,9 +701,9 @@ class WasmModule {
     fn register_json_imports() → void {
         if self.imp_val_null ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
-        let int f64 ← binary.VAL_F64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
+        let signed f64 ← binary.VAL_F64
         self.imp_val_null ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_null", [], [i32])
         self.imp_val_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_bool", [i32], [i32])
         self.imp_val_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_i64", [i64], [i32])
@@ -727,9 +727,9 @@ class WasmModule {
     fn register_extra_type_imports() → void {
         if self.imp_tuple_new ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
-        let int f64 ← binary.VAL_F64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
+        let signed f64 ← binary.VAL_F64
         self.imp_tuple_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_tuple_new", [i32], [i32])
         self.imp_tuple_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_tuple_set", [i32, i32, i64, i32], [])
         self.imp_tuple_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_tuple_get", [i32, i32], [i64])
@@ -753,9 +753,9 @@ class WasmModule {
     fn register_operator_imports() → void {
         if self.imp_format_spec_i64 ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
-        let int f64 ← binary.VAL_F64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
+        let signed f64 ← binary.VAL_F64
         self.imp_format_spec_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_spec_i64", [i64, i32, i32], [i32])
         self.imp_format_spec_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_spec_f64", [f64, i32], [i32])
         self.imp_format_spec_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_spec_text", [i32, i32], [i32])
@@ -787,8 +787,8 @@ class WasmModule {
     fn register_console_imports() → void {
         if self.imp_console_read_line ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
         self.imp_console_read_line ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_read_line", [], [i32])
         self.imp_console_read_all ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_read_all", [], [i32])
         self.imp_console_read_bytes ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_read_bytes", [i64], [i32])
@@ -805,8 +805,8 @@ class WasmModule {
     fn register_cli_imports() → void {
         if self.imp_set_exit_code ≽ 0 then return
 
-        let int i32 ← binary.VAL_I32
-        let int i64 ← binary.VAL_I64
+        let signed i32 ← binary.VAL_I32
+        let signed i64 ← binary.VAL_I64
         self.imp_set_exit_code ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_exit_code", [i64, i32], [])
         self.imp_cli_argv ← self.add_import("faber_rt_v1", "__faber_rt_v1_cli_argv", [], [i32])
         self.imp_cli_parse ← self.add_import("faber_rt_v1", "__faber_rt_v1_cli_parse", [i32], [i32])
@@ -815,27 +815,27 @@ class WasmModule {
         self.imp_cli_get_ptr ← self.add_import("faber_rt_v1", "__faber_rt_v1_cli_get_ptr", [i32], [i32])
     }
 
-    fn reserve_table_slot() → int {
-        let int idx ← self.table_funcs.length()
+    fn reserve_table_slot() → signed {
+        let signed idx ← self.table_funcs.length()
         self.table_funcs.append(0)
         return idx
     }
 
-    fn set_table_slot(int slot, int fidx) → void {
+    fn set_table_slot(signed slot, signed fidx) → void {
         self.table_funcs[slot] ← fidx
     }
 
-    fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types, list<int> field_opt_codes, string field_eq_kinds, list<int> field_ty_ids) → int {
-        let int sidx ← self.structs.length()
-        let int genus_id ← sidx + 1
-        mut list<int> params ← [binary.VAL_I32]
+    fn register_struct(signed unit_id, signed def_id, string name, list<string> field_names, list<signed> field_types, list<signed> field_opt_codes, string field_eq_kinds, list<signed> field_ty_ids) → signed {
+        let signed sidx ← self.structs.length()
+        let signed genus_id ← sidx + 1
+        mut list<signed> params ← [binary.VAL_I32]
 
         for from field_types let ft {
             params.append(ft)
         }
 
         let string ctor_name ← when field_eq_kinds.length() ≻ 0 then «struct_§_§_§»(field_types.length(), genus_id, field_eq_kinds) else «struct_§_§»(field_types.length(), genus_id)
-        let int ctor_idx ← self.add_import("faber_aggregate", ctor_name, params, [binary.VAL_I32])
+        let signed ctor_idx ← self.add_import("faber_aggregate", ctor_name, params, [binary.VAL_I32])
         self.structs.append(StructMeta {
             unit_id ← unit_id,
             def_id ← def_id,
@@ -853,7 +853,7 @@ class WasmModule {
         return sidx
     }
 
-    fn find_struct(int unit_id, int def_id) → int {
+    fn find_struct(signed unit_id, signed def_id) → signed {
         for range 0 ‥ self.structs.length() let i {
             if self.structs[i].unit_id ≡ unit_id and self.structs[i].def_id ≡ def_id then return i
         }
@@ -861,13 +861,13 @@ class WasmModule {
         return -1
     }
 
-    fn intern_string(string s) → list<int> {
+    fn intern_string(string s) → list<signed> {
         for range 0 ‥ self.interned_strings.length() let i {
             if self.interned_strings[i] ≡ s then return [self.interned_offsets[i], self.interned_lengths[i]]
         }
 
-        let int off ← 1024 + self.data_bytes.length()
-        let list<int> raw ← binary.string_utf8_bytes(s)
+        let signed off ← 1024 + self.data_bytes.length()
+        let list<signed> raw ← binary.string_utf8_bytes(s)
         binary.append_bytes(mut self.data_bytes, raw)
         self.interned_strings.append(s)
         self.interned_offsets.append(off)
@@ -875,22 +875,22 @@ class WasmModule {
         return [off, raw.length()]
     }
 
-    fn add_func(int type_idx, list<int> extra_locals, list<int> code) → int {
-        let int fidx ← self.imports.length() + self.funcs.length()
+    fn add_func(signed type_idx, list<signed> extra_locals, list<signed> code) → signed {
+        let signed fidx ← self.imports.length() + self.funcs.length()
         self.funcs.append(FuncBody { type_idx ← type_idx, extra_locals ← extra_locals, code ← code })
         return fidx
     }
 
-    fn add_export(string name, int kind, int idx) → void {
+    fn add_export(string name, signed kind, signed idx) → void {
         self.exports.append(ExportEntry { name ← name, kind ← kind, idx ← idx })
     }
 
-    fn assemble_wasm() → list<int> {
-        mut list<int> out ← []
+    fn assemble_wasm() → list<signed> {
+        mut list<signed> out ← []
         binary.write_header(mut out)
 
         # 1. Type section
-        mut list<int> type_sec ← []
+        mut list<signed> type_sec ← []
         binary.write_u32(mut type_sec, self.types.length())
 
         for from self.types let sig {
@@ -905,7 +905,7 @@ class WasmModule {
 
         # 2. Import section
         if self.imports.length() ≻ 0 {
-            mut list<int> imp_sec ← []
+            mut list<signed> imp_sec ← []
             binary.write_u32(mut imp_sec, self.imports.length())
 
             for from self.imports let imp {
@@ -920,7 +920,7 @@ class WasmModule {
 
         # 3. Function section
         if self.funcs.length() ≻ 0 {
-            mut list<int> fn_sec ← []
+            mut list<signed> fn_sec ← []
             binary.write_u32(mut fn_sec, self.funcs.length())
 
             for from self.funcs let fb {
@@ -932,24 +932,24 @@ class WasmModule {
 
         # 4. Table section (funcref table for closures & indirect calls)
         if self.table_funcs.length() ≻ 0 {
-            mut list<int> tbl_sec ← [0x01, 0x70, 0x00]
+            mut list<signed> tbl_sec ← [0x01, 0x70, 0x00]
             binary.write_u32(mut tbl_sec, self.table_funcs.length())
             binary.write_section(mut out, binary.SEC_TABLE, tbl_sec)
         }
 
         # 5. Memory section (1 page min = 64 KiB, grows with static data)
-        mut int pages ← 1
+        mut signed pages ← 1
 
         if self.data_bytes.length() + 1024 ≻ 65536 {
             pages ← ((self.data_bytes.length() + 1024) / 65536) + 1
         }
 
-        mut list<int> mem_sec ← [0x01, 0x00]
+        mut list<signed> mem_sec ← [0x01, 0x00]
         binary.write_u32(mut mem_sec, pages)
         binary.write_section(mut out, binary.SEC_MEMORY, mem_sec)
 
         # 7. Export section (always export linear memory + functions; table when non-empty)
-        mut list<int> exp_sec ← []
+        mut list<signed> exp_sec ← []
         let bool has_table ← self.table_funcs.length() ≻ 0
         binary.write_u32(mut exp_sec, self.exports.length() + (when has_table then 2 else 1))
         binary.write_name(mut exp_sec, "memory")
@@ -972,7 +972,7 @@ class WasmModule {
 
         # 9. Element section (populate funcref table 0 starting at index 0)
         if has_table {
-            mut list<int> elem_sec ← [0x01, 0x00, binary.OP_I32_CONST]
+            mut list<signed> elem_sec ← [0x01, 0x00, binary.OP_I32_CONST]
             binary.write_i32(mut elem_sec, 0)
             elem_sec.append(binary.OP_END)
             binary.write_u32(mut elem_sec, self.table_funcs.length())
@@ -986,11 +986,11 @@ class WasmModule {
 
         # 10. Code section
         if self.funcs.length() ≻ 0 {
-            mut list<int> code_sec ← []
+            mut list<signed> code_sec ← []
             binary.write_u32(mut code_sec, self.funcs.length())
 
             for from self.funcs let fb {
-                mut list<int> body ← []
+                mut list<signed> body ← []
                 binary.write_u32(mut body, fb.extra_locals.length())
 
                 for from fb.extra_locals let lt {
@@ -1009,7 +1009,7 @@ class WasmModule {
 
         # 11. Data section (active segment at offset 1024)
         if self.data_bytes.length() ≻ 0 {
-            mut list<int> data_sec ← [0x01, 0x00, binary.OP_I32_CONST]
+            mut list<signed> data_sec ← [0x01, 0x00, binary.OP_I32_CONST]
             binary.write_i32(mut data_sec, 1024)
             data_sec.append(binary.OP_END)
             binary.write_u32(mut data_sec, self.data_bytes.length())
@@ -1021,7 +1021,7 @@ class WasmModule {
     }
 }
 
-fn list_eq(list<int> a, list<int> b) → bool {
+fn list_eq(list<signed> a, list<signed> b) → bool {
     if a.length() ≢ b.length() then return false
 
     for range 0 ‥ a.length() let i {

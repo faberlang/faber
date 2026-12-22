@@ -5,7 +5,7 @@ diagnostics = ["E1500"]
 
 +++ faber
 genus Punctum {
-    sit numerus x
+    sit signatus x
 
     functio move() → vacuum { ego.x ← 2 }
 }

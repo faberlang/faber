@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-functio at(lista<b8> b, numerus i) → u8 { redde b[i] }
+functio at(lista<b8> b, signatus i) → u8 { redde b[i] }

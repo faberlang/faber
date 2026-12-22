@@ -13,25 +13,25 @@ locale = "en"
 import from "norma:console"
 
 class Entry {
-    let int value
+    let signed value
     let string label
 }
 
 union Outcome {
     Ok {
-        int code
+        signed code
         string note
     },
     Empty
 }
 
 class Fault {
-    let int code
+    let signed code
     let string detail
 }
 
-fn inner_entry(int x) arena → Entry {
-    mut list<int> scratch ← []
+fn inner_entry(signed x) arena → Entry {
+    mut list<signed> scratch ← []
 
     for exclusive 4 let i {
         scratch.append(x + i)
@@ -43,7 +43,7 @@ fn inner_entry(int x) arena → Entry {
     }
 }
 
-fn outer_outcome(bool ok, int x) arena → Outcome {
+fn outer_outcome(bool ok, signed x) arena → Outcome {
     if ok {
         let Entry entry ← inner_entry(x)
         return variant Ok { code ← entry.value, note ← entry.label }
@@ -52,14 +52,14 @@ fn outer_outcome(bool ok, int x) arena → Outcome {
     return variant Empty
 }
 
-fn build_map(int x) arena → map<string, int> {
-    mut map<string, int> out ← empty
+fn build_map(signed x) arena → map<string, signed> {
+    mut map<string, signed> out ← empty
     out["a"] ← x
     out["b"] ← x * 2
     return out
 }
 
-fn maybe_entry(bool present, int x) arena → Entry ∪ none {
+fn maybe_entry(bool present, signed x) arena → Entry ∪ none {
     if present {
         return inner_entry(x)
     }
@@ -78,7 +78,7 @@ fn checked_label(bool fail) arena → string ⇥ Fault {
 main {
     let Outcome u1 ← outer_outcome(true, 10)
     let Outcome u2 ← outer_outcome(false, 10)
-    let map<string, int> m ← build_map(4)
+    let map<string, signed> m ← build_map(4)
     let Entry ∪ none opt ← maybe_entry(true, 5)
     let Entry ∪ none missing ← maybe_entry(false, 5)
 
@@ -113,7 +113,7 @@ main {
     }
 
     let string ok ← checked_label(false) ⊥ "err"
-    let int opt_val ← opt?value ⁇ -1
+    let signed opt_val ← opt?value ⁇ -1
     let bool is_none ← missing ⊨ none
 
     console.out ⇇ "§ | § | §,§\n"(s1, s2, m["a"], m["b"])

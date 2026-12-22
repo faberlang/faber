@@ -48,15 +48,15 @@ restricts writes only. Output and other host effects are still allowed, so
 \end{itemize}
 
 +++ faber
-fn inspect(int x) readonly → int {
-    mut int y ← x
+fn inspect(signed x) readonly → signed {
+    mut signed y ← x
     y ↑
     return y
 }
 
-fn run(int x) → int {
-    let () readonly capture → int step ← fn () readonly capture → int {
-        mut int t ← x
+fn run(signed x) → signed {
+    let () readonly capture → signed step ← fn () readonly capture → signed {
+        mut signed t ← x
         t ↑
         return t
     }

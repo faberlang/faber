@@ -52,9 +52,9 @@ fn gather_trapping(tensor<i32, [4]> idx, tensor<f32, [4, 8]> w, mut tensor<f32, 
 }
 
 @ cli { name = "dynamic-trapping-tensor-gather" }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     mut tensor<f32, [4, 8]> w ← empty
     mut tensor<i32, [4]> idx ← empty
     mut tensor<f32, [4, 8]> out_trapping ← empty
@@ -65,13 +65,13 @@ main args args {
         gather_trapping(idx, w, mut out_trapping)
     }
 
-    mut int bad ← 0
+    mut signed bad ← 0
 
     for exclusive 4 let t {
         # Bind the i32 element read before widening into the host counter cell;
         # MIR lowering does not yet lower a direct `let int e ← idx[[t]]`.
         let i32 row ← idx[[t]]
-        let int e ← row
+        let signed e ← row
 
         for exclusive 8 let c {
             let f32 want ← ((e * 10 + c) ↦ f32) * 0.5

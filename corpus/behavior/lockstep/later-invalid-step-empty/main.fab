@@ -13,8 +13,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int n ← 0
-    let int bad ← -1
+    let signed n ← 0
+    let signed bad ← -1
 
     for exclusive n with exclusive n step bad let i with j { console.out ⇇ "§ §\n"("§"(i), "§"(j)) }
 }

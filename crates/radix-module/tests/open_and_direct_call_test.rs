@@ -29,7 +29,7 @@ fn reemit_once(source: &str, from_locale: &str, to_locale: &str, style: FormatSt
 #[test]
 fn open_and_direct_call_roundtrip_across_styles_and_locales() {
     let en_source = r#"class VolumeSpace {
-    let int available
+    let signed available
 }
 
 fn open(string path) → string {
@@ -42,15 +42,15 @@ answer '@demo/fs:read_text' (string path) external → string ∪ none
 
 answer '@demo/hud:show' (string msg) external → void
 
-answer '@demo/num:stream' (int n) generator → int {
+answer '@demo/num:stream' (signed n) generator → signed {
     yield n
 }
 
 fn probe(string path) → string ∪ none {
     let string p ← open(path)
     call '@demo/hud:show' (p) ⊥ pass
-    let channel<int, int> ch ← open '@demo/num:stream' (3)
-    let list<int> ? ← ch ↦ list<int>
+    let channel<signed, int> ch ← open '@demo/num:stream' (3)
+    let list<signed> ? ← ch ↦ list<signed>
     return call '@demo/fs:read_text' (p) ⊥ null
 }
 
@@ -88,7 +88,7 @@ fn direct_call_and_open_execute_classes_optionals_void_recovery_and_streams_on_c
     let source = r#"
 class VolumeSpace {
     let string label
-    let int available
+    let signed available
 }
 
 fn open(string label) → string {
@@ -122,7 +122,7 @@ answer '@demo/hud:show' (string msg) → void ⇥ string {
     }
 }
 
-answer '@demo/num:count_to' (int limit) generator → int {
+answer '@demo/num:count_to' (signed limit) generator → signed {
     for inclusive limit let i {
         yield i
     }
@@ -157,8 +157,8 @@ main {
     safe_hud("ok")
     safe_hud("fail")
 
-    let channel<int, int> stream ← open '@demo/num:count_to' (3)
-    let list<int> nums ← stream ↦ list<int>
+    let channel<signed, int> stream ← open '@demo/num:count_to' (3)
+    let list<signed> nums ← stream ↦ list<signed>
     assert nums.length() ≡ 4
     assert nums[3] ≡ 3
 }

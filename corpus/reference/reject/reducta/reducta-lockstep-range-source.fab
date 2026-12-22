@@ -17,6 +17,6 @@ target = "clif"
 check_only = true
 
 +++ faber
-fn total(tensor<int ∪ none, [2, 2]> a) → int {
+fn total(tensor<signed ∪ none, [2, 2]> a) → signed {
     return reduce via sum exclusive 4 with a let x with y { return x + (y coalesce 0) }
 }

@@ -44,21 +44,21 @@ fn assert_accepted(body: &str) {
 #[test]
 fn set_alias_of_reference_param_rejects_mutating_method() {
     assert_rejected(
-        "functio f(de copia<numerus> s) → vacuum { sit copia<numerus> t ← s\n t.adde(1) }",
+        "functio f(de copia<signatus> s) → vacuum { sit copia<signatus> t ← s\n t.adde(1) }",
     );
 }
 
 #[test]
 fn queue_alias_of_reference_param_rejects_mutating_method() {
     assert_rejected(
-        "functio f(de queue<numerus> q) → vacuum { sit queue<numerus> r ← q\n r.appende(1) }",
+        "functio f(de queue<signatus> q) → vacuum { sit queue<signatus> r ← q\n r.appende(1) }",
     );
 }
 
 #[test]
 fn stack_alias_of_reference_param_rejects_mutating_method() {
     assert_rejected(
-        "functio f(de stack<numerus> k) → vacuum { sit stack<numerus> m ← k\n m.appende(1) }",
+        "functio f(de stack<signatus> k) → vacuum { sit stack<signatus> m ← k\n m.appende(1) }",
     );
 }
 
@@ -79,13 +79,13 @@ fn tensor_alias_of_reference_param_rejects_element_write() {
 #[test]
 fn set_alias_of_mutable_local_still_mutates() {
     assert_accepted(
-        "functio f() → vacuum { varia copia<numerus> s ← vacua\n varia copia<numerus> t ← s\n t.adde(1) }",
+        "functio f() → vacuum { varia copia<signatus> s ← vacua\n varia copia<signatus> t ← s\n t.adde(1) }",
     );
 }
 
 #[test]
 fn set_alias_of_reference_param_allows_reads() {
     assert_accepted(
-        "functio f(de copia<numerus> s) → bivalens { sit copia<numerus> t ← s\n redde t.habet(1) }",
+        "functio f(de copia<signatus> s) → bivalens { sit copia<signatus> t ← s\n redde t.habet(1) }",
     );
 }

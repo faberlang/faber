@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 @ radix { lane = "air" }
-functio parse_or_zero(textus s) → numerus {
-    sit numerus v ← s ↦ numerus ⊥ 0
+functio parse_or_zero(textus s) → signatus {
+    sit signatus v ← s ↦ signatus ⊥ 0
     redde v
 }

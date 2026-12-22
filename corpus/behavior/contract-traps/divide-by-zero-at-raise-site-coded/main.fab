@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # A zero divisor at the division site delivers `ArithmeticaFault.DivideByZero`.
-fn divide(int a, int b) → int {
+fn divide(signed a, signed b) → signed {
     return a / b
 }
 

@@ -25,5 +25,5 @@ check_only = true
 # pin SEM008 intervallum_arity. The accepted spelling is range<int, 2>.
 
 main {
-    let range<int, 2, 3> bad ← 0‥10
+    let range<signed, 2, 3> bad ← 0‥10
 }

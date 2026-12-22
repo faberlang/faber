@@ -1251,7 +1251,7 @@ impl FnLowerer<'_> {
                     format!("{}<{}, {lo}…{hi}>", policy.word(), width.faber_marker())
                 }
             }
-            Type::Primitive(Primitive::Int) => NumericWidth::I64.faber_marker().into_owned(),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => "i64".to_owned(),
             Type::Primitive(Primitive::Float) => NumericWidth::F64.faber_marker().into_owned(),
             _ => match dst_info.ty {
                 Ty::F32 => NumericWidth::F32.faber_marker().into_owned(),

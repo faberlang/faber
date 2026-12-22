@@ -51,7 +51,7 @@ fn accipe() async → string {
     return "datum paratum"
 }
 
-fn metire(string datum) async → int {
+fn metire(string datum) async → signed {
     return datum.length()
 }
 
@@ -62,7 +62,7 @@ main async {
     # Await fiet functions with await-directed bindings
     let string datum ↢ accipe()
     console.out ⇇ "§\n"("acceptum: §"(datum))
-    let int longitudo ↢ metire(datum)
+    let signed longitudo ↢ metire(datum)
     console.out ⇇ "§\n"("longitudo: §"(longitudo))
     console.out ⇇ "§\n"("opus perfectum")
 }

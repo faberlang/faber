@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # A size-generic tensor function loops over each instance shape it is given.
-fn rt(int v) → int {
+fn rt(signed v) → signed {
     return v
 }
 
@@ -26,7 +26,7 @@ fn total<size H, size W>(tf32[H, W] src) → f32 {
 main {
     let tf32[2, 3] a ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
     console.out ⇇ "§\n"(total(a))
-    let int n ← rt(2)
+    let signed n ← rt(2)
     let list<f32> flat_b ← [1.0, 2.0, 3.0, 4.0]
     let tf32[size n, 2] b ← flat_b ↦ tensor<f32, [size n, 2]>
     console.out ⇇ "§\n"(total(b))

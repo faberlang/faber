@@ -13,7 +13,7 @@ describe "socket_read_write_and_close" {
     test "round-trips hello bytes and observes none after peer close" {
         do {
             let listener.Listener server ← net.listen(0)
-            let int port ← server.port()
+            let signed port ← server.port()
             assert port ≻ 0
             let connection.Socket client ← net.connect("127.0.0.1", port, false)
             let connection.Socket peer ← server.accept()
@@ -47,7 +47,7 @@ describe "socket_endpoints" {
     test "local and remote endpoints match across the loopback pair" {
         do {
             let listener.Listener server ← net.listen(0)
-            let int port ← server.port()
+            let signed port ← server.port()
             let connection.Socket client ← net.connect("127.0.0.1", port, false)
             let connection.Socket peer ← server.accept()
 

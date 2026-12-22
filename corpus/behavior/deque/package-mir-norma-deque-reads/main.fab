@@ -11,13 +11,13 @@ import from "norma:console"
 import from "norma:deque" let deque
 
 main {
-  mut deque.Deque<int> d ← deque.from_list<int>([1, 2])
+  mut deque.Deque<signed> d ← deque.from_list<signed>([1, 2])
   d.prepend(0)
   console.out ⇇ "§\n"(d.length())
   console.out ⇇ "§\n"(d.is_empty())
   console.out ⇇ "§\n"(d.first())
   console.out ⇇ "§\n"(d.last())
-  mut deque.Deque<int> e ← deque.empty<int>()
+  mut deque.Deque<signed> e ← deque.empty<signed>()
   console.out ⇇ "§\n"(e.is_empty())
   console.out ⇇ "§\n"(e.first())
 }

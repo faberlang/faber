@@ -15,7 +15,7 @@ const TARGETS: [(&str, i128, i128); 9] = [
     ("i16", i16::MIN as i128, i16::MAX as i128),
     ("i32", i32::MIN as i128, i32::MAX as i128),
     ("i64", i64::MIN as i128, i64::MAX as i128),
-    ("numerus", i64::MIN as i128, i64::MAX as i128),
+    ("signatus", i64::MIN as i128, i64::MAX as i128),
     ("u8", 0, u8::MAX as i128),
     ("u16", 0, u16::MAX as i128),
     ("u32", 0, u32::MAX as i128),
@@ -82,10 +82,10 @@ fn two_to_the_63_and_64_boundaries() {
 fn the_reported_cases() {
     // 2^63 does not fit `int`; 2^64 does not fit u64; the largest f64 below
     // 2^64 and -2^63 do.
-    check("numerus", "9223372036854775808.0", false);
+    check("signatus", "9223372036854775808.0", false);
     check("u64", "18446744073709551616.0", false);
     check("u64", "18446744073709549568.0", true);
-    check("numerus", "-9223372036854775808.0", true);
+    check("signatus", "-9223372036854775808.0", true);
 }
 
 #[test]

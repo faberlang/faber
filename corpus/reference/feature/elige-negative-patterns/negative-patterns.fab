@@ -18,7 +18,7 @@ import from "norma:console"
 
 # A number literal never carries its own sign, so the case value owns the minus.
 # It covers integers, decimals, and negative infinity.
-fn classify(int n) → string {
+fn classify(signed n) → string {
     switch n {
         case -1 {
             return "minus one"
@@ -55,7 +55,7 @@ main {
     console.out ⇇ "§\n"(describe(1.0))
 
     # The same negative literals work on a local value.
-    let int floor ← -3
+    let signed floor ← -3
 
     switch floor {
         case -3 {

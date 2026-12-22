@@ -5,7 +5,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    mut int sum ← 0
+    mut signed sum ← 0
 
     for range 1 ‥ 10 let i {
         if i % 2 ≡ 0 then continue
@@ -15,8 +15,8 @@ main {
 
     console.write_line(«odd_sum=§»(sum))
 
-    mut int acc ← 0
-    mut int k ← 1
+    mut signed acc ← 0
+    mut signed k ← 1
 
     for ∞ while k ≼ 10 {
         acc ← acc + k
@@ -28,10 +28,10 @@ main {
 
     console.write_line(«while_acc=§»(acc))
 
-    let list<int> vals ← [10, 20, 30, 40, 50]
-    let int pos ← 1
-    let int width ← 3
-    mut int slice_sum ← 0
+    let list<signed> vals ← [10, 20, 30, 40, 50]
+    let signed pos ← 1
+    let signed width ← 3
+    mut signed slice_sum ← 0
 
     for range pos ‥ (pos + width) let i {
         slice_sum ← slice_sum + vals[i]

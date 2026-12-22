@@ -52,8 +52,8 @@ fn reads(source: &str, name: &str) -> Vec<Option<IntRange>> {
 
 fn int_fn(body: &str) -> String {
     format!(
-        "functio g(numerus a) → numerus {{ redde a }}\n\
-         functio f(numerus x) → numerus {{\n    varia numerus n ← 0\n{body}\n    redde n\n}}"
+        "functio g(signatus a) → signatus {{ redde a }}\n\
+         functio f(signatus x) → signatus {{\n    varia signatus n ← 0\n{body}\n    redde n\n}}"
     )
 }
 
@@ -77,7 +77,7 @@ fn a_fact_does_not_escape_a_branch_without_else() {
 
 #[test]
 fn a_diverging_edge_contributes_nothing_to_the_continuation() {
-    let source = "functio f(numerus x) → numerus {\n    si x ≺ 10 { redde 0 }\n    redde x\n}";
+    let source = "functio f(signatus x) → signatus {\n    si x ≺ 10 { redde 0 }\n    redde x\n}";
     assert_eq!(reads(source, "x"), vec![None, Some(at_least(10))]);
 }
 
@@ -106,7 +106,7 @@ fn and_learns_nothing_on_the_else_edge() {
 #[test]
 fn diverging_or_leaves_both_negations_for_the_rest_of_the_block() {
     let source =
-        "functio f(numerus x) → numerus {\n    si x ≺ 0 aut x ≽ 10 { redde 0 }\n    redde x\n}";
+        "functio f(signatus x) → signatus {\n    si x ≺ 0 aut x ≽ 10 { redde 0 }\n    redde x\n}";
     assert_eq!(
         reads(source, "x"),
         vec![None, Some(at_least(0)), Some(band(0, 10))],
@@ -151,7 +151,7 @@ fn edges_that_agree_keep_the_fact_after_the_join() {
 
 #[test]
 fn a_rebind_inside_one_edge_drops_the_fact_at_the_join() {
-    let source = "functio f(varia numerus x) → numerus {\n    varia numerus n ← 0\n    si x ≺ 10 {\n        si n ≺ 1 { x ← 3 } secus { n ← 1 }\n        n ← x\n    }\n    redde n\n}";
+    let source = "functio f(varia signatus x) → signatus {\n    varia signatus n ← 0\n    si x ≺ 10 {\n        si n ≺ 1 { x ← 3 } secus { n ← 1 }\n        n ← x\n    }\n    redde n\n}";
     let after_join = reads(source, "x").last().cloned().expect("a read");
     assert_eq!(after_join, None);
 }
@@ -373,14 +373,14 @@ fn incoming_length(snapshot: &super::flow_range::RangeSnapshot, source: DefId) -
 
 // ── slice 2: invalidation (closed rule) ───────────────────────────────────
 
-const LIST: &str = "functio g(numerus a) → numerus { redde a }\n\
-functio h(varia lista<numerus> l) → vacuum { l.appende(1) }\n\
-functio eat(own lista<numerus> l) → vacuum { nota l.longitudo() }\n\
-functio peek(lista<numerus> l) → vacuum { nota l.longitudo() }\n";
+const LIST: &str = "functio g(signatus a) → signatus { redde a }\n\
+functio h(varia lista<signatus> l) → vacuum { l.appende(1) }\n\
+functio eat(own lista<signatus> l) → vacuum { nota l.longitudo() }\n\
+functio peek(lista<signatus> l) → vacuum { nota l.longitudo() }\n";
 
 fn list_fn(body: &str) -> String {
     format!(
-        "{LIST}functio f(varia lista<numerus> s, numerus x) → numerus {{\n    varia numerus n ← 0\n{body}\n    redde n\n}}"
+        "{LIST}functio f(varia lista<signatus> s, signatus x) → signatus {{\n    varia signatus n ← 0\n{body}\n    redde n\n}}"
     )
 }
 
@@ -400,7 +400,7 @@ fn is_live_length_bound(range: &Option<IntRange>) -> bool {
 
 fn list_fn_with(params: &str, body: &str) -> String {
     format!(
-        "{LIST}functio f({params}, numerus x) → numerus {{\n    varia numerus n ← 0\n{body}\n    redde n\n}}"
+        "{LIST}functio f({params}, signatus x) → signatus {{\n    varia signatus n ← 0\n{body}\n    redde n\n}}"
     )
 }
 
@@ -431,12 +431,12 @@ fn a_mutable_lists_length_bound_is_usable_until_the_list_is_touched() {
 
 #[test]
 fn a_mutating_intrinsic_kills_the_length_bound() {
-    assert_effect_kills_length_bound("varia lista<numerus> s", "s.appende(1)");
+    assert_effect_kills_length_bound("varia lista<signatus> s", "s.appende(1)");
 }
 
 #[test]
 fn a_projected_store_kills_the_length_bound() {
-    assert_effect_kills_length_bound("varia lista<numerus> s", "s[0] ← 5");
+    assert_effect_kills_length_bound("varia lista<signatus> s", "s[0] ← 5");
 }
 
 #[test]
@@ -444,7 +444,7 @@ fn a_field_store_kills_the_length_bound() {
     // A store through a projection may reach any mutable source through an
     // alias, even one that shares nothing with the bound's list.
     let source = format!(
-        "genus Cella {{\n    varia numerus k\n}}\n{LIST}functio f(varia lista<numerus> s, varia Cella p, numerus x) → numerus {{\n    varia numerus n ← 0\n    si x ≺ s.longitudo() {{\n        n ← x\n        p.k ← 5\n        n ← x\n    }}\n    redde n\n}}"
+        "genus Cella {{\n    varia signatus k\n}}\n{LIST}functio f(varia lista<signatus> s, varia Cella p, signatus x) → signatus {{\n    varia signatus n ← 0\n    si x ≺ s.longitudo() {{\n        n ← x\n        p.k ← 5\n        n ← x\n    }}\n    redde n\n}}"
     );
     let seen = reads(&source, "x");
     assert!(is_live_length_bound(&seen[1]), "{seen:?}");
@@ -453,25 +453,25 @@ fn a_field_store_kills_the_length_bound() {
 
 #[test]
 fn a_mutref_call_kills_the_length_bound() {
-    assert_effect_kills_length_bound("varia lista<numerus> s", "h(varia s)");
+    assert_effect_kills_length_bound("varia lista<signatus> s", "h(varia s)");
 }
 
 #[test]
 fn a_move_call_kills_the_length_bound() {
-    assert_effect_kills_length_bound("own lista<numerus> s", "eat(own s)");
+    assert_effect_kills_length_bound("own lista<signatus> s", "eat(own s)");
 }
 
 #[test]
 fn even_a_read_only_call_kills_in_version_one() {
     // Closed rule: there is no purity contract yet, so a call that takes the
     // list read-only still ends facts about it.
-    assert_effect_kills_length_bound("varia lista<numerus> s", "peek(s)");
+    assert_effect_kills_length_bound("varia lista<signatus> s", "peek(s)");
 }
 
 #[test]
 fn an_unknown_indirect_call_kills_the_length_bound() {
     assert_effect_kills_length_bound(
-        "varia lista<numerus> s, (numerus) → numerus unknown",
+        "varia lista<signatus> s, (signatus) → signatus unknown",
         "n ← unknown(1)",
     );
 }
@@ -480,7 +480,7 @@ fn an_unknown_indirect_call_kills_the_length_bound() {
 fn a_write_through_a_mutable_alias_kills_the_length_bound() {
     // The bound names `s`; the write goes through the alias `r`.
     let source = list_fn(
-        "    varia lista<numerus> r ← s\n    si x ≺ s.longitudo() {\n        n ← x\n        r.appende(1)\n        n ← x\n    }",
+        "    varia lista<signatus> r ← s\n    si x ≺ s.longitudo() {\n        n ← x\n        r.appende(1)\n        n ← x\n    }",
     );
     let seen = reads(&source, "x");
     assert!(is_live_length_bound(&seen[1]), "{seen:?}");
@@ -489,7 +489,7 @@ fn a_write_through_a_mutable_alias_kills_the_length_bound() {
 
 #[test]
 fn a_closure_that_writes_a_captured_mut_kills_facts_when_it_is_called() {
-    let source = "functio f(numerus x) → numerus {\n    varia numerus c ← 0\n    sit () → numerus bump ← functio () → numerus {\n        c ← c + 1\n        redde c\n    }\n    si c ≺ 10 {\n        bump()\n        redde c\n    }\n    redde 0\n}";
+    let source = "functio f(signatus x) → signatus {\n    varia signatus c ← 0\n    sit () → signatus bump ← functio () → signatus {\n        c ← c + 1\n        redde c\n    }\n    si c ≺ 10 {\n        bump()\n        redde c\n    }\n    redde 0\n}";
     let seen = reads(source, "c");
     let after_call = seen.iter().rev().nth(1).cloned().expect("reads of c");
     assert_eq!(
@@ -500,7 +500,7 @@ fn a_closure_that_writes_a_captured_mut_kills_facts_when_it_is_called() {
 
 #[test]
 fn a_call_kills_a_mutable_binding_fact_but_not_a_let_fact() {
-    let source = "functio g(numerus a) → numerus { redde a }\nfunctio f(varia numerus m, numerus x) → numerus {\n    varia numerus n ← 0\n    si m ≺ 10 et x ≺ 10 {\n        n ← g(1)\n        n ← m + x\n    }\n    redde n\n}";
+    let source = "functio g(signatus a) → signatus { redde a }\nfunctio f(varia signatus m, signatus x) → signatus {\n    varia signatus n ← 0\n    si m ≺ 10 et x ≺ 10 {\n        n ← g(1)\n        n ← m + x\n    }\n    redde n\n}";
     let m = reads(source, "m");
     let x = reads(source, "x");
     assert_eq!(m.last().cloned().flatten(), None, "mutable subject: killed");
@@ -513,7 +513,7 @@ fn a_call_kills_a_mutable_binding_fact_but_not_a_let_fact() {
 
 #[test]
 fn a_captured_immutable_endpoint_survives_calls() {
-    let source = "functio g(numerus a) → numerus { redde a }\nfunctio f(varia lista<numerus> s, numerus x, numerus end) → numerus {\n    varia numerus n ← 0\n    si x ≺ end {\n        s.appende(1)\n        n ← g(1)\n        n ← x\n    }\n    redde n\n}";
+    let source = "functio g(signatus a) → signatus { redde a }\nfunctio f(varia lista<signatus> s, signatus x, signatus end) → signatus {\n    varia signatus n ← 0\n    si x ≺ end {\n        s.appende(1)\n        n ← g(1)\n        n ← x\n    }\n    redde n\n}";
     let seen = reads(source, "x");
     assert!(
         matches!(
@@ -536,7 +536,7 @@ fn an_immutable_list_loses_its_length_bound_across_calls() {
     // Was `..._keeps_...`: that trusted an immutable list's length, but `sit
     // xs ← ys` and an unmarked parameter beside a `varia` one name the same
     // list a write can shrink.
-    let source = "functio g(numerus a) → numerus { redde a }\nfunctio f(lista<numerus> s, numerus x) → numerus {\n    varia numerus n ← 0\n    si x ≺ s.longitudo() {\n        n ← g(1)\n        n ← x\n    }\n    redde n\n}";
+    let source = "functio g(signatus a) → signatus { redde a }\nfunctio f(lista<signatus> s, signatus x) → signatus {\n    varia signatus n ← 0\n    si x ≺ s.longitudo() {\n        n ← g(1)\n        n ← x\n    }\n    redde n\n}";
     let seen = reads(source, "x");
     assert!(
         !is_live_length_bound(seen.last().expect("a read")),
@@ -547,7 +547,7 @@ fn an_immutable_list_loses_its_length_bound_across_calls() {
 #[test]
 fn an_immutable_text_keeps_its_length_bound_across_calls() {
     // A text value is never written in place: no other name changes its length.
-    let source = "functio g(numerus a) → numerus { redde a }\nfunctio f(textus s, numerus x) → numerus {\n    varia numerus n ← 0\n    si x ≺ s.longitudo() {\n        n ← g(1)\n        n ← x\n    }\n    redde n\n}";
+    let source = "functio g(signatus a) → signatus { redde a }\nfunctio f(textus s, signatus x) → signatus {\n    varia signatus n ← 0\n    si x ≺ s.longitudo() {\n        n ← g(1)\n        n ← x\n    }\n    redde n\n}";
     let seen = reads(source, "x");
     assert!(
         is_live_length_bound(seen.last().expect("a read")),
@@ -557,7 +557,7 @@ fn an_immutable_text_keeps_its_length_bound_across_calls() {
 
 #[test]
 fn a_rebound_binding_loses_its_fact_and_a_loop_that_calls_drops_entry_facts() {
-    let source = "functio g(numerus a) → numerus { redde a }\nfunctio f(varia numerus m) → numerus {\n    varia numerus n ← 0\n    si m ≺ 10 {\n        itera ∞ donec n ≽ 3 {\n            n ← g(n)\n            n ← m\n        }\n    }\n    redde n\n}";
+    let source = "functio g(signatus a) → signatus { redde a }\nfunctio f(varia signatus m) → signatus {\n    varia signatus n ← 0\n    si m ≺ 10 {\n        itera ∞ donec n ≽ 3 {\n            n ← g(n)\n            n ← m\n        }\n    }\n    redde n\n}";
     let seen = reads(source, "m");
     assert_eq!(
         seen.last().cloned().flatten(),
@@ -568,7 +568,7 @@ fn a_rebound_binding_loses_its_fact_and_a_loop_that_calls_drops_entry_facts() {
 
 #[test]
 fn assert_membership_seeds_dominating_range_and_retracts_at_block_end() {
-    let source = "functio f(numerus x, bivalens flag) → numerus {\n    varia numerus n ← 0\n    si flag {\n        adfirma x ∈ 1 … 4096\n        n ← x\n    }\n    n ← x\n    redde n\n}";
+    let source = "functio f(signatus x, bivalens flag) → signatus {\n    varia signatus n ← 0\n    si flag {\n        adfirma x ∈ 1 … 4096\n        n ← x\n    }\n    n ← x\n    redde n\n}";
     let seen = reads(source, "x");
     let expected_range = at_least(1).meet(&IntRange::from_hi(c(4096), false));
     assert_eq!(
@@ -605,7 +605,7 @@ fn require_and_assert_narrow_size_params_and_equal_list_lengths() {
     );
 
     let eq_src = format!(
-        "{LIST}functio f(lista<numerus> a, lista<numerus> b, numerus i) → numerus ⇥ textus {{\n    requirit a.longitudo() ≡ b.longitudo() iace \"len\"\n    si i ≽ 0 et i ≺ a.longitudo() {{\n        redde b[i]\n    }}\n    redde 0\n}}"
+        "{LIST}functio f(lista<signatus> a, lista<signatus> b, signatus i) → signatus ⇥ textus {{\n    requirit a.longitudo() ≡ b.longitudo() iace \"len\"\n    si i ≽ 0 et i ≺ a.longitudo() {{\n        redde b[i]\n    }}\n    redde 0\n}}"
     );
     let result = test_support::analyze_source_la(&eq_src);
     assert!(
@@ -783,7 +783,7 @@ fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_head
     // 1. `donec i ≽ xs.longitudo()` proves `i ∈ [0, xs.longitudo() - 1]` inside the body,
     //    so `xs[i]` passes without an out-of-bounds error.
     let range_proof_src = format!(
-        "{LIST}functio f(lista<numerus> xs, numerus n) → numerus {{\n    varia numerus sum ← 0\n    itera ante n sit i donec i ≽ xs.longitudo() {{\n        sum ← sum + xs[i]\n    }}\n    redde sum\n}}"
+        "{LIST}functio f(lista<signatus> xs, signatus n) → signatus {{\n    varia signatus sum ← 0\n    itera ante n sit i donec i ≽ xs.longitudo() {{\n        sum ← sum + xs[i]\n    }}\n    redde sum\n}}"
     );
     let range_proof = test_support::analyze_source_la(&range_proof_src);
     assert!(
@@ -793,7 +793,7 @@ fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_head
     );
 
     // 2. `donec cur ≡ nulla` narrows `cur` to non-null in `si` and body.
-    let null_narrow_src = "functio f(numerus ∪ nihil start) → numerus {\n    varia numerus ∪ nihil cur ← start\n    varia numerus total ← 0\n    itera ∞ donec cur ≡ nulla si cur ≻ 0 {\n        total ← total + cur\n        cur ← nulla\n    }\n    redde total\n}";
+    let null_narrow_src = "functio f(signatus ∪ nihil start) → signatus {\n    varia signatus ∪ nihil cur ← start\n    varia signatus total ← 0\n    itera ∞ donec cur ≡ nulla si cur ≻ 0 {\n        total ← total + cur\n        cur ← nulla\n    }\n    redde total\n}";
     let null_narrow = test_support::analyze_source_la(null_narrow_src);
     assert!(
         null_narrow.is_ok(),
@@ -803,7 +803,7 @@ fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_head
 
     // 3. Loop-entry invalidation happens BEFORE checking `donec`: a pre-loop range fact on
     //    a mutated variable must not survive into the `donec` expression.
-    let preloop_killed_src = "functio g(numerus a) → numerus { redde a }\nfunctio f(varia numerus m) → numerus {\n    varia numerus n ← 0\n    si m ≺ 10 {\n        itera ante 5 sit i donec m ≽ 100 {\n            n ← g(m)\n        }\n    }\n    redde n\n}";
+    let preloop_killed_src = "functio g(signatus a) → signatus { redde a }\nfunctio f(varia signatus m) → signatus {\n    varia signatus n ← 0\n    si m ≺ 10 {\n        itera ante 5 sit i donec m ≽ 100 {\n            n ← g(m)\n        }\n    }\n    redde n\n}";
     let seen = reads(preloop_killed_src, "m");
     // seen[0] is the `si m ≺ 10` check (None), seen[1] is inside `donec m ≽ 100` (must be None!),
     // seen[2] is inside body `g(m)` (Some(lt(100)) from ¬(m ≽ 100)).
@@ -820,7 +820,7 @@ fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_head
 
     // 4. Semantic refusals: multi-head, thread (`filum`), non-bool `donec`.
     let multi_head = test_support::analyze_source_la(
-        "functio f(lista<numerus> a, lista<numerus> b) → vacuum {\n    itera ex a, ex b sit x, y donec x ≡ 0 {\n        scribe x\n    }\n}",
+        "functio f(lista<signatus> a, lista<signatus> b) → vacuum {\n    itera ex a, ex b sit x, y donec x ≡ 0 {\n        scribe x\n    }\n}",
     );
     assert!(
         multi_head.diagnostics.iter().any(|d| d.diagnostic_id
@@ -843,7 +843,7 @@ fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_head
     );
 
     let non_bool = test_support::analyze_source_la(
-        "functio f(lista<numerus> xs) → vacuum {\n    itera ex xs sit x donec x {\n        scribe x\n    }\n}",
+        "functio f(lista<signatus> xs) → vacuum {\n    itera ex xs sit x donec x {\n        scribe x\n    }\n}",
     );
     assert!(
         non_bool
@@ -861,7 +861,7 @@ fn for_while_seeds_direct_condition_invalidates_before_guard_and_refuses_disallo
     // 1. `dum i ≺ xs.longitudo()` proves `i ∈ [0, xs.longitudo() - 1]` inside the body,
     //    so `xs[i]` passes without an out-of-bounds error.
     let range_proof_src = format!(
-        "{LIST}functio f(lista<numerus> xs, numerus n) → numerus {{\n    varia numerus sum ← 0\n    itera ante n sit i dum i ≺ xs.longitudo() {{\n        sum ← sum + xs[i]\n    }}\n    redde sum\n}}"
+        "{LIST}functio f(lista<signatus> xs, signatus n) → signatus {{\n    varia signatus sum ← 0\n    itera ante n sit i dum i ≺ xs.longitudo() {{\n        sum ← sum + xs[i]\n    }}\n    redde sum\n}}"
     );
     let range_proof = test_support::analyze_source_la(&range_proof_src);
     assert!(
@@ -871,7 +871,7 @@ fn for_while_seeds_direct_condition_invalidates_before_guard_and_refuses_disallo
     );
 
     // 2. `dum cur ≢ nulla` narrows `cur` to non-null directly (no negation) in `si` and body.
-    let null_narrow_src = "functio f(numerus ∪ nihil start) → numerus {\n    varia numerus ∪ nihil cur ← start\n    varia numerus total ← 0\n    itera ∞ dum cur ≢ nulla si cur ≻ 0 {\n        total ← total + cur\n        cur ← nulla\n    }\n    redde total\n}";
+    let null_narrow_src = "functio f(signatus ∪ nihil start) → signatus {\n    varia signatus ∪ nihil cur ← start\n    varia signatus total ← 0\n    itera ∞ dum cur ≢ nulla si cur ≻ 0 {\n        total ← total + cur\n        cur ← nulla\n    }\n    redde total\n}";
     let null_narrow = test_support::analyze_source_la(null_narrow_src);
     assert!(
         null_narrow.is_ok(),
@@ -882,7 +882,7 @@ fn for_while_seeds_direct_condition_invalidates_before_guard_and_refuses_disallo
     // 3. Loop-entry invalidation happens BEFORE checking `dum`: a pre-loop range fact on
     //    a mutated variable must not survive into the `dum` expression, while `dum m ≺ 100`
     //    seeds `m < 100` directly into the body.
-    let preloop_killed_src = "functio g(numerus a) → numerus { redde a }\nfunctio f(varia numerus m) → numerus {\n    varia numerus n ← 0\n    si m ≺ 10 {\n        itera ante 5 sit i dum m ≺ 100 {\n            n ← g(m)\n        }\n    }\n    redde n\n}";
+    let preloop_killed_src = "functio g(signatus a) → signatus { redde a }\nfunctio f(varia signatus m) → signatus {\n    varia signatus n ← 0\n    si m ≺ 10 {\n        itera ante 5 sit i dum m ≺ 100 {\n            n ← g(m)\n        }\n    }\n    redde n\n}";
     let seen = reads(preloop_killed_src, "m");
     assert_eq!(
         seen.get(1).cloned().flatten(),
@@ -897,7 +897,7 @@ fn for_while_seeds_direct_condition_invalidates_before_guard_and_refuses_disallo
 
     // 4. Semantic refusals: multi-head, thread (`filum`), non-bool `dum`.
     let multi_head = test_support::analyze_source_la(
-        "functio f(lista<numerus> a, lista<numerus> b) → vacuum {\n    itera ex a, ex b sit x, y dum x ≢ 0 {\n        scribe x\n    }\n}",
+        "functio f(lista<signatus> a, lista<signatus> b) → vacuum {\n    itera ex a, ex b sit x, y dum x ≢ 0 {\n        scribe x\n    }\n}",
     );
     assert!(
         multi_head.diagnostics.iter().any(|d| d.diagnostic_id
@@ -920,7 +920,7 @@ fn for_while_seeds_direct_condition_invalidates_before_guard_and_refuses_disallo
     );
 
     let non_bool = test_support::analyze_source_la(
-        "functio f(lista<numerus> xs) → vacuum {\n    itera ex xs sit x dum x {\n        scribe x\n    }\n}",
+        "functio f(lista<signatus> xs) → vacuum {\n    itera ex xs sit x dum x {\n        scribe x\n    }\n}",
     );
     assert!(
         non_bool

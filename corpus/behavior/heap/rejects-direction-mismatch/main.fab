@@ -6,8 +6,8 @@ diagnostics = ["E0825"]
 check_only = true
 
 +++ faber
-fn only_asc(heap<int, size 2> h) → void {}
+fn only_asc(heap<signed, size 2> h) → void {}
 
-fn bad(heap<int, size 2, via desc> h) → void {
+fn bad(heap<signed, size 2, via desc> h) → void {
     only_asc(h)
 }

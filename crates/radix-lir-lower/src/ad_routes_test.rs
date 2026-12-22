@@ -2568,7 +2568,7 @@ fn wave10a_sermo_materialize_channel_ops_receive_option_and_inf_key() {
     assert!(host.seen_finish_called);
     assert_eq!(
         host.map_key, 0x999,
-        "int key must widen via inf_int before map_put"
+        "signed key must widen via inf_int before map_put"
     );
 }
 

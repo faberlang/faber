@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio compare(saturatus<u8> s, numerus n) → bivalens {
+functio compare(saturatus<u8> s, signatus n) → bivalens {
     redde s ≺ 251 et s ≅ n et s ≺ n et n ≽ s
 }

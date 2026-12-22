@@ -51,10 +51,10 @@ import from "norma:console"
 #   aborts on a value that does not fit. No arithmetic wraps silently.
 
 main {
-    let int max ← 9223372036854775807
+    let signed max ← 9223372036854775807
     console.out ⇇ "§\n"(max + 1)
     console.out ⇇ "§\n"(max + 1 - 1)
-    mut int stored ← max + 1
+    mut signed stored ← max + 1
     console.out ⇇ "§\n"(stored)
 }
 

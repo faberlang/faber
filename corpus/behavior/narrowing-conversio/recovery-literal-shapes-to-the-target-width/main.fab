@@ -11,7 +11,7 @@ importa ex "norma:console"
 # A ⊥ recovery literal shapes to the target width (a runtime numerus
 # source, and a literal source that already fits).
 incipit {
-    sit numerus n ← 300
+    sit signatus n ← 300
     sit u8 b ← n ↦ u8 ⊥ 7
     console.out ⇇ "§\n"(b)
     sit i8 c ← n ↦ i8 ⊥ (-7)

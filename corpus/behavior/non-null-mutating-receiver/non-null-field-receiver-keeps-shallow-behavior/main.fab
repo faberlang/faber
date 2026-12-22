@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus Punctum {
-    sit lista<numerus> xs
+    sit lista<signatus> xs
 }
 
 functio da() → Punctum ∪ nihil {

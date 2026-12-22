@@ -18,10 +18,10 @@ stderr_contains = "unknown_read_storage_identity"
 
 # This intentionally refused thread loop is not independent. The read comes from storage with unknown identity while shared output is written; pass a known tensor source.
 @ nucleum
-functio kernel(in tensor<numerus, [4]> output, de tensor<numerus, [4]> src, de lista<numerus> xs) → vacuum {
+functio kernel(in tensor<signatus, [4]> output, de tensor<signatus, [4]> src, de lista<signatus> xs) → vacuum {
     itera ex src apud [i] filum lane sit value {
         output[i] ← value
-        sit numerus item ← xs[i]
+        sit signatus item ← xs[i]
     }
 }
 incipit {}

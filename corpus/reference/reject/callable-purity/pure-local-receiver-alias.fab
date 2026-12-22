@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 class Widget {
-    mut int value
+    mut signed value
 
     fn grow() pure → void {
         mut Widget alias ← self
@@ -27,7 +27,7 @@ class Widget {
 
 main {
     mut Widget outer ← Widget { value = 10 }
-    let () capture pure → int f ← fn () capture pure → int {
+    let () capture pure → signed f ← fn () capture pure → signed {
         outer.grow()
         return outer.value
     }

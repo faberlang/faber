@@ -23,21 +23,21 @@ import from "norma:console" let console
 
 class Point {
     let string label
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 union Expr {
     Num {
-        int value
+        signed value
     },
     Add {
-        int left
-        int right
+        signed left
+        signed right
     }
 }
 
-fn eval(Expr e) → int {
+fn eval(Expr e) → signed {
     match all e {
         case Num let value {
             return value
@@ -67,7 +67,7 @@ not an error handler. Optional calls skip argument evaluation when absent.
 
 `x ↦ T` converts to T; `let T n ↤ x` is conversion-directed assignment.
 Failable conversions need an error channel, `catch`, or `⊥ fallback`.
-Float-to-int conversion requires a policy such as `via floor` or `via trunc`;
+Float-to-signed conversion requires a policy such as `via floor` or `via trunc`;
 conversion and ordinary assignment are not implicit casts. Check the exact
 operation with `faber explain ↦` and `faber corpus search conversion`.
 For recoverable errors read `faber skill read faber-errors`.

@@ -12,6 +12,6 @@ genus Cista<T> {
     }
 }
 
-functio a(Cista<Cista<numerus>> b) → numerus {
+functio a(Cista<Cista<signatus>> b) → signatus {
     redde b.accipe()
 }

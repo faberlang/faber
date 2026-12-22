@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio put(varia matrix<f32, [2, 2]> m, numerus r, numerus c, f32 v) → vacuum {
+functio put(varia matrix<f32, [2, 2]> m, signatus r, signatus c, f32 v) → vacuum {
     m[[r, c]] ← v
 }

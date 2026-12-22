@@ -5,7 +5,7 @@ locale = "en"
 import from "norma:fs"
 import from "norma:process"
 
-fn value() async → int { return 1 }
+fn value() async → signed { return 1 }
 fn path() → string { return fs.join([fs.temp_dir(), "async-hook-order-§"(process.pid())]) }
 
 describe "ordering" {
@@ -67,7 +67,7 @@ describe "ordering" {
 
 describe "async case without hooks" {
     test "case" async {
-        let int result ↢ value()
+        let signed result ↢ value()
         assert result ≡ 1
     }
 }

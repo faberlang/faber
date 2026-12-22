@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia tabula<bivalens, numerus> m ← vacua
+    varia tabula<bivalens, signatus> m ← vacua
     m.pone(verum, 1)
     console.out ⇇ "§\n"(m)
     varia copia<bivalens> s ← vacua

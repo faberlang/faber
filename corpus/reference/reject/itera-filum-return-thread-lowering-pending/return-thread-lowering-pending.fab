@@ -15,7 +15,7 @@ check_only = true
 
 +++ faber
 @ nucleum
-functio kernel(de tensor<numerus, [4]> src) → vacuum {
+functio kernel(de tensor<signatus, [4]> src) → vacuum {
     itera ex src apud [i] filum lane sit value {
         redde filum
     }

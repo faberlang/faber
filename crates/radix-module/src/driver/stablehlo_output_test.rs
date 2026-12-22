@@ -175,9 +175,9 @@ fn loss(Model m) → f32 {
 fn stablehlo_rejects_host_entry_and_non_air_function() {
     let config = Config::default().with_latin_locale();
     for (source, issue) in [
-        ("incipit { sit numerus x ← 2 }", "air_host_entry_unsupported_not_yet"),
+        ("incipit { sit signatus x ← 2 }", "air_host_entry_unsupported_not_yet"),
         (
-            "functio f(numerus x) → numerus { redde x }",
+            "functio f(signatus x) → signatus { redde x }",
             "air_host_function_unsupported_not_yet",
         ),
         (

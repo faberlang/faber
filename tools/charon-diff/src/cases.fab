@@ -24,13 +24,13 @@ class DiffCase {
     let list<string> args
     let string stdin
     let ExpectedOutcome expected
-    let int timeout_ms
+    let signed timeout_ms
 }
 
 @ public
 class CaseManifest {
     let list<DiffCase> cases
-    let int default_timeout_ms
+    let signed default_timeout_ms
 }
 
 fn read_opt_string(value node, string key, string fallback) → string ⇥ string {
@@ -43,14 +43,14 @@ fn read_opt_string(value node, string key, string fallback) → string ⇥ strin
     return child ↦ string
 }
 
-fn read_opt_int(value node, string key, int fallback) → int ⇥ string {
+fn read_opt_int(value node, string key, signed fallback) → signed ⇥ string {
     let value child ← value.get(node, key)
 
     if child ⊨ none then return fallback
 
-    if child ⊭ int then throw "expected integer for key `§`"(key)
+    if child ⊭ signed then throw "expected integer for key `§`"(key)
 
-    return child ↦ int
+    return child ↦ signed
 }
 
 fn read_args(value node) → list<string> ⇥ string {
@@ -90,7 +90,7 @@ fn parse_expected(value node, string case_id) → ExpectedOutcome ⇥ string {
     throw "case `§`: unsupported expected.kind `§` (expected `ok` or `error`)"(case_id, kind)
 }
 
-fn parse_case(value node, int index) → DiffCase ⇥ string {
+fn parse_case(value node, signed index) → DiffCase ⇥ string {
     if node ⊭ map<string, value> then throw "case at index § must be an object"(index)
 
     let string case_id ← value.require_string(node, "case_id")
@@ -101,7 +101,7 @@ fn parse_case(value node, int index) → DiffCase ⇥ string {
     if expected_node ⊨ none then throw "case `§`: missing required `expected` object"(case_id)
 
     let ExpectedOutcome expected ← parse_expected(expected_node, case_id)
-    let int timeout_ms ← read_opt_int(node, "timeout_ms", -1)
+    let signed timeout_ms ← read_opt_int(node, "timeout_ms", -1)
 
     if timeout_ms ≺ -1 then throw "case `§`: `timeout_ms` must be -1 or non-negative"(case_id)
 
@@ -122,7 +122,7 @@ fn load_manifest(string path) → CaseManifest ⇥ string {
     let json doc ← json.parse(raw)
     let value root ← doc ↦ value
     mut value list_node ← root
-    mut int default_timeout_ms ← -1
+    mut signed default_timeout_ms ← -1
 
     if root ⊨ map<string, value> {
         let value cases_field ← value.get(root, "cases")

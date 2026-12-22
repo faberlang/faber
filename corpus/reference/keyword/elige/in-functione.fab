@@ -63,7 +63,7 @@ fn saluta(string lingua) → string {
     return "Ave"
 }
 
-fn nuntius(int codex) → string {
+fn nuntius(signed codex) → string {
     switch codex {
         case 1 {
             return "paratum"

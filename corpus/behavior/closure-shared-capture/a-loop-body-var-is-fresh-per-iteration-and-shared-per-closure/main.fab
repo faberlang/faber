@@ -9,11 +9,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<() capture → int> fs ← empty
+    mut list<() capture → signed> fs ← empty
 
     for exclusive 3 let i {
-        mut int acc ← i
-        fs.append(fn () capture → int {
+        mut signed acc ← i
+        fs.append(fn () capture → signed {
             acc ← acc + 100
             return acc
         })

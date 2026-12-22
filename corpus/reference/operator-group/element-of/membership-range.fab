@@ -42,7 +42,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   membership-range.expected — one result per print.
 
-const int aetas = 25
+const signed aetas = 25
 
 main {
     console.out ⇇ "§\n"("exempla ∈")

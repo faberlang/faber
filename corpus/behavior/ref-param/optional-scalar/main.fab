@@ -3,5 +3,5 @@ locale = "en"
 diagnostics = ["E0739"]
 
 +++ faber
-fn peek(ref int ∪ none x) → void {}
+fn peek(ref signed ∪ none x) → void {}
 main {}

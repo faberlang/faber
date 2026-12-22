@@ -12,11 +12,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Point {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
-fn divide(int a, int b) → int ⇥ string {
+fn divide(signed a, signed b) → signed ⇥ string {
     if b ≡ 0 then throw "division by zero"
 
     return a / b
@@ -29,7 +29,7 @@ kernel halve(tf32[4] x) relaxed → tf32[4] {
 
 main {
     let Point p ← Point { x ← 10, y ← 20 }
-    let int q ← divide(p.y, p.x) ⊥ 0
+    let signed q ← divide(p.y, p.x) ⊥ 0
     console.print("quotient = §"(q))
     let tf32[4] x ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
     console.print("§"(halve(x)))

@@ -40,13 +40,13 @@ fn constant_with(source: &str, name: &str, config: PassConfig) -> HirConst {
 fn int_value(konst: &HirConst) -> u64 {
     match &konst.value.kind {
         HirExpressionKind::Literal(HirLiteral::Int(v)) => *v,
-        other => panic!("expected folded int literal, got {other:?}"),
+        other => panic!("expected folded signed literal, got {other:?}"),
     }
 }
 
 #[test]
 fn module_constant_carries_the_static_marker() {
-    let konst = constant("fixum numerus LIMES = 4 * 1024\n", "LIMES");
+    let konst = constant("fixum signatus LIMES = 4 * 1024\n", "LIMES");
     let statica = konst
         .statica
         .as_ref()
@@ -60,7 +60,7 @@ fn module_constant_carries_the_static_marker() {
 
 #[test]
 fn module_constants_fold_to_their_values() {
-    assert_eq!(int_value(&constant("fixum numerus N = 7\n", "N")), 7);
+    assert_eq!(int_value(&constant("fixum signatus N = 7\n", "N")), 7);
     let text = constant("fixum textus NOMEN = \"ab\" + \"cd\"\n", "NOMEN");
     assert!(
         matches!(
@@ -79,7 +79,7 @@ fn module_constants_fold_to_their_values() {
         "{:?}",
         flag.value.kind
     );
-    let list = constant("fixum lista<numerus> XS = [1, 2, 3]\n", "XS");
+    let list = constant("fixum lista<signatus> XS = [1, 2, 3]\n", "XS");
     assert!(list.statica.is_some());
     let narrow = constant("fixum u8 A = 200\nfixum u8 B = A + 50\n", "B");
     assert_eq!(int_value(&narrow), 250);
@@ -87,7 +87,7 @@ fn module_constants_fold_to_their_values() {
 
 #[test]
 fn module_constants_read_each_other_in_dependency_order() {
-    let source = "fixum numerus C = B * 2\nfixum numerus B = A + 1\nfixum numerus A = 3\n";
+    let source = "fixum signatus C = B * 2\nfixum signatus B = A + 1\nfixum signatus A = 3\n";
     assert_eq!(int_value(&constant(source, "B")), 4);
     assert_eq!(int_value(&constant(source, "C")), 8);
 }
@@ -114,7 +114,7 @@ fn underscore_infers_text_and_bool() {
 
 #[test]
 fn public_module_constant_keeps_its_annotation() {
-    let fixture = analyze_source_la("@ publica\nfixum numerus N = 4\n");
+    let fixture = analyze_source_la("@ publica\nfixum signatus N = 4\n");
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
     let hir = fixture.result.hir.as_ref().expect("hir");
     let item = hir
@@ -127,7 +127,7 @@ fn public_module_constant_keeps_its_annotation() {
 
 #[test]
 fn block_level_constant_equals_stays_a_local() {
-    let fixture = analyze_source_la("incipit {\n    fixum numerus N = 3\n    nota N\n}\n");
+    let fixture = analyze_source_la("incipit {\n    fixum signatus N = 3\n    nota N\n}\n");
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
     let hir = fixture.result.hir.as_ref().expect("hir");
     assert!(
@@ -141,7 +141,7 @@ fn block_level_constant_equals_stays_a_local() {
 #[test]
 fn prefix_initializer_is_admitted_on_a_module_constant() {
     // The driver evaluates the body after analysis; analysis keeps it.
-    let konst = constant("fixum numerus Z = praefixum {\n    redde 3 + 4\n}\n", "Z");
+    let konst = constant("fixum signatus Z = praefixum {\n    redde 3 + 4\n}\n", "Z");
     assert!(konst.statica.is_some());
     assert!(
         matches!(konst.value.kind, HirExpressionKind::Comptime(_)),
@@ -191,8 +191,10 @@ fn embed_initializer_is_admitted_on_a_module_constant() {
 
 #[test]
 fn embed_on_a_module_constant_keeps_the_declared_type_rule() {
-    let fixture =
-        analyze_source_with_config_la("fixum numerus N = insere \"nuntius.txt\"\n", embed_config());
+    let fixture = analyze_source_with_config_la(
+        "fixum signatus N = insere \"nuntius.txt\"\n",
+        embed_config(),
+    );
     assert!(
         fixture.diagnostics.iter().any(|err| {
             err.kind == crate::SemanticErrorKind::InsereInvalid

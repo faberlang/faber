@@ -11,12 +11,12 @@ import from "norma:console"
 @ json
 class Record {
     @ json { name = «say "hi"» }
-    mut int quoted
+    mut signed quoted
     @ json { name = "{brace} {0}" }
-    mut int braced
+    mut signed braced
     @ json { name = «x"); injected(); q((» }
-    mut int hostile
-    mut int plain
+    mut signed hostile
+    mut signed plain
 }
 
 main {

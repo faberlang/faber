@@ -18,13 +18,13 @@ importa ex "norma:console"
 
 # Latin uses the same contextual canonical identity.
 incipit {
-    sit numerus idonea ← 7
+    sit signatus idonea ← 7
 
     fac idonea {
         console.out ⇇ "§\n"(idonea)
     }
 
-    varia numerus i ← 0
+    varia signatus i ← 0
 
     varia bivalens first ← verum
 

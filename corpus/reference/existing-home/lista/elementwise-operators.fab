@@ -38,12 +38,12 @@ import from "norma:console"
 
 # A1 semantic anchor. Dynamic list length checking is A2's runtime contract.
 main {
-    let list<int> xs ← [10, 20, 30]
-    let list<int> ys ← [1, 2, 3]
-    let list<int> sums ← xs + ys
-    let list<int> differences ← xs - ys
-    let list<int> products ← 2 * xs
-    let list<int> quotients ← xs / 10
+    let list<signed> xs ← [10, 20, 30]
+    let list<signed> ys ← [1, 2, 3]
+    let list<signed> sums ← xs + ys
+    let list<signed> differences ← xs - ys
+    let list<signed> products ← 2 * xs
+    let list<signed> quotients ← xs / 10
     console.out ⇇ "§\n"(sums)
     console.out ⇇ "§\n"(differences)
     console.out ⇇ "§\n"(products)

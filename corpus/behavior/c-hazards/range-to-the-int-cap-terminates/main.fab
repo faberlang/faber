@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int visits ← 0
+    mut signed visits ← 0
 
     for range 9223372036854775805 … 9223372036854775807 let i {
         visits ← visits + 1

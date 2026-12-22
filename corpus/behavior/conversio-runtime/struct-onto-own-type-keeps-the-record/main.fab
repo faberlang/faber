@@ -11,7 +11,7 @@ import from "norma:console"
 # the narrowed record is the value.
 class Event {
     mut string name = ""
-    mut int id = 0
+    mut signed id = 0
 }
 
 fn make(bool ok) → Event ∪ none {

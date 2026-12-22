@@ -9,7 +9,7 @@ import from "norma:console"
 
 const set<string> KEYS = ["a", "b"] ↦ set<string>
 
-fn count_via_ref(ref set<string> s) → int {
+fn count_via_ref(ref set<string> s) → signed {
     return s.length()
 }
 
@@ -18,9 +18,9 @@ fn contains_via_ref(ref set<string> s, string k) → bool {
 }
 
 main {
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     m["k"] ← 1
-    mut map<string, int> alias ← m
+    mut map<string, signed> alias ← m
     console.out ⇇ "§\n"(alias["k"])
     console.out ⇇ "§\n"("a" ∈ KEYS)
     console.out ⇇ "§\n"(count_via_ref(KEYS))

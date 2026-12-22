@@ -83,23 +83,23 @@ unsafe extern "C" fn unexpected_limb() {
 fn carrier_chain_production_jit_avoids_limb_helpers() {
     let _guard = RUNTIME_LOCK.lock().unwrap();
     let source = r#"
-fn chain(int x) → int {
-    let int result ← (x * 31 + 7) % 100003
+fn chain(signed x) → signed {
+    let signed result ← (x * 31 + 7) % 100003
     return result
 }
-fn dynamic(int x, int divisor) → int {
-    let int result ← (x * 3 + 1) / divisor
+fn dynamic(signed x, signed divisor) → signed {
+    let signed result ← (x * 3 + 1) / divisor
     return result
 }
-fn probe() → int {
-    mut int x ← 1
+fn probe() → signed {
+    mut signed x ← 1
     for exclusive 3 {
         x ← (x * 31 + 7) % 100003
     }
     return x
 }
-fn chain_probe() → int { return chain(-1) }
-fn dynamic_probe() → int { return dynamic(5, -7) }
+fn chain_probe() → signed { return chain(-1) }
+fn dynamic_probe() → signed { return dynamic(5, -7) }
 main { }
 "#;
     with_lowered_source(source, |validated, interner| {
@@ -177,29 +177,29 @@ unsafe extern "C" fn count_limb_from_i64(
 fn carrier_chain_production_jit_preserves_wide_fallback() {
     let _guard = RUNTIME_LOCK.lock().unwrap();
     let source = r#"
-fn recover(int x) → int {
-    let int result ← (x + 1) - 1
+fn recover(signed x) → signed {
+    let signed result ← (x + 1) - 1
     return result
 }
-fn ordinary() → int { return recover(7) }
-fn probe() → int { return recover(9223372036854775807) }
-fn authored() → int {
+fn ordinary() → signed { return recover(7) }
+fn probe() → signed { return recover(9223372036854775807) }
+fn authored() → signed {
     let signed[128] value ← 9223372036854775807
-    let int result ← (value + 42) - value
+    let signed result ← (value + 42) - value
     return result
 }
-fn walk(int limit) → int {
-    mut int result ← 0
+fn walk(signed limit) → signed {
+    mut signed result ← 0
     for exclusive limit - 1 { result ← result + 1 }
     return result
 }
-fn walk_probe() → int { return walk(3) }
-fn walk_wide(int limit) → int {
-    mut int result ← 0
+fn walk_probe() → signed { return walk(3) }
+fn walk_wide(signed limit) → signed {
+    mut signed result ← 0
     for exclusive (limit + 1) - limit { result ← result + 1 }
     return result
 }
-fn walk_wide_probe() → int { return walk_wide(9223372036854775807) }
+fn walk_wide_probe() → signed { return walk_wide(9223372036854775807) }
 main { }
 "#;
     with_lowered_source(source, |validated, interner| {

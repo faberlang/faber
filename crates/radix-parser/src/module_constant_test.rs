@@ -20,7 +20,7 @@ fn first_decl(result: &ParseResult) -> &VarDecl {
 
 #[test]
 fn top_level_fixum_equals_is_a_compile_time_constant() {
-    let result = parse_ok_la("fixum numerus LIMES = 4 * 1024");
+    let result = parse_ok_la("fixum signatus LIMES = 4 * 1024");
     let decl = first_decl(&result);
     assert!(decl.compile_time);
     assert_eq!(decl.mutability, AstMutability::Immutable);
@@ -39,7 +39,7 @@ fn top_level_fixum_claims_the_embed_and_praefixum_initializers() {
     let result = parse_ok_la("fixum textus S = insere \"nuntius.txt\"");
     let init = first_decl(&result).init.as_ref().expect("initializer");
     assert!(matches!(init.kind, ExprKind::Embed(_)), "{:?}", init.kind);
-    let result = parse_ok_la("fixum numerus Z = praefixum {\n    redde 7\n}");
+    let result = parse_ok_la("fixum signatus Z = praefixum {\n    redde 7\n}");
     let init = first_decl(&result).init.as_ref().expect("initializer");
     assert!(
         matches!(init.kind, ExprKind::Comptime(_)),
@@ -51,7 +51,7 @@ fn top_level_fixum_claims_the_embed_and_praefixum_initializers() {
 #[test]
 fn embed_spelling_stays_an_identifier_when_no_string_follows() {
     // Module level without a string path: still an ordinary call.
-    let result = parse_ok_la("fixum numerus N = insere(3)");
+    let result = parse_ok_la("fixum signatus N = insere(3)");
     let init = first_decl(&result).init.as_ref().expect("initializer");
     assert!(!matches!(init.kind, ExprKind::Embed(_)), "{:?}", init.kind);
 }

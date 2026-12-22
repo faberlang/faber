@@ -10,8 +10,8 @@ importa ex "norma:console"
 
 # A failable function that materializes a failing route propagates the frame
 # error to its caller's handler, with the same failure kind and path.
-functio size_of(textus p) → numerus ⇥ valor {
-    redde ad 'solum:mensura' (p) ↦ numerus
+functio size_of(textus p) → signatus ⇥ valor {
+    redde ad 'solum:mensura' (p) ↦ signatus
 }
 
 incipit {

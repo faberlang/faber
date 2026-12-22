@@ -1381,7 +1381,7 @@ fn corpus_product_deprecated_spellings_balbus_and_hyginus() {
     assert!(rewritten.contains("for from items let item"));
     assert!(rewritten.contains("matched ← true"));
     assert!(rewritten.contains("for from items let candidate"));
-    assert!(rewritten.contains("let int each_kw ← 1"));
+    assert!(rewritten.contains("let signed each_kw ← 1"));
 
     // 2. Hyginus corpus package: retired spellings fail with hard Error LOCALE005 diagnostics.
     let hyginus_pkg = product_root.join("locale-deprecated-hyginus");

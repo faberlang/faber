@@ -49,7 +49,7 @@ impl KeywordPack for EnBindingPack {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "int").then_some("numerus")
+        (text == "signed").then_some("signatus")
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -62,7 +62,7 @@ fn parse_en(source: &str) -> ParseResult {
 }
 
 fn body(statement: &str) -> String {
-    format!("fn f() → int {{\n    {statement}\n    return 0\n}}")
+    format!("fn f() → signed {{\n    {statement}\n    return 0\n}}")
 }
 
 /// The single error with this issue, asserted for `keyword` and `name`.
@@ -103,7 +103,7 @@ fn first_local(result: &ParseResult) -> &radix_syntax::VarDecl {
 
 #[test]
 fn runtime_const_is_retired_in_latin() {
-    let result = parse_program_la(&body("fixum numerus x ← 5"));
+    let result = parse_program_la(&body("fixum signatus x ← 5"));
     assert_issue(
         &result,
         radix_diagnostics::DiagnosticId::RuntimeConstRetired,
@@ -114,7 +114,7 @@ fn runtime_const_is_retired_in_latin() {
 
 #[test]
 fn runtime_const_is_retired_in_english_and_names_the_pack_spelling() {
-    let result = parse_en(&body("const int x ← 5"));
+    let result = parse_en(&body("const signed x ← 5"));
     assert_issue(
         &result,
         radix_diagnostics::DiagnosticId::RuntimeConstRetired,
@@ -125,7 +125,7 @@ fn runtime_const_is_retired_in_english_and_names_the_pack_spelling() {
 
 #[test]
 fn deferred_runtime_const_is_retired_too() {
-    let result = parse_en(&body("const int x"));
+    let result = parse_en(&body("const signed x"));
     assert_issue(
         &result,
         radix_diagnostics::DiagnosticId::RuntimeConstRetired,
@@ -136,14 +136,14 @@ fn deferred_runtime_const_is_retired_too() {
 
 #[test]
 fn compile_time_const_still_parses() {
-    let _ = parse_ok_la("fixum numerus LIMES = 4 * 1024");
-    let result = parse_en(&body("const int LIMIT = 10"));
+    let _ = parse_ok_la("fixum signatus LIMES = 4 * 1024");
+    let result = parse_en(&body("const signed LIMIT = 10"));
     assert!(result.success(), "{:?}", result.errors);
 }
 
 #[test]
 fn typed_let_is_an_immutable_local_with_a_type() {
-    let result = parse_en(&body("let int x ← 5"));
+    let result = parse_en(&body("let signed x ← 5"));
     assert!(result.success(), "{:?}", result.errors);
     let decl = first_local(&result);
     assert_eq!(decl.mutability, Mutability::Immutable);
@@ -187,7 +187,7 @@ fn every_binding_word_infers_through_the_underscore_slot() {
         "fixum _ X = 5",
     ] {
         let result = parse_program_la(&format!(
-            "functio f() → numerus {{\n    {statement}\n    redde 0\n}}"
+            "functio f() → signatus {{\n    {statement}\n    redde 0\n}}"
         ));
         assert!(result.success(), "{statement}: {:?}", result.errors);
     }
@@ -219,7 +219,7 @@ fn a_declaration_without_a_type_slot_is_named() {
         ("fixum X = 5", "fixum", "X"),
     ] {
         let result = parse_program_la(&format!(
-            "functio f() → numerus {{\n    {statement}\n    redde 0\n}}"
+            "functio f() → signatus {{\n    {statement}\n    redde 0\n}}"
         ));
         assert_issue(
             &result,
@@ -241,7 +241,7 @@ fn a_binder_takes_no_type_slot() {
         "ex punctum sit x, y",
         "sit [a, b] ← pair",
         "discerne x {\n    casu Circulus sit r cum Quadratum sit a, b { tacet }\n}",
-        "sit lista<numerus> ys ← ordinata via ascendens ex xs sit p { redde [p] }",
+        "sit lista<signatus> ys ← ordinata via ascendens ex xs sit p { redde [p] }",
         "sit _ n ← reducta via summa ex xs apud [i] sit s { redde s }",
     ] {
         let result = parse_program_la(&binder_body_la(source));
@@ -260,7 +260,7 @@ fn a_binder_takes_no_type_slot() {
 
 #[test]
 fn typed_let_may_defer_its_initializer() {
-    let result = parse_en(&body("let int x"));
+    let result = parse_en(&body("let signed x"));
     assert!(result.success(), "{:?}", result.errors);
 }
 
@@ -279,7 +279,7 @@ fn a_lone_mode_word_after_let_is_the_missing_slot_name() {
 
 #[test]
 fn old_var_spelling_is_retired_and_parsed_as_mut() {
-    let result = parse_en(&body("var int x ← 5"));
+    let result = parse_en(&body("var signed x ← 5"));
     assert_issue(
         &result,
         radix_diagnostics::DiagnosticId::VarRetired,
@@ -291,7 +291,7 @@ fn old_var_spelling_is_retired_and_parsed_as_mut() {
 
 #[test]
 fn untyped_old_var_spelling_surfaces_var_retired_without_cascading() {
-    for source in ["var x ← 5", "var x = 5", "var x: int ← 5"] {
+    for source in ["var x ← 5", "var x = 5", "var x: signed ← 5"] {
         let result = parse_en(&body(source));
         assert_eq!(
             result.errors.len(),
@@ -308,17 +308,17 @@ fn untyped_old_var_spelling_surfaces_var_retired_without_cascading() {
         assert_eq!(first_local(&result).mutability, Mutability::Mutable);
     }
     // `var` remains a legal ordinary identifier when not opening a binding.
-    let assign = parse_en(&body("mut int var ← 1\n    var ← 2"));
+    let assign = parse_en(&body("mut signed var ← 1\n    var ← 2"));
     assert!(assign.success(), "{:?}", assign.errors);
     let cross_line = parse_en(&body(
-        "let int var ← 1\n    mut int x ← 0\n    var\n    x ← 5",
+        "let signed var ← 1\n    mut signed x ← 0\n    var\n    x ← 5",
     ));
     assert!(cross_line.success(), "{:?}", cross_line.errors);
 }
 
 #[test]
 fn typed_retired_var_ascii_eq_recovers_both_bindings() {
-    let source = body("var int x = 1\n    var y ← 2");
+    let source = body("var signed x = 1\n    var y ← 2");
     let result = parse_en(&source);
     let retired = result
         .errors
@@ -399,7 +399,7 @@ fn retired_var_does_not_consume_infix_boolean_statements() {
         assert_eq!(binary.op, op, "{source}");
     }
 
-    for source in ["var int x ← 1", "var x ← 1"] {
+    for source in ["var signed x ← 1", "var x ← 1"] {
         let result = parse_en(&body(source));
         assert_issue(
             &result,
@@ -412,14 +412,14 @@ fn retired_var_does_not_consume_infix_boolean_statements() {
 
 #[test]
 fn mut_is_the_writable_local() {
-    let result = parse_en(&body("mut int x ← 5"));
+    let result = parse_en(&body("mut signed x ← 5"));
     assert!(result.success(), "{:?}", result.errors);
     assert_eq!(first_local(&result).mutability, Mutability::Mutable);
 }
 
 #[test]
 fn ref_local_reads_through_a_place() {
-    let result = parse_en(&body("ref int cur ← head"));
+    let result = parse_en(&body("ref signed cur ← head"));
     assert!(result.success(), "{:?}", result.errors);
     let decl = first_local(&result);
     assert_eq!(decl.mutability, Mutability::Mutable, "the name re-points");
@@ -442,7 +442,7 @@ fn a_lone_ref_stays_an_identifier() {
 
 #[test]
 fn ref_local_without_an_initializer_is_named() {
-    let result = parse_en(&body("ref int cur"));
+    let result = parse_en(&body("ref signed cur"));
     assert_issue(
         &result,
         radix_diagnostics::DiagnosticId::RefLocalRequiresInitializer,
@@ -453,7 +453,7 @@ fn ref_local_without_an_initializer_is_named() {
 
 #[test]
 fn ref_local_with_a_value_marker_is_named() {
-    let result = parse_en(&body("ref int cur ← copy head"));
+    let result = parse_en(&body("ref signed cur ← copy head"));
     assert_issue(
         &result,
         radix_diagnostics::DiagnosticId::RefLocalValueMarker,
@@ -464,7 +464,7 @@ fn ref_local_with_a_value_marker_is_named() {
 
 #[test]
 fn ref_local_cannot_destructure() {
-    let result = parse_en(&body("ref int [a, b] ← head"));
+    let result = parse_en(&body("ref _ [a, b] ← head"));
     assert_issue(
         &result,
         radix_diagnostics::DiagnosticId::RefLocalRequiresName,
@@ -486,7 +486,7 @@ fn binder_body(statement: &str) -> String {
 
 /// Latin body: `body` spells the English surface.
 fn binder_body_la(statement: &str) -> String {
-    format!("functio f() → numerus {{\n    {statement}\n    tacet\n    redde 0\n}}")
+    format!("functio f() → signatus {{\n    {statement}\n    tacet\n    redde 0\n}}")
 }
 
 #[test]
@@ -499,8 +499,8 @@ fn let_and_mut_binders_parse_in_every_binder_position() {
         "ex punctum varia x, y",
         "sit [a, b] ← pair",
         "varia {a, b} ← pair",
-        "sit lista<numerus> ys ← ordinata via ascendens ex xs sit p { redde [p] }",
-        "sit numerus n ← reducta via summa ex xs apud [i] sit s { redde s }",
+        "sit lista<signatus> ys ← ordinata via ascendens ex xs sit p { redde [p] }",
+        "sit signatus n ← reducta via summa ex xs apud [i] sit s { redde s }",
     ] {
         let result = parse_program_la(&binder_body_la(source));
         assert!(result.success(), "{source}: {:?}", result.errors);
@@ -514,8 +514,8 @@ fn a_const_binder_is_retired_in_each_binder_position() {
         "ex punctum fixum x, y",
         "fixum [a, b] ← pair",
         "fixum {a, b} ← pair",
-        "sit lista<numerus> ys ← ordinata via ascendens ex xs fixum p { redde [p] }",
-        "sit numerus n ← reducta via summa ex xs apud [i] fixum s { redde s }",
+        "sit lista<signatus> ys ← ordinata via ascendens ex xs fixum p { redde [p] }",
+        "sit signatus n ← reducta via summa ex xs apud [i] fixum s { redde s }",
     ] {
         let result = parse_program_la(&binder_body_la(source));
         assert_issue(
@@ -605,36 +605,36 @@ fn field_modifiers(result: &ParseResult) -> Vec<Option<radix_syntax::FieldModifi
 #[test]
 fn let_and_mut_field_modifiers_parse_in_english_and_latin() {
     use radix_syntax::FieldModifier::{Let, Mut};
-    let english = parse_en("class P {\n    let int x\n    mut int y = 3\n}\n");
+    let english = parse_en("class P {\n    let signed x\n    mut signed y = 3\n}\n");
     assert!(english.success(), "{:?}", english.errors);
     assert_eq!(field_modifiers(&english), vec![Some(Let), Some(Mut)]);
-    let latin = parse_program_la("genus P {\n    sit numerus x\n    varia numerus y = 3\n}\n");
+    let latin = parse_program_la("genus P {\n    sit signatus x\n    varia signatus y = 3\n}\n");
     assert!(latin.success(), "{:?}", latin.errors);
     assert_eq!(field_modifiers(&latin), vec![Some(Let), Some(Mut)]);
 }
 
 #[test]
 fn a_const_field_modifier_is_the_type_level_constant() {
-    let english = parse_en("class P {\n    const int X = 4\n}\n");
+    let english = parse_en("class P {\n    const signed X = 4\n}\n");
     assert!(english.success(), "{:?}", english.errors);
     assert_eq!(
         field_modifiers(&english),
         vec![Some(radix_syntax::FieldModifier::Const)]
     );
-    let latin = parse_program_la("genus P {\n    fixum numerus X = 1\n    varia numerus y\n}\n");
+    let latin = parse_program_la("genus P {\n    fixum signatus X = 1\n    varia signatus y\n}\n");
     assert!(latin.success(), "{:?}", latin.errors);
 }
 
 #[test]
 fn a_ref_field_modifier_is_refused() {
-    let english = parse_en("class P {\n    ref int x\n}\n");
+    let english = parse_en("class P {\n    ref signed x\n}\n");
     assert_issue(
         &english,
         radix_diagnostics::DiagnosticId::RefFieldRefused,
         "ref",
         None,
     );
-    let latin = parse_program_la("genus P {\n    de numerus x\n}\n");
+    let latin = parse_program_la("genus P {\n    de signatus x\n}\n");
     assert_issue(
         &latin,
         radix_diagnostics::DiagnosticId::RefFieldRefused,
@@ -646,9 +646,9 @@ fn a_ref_field_modifier_is_refused() {
 #[test]
 fn a_retired_field_word_followed_by_a_modifier_is_a_repeat() {
     for source in [
-        "genus P {\n    fixum varia numerus x\n}\n",
-        "genus P {\n    sit fixum numerus x\n}\n",
-        "genus P {\n    de varia numerus x\n}\n",
+        "genus P {\n    fixum varia signatus x\n}\n",
+        "genus P {\n    sit fixum signatus x\n}\n",
+        "genus P {\n    de varia signatus x\n}\n",
     ] {
         let result = parse_program_la(source);
         assert!(

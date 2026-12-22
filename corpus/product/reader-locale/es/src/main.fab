@@ -24,8 +24,8 @@ inicio {
 
 describir "terminología de segunda pasada (es)" {
     prueba "redondeo bancario" {
-        afirmar (2.5 ↦ entero vía bancario) ≡ 2
-        afirmar (3.5 ↦ entero vía bancario) ≡ 4
+        afirmar (2.5 ↦ signado vía bancario) ≡ 2
+        afirmar (3.5 ↦ signado vía bancario) ≡ 4
     }
 
     prueba "sesgo añadido" {

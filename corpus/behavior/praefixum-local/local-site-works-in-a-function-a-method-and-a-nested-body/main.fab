@@ -11,9 +11,9 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio f() → numerus {
-    fixum numerus a = praefixum {
-        fixum numerus b = praefixum {
+functio f() → signatus {
+    fixum signatus a = praefixum {
+        fixum signatus b = praefixum {
             redde 2
         }
         redde b + 1
@@ -22,10 +22,10 @@ functio f() → numerus {
 }
 
 genus Cista {
-    varia numerus n
+    varia signatus n
 
-    functio ter() → numerus {
-        fixum numerus t = praefixum {
+    functio ter() → signatus {
+        fixum signatus t = praefixum {
             redde 3
         }
         redde ego.n * t

@@ -6,11 +6,11 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f() → numerus {
-    varia tabula<textus, lista<numerus>> p ← vacua
+functio f() → signatus {
+    varia tabula<textus, lista<signatus>> p ← vacua
 
     itera ex p.valores() sit r {
-        varia lista<numerus> y ← r
+        varia lista<signatus> y ← r
         y.appende(1)
     }
 

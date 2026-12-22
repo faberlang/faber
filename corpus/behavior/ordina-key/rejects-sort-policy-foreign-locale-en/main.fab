@@ -4,6 +4,6 @@ diagnostics = ["E1220"]
 
 +++ faber
 main {
-    mut list<int> xs ← [3, 1, 2]
+    mut list<signed> xs ← [3, 1, 2]
     xs.sort<via descendens>()
 }

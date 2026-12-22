@@ -421,36 +421,39 @@ fn with_case_wildcard(Kind k) → i32 {
 #[test]
 fn keeps_clarity_parentheses_and_strips_redundant_ones() {
     let source = "\
-fn exprs(int a, int b, int c, int shift, int mask, int ∪ none opt, bool x, bool y, bool z) → int {
-    let int p1 ← (a + b) + c
-    let int p2 ← (a * b) + c
-    let int p3 ← (a ⇒ shift) ∧ mask
-    let int p4 ← 0x10000 + ((a - 0xD800) ⇐ 10)
-    let int p5 ← a ⇐ (32 - shift)
-    let int p6 ← a * (opt coalesce 1)
-    let int p7 ← (a % 2) * 4
+fn exprs(signed a, signed b, signed c, signed shift, signed mask, signed ∪ none opt, bool x, bool y, bool z) → signed {
+    let signed p1 ← (a + b) + c
+    let signed p2 ← (a * b) + c
+    let signed p3 ← (a ⇒ shift) ∧ mask
+    let signed p4 ← 0x10000 + ((a - 0xD800) ⇐ 10)
+    let signed p5 ← a ⇐ (32 - shift)
+    let signed p6 ← a * (opt coalesce 1)
+    let signed p7 ← (a % 2) * 4
     let bool p8 ← x or (y and z)
     if p8 then return p1 + p2 + p3 + p4 + p5 + p6 + p7
     return 0
 }
 ";
     let output = format(source, "en");
-    assert!(output.contains("let int p1 ← a + b + c\n"), "{output}");
-    assert!(output.contains("let int p2 ← a * b + c\n"), "{output}");
+    assert!(output.contains("let signed p1 ← a + b + c\n"), "{output}");
+    assert!(output.contains("let signed p2 ← a * b + c\n"), "{output}");
     assert!(
-        output.contains("let int p3 ← (a ⇒ shift) ∧ mask\n"),
+        output.contains("let signed p3 ← (a ⇒ shift) ∧ mask\n"),
         "{output}"
     );
     assert!(
-        output.contains("let int p4 ← 0x10000 + ((a - 0xD800) ⇐ 10)\n"),
+        output.contains("let signed p4 ← 0x10000 + ((a - 0xD800) ⇐ 10)\n"),
         "{output}"
     );
     assert!(
-        output.contains("let int p5 ← a ⇐ (32 - shift)\n"),
+        output.contains("let signed p5 ← a ⇐ (32 - shift)\n"),
         "{output}"
     );
-    assert!(output.contains("let int p6 ← a * (opt ⁇ 1)\n"), "{output}");
-    assert!(output.contains("let int p7 ← (a % 2) * 4\n"), "{output}");
+    assert!(
+        output.contains("let signed p6 ← a * (opt ⁇ 1)\n"),
+        "{output}"
+    );
+    assert!(output.contains("let signed p7 ← (a % 2) * 4\n"), "{output}");
     assert!(
         output.contains("let bool p8 ← x or (y and z)\n"),
         "{output}"

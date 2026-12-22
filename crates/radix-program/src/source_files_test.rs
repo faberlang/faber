@@ -21,7 +21,11 @@ fn temp_root(label: &str) -> PathBuf {
 #[test]
 fn package_source_files_production_skips_proba() {
     let root = temp_root("prod");
-    fs::write(root.join("lib.fab"), "functio id() → numerus { redde 1 }\n").unwrap();
+    fs::write(
+        root.join("lib.fab"),
+        "functio id() → signatus { redde 1 }\n",
+    )
+    .unwrap();
     fs::write(
         root.join("lib.proba"),
         "probandum \"lib\" { proba \"ok\" { adfirma 1 ≡ 1 } }\n",
@@ -37,7 +41,11 @@ fn package_source_files_production_skips_proba() {
 #[test]
 fn package_source_files_test_includes_proba() {
     let root = temp_root("test");
-    fs::write(root.join("lib.fab"), "functio id() → numerus { redde 1 }\n").unwrap();
+    fs::write(
+        root.join("lib.fab"),
+        "functio id() → signatus { redde 1 }\n",
+    )
+    .unwrap();
     fs::write(
         root.join("lib.proba"),
         "probandum \"lib\" { proba \"ok\" { adfirma 1 ≡ 1 } }\n",

@@ -19,7 +19,7 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus, [4]> values ← [1]
-    sit () captura → numerus read ← functio () captura → numerus ∴ values[0]
+    sit lista<signatus, [4]> values ← [1]
+    sit () captura → signatus read ← functio () captura → signatus ∴ values[0]
     console.out ⇇ "§\n"(read())
 }

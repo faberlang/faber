@@ -3,6 +3,6 @@ locale = "la"
 
 +++ faber
 @ publica
-functio saluta(numerus n) → numerus {
+functio saluta(signatus n) → signatus {
     redde n + 1
 }

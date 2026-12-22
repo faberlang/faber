@@ -18,7 +18,7 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn noisy(int x) pure → int {
+fn noisy(signed x) pure → signed {
     console.out ⇇ "§\n"(x)
     return x
 }

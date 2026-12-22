@@ -11,13 +11,13 @@ import from "norma:console"
 # A method that writes `self` changes the caller's receiver; a method that only
 # reads it leaves the receiver as it was.
 class C {
-    mut int n = 1
+    mut signed n = 1
 
     fn set_five() → void {
         self.n ← 5
     }
 
-    fn read() → int {
+    fn read() → signed {
         return self.n
     }
 }

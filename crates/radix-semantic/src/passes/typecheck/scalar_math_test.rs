@@ -55,7 +55,7 @@ fn the_result_is_the_receiver_width_and_narrows_at_the_store() {
 fn an_integer_receiver_has_no_float_only_math_method() {
     for function in MirMathFunction::SCALAR {
         let name = function.latin_name();
-        for ty in ["i32", "u8", "numerus"] {
+        for ty in ["i32", "u8", "signatus"] {
             let ids = error_ids(&format!(
                 "functio lifted({ty} x) → f64 {{\n    redde x.{name}()\n}}"
             ));
@@ -85,7 +85,7 @@ fn scalar_activations_accept_floats_and_reject_integers() {
                 "functio act({ty} x) → {ty} {{\n    redde x.{method}()\n}}"
             ));
         }
-        for ty in ["i32", "u8", "numerus"] {
+        for ty in ["i32", "u8", "signatus"] {
             let ids = error_ids(&format!(
                 "functio act({ty} x) → f64 {{\n    redde x.{method}()\n}}"
             ));

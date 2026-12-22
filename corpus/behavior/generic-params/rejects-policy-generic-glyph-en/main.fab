@@ -3,4 +3,4 @@ locale = "en"
 diagnostics = ["E0141"]
 
 +++ faber
-fn use_heap(Heap<int, via ∑> x) → void {}
+fn use_heap(Heap<signed, via ∑> x) → void {}

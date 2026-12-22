@@ -8,9 +8,9 @@ diagnostics = ["E1532"]
 importa ex "norma:console"
 
 incipit {
-    varia lista<numerus> a ← [1, 2, 3]
-    sit de lista<numerus> r ← a
-    varia in lista<numerus> b ← a
+    varia lista<signatus> a ← [1, 2, 3]
+    sit de lista<signatus> r ← a
+    varia in lista<signatus> b ← a
     console.out ⇇ "§\n"(r.longitudo())
     console.out ⇇ "§\n"(b.longitudo())
 }

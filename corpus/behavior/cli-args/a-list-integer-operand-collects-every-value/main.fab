@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 @ cli { name = "tool" }
-@ operand { type = list<int>, binding = counts }
+@ operand { type = list<signed>, binding = counts }
 main args args {
-    let list<int> counts ← args.counts
+    let list<signed> counts ← args.counts
     console.out ⇇ "§\n"(counts.length())
 }
 

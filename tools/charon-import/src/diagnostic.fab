@@ -9,31 +9,31 @@ import from "norma:console"
 import from "norma:json" let json_codec
 
 @ public
-const int EXIT_OK = 0
+const signed EXIT_OK = 0
 
 @ public
-const int EXIT_NOT_IMPLEMENTED = 2
+const signed EXIT_NOT_IMPLEMENTED = 2
 
 @ public
-const int EXIT_USAGE = 64
+const signed EXIT_USAGE = 64
 
 @ public
-const int EXIT_DATA_ERR = 65
+const signed EXIT_DATA_ERR = 65
 
 @ public
-const int EXIT_NO_INPUT = 66
+const signed EXIT_NO_INPUT = 66
 
 @ public
-const int EXIT_VERIFY = 70
+const signed EXIT_VERIFY = 70
 
 @ public
-const int EXIT_IO = 74
+const signed EXIT_IO = 74
 
 @ public
 class SourceLocation {
     let string file
-    let int line
-    let int column
+    let signed line
+    let signed column
 }
 
 @ public
@@ -46,7 +46,7 @@ class Diagnostic {
 }
 
 @ public
-fn source_location(string file, int line, int column) → SourceLocation {
+fn source_location(string file, signed line, signed column) → SourceLocation {
     return SourceLocation { file ← file, line ← line, column ← column }
 }
 
@@ -118,7 +118,7 @@ fn inspection_to_json(string input, string input_kind, list<string> roots, strin
 }
 
 @ public
-fn validated_inspection_to_json(string input, string input_kind, list<string> roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, int pointer_width, bool overflow_checks, int fun_decl_count, int type_decl_count, int byte_length, int max_depth_seen, string sha256, bool digest_verified) → string {
+fn validated_inspection_to_json(string input, string input_kind, list<string> roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, signed pointer_width, bool overflow_checks, signed fun_decl_count, signed type_decl_count, signed byte_length, signed max_depth_seen, string sha256, bool digest_verified) → string {
     mut list<value> root_values ← []
 
     for from roots let root {
@@ -150,7 +150,7 @@ fn validated_inspection_to_json(string input, string input_kind, list<string> ro
 }
 
 @ public
-fn indexed_inspection_to_json(string input, string input_kind, list<string> roots, list<string> resolved_roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, int pointer_width, bool overflow_checks, int fun_decl_count, int type_decl_count, int global_decl_count, int byte_length, int max_depth_seen, string sha256, bool digest_verified, value inventory) → string {
+fn indexed_inspection_to_json(string input, string input_kind, list<string> roots, list<string> resolved_roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, signed pointer_width, bool overflow_checks, signed fun_decl_count, signed type_decl_count, signed global_decl_count, signed byte_length, signed max_depth_seen, string sha256, bool digest_verified, value inventory) → string {
     mut list<value> root_values ← []
 
     for from roots let root {
@@ -191,7 +191,7 @@ fn indexed_inspection_to_json(string input, string input_kind, list<string> root
 }
 
 @ public
-fn reach_inspection_to_json_raw(string input, string input_kind, list<string> roots, list<string> resolved_roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, int pointer_width, bool overflow_checks, int fun_decl_count, int type_decl_count, int global_decl_count, int byte_length, int max_depth_seen, string sha256, bool digest_verified, string inventory_json, string reachability_json) → string {
+fn reach_inspection_to_json_raw(string input, string input_kind, list<string> roots, list<string> resolved_roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, signed pointer_width, bool overflow_checks, signed fun_decl_count, signed type_decl_count, signed global_decl_count, signed byte_length, signed max_depth_seen, string sha256, bool digest_verified, string inventory_json, string reachability_json) → string {
     mut list<value> root_values ← []
 
     for from roots let root {
@@ -233,7 +233,7 @@ fn reach_inspection_to_json_raw(string input, string input_kind, list<string> ro
 }
 
 @ public
-fn reach_inspection_to_json(string input, string input_kind, list<string> roots, list<string> resolved_roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, int pointer_width, bool overflow_checks, int fun_decl_count, int type_decl_count, int global_decl_count, int byte_length, int max_depth_seen, string sha256, bool digest_verified, value inventory, value reachability) → string {
+fn reach_inspection_to_json(string input, string input_kind, list<string> roots, list<string> resolved_roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, signed pointer_width, bool overflow_checks, signed fun_decl_count, signed type_decl_count, signed global_decl_count, signed byte_length, signed max_depth_seen, string sha256, bool digest_verified, value inventory, value reachability) → string {
     mut list<value> root_values ← []
 
     for from roots let root {

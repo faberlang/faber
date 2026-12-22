@@ -7,6 +7,6 @@ diagnostics = ["E1095"]
 importa ex "norma:console"
 
 incipit {
-  sit lista<numerus> value ← [1, 2, 3]
+  sit lista<signatus> value ← [1, 2, 3]
   console.out ⇇ "§\n"(value["x"])
 }

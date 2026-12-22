@@ -26,7 +26,7 @@ import from "norma:console"
 # reports SEM010 with the issue pattern_type_mismatch instead of building
 # an arm that can never run.
 
-fn gate(int level) → string {
+fn gate(signed level) → string {
     switch level {
         case 1 {
             return "low"

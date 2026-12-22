@@ -44,7 +44,7 @@ import from "norma:console"
 #   none — emit-clean fixture (print so the entry uses both arms)
 #
 
-fn classify(int x) → string {
+fn classify(signed x) → string {
     if x ≻ 0 {
         throw "positive"
     }

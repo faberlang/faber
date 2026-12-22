@@ -73,7 +73,7 @@ entry last.
 import from "norma:console"
 
 class Sink {
-    fn value() → int { return 7 }
+    fn value() → signed { return 7 }
 }
 
 @ command { name = "greet" }

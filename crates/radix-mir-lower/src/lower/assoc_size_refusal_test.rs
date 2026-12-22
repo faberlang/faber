@@ -13,9 +13,9 @@ fn assoc_size_projection_explicit_missing_evidence_refused() {
     assert_missing_evidence_refused(
         r#"
 importa ex "./lib" sit { Forma, Item }
-functio consume<magnitudo D>(numerus x) → numerus { redde D }
-functio forward<T implet Forma>(T x) → numerus { redde consume<magnitudo T.N>(1) }
-functio call(Item value) → numerus { redde forward(value) }
+functio consume<magnitudo D>(signatus x) → signatus { redde D }
+functio forward<T implet Forma>(T x) → signatus { redde consume<magnitudo T.N>(1) }
+functio call(Item value) → signatus { redde forward(value) }
 "#,
     );
 }
@@ -25,8 +25,8 @@ fn assoc_size_projection_read_missing_evidence_refused() {
     assert_missing_evidence_refused(
         r#"
 importa ex "./lib" sit { Forma, Item }
-functio forward<T implet Forma>(T x) → numerus { redde magnitudo T.N }
-functio call(Item value) → numerus { redde forward(value) }
+functio forward<T implet Forma>(T x) → signatus { redde magnitudo T.N }
+functio call(Item value) → signatus { redde forward(value) }
 "#,
     );
 }

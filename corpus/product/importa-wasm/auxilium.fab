@@ -13,6 +13,6 @@ locale = "la"
 # module-private.
 
 @ publica
-functio saluta(numerus n) → numerus {
+functio saluta(signatus n) → signatus {
     redde n + 1
 }

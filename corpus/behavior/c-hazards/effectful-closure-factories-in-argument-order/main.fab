@@ -8,17 +8,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn make_one() → (int) → int {
+fn make_one() → (signed) → signed {
     console.out ⇇ "§\n"("one")
-    return fn (int x) ∴ x + 1
+    return fn (signed x) ∴ x + 1
 }
 
-fn make_two() → (int) → int {
+fn make_two() → (signed) → signed {
     console.out ⇇ "§\n"("two")
-    return fn (int x) ∴ x + 2
+    return fn (signed x) ∴ x + 2
 }
 
-fn apply((int) → int first, (int) → int second) → int {
+fn apply((signed) → signed first, (signed) → signed second) → signed {
     return first(0) + second(0)
 }
 

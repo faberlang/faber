@@ -47,7 +47,7 @@ class Gauge {
 }
 
 main {
-    let int n ← 150
+    let signed n ← 150
     let Gauge fine ← Gauge { level = n + 50 }
     console.out ⇇ "§\n"(fine.level)
     console.out ⇇ "§\n"("before")

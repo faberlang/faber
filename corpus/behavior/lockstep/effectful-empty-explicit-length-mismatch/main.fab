@@ -10,12 +10,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn below() → int {
+fn below() → signed {
     console.out ⇇ "§\n"("below")
     return -3
 }
 
-fn stride() → int {
+fn stride() → signed {
     console.out ⇇ "§\n"("stride")
     return 2
 }

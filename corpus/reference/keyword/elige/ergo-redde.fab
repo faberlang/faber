@@ -41,7 +41,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   Status codes, type ids, and mixed-case handler output.
 
-fn nuntius(int codex) → string {
+fn nuntius(signed codex) → string {
     switch codex {
         case 1 {
             return "paratum"
@@ -61,7 +61,7 @@ fn nuntius(int codex) → string {
     }
 }
 
-fn qualis(string nomen) → int {
+fn qualis(string nomen) → signed {
     switch nomen {
         case "textus" {
             return 1
@@ -82,7 +82,7 @@ fn qualis(string nomen) → int {
 }
 
 # casu 2 uses a block body instead of ergo redde (side effect + return)
-fn tracta(int codex) → string {
+fn tracta(signed codex) → string {
     switch codex {
         case 1 {
             return "simplex"

@@ -14,7 +14,7 @@ fn io_fault_from(value raw) → fault.IoFault {
 # adapter receives only a validated package document handle, never provider coordinates.
 # Go and non-Unix hosts currently refuse this operation rather than follow paths.
 @ public
-fn read(string root, package.DocumentHandle handle, int max_bytes) → list<b8> ⇥ fault.IoFault {
+fn read(string root, package.DocumentHandle handle, signed max_bytes) → list<b8> ⇥ fault.IoFault {
     let list<value> args ← [root ↦ value, package.document_path(handle) ↦ value, max_bytes ↦ value]
     return call 'package_fs:read' (args) ↦ list<b8>
 }

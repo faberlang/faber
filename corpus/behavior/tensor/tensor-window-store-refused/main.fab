@@ -6,7 +6,7 @@ diagnostics = ["E1285"]
 check_only = true
 
 +++ faber
-fn put(mut tf32[4, 2] t, tf32[2] row, int i) → void {
+fn put(mut tf32[4, 2] t, tf32[2] row, signed i) → void {
     t[i] ← row
 }
 

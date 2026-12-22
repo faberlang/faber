@@ -9,7 +9,7 @@ import from "norma:console"
 # BAD SUBSCRIPT here, after the same output.
 
 main {
-    let list<int> xs ← [1, 2, 3]
+    let list<signed> xs ← [1, 2, 3]
 
     for exclusive 5 let k {
         console.print("§"(xs[k]))

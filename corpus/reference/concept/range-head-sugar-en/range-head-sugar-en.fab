@@ -17,7 +17,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int exclusive_bound ← 5
+    let signed exclusive_bound ← 5
     console.out ⇇ "§\n"("exclusive step 2")
 
     for exclusive exclusive_bound step 2 let i {
@@ -28,7 +28,7 @@ main {
         console.out ⇇ "§\n"(i)
     }
 
-    let int inclusive_bound ← 4
+    let signed inclusive_bound ← 4
     console.out ⇇ "§\n"("inclusive step 2")
 
     for inclusive inclusive_bound step 2 let i {
@@ -55,7 +55,7 @@ main {
         console.out ⇇ "§\n"(i)
     }
 
-    let int zero_bound ← 0
+    let signed zero_bound ← 0
     console.out ⇇ "§\n"("dynamic exclusive zero")
 
     for exclusive zero_bound let i {
@@ -68,7 +68,7 @@ main {
         console.out ⇇ "§\n"(i)
     }
 
-    let int negative_bound ← -3
+    let signed negative_bound ← -3
     console.out ⇇ "§\n"("negative exclusive")
 
     for exclusive negative_bound let i {

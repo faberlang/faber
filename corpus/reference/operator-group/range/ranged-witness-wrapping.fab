@@ -25,7 +25,7 @@ import from "norma:console"
 # one.
 # =============================================================================
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 

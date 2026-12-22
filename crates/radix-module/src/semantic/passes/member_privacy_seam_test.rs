@@ -46,10 +46,10 @@ const TARGET_SOURCE: &str = r"
 @ publica
 genus Arca {
     @ privata
-    varia numerus secretum
+    varia signatus secretum
     @ interna
-    varia numerus domesticum
-    varia numerus apertum
+    varia signatus domesticum
+    varia signatus apertum
 
     @ privata
     functio occulta() → vacuum {
@@ -70,8 +70,8 @@ functio fac_arcam() → Arca {
 @ publica
 genus Domestica {
     @ interna
-    varia numerus domesticum
-    varia numerus apertum
+    varia signatus domesticum
+    varia signatus apertum
 
     @ interna
     functio domestica() → vacuum {

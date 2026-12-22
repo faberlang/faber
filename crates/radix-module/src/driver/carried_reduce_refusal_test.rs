@@ -4,7 +4,7 @@ use super::{AnalyzeRequest, Config, ModuleCompileRequest, Session, analyze_sourc
 use crate::codegen::Target;
 
 const CARRIED_REDUCE_SOURCE: &str = "\
-functio summa(lista<numerus> xs) → numerus {
+functio summa(lista<signatus> xs) → signatus {
     redde reducta ex xs fer 0 ut acc sit x {
         si x ≺ 0 {
             siste

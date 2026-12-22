@@ -21,7 +21,7 @@ class Pair<A, B> {
     mut B b
 }
 
-fn number() → int {
+fn number() → signed {
     console.out ⇇ "§\n"("number")
     return 7
 }
@@ -32,10 +32,10 @@ fn word() → string {
 }
 
 main {
-    let Pair<int, string> p ← Pair { b = word(), a = number() }
+    let Pair<signed, string> p ← Pair { b = word(), a = number() }
     console.out ⇇ "§\n"(p.a)
     console.out ⇇ "§\n"(p.b)
-    let Pair<int, string> q ← Pair<int, string> { b = word(), a = number() }
+    let Pair<signed, string> q ← Pair<signed, string> { b = word(), a = number() }
     console.out ⇇ "§\n"(q.a)
     console.out ⇇ "§\n"(q.b)
 }

@@ -17,14 +17,14 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Holder {
-    mut int value
+    mut signed value
 }
 
 main {
     mut Holder outer ← Holder { value = 10 }
-    let () capture pure → int read ← fn () capture pure → int {
+    let () capture pure → signed read ← fn () capture pure → signed {
         mut list<Holder> xs ← [Holder { value = 1 }, Holder { value = 2 }]
-        mut int total ← 0
+        mut signed total ← 0
 
         for from xs let mut x {
             x.value ↑

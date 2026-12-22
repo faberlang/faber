@@ -13,9 +13,9 @@ import from "norma:console"
 # parameter as its exact low 64 bits, the logical shift narrows it, and the
 # conversion back to `int` observes `(2^64-1) >> 33` = 2147483647.
 
-fn g(wrapping<u64> h) → int {
+fn g(wrapping<u64> h) → signed {
     let wrapping<u64> m ← h ⇒ 33
-    return m ↦ int ⊥ 0
+    return m ↦ signed ⊥ 0
 }
 
 main {

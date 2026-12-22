@@ -10,7 +10,7 @@ import from "norma:console"
 
 # A failable function next to user names `result` and `error`: the target's
 # runtime result type must not collide with the user's own bindings.
-fn result(int n) → int ⇥ string {
+fn result(signed n) → signed ⇥ string {
     if n ≺ 0 {
         throw "negative §"(n)
     }
@@ -18,15 +18,15 @@ fn result(int n) → int ⇥ string {
     return n * 2
 }
 
-fn call_it(int n) → int ⇥ string {
+fn call_it(signed n) → signed ⇥ string {
     return result(n)
 }
 
 main {
     do {
-        let int result ← call_it(4)
+        let signed result ← call_it(4)
         console.out ⇇ "§\n"(result)
-        let int error ← call_it(-1)
+        let signed error ← call_it(-1)
         console.out ⇇ "§\n"(error)
     }
     catch e {

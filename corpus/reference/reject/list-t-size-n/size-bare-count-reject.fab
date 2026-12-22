@@ -33,6 +33,6 @@ import from "norma:console"
 #   • Writing the capacity as a bare number, as the other bounded heads still do; a list takes `size` first.
 
 main {
-    let list<int, 4> xs ← [1, 2, 3, 4]
+    let list<signed, 4> xs ← [1, 2, 3, 4]
     console.out ⇇ "§\n"(xs)
 }

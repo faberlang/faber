@@ -18,8 +18,8 @@ class Event {
     mut string retry = ""
 }
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, signed i) → signed {
+    return (data[i] ↦ u8) ↦ signed
 }
 
 @ public
@@ -59,8 +59,8 @@ fn stringify(Event event) → string {
 @ public
 fn parse(string wire) → list<Event> ⇥ string {
     let list<b8> bytes ↤ wire
-    let int n ← bytes.length()
-    mut int i ← 0
+    let signed n ← bytes.length()
+    mut signed i ← 0
 
     if n ≽ 3 and byte_at(bytes, 0) ≡ 239 and byte_at(bytes, 1) ≡ 187 and byte_at(bytes, 2) ≡ 191 then i ← 3
 
@@ -74,8 +74,8 @@ fn parse(string wire) → list<Event> ⇥ string {
     mut bool has_id ← false
 
     for ∞ while i ≺ n {
-        let int line_start ← i
-        let int line_end_pos ← line_end(bytes, i)
+        let signed line_start ← i
+        let signed line_end_pos ← line_end(bytes, i)
         i ← after_line(bytes, line_end_pos)
 
         if line_end_pos ≡ line_start {
@@ -99,10 +99,10 @@ fn parse(string wire) → list<Event> ⇥ string {
             # comment / keep-alive
         }
         else {
-            let int colon ← colon_at(bytes, line_start, line_end_pos)
+            let signed colon ← colon_at(bytes, line_start, line_end_pos)
             mut string field_name ← ""
-            mut int val_start ← line_end_pos
-            let int val_end ← line_end_pos
+            mut signed val_start ← line_end_pos
+            let signed val_end ← line_end_pos
 
             if colon ≽ 0 {
                 field_name ↤ bytes[line_start ‥ colon] ⊥ ""
@@ -142,12 +142,12 @@ fn parse(string wire) → list<Event> ⇥ string {
 
 fn data_lines(string data) → list<string> {
     let list<b8> bytes ↤ data
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
     mut list<string> lines ← []
-    mut int start ← 0
+    mut signed start ← 0
 
     for ∞ while start ≺ n {
-        let int end ← line_end(bytes, start)
+        let signed end ← line_end(bytes, start)
 
         if end ≡ n then break
 
@@ -165,12 +165,12 @@ fn single_line(string value) → string {
     return lines.join("")
 }
 
-fn line_end(list<b8> bytes, int start) → int {
-    let int n ← bytes.length()
-    mut int i ← start
+fn line_end(list<b8> bytes, signed start) → signed {
+    let signed n ← bytes.length()
+    mut signed i ← start
 
     for ∞ while i ≺ n {
-        let int c ← byte_at(bytes, i)
+        let signed c ← byte_at(bytes, i)
 
         if c ≡ 10 or c ≡ 13 then return i
 
@@ -180,8 +180,8 @@ fn line_end(list<b8> bytes, int start) → int {
     return n
 }
 
-fn after_line(list<b8> bytes, int line_end) → int {
-    let int n ← bytes.length()
+fn after_line(list<b8> bytes, signed line_end) → signed {
+    let signed n ← bytes.length()
 
     if line_end ≽ n then return n
 
@@ -194,8 +194,8 @@ fn after_line(list<b8> bytes, int line_end) → int {
     return line_end + 1
 }
 
-fn colon_at(list<b8> bytes, int start, int end) → int {
-    mut int i ← start
+fn colon_at(list<b8> bytes, signed start, signed end) → signed {
+    mut signed i ← start
 
     for ∞ while i ≺ end {
         if byte_at(bytes, i) ≡ 58 then return i
@@ -206,8 +206,8 @@ fn colon_at(list<b8> bytes, int start, int end) → int {
     return -1
 }
 
-fn has_nul_range(list<b8> bytes, int start, int end) → bool {
-    mut int i ← start
+fn has_nul_range(list<b8> bytes, signed start, signed end) → bool {
+    mut signed i ← start
 
     for ∞ while i ≺ end {
         if byte_at(bytes, i) ≡ 0 then return true
@@ -218,13 +218,13 @@ fn has_nul_range(list<b8> bytes, int start, int end) → bool {
     return false
 }
 
-fn is_digits_range(list<b8> bytes, int start, int end) → bool {
+fn is_digits_range(list<b8> bytes, signed start, signed end) → bool {
     if end ≼ start then return false
 
-    mut int i ← start
+    mut signed i ← start
 
     for ∞ while i ≺ end {
-        let int b ← byte_at(bytes, i)
+        let signed b ← byte_at(bytes, i)
 
         if b ≺ 48 or b ≻ 57 then return false
 

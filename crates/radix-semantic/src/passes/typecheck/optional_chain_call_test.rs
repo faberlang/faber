@@ -14,12 +14,12 @@ fn rejects_with_id(source: &str, expected: DiagnosticId) {
     crate::test_support::assert_rejects_with_id_and_args_la(source, expected, &[]);
 }
 
-const FORMA: &str = "genus Forma {\n    varia numerus latitudo = 1\n    varia numerus altitudo = 2\n\n    functio area() → numerus {\n        redde ego.latitudo * ego.altitudo\n    }\n}\n";
+const FORMA: &str = "genus Forma {\n    varia signatus latitudo = 1\n    varia signatus altitudo = 2\n\n    functio area() → signatus {\n        redde ego.latitudo * ego.altitudo\n    }\n}\n";
 
 #[test]
 fn optional_chain_method_call_checks_clean() {
     let source = format!(
-        "{FORMA}\nincipit {{\n    sit Forma ∪ nihil a ← Forma {{ latitudo = 2, altitudo = 3 }}\n    sit Forma ∪ nihil b ← nulla\n    sit numerus ∪ nihil area ← a?area()\n    nota area\n    nota b?area()\n}}"
+        "{FORMA}\nincipit {{\n    sit Forma ∪ nihil a ← Forma {{ latitudo = 2, altitudo = 3 }}\n    sit Forma ∪ nihil b ← nulla\n    sit signatus ∪ nihil area ← a?area()\n    nota area\n    nota b?area()\n}}"
     );
     let result = compile(&source);
     assert!(

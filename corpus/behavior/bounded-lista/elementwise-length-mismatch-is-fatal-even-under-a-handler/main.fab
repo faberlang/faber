@@ -15,7 +15,7 @@ importa ex "norma:console"
 # Two bounded lists of one type with different live lengths stop the program:
 # the operator dies and `cape` cannot take it (prior work E3, ruling of
 # 2026-10-08). The same-length pairing above it prints first.
-functio pair(lista<f32, [4]> x, lista<f32, [4]> y) → numerus ⇥ textus {
+functio pair(lista<f32, [4]> x, lista<f32, [4]> y) → signatus ⇥ textus {
     sit lista<f32, [4]> total ← x + y
     redde total.longitudo()
 }

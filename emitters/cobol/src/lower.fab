@@ -32,16 +32,16 @@ class EmitOutput {
 class RecordInitStore {
     let string word
     let types.Cell cell
-    let int expr_node
+    let signed expr_node
 }
 
 class RecordFieldEntry {
     let string name
-    let int expr_node
+    let signed expr_node
 }
 
 class RecordConstruction {
-    let int def_id
+    let signed def_id
     let list<RecordFieldEntry> entries
 }
 
@@ -75,42 +75,42 @@ class Lower {
         return self.u.has_err()
     }
 
-    fn cell_of_ty(int ty_id) → types.Cell {
+    fn cell_of_ty(signed ty_id) → types.Cell {
         return types.cell_of(self.ctx.tree, self.ctx.type_nodes, ty_id, self.ctx.has_authored_wide)
     }
 
-    fn opt_int_cell(int ty_id) → types.Cell ∪ none {
+    fn opt_int_cell(signed ty_id) → types.Cell ∪ none {
         return types.optional_integer_cell(self.ctx.tree, self.ctx.type_nodes, ty_id, self.ctx.has_authored_wide)
     }
 
-    fn exact_width(int expr_node) → int {
-        let int e ← hir.strip(self.ctx.tree, expr_node)
-        let int ty ← hir.expr_ty(self.ctx.tree, e)
+    fn exact_width(signed expr_node) → signed {
+        let signed e ← hir.strip(self.ctx.tree, expr_node)
+        let signed ty ← hir.expr_ty(self.ctx.tree, e)
 
         if ty ≺ 0 then return 0
 
-        let int w ← types.numerus_integer_width(self.ctx.tree, self.ctx.type_nodes, ty)
+        let signed w ← types.numerus_integer_width(self.ctx.tree, self.ctx.type_nodes, ty)
 
         if w ≽ 65 then return w
 
         return 0
     }
 
-    fn exact_node(int expr_node) → bool {
+    fn exact_node(signed expr_node) → bool {
         return self.exact_width(expr_node) ≻ 0
     }
 
-    fn exact_expr(int expr_node) → bool {
-        let int e ← hir.strip(self.ctx.tree, expr_node)
+    fn exact_expr(signed expr_node) → bool {
+        let signed e ← hir.strip(self.ctx.tree, expr_node)
 
         if self.exact_width(e) ≻ 0 then return true
 
-        let int k ← hir.expr_kind(self.ctx.tree, e)
+        let signed k ← hir.expr_kind(self.ctx.tree, e)
 
         if k ≺ 0 then return false
 
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         if tag ≡ "binary" and ks.length() ≽ 4 {
             return self.exact_width(ks[2]) ≻ 0 or self.exact_width(ks[3]) ≻ 0
@@ -123,19 +123,19 @@ class Lower {
         return false
     }
 
-    fn wide_marker_of(int e1, int e2) → string {
-        let int w1 ← when e1 ≽ 0 then self.exact_width(e1) else 0
+    fn wide_marker_of(signed e1, signed e2) → string {
+        let signed w1 ← when e1 ≽ 0 then self.exact_width(e1) else 0
 
         if w1 ≻ 0 then return "i§"(w1)
 
-        let int w2 ← when e2 ≽ 0 then self.exact_width(e2) else 0
+        let signed w2 ← when e2 ≽ 0 then self.exact_width(e2) else 0
 
         if w2 ≻ 0 then return "i§"(w2)
 
         return "i128"
     }
 
-    fn fail_wide(int e1, int e2, string op) → void {
+    fn fail_wide(signed e1, signed e2, string op) → void {
         self.u.fail_wide_op(self.wide_marker_of(e1, e2), op)
     }
 
@@ -153,12 +153,12 @@ class Lower {
 
     # ----- Units ----------------------------------------------------------
 
-    fn lower_function(int fn_node, state.FnInfo info) → string {
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, fn_node)
-        let list<int> pnodes ← hir.kids_or_empty(self.ctx.tree, ks[3])
+    fn lower_function(signed fn_node, state.FnInfo info) → string {
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, fn_node)
+        let list<signed> pnodes ← hir.kids_or_empty(self.ctx.tree, ks[3])
         mut list<string> linkage ← []
         mut list<string> using_names ← []
-        mut int pidx ← 0
+        mut signed pidx ← 0
         mut bool first ← true
 
         for from pnodes let pnode {
@@ -202,9 +202,9 @@ class Lower {
         return self.u.render_function(info.name, linkage, using_names)
     }
 
-    fn bind_param(int pnode, state.Slot slot, mut list<string> linkage, mut list<string> using_names) → void {
-        let list<int> pks ← hir.kids_or_empty(self.ctx.tree, pnode)
-        let int pdef ← hir.decode_def_id(self.ctx.tree, pks[1])
+    fn bind_param(signed pnode, state.Slot slot, mut list<string> linkage, mut list<string> using_names) → void {
+        let list<signed> pks ← hir.kids_or_empty(self.ctx.tree, pnode)
+        let signed pdef ← hir.decode_def_id(self.ctx.tree, pks[1])
         let string raw ← hir.unquote_string(self.ctx.tree, pks[2])
 
         if slot.kind ≡ state.SLOT_OPTION {
@@ -248,8 +248,8 @@ class Lower {
         }
     }
 
-    fn lower_entry(int block_node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
+    fn lower_entry(signed block_node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
 
         if ks.length() ≺ 3 then return
 
@@ -267,9 +267,9 @@ class Lower {
         }
 
         if ¬hir.is_nil(self.ctx.tree, ks[2]) {
-            let int tail ← ks[2]
+            let signed tail ← ks[2]
             self.u.begin_statement()
-            let int tail_ty ← hir.expr_ty(self.ctx.tree, tail)
+            let signed tail_ty ← hir.expr_ty(self.ctx.tree, tail)
 
             if types.is_exact_primitive_int(self.ctx.tree, self.ctx.type_nodes, tail_ty) {
                 let string val ← self.arith(tail)
@@ -284,8 +284,8 @@ class Lower {
         }
     }
 
-    fn lower_nested(int block_node) → void {
-        let int mark ← self.u.lines.length()
+    fn lower_nested(signed block_node) → void {
+        let signed mark ← self.u.lines.length()
         self.u.indent ← self.u.indent + 1
         self.lower_block(block_node)
 
@@ -296,8 +296,8 @@ class Lower {
         self.u.indent ← self.u.indent - 1
     }
 
-    fn lower_block(int block_node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
+    fn lower_block(signed block_node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
 
         if ks.length() ≺ 3 then return
 
@@ -322,15 +322,15 @@ class Lower {
 
     # ----- Statements -----------------------------------------------------
 
-    fn lower_statement(int stmt_node) → void {
+    fn lower_statement(signed stmt_node) → void {
         self.u.begin_statement()
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, stmt_node)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, stmt_node)
 
         if ks.length() ≺ 4 then return
 
-        let int kind ← ks[3]
+        let signed kind ← ks[3]
         let string tag ← hir.head_sym(self.ctx.tree, kind)
-        let list<int> kks ← hir.kids_or_empty(self.ctx.tree, kind)
+        let list<signed> kks ← hir.kids_or_empty(self.ctx.tree, kind)
 
         switch tag {
             case "pass" { return }
@@ -359,7 +359,7 @@ class Lower {
         }
     }
 
-    fn lower_inc_dec(int target, string op) → void {
+    fn lower_inc_dec(signed target, string op) → void {
         let state.NameCell nc ← self.assignable(target)
 
         if self.has_err() then return
@@ -387,8 +387,8 @@ class Lower {
         self.u.emit(stmt_text)
     }
 
-    fn lower_local(int local_node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, local_node)
+    fn lower_local(signed local_node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, local_node)
 
         if ks.length() ≺ 10 then return
 
@@ -402,11 +402,11 @@ class Lower {
             return
         }
 
-        let int def_id ← hir.decode_def_id(self.ctx.tree, ks[1])
+        let signed def_id ← hir.decode_def_id(self.ctx.tree, ks[1])
         let string raw ← hir.unquote_string(self.ctx.tree, ks[2])
-        let int init_expr ← ks[4]
+        let signed init_expr ← ks[4]
         let bool is_mut ← hir.parse_bool_atom(self.ctx.tree, ks[5])
-        let int ty_id ← when ¬hir.is_nil(self.ctx.tree, ks[3]) then hir.parse_int_atom(self.ctx.tree, ks[3]) else hir.expr_ty(self.ctx.tree, init_expr)
+        let signed ty_id ← when ¬hir.is_nil(self.ctx.tree, ks[3]) then hir.parse_int_atom(self.ctx.tree, ks[3]) else hir.expr_ty(self.ctx.tree, init_expr)
 
         if ty_id ≺ 0 {
             self.u.fail_unsupported("untyped local")
@@ -431,7 +431,7 @@ class Lower {
         self.lower_scalar_local(def_id, raw, is_mut, ty_id, init_expr)
     }
 
-    fn lower_option_local(int def_id, string raw, bool is_mut, types.Cell cell, int init_expr) → void {
+    fn lower_option_local(signed def_id, string raw, bool is_mut, types.Cell cell, signed init_expr) → void {
         if cell.is_err() {
             self.u.fail_cell(cell)
             return
@@ -451,7 +451,7 @@ class Lower {
         self.u.options["§"(def_id)] ← state.OptionVar { payload ← name, presence ← presence, cell ← cell, read_only ← ¬is_mut }
     }
 
-    fn lower_scalar_local(int def_id, string raw, bool is_mut, int ty_id, int init_expr) → void {
+    fn lower_scalar_local(signed def_id, string raw, bool is_mut, signed ty_id, signed init_expr) → void {
         let types.Cell cell ← self.cell_of_ty(ty_id)
 
         if cell.is_err() {
@@ -497,7 +497,7 @@ class Lower {
         self.store(name, cell, init_expr)
     }
 
-    fn lower_return(int val_node) → void {
+    fn lower_return(signed val_node) → void {
         if self.u.in_main {
             self.u.fail_not_yet("return from the entry block")
             return
@@ -524,7 +524,7 @@ class Lower {
 
     # ----- Effects & Control Flow ----------------------------------------
 
-    fn lower_if_effect(list<int> ks) → void {
+    fn lower_if_effect(list<signed> ks) → void {
         if ¬hir.is_nil(self.ctx.tree, ks[3]) {
             self.u.fail_not_yet("conditional with a catch clause")
             return
@@ -533,13 +533,13 @@ class Lower {
         self.if_statement(ks[1], ks[2], ks[4])
     }
 
-    fn lower_effect(int expr_node) → void {
-        let int k ← hir.expr_kind(self.ctx.tree, expr_node)
+    fn lower_effect(signed expr_node) → void {
+        let signed k ← hir.expr_kind(self.ctx.tree, expr_node)
 
         if k ≺ 0 then return
 
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         switch tag {
             case "assign" { self.lower_assign(ks[1], ks[2]) }
@@ -556,13 +556,13 @@ class Lower {
         }
     }
 
-    fn lower_assign(int target, int value) → void {
-        let int stripped ← hir.strip(self.ctx.tree, target)
-        let int tk ← hir.expr_kind(self.ctx.tree, stripped)
+    fn lower_assign(signed target, signed value) → void {
+        let signed stripped ← hir.strip(self.ctx.tree, target)
+        let signed tk ← hir.expr_kind(self.ctx.tree, stripped)
 
         if tk ≽ 0 and hir.head_sym(self.ctx.tree, tk) ≡ "path" {
-            let list<int> tks ← sexp.kids_of(self.ctx.tree, tk)
-            let int def_id ← hir.decode_def_id(self.ctx.tree, tks[1])
+            let list<signed> tks ← sexp.kids_of(self.ctx.tree, tk)
+            let signed def_id ← hir.decode_def_id(self.ctx.tree, tks[1])
             let state.OptionVar ∪ none oopt ← self.u.options.get("§"(def_id))
 
             if oopt ⊭ none {
@@ -585,9 +585,9 @@ class Lower {
         self.store(nc.name, nc.cell, value)
     }
 
-    fn assignable(int target) → state.NameCell {
-        let int stripped ← hir.strip(self.ctx.tree, target)
-        let int tk ← hir.expr_kind(self.ctx.tree, stripped)
+    fn assignable(signed target) → state.NameCell {
+        let signed stripped ← hir.strip(self.ctx.tree, target)
+        let signed tk ← hir.expr_kind(self.ctx.tree, stripped)
         let string tag ← hir.head_sym(self.ctx.tree, tk)
 
         if tag ≡ "field" then return self.lower_field(stripped)
@@ -597,8 +597,8 @@ class Lower {
             return state.NameCell { name ← "", cell ← types.cell_simple(types.CELL_VOID) }
         }
 
-        let list<int> tks ← sexp.kids_of(self.ctx.tree, tk)
-        let int def_id ← hir.decode_def_id(self.ctx.tree, tks[1])
+        let list<signed> tks ← sexp.kids_of(self.ctx.tree, tk)
+        let signed def_id ← hir.decode_def_id(self.ctx.tree, tks[1])
         let string dkey ← "§"(def_id)
 
         if self.u.records.get(dkey) ⊭ none {
@@ -623,17 +623,17 @@ class Lower {
         return state.NameCell { name ← v.name, cell ← v.cell }
     }
 
-    fn block_is_nonempty(int block_node) → bool {
+    fn block_is_nonempty(signed block_node) → bool {
         if hir.is_nil(self.ctx.tree, block_node) then return false
 
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
 
         if ks.length() ≺ 3 then return false
 
         return hir.kids_or_empty(self.ctx.tree, ks[1]).length() ≻ 1 or ¬hir.is_nil(self.ctx.tree, ks[2])
     }
 
-    fn if_statement(int cond_expr, int then_block, int else_block) → void {
+    fn if_statement(signed cond_expr, signed then_block, signed else_block) → void {
         let string test ← self.cond(cond_expr)
 
         if self.has_err() then return
@@ -653,8 +653,8 @@ class Lower {
         self.u.emit("END-IF")
     }
 
-    fn while_loop(int cond_expr, int body_block) → void {
-        let int mark ← self.u.lines.length()
+    fn while_loop(signed cond_expr, signed body_block) → void {
+        let signed mark ← self.u.lines.length()
         let string test ← self.cond(cond_expr)
 
         if self.has_err() then return
@@ -689,7 +689,7 @@ class Lower {
         self.u.emit("END-PERFORM")
     }
 
-    fn lower_assert(int cond_expr, int msg_node) → void {
+    fn lower_assert(signed cond_expr, signed msg_node) → void {
         let string test ← self.cond(cond_expr)
 
         if self.has_err() then return
@@ -717,16 +717,16 @@ class Lower {
 
     # ----- Switch / Match -------------------------------------------------
 
-    fn lower_switch(int subjects_node, int arms_node) → void {
-        let list<int> sks ← hir.kids_or_empty(self.ctx.tree, subjects_node)
+    fn lower_switch(signed subjects_node, signed arms_node) → void {
+        let list<signed> sks ← hir.kids_or_empty(self.ctx.tree, subjects_node)
 
         if sks.length() ≢ 2 {
             self.u.fail_not_yet("match over several subjects")
             return
         }
 
-        let int subject ← hir.strip(self.ctx.tree, sks[1])
-        let int ty_id ← hir.expr_ty(self.ctx.tree, subject)
+        let signed subject ← hir.strip(self.ctx.tree, sks[1])
+        let signed ty_id ← hir.expr_ty(self.ctx.tree, subject)
 
         if ty_id ≺ 0 {
             self.u.fail_unsupported("untyped match subject")
@@ -759,7 +759,7 @@ class Lower {
             return
         }
 
-        let list<int> aks ← hir.kids_or_empty(self.ctx.tree, arms_node)
+        let list<signed> aks ← hir.kids_or_empty(self.ctx.tree, arms_node)
 
         if ¬self.check_switch_duplicates(aks) then return
 
@@ -773,7 +773,7 @@ class Lower {
         }
     }
 
-    fn check_switch_duplicates(list<int> aks) → bool {
+    fn check_switch_duplicates(list<signed> aks) → bool {
         mut map<string, bool> seen ← {}
         mut bool first ← true
 
@@ -783,7 +783,7 @@ class Lower {
                 continue
             }
 
-            let list<int> arm_ks ← hir.kids_or_empty(self.ctx.tree, arm_node)
+            let list<signed> arm_ks ← hir.kids_or_empty(self.ctx.tree, arm_node)
             mut bool pfirst ← true
 
             for from hir.kids_or_empty(self.ctx.tree, arm_ks[1]) let pat {
@@ -810,7 +810,7 @@ class Lower {
         return true
     }
 
-    fn emit_switch_arms(list<int> aks) → void {
+    fn emit_switch_arms(list<signed> aks) → void {
         mut bool first ← true
 
         for from aks let arm_node {
@@ -819,7 +819,7 @@ class Lower {
                 continue
             }
 
-            let list<int> arm_ks ← hir.kids_or_empty(self.ctx.tree, arm_node)
+            let list<signed> arm_ks ← hir.kids_or_empty(self.ctx.tree, arm_node)
             mut bool catch_all ← false
             mut bool pfirst ← true
 
@@ -841,7 +841,7 @@ class Lower {
             }
 
             self.u.indent ← self.u.indent + 1
-            let int mark ← self.u.lines.length()
+            let signed mark ← self.u.lines.length()
             self.u.begin_statement()
             self.lower_effect(arm_ks[2])
 
@@ -855,7 +855,7 @@ class Lower {
         }
     }
 
-    fn arm_literal_test(int lnode, bool negated) → string {
+    fn arm_literal_test(signed lnode, bool negated) → string {
         if hir.head_sym(self.ctx.tree, lnode) ≢ "int" {
             self.u.fail_not_yet("match pattern other than an integer, a variant or a catch-all")
             return ""
@@ -868,27 +868,27 @@ class Lower {
         return "-§"(digits)
     }
 
-    fn arm_variant_test(list<int> ks) → string {
+    fn arm_variant_test(list<signed> ks) → string {
         if ks.length() ≢ 2 {
             self.u.fail_not_yet("match pattern other than an integer, a variant or a catch-all")
             return ""
         }
 
-        let int vdef ← hir.decode_def_id(self.ctx.tree, ks[1])
-        let int ∪ none idx ← self.ctx.enum_variants.get("§"(vdef))
+        let signed vdef ← hir.decode_def_id(self.ctx.tree, ks[1])
+        let signed ∪ none idx ← self.ctx.enum_variants.get("§"(vdef))
 
         if idx ⊨ none {
             self.u.fail_unsupported("variant of an unknown enum")
             return ""
         }
 
-        let int v ↤ idx
+        let signed v ↤ idx
         return "§"(v)
     }
 
-    fn arm_test(int pat_node) → string {
+    fn arm_test(signed pat_node) → string {
         let string tag ← hir.head_sym(self.ctx.tree, pat_node)
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, pat_node)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, pat_node)
 
         switch tag {
             case "wildcard" { return "OTHER" }
@@ -908,9 +908,9 @@ class Lower {
 
     # ----- Ternary --------------------------------------------------------
 
-    fn ternary(int expr_node, bool is_bool) → string {
-        let int k ← hir.expr_kind(self.ctx.tree, expr_node)
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+    fn ternary(signed expr_node, bool is_bool) → string {
+        let signed k ← hir.expr_kind(self.ctx.tree, expr_node)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
         if ks.length() ≺ 5 or ¬hir.is_nil(self.ctx.tree, ks[3]) or hir.is_nil(self.ctx.tree, ks[4]) {
             self.u.fail_not_yet("conditional expression without both branches")
@@ -948,15 +948,15 @@ class Lower {
         return result
     }
 
-    fn branch_value(string result, int block_node, bool is_bool, bool exact) → void {
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
+    fn branch_value(string result, signed block_node, bool is_bool, bool exact) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
 
         if ks.length() ≺ 3 or hir.kids_or_empty(self.ctx.tree, ks[1]).length() ≻ 1 or hir.is_nil(self.ctx.tree, ks[2]) {
             self.u.fail_not_yet("conditional expression branch with statements")
             return
         }
 
-        let int tail ← ks[2]
+        let signed tail ← ks[2]
         self.u.indent ← self.u.indent + 1
 
         if is_bool {
@@ -986,8 +986,8 @@ class Lower {
 
     # ----- Stores & Expressions ------------------------------------------
 
-    fn store(string dest, types.Cell cell, int expr_node) → void {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
+    fn store(string dest, types.Cell cell, signed expr_node) → void {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
 
         if cell.kind ≡ types.CELL_INT {
             self.store_int(dest, cell, expr)
@@ -1010,7 +1010,7 @@ class Lower {
         }
     }
 
-    fn store_exact_int(string dest, types.Cell cell, int expr) → void {
+    fn store_exact_int(string dest, types.Cell cell, signed expr) → void {
         let string val ← self.exact_value(expr)
 
         if self.has_err() then return
@@ -1022,7 +1022,7 @@ class Lower {
         }
     }
 
-    fn store_wrapped_int(string dest, types.Cell cell, int expr, int wrap_w) → void {
+    fn store_wrapped_int(string dest, types.Cell cell, signed expr, signed wrap_w) → void {
         if cell.policy ≢ types.POL_WRAP or cell.width ≢ wrap_w {
             self.u.fail_not_yet("wrapping value stored into a cell of another type")
             return
@@ -1035,7 +1035,7 @@ class Lower {
         }
     }
 
-    fn store_int(string dest, types.Cell cell, int expr) → void {
+    fn store_int(string dest, types.Cell cell, signed expr) → void {
         let bool fused ← cell.policy ≡ types.POL_TRAP and ¬cell.is_wide() and types.can_fuse_trapping_int_store(self.ctx.tree, self.ctx.type_nodes, expr)
 
         if cell.is_wide() or (self.exact_expr(expr) and ¬fused) {
@@ -1059,7 +1059,7 @@ class Lower {
             return
         }
 
-        let int wrap_w ← self.wrapping_width(expr)
+        let signed wrap_w ← self.wrapping_width(expr)
 
         if wrap_w ≻ 0 {
             self.store_wrapped_int(dest, cell, expr, wrap_w)
@@ -1073,7 +1073,7 @@ class Lower {
         self.checked_store_with_known(dest, cell, val, expr)
     }
 
-    fn checked_store_with_known(string dest, types.Cell cell, string val, int expr) → void {
+    fn checked_store_with_known(string dest, types.Cell cell, string val, signed expr) → void {
         let types.Cell ∪ none known_opt ← self.known_cell(expr)
 
         if known_opt ⊭ none {
@@ -1085,15 +1085,15 @@ class Lower {
         }
     }
 
-    fn store_bool(string dest, int expr) → void {
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn store_bool(string dest, signed expr) → void {
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
         if k ≽ 0 and hir.head_sym(self.ctx.tree, k) ≡ "literal" {
-            let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+            let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
             if ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "bool" {
-                let list<int> bks ← sexp.kids_of(self.ctx.tree, ks[1])
-                let int bit ← when hir.parse_bool_atom(self.ctx.tree, bks[1]) then 1 else 0
+                let list<signed> bks ← sexp.kids_of(self.ctx.tree, ks[1])
+                let signed bit ← when hir.parse_bool_atom(self.ctx.tree, bks[1]) then 1 else 0
                 self.u.emit("MOVE § TO §"(bit, dest))
                 return
             }
@@ -1114,8 +1114,8 @@ class Lower {
         self.u.emit("END-IF")
     }
 
-    fn known_typed_cell(int expr, string tag) → types.Cell ∪ none {
-        let int ty ← hir.expr_ty(self.ctx.tree, expr)
+    fn known_typed_cell(signed expr, string tag) → types.Cell ∪ none {
+        let signed ty ← hir.expr_ty(self.ctx.tree, expr)
 
         if ty ≺ 0 then return null
 
@@ -1132,13 +1132,13 @@ class Lower {
         return null
     }
 
-    fn known_cell(int expr) → types.Cell ∪ none {
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn known_cell(signed expr) → types.Cell ∪ none {
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
         if k ≺ 0 then return null
 
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         if tag ≡ "path" and ks.length() ≽ 2 {
             let state.Var ∪ none vopt ← self.u.vars.get("§"(hir.decode_def_id(self.ctx.tree, ks[1])))
@@ -1165,7 +1165,7 @@ class Lower {
         return self.known_typed_cell(expr, tag)
     }
 
-    fn var_of(int def_id) → state.NameCell {
+    fn var_of(signed def_id) → state.NameCell {
         let string dkey ← "§"(def_id)
 
         if self.u.records.get(dkey) ⊭ none {
@@ -1184,11 +1184,11 @@ class Lower {
         return state.NameCell { name ← v.name, cell ← v.cell }
     }
 
-    fn arith(int expr_node) → string {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
+    fn arith(signed expr_node) → string {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
 
         if self.exact_expr(expr) {
-            let int ty ← hir.expr_ty(self.ctx.tree, expr)
+            let signed ty ← hir.expr_ty(self.ctx.tree, expr)
 
             if ty ≺ 0 {
                 self.u.fail_unsupported("untyped arithmetic")
@@ -1217,13 +1217,13 @@ class Lower {
         return self.arith_native(expr)
     }
 
-    fn arith_native(int expr) → string {
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn arith_native(signed expr) → string {
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
         if k ≺ 0 then return ""
 
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         switch tag {
             case "literal" { return self.arith_literal(ks[1]) }
@@ -1246,11 +1246,11 @@ class Lower {
         }
     }
 
-    fn arith_literal(int lnode) → string {
+    fn arith_literal(signed lnode) → string {
         let string ltag ← hir.head_sym(self.ctx.tree, lnode)
 
         if ltag ≡ "int" {
-            let list<int> iks ← sexp.kids_of(self.ctx.tree, lnode)
+            let list<signed> iks ← sexp.kids_of(self.ctx.tree, lnode)
             return sexp.text(self.ctx.tree, iks[1])
         }
 
@@ -1258,7 +1258,7 @@ class Lower {
         return ""
     }
 
-    fn arith_path(int def_id) → string {
+    fn arith_path(signed def_id) → string {
         let state.ConstEntry ∪ none copt ← self.ctx.consts.get("§"(def_id))
 
         if copt ⊭ none {
@@ -1277,7 +1277,7 @@ class Lower {
         return ""
     }
 
-    fn arith_unary(int expr, string op, int inner) → string {
+    fn arith_unary(signed expr, string op, signed inner) → string {
         if op ≡ "neg" {
             if ¬self.refuse_wrapping_intermediate(expr) then return ""
 
@@ -1297,7 +1297,7 @@ class Lower {
         return ""
     }
 
-    fn arith_field(int expr) → string {
+    fn arith_field(signed expr) → string {
         let state.NameCell nc ← self.lower_field(expr)
 
         if self.has_err() then return ""
@@ -1308,7 +1308,7 @@ class Lower {
         return ""
     }
 
-    fn arith_call(int expr) → string {
+    fn arith_call(signed expr) → string {
         let state.CallResult cr ← self.lower_call(expr)
 
         if self.has_err() then return ""
@@ -1334,8 +1334,8 @@ class Lower {
         return self.u.fit(to_cell, val, true, from_cell)
     }
 
-    fn lower_convert(int expr) → string {
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr))
+    fn lower_convert(signed expr) → string {
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr))
 
         if ks.length() ≺ 7 or ¬hir.is_nil(self.ctx.tree, ks[4]) or ¬hir.is_nil(self.ctx.tree, ks[5]) or ¬hir.is_nil(self.ctx.tree, ks[6]) {
             self.u.fail_not_yet("conversion other than integer to integer")
@@ -1349,7 +1349,7 @@ class Lower {
             return ""
         }
 
-        let int src_ty ← hir.expr_ty(self.ctx.tree, ks[1])
+        let signed src_ty ← hir.expr_ty(self.ctx.tree, ks[1])
 
         if src_ty ≺ 0 {
             self.u.fail_unsupported("untyped conversion source")
@@ -1375,13 +1375,13 @@ class Lower {
         return self.apply_int_conversion(from_cell, to_cell, val)
     }
 
-    fn wrapping_width(int expr) → int {
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn wrapping_width(signed expr) → signed {
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
         let string tag ← hir.head_sym(self.ctx.tree, k)
 
         if tag ≢ "binary" and tag ≢ "unary" then return 0
 
-        let int ty ← hir.expr_ty(self.ctx.tree, expr)
+        let signed ty ← hir.expr_ty(self.ctx.tree, expr)
 
         if ty ≺ 0 then return 0
 
@@ -1392,7 +1392,7 @@ class Lower {
         return 0
     }
 
-    fn refuse_wrapping_intermediate(int expr) → bool {
+    fn refuse_wrapping_intermediate(signed expr) → bool {
         if self.wrapping_width(expr) ≻ 0 {
             self.u.fail_not_yet(state.WRAPPING_INTERMEDIATE)
             return false
@@ -1401,7 +1401,7 @@ class Lower {
         return true
     }
 
-    fn ring_binary(int expr, list<int> ks, int width) → string {
+    fn ring_binary(signed expr, list<signed> ks, signed width) → string {
         let string op ← sexp.text(self.ctx.tree, ks[1])
 
         if op ≢ "add" and op ≢ "sub" and op ≢ "mul" {
@@ -1421,11 +1421,11 @@ class Lower {
         return self.u.reduce("(§ § §)"(l, state.ring_symbol(op), r), width)
     }
 
-    fn ring(int expr_node, int width) → string {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn ring(signed expr_node, signed width) → string {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
         if tag ≡ "unary" and ks.length() ≽ 3 and (sexp.text(self.ctx.tree, ks[1])) ≡ "neg" {
             let string inner ← self.ring_operand(ks[2], width)
@@ -1439,15 +1439,15 @@ class Lower {
         return self.arith(expr)
     }
 
-    fn ring_operand(int expr_node, int width) → string {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
+    fn ring_operand(signed expr_node, signed width) → string {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
 
         if self.wrapping_width(expr) ≡ width then return self.ring(expr, width)
 
         return self.arith(expr)
     }
 
-    fn binary(string op, int left, int right) → string {
+    fn binary(string op, signed left, signed right) → string {
         if op ≡ "add" or op ≡ "sub" or op ≡ "mul" {
             let string l ← self.arith(left)
 
@@ -1483,7 +1483,7 @@ class Lower {
         return ""
     }
 
-    fn lower_coalesce(int left, int right) → string {
+    fn lower_coalesce(signed left, signed right) → string {
         let state.OptPair opt ← self.optional_integer(left)
 
         if self.has_err() then return ""
@@ -1534,29 +1534,29 @@ class Lower {
 
     # ----- Optional Integers ---------------------------------------------
 
-    fn is_nil_literal(int expr_node) → bool {
-        let int k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
+    fn is_nil_literal(signed expr_node) → bool {
+        let signed k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
 
         if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" then return false
 
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         return ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "nil"
     }
 
-    fn is_int_literal(int expr_node) → bool {
-        let int k ← hir.expr_kind(self.ctx.tree, expr_node)
+    fn is_int_literal(signed expr_node) → bool {
+        let signed k ← hir.expr_kind(self.ctx.tree, expr_node)
 
         if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" then return false
 
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         return ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "int"
     }
 
-    fn store_option(string dest, string presence, types.Cell cell, int expr_node) → void {
-        let int src ← hir.strip(self.ctx.tree, expr_node)
-        let int sty ← hir.expr_ty(self.ctx.tree, src)
+    fn store_option(string dest, string presence, types.Cell cell, signed expr_node) → void {
+        let signed src ← hir.strip(self.ctx.tree, expr_node)
+        let signed sty ← hir.expr_ty(self.ctx.tree, src)
         let bool src_is_trap_int ← self.is_int_literal(src) or (sty ≽ 0 and self.cell_of_ty(sty).kind ≡ types.CELL_INT and self.cell_of_ty(sty).policy ≡ types.POL_TRAP)
 
         if src_is_trap_int {
@@ -1583,7 +1583,7 @@ class Lower {
         }
     }
 
-    fn optional_literal(int lnode) → state.OptPair ∪ none {
+    fn optional_literal(signed lnode) → state.OptPair ∪ none {
         let string ltag ← hir.head_sym(self.ctx.tree, lnode)
 
         if ltag ≡ "nil" {
@@ -1593,7 +1593,7 @@ class Lower {
         }
 
         if ltag ≡ "int" {
-            let list<int> iks ← sexp.kids_of(self.ctx.tree, lnode)
+            let list<signed> iks ← sexp.kids_of(self.ctx.tree, lnode)
             let string fl ← self.u.flag()
             self.u.emit("MOVE 1 TO §"(fl))
             return state.OptPair { value ← sexp.text(self.ctx.tree, iks[1]), tag ← fl }
@@ -1602,11 +1602,11 @@ class Lower {
         return null
     }
 
-    fn optional_integer(int expr_node) → state.OptPair {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn optional_integer(signed expr_node) → state.OptPair {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
         if tag ≡ "literal" and ks.length() ≽ 2 {
             let state.OptPair ∪ none lo ← self.optional_literal(ks[1])
@@ -1623,7 +1623,7 @@ class Lower {
 
         if tag ≡ "call" then return self.optional_call(expr)
 
-        let int ty ← hir.expr_ty(self.ctx.tree, expr)
+        let signed ty ← hir.expr_ty(self.ctx.tree, expr)
 
         if ty ≽ 0 and self.cell_of_ty(ty).is_int() {
             let string payload ← self.arith(expr)
@@ -1639,7 +1639,7 @@ class Lower {
         return state.OptPair { value ← "", tag ← "" }
     }
 
-    fn optional_path(int def_id) → state.OptPair {
+    fn optional_path(signed def_id) → state.OptPair {
         let state.OptionVar ∪ none oopt ← self.u.options.get("§"(def_id))
 
         if oopt ⊭ none {
@@ -1651,7 +1651,7 @@ class Lower {
         return state.OptPair { value ← "", tag ← "" }
     }
 
-    fn optional_call(int expr) → state.OptPair {
+    fn optional_call(signed expr) → state.OptPair {
         let state.CallResult cr ← self.lower_call(expr)
 
         if ¬self.has_err() and cr.has_presence then return state.OptPair { value ← cr.temp, tag ← cr.presence }
@@ -1665,10 +1665,10 @@ class Lower {
 
     # ----- Conditions -----------------------------------------------------
 
-    fn cond_type_check(list<int> ks) → string ∪ none {
+    fn cond_type_check(list<signed> ks) → string ∪ none {
         if ks.length() ≺ 4 then return null
 
-        let int chk_ty ← hir.parse_int_atom(self.ctx.tree, ks[3])
+        let signed chk_ty ← hir.parse_int_atom(self.ctx.tree, ks[3])
 
         if ¬types.is_primitive_none(self.ctx.tree, self.ctx.type_nodes, chk_ty) then return null
 
@@ -1680,28 +1680,28 @@ class Lower {
         return "§ = §"(opt.tag, when pos then 0 else 1)
     }
 
-    fn cond_literal(list<int> ks) → string ∪ none {
+    fn cond_literal(list<signed> ks) → string ∪ none {
         if ks.length() ≺ 2 or hir.head_sym(self.ctx.tree, ks[1]) ≢ "bool" then return null
 
-        let list<int> bks ← sexp.kids_of(self.ctx.tree, ks[1])
+        let list<signed> bks ← sexp.kids_of(self.ctx.tree, ks[1])
         return when hir.parse_bool_atom(self.ctx.tree, bks[1]) then "1 = 1" else "1 = 0"
     }
 
-    fn cond_unary(list<int> ks) → string ∪ none {
+    fn cond_unary(list<signed> ks) → string ∪ none {
         if ks.length() ≺ 3 or (sexp.text(self.ctx.tree, ks[1])) ≢ "not" then return null
 
         let string inner ← self.cond(ks[2])
         return when self.has_err() then "" else state.negate(inner)
     }
 
-    fn cond(int expr_node) → string {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn cond(signed expr_node) → string {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
         if k ≺ 0 then return ""
 
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         switch tag {
             case "literal" {
@@ -1736,7 +1736,7 @@ class Lower {
         return self.cond_other(expr, tag)
     }
 
-    fn cond_path(int def_id) → string {
+    fn cond_path(signed def_id) → string {
         let state.ConstEntry ∪ none copt ← self.ctx.consts.get("§"(def_id))
 
         if copt ⊭ none {
@@ -1755,7 +1755,7 @@ class Lower {
         return ""
     }
 
-    fn cond_other(int expr, string tag) → string {
+    fn cond_other(signed expr, string tag) → string {
         if tag ≡ "field" {
             let state.NameCell nc ← self.lower_field(expr)
 
@@ -1804,11 +1804,11 @@ class Lower {
         }
     }
 
-    fn cond_binary(string op, int left, int right) → string {
+    fn cond_binary(string op, signed left, signed right) → string {
         if op ≡ "and" or op ≡ "or" then return self.cond_short_circuit(op, left, right)
 
         if self.is_nil_cmp_op(op) and (self.is_nil_literal(left) or self.is_nil_literal(right)) {
-            let int operand ← when self.is_nil_literal(right) then left else right
+            let signed operand ← when self.is_nil_literal(right) then left else right
             let state.OptPair opt ← self.optional_integer(operand)
 
             if self.has_err() then return ""
@@ -1820,12 +1820,12 @@ class Lower {
         return self.cond_relation(op, left, right)
     }
 
-    fn cond_short_circuit(string op, int left, int right) → string {
+    fn cond_short_circuit(string op, signed left, signed right) → string {
         let string l ← self.cond(left)
 
         if self.has_err() then return ""
 
-        let int mark ← self.u.lines.length()
+        let signed mark ← self.u.lines.length()
         let string r ← self.cond(right)
 
         if self.has_err() then return ""
@@ -1836,7 +1836,7 @@ class Lower {
 
         let list<string> pre ← self.u.split_lines_from(mark)
         let string fl ← self.u.flag()
-        let int start_v ← when op ≡ "and" then 0 else 1
+        let signed start_v ← when op ≡ "and" then 0 else 1
         let string decided ← when op ≡ "and" then l else state.negate(l)
         self.u.emit("MOVE § TO §"(start_v, fl))
         self.u.emit("IF §"(decided))
@@ -1875,7 +1875,7 @@ class Lower {
         return ""
     }
 
-    fn cond_enum_relation(string rel, int left, int right) → string {
+    fn cond_enum_relation(string rel, signed left, signed right) → string {
         if rel ≢ "=" and rel ≢ "NOT =" {
             self.u.fail_not_yet("ordering of enum values")
             return ""
@@ -1889,7 +1889,7 @@ class Lower {
         return when self.has_err() then "" else "(§ § §)"(l, rel, r)
     }
 
-    fn cond_relation_pair(types.Cell lc, types.Cell rc, string rel, int left, int right) → string {
+    fn cond_relation_pair(types.Cell lc, types.Cell rc, string rel, signed left, signed right) → string {
         if lc.kind ≡ types.CELL_DEC or rc.kind ≡ types.CELL_DEC {
             let string l ← self.dec(left)
 
@@ -1914,7 +1914,7 @@ class Lower {
         return when self.has_err() then "" else "(§ § §)"(l, rel, r)
     }
 
-    fn cond_relation(string op, int left, int right) → string {
+    fn cond_relation(string op, signed left, signed right) → string {
         let bool exact ← self.exact_expr(left) or self.exact_expr(right)
         let string rel ← self.relation_symbol(op)
 
@@ -1938,8 +1938,8 @@ class Lower {
             return when self.has_err() then "" else "(§ § 0)"(self.u.exact_order(l, r), rel)
         }
 
-        let int lty ← hir.expr_ty(self.ctx.tree, left)
-        let int rty ← hir.expr_ty(self.ctx.tree, right)
+        let signed lty ← hir.expr_ty(self.ctx.tree, left)
+        let signed rty ← hir.expr_ty(self.ctx.tree, right)
 
         if lty ≺ 0 or rty ≺ 0 {
             self.u.fail_unsupported("untyped comparison operand")
@@ -1964,7 +1964,7 @@ class Lower {
 
     # ----- Calls ----------------------------------------------------------
 
-    fn resolve_callee_info(list<int> ks) → state.FnInfo ∪ none {
+    fn resolve_callee_info(list<signed> ks) → state.FnInfo ∪ none {
         if ks.length() ≺ 5 {
             self.u.fail_not_yet("call")
             return null
@@ -1975,14 +1975,14 @@ class Lower {
             return null
         }
 
-        let int ck ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, ks[1]))
+        let signed ck ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, ks[1]))
 
         if ck ≺ 0 or hir.head_sym(self.ctx.tree, ck) ≢ "path" {
             self.u.fail_not_yet("indirect call")
             return null
         }
 
-        let int cdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, ck)[1])
+        let signed cdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, ck)[1])
         let state.FnInfo ∪ none iopt ← self.ctx.funcs.get("§"(cdef))
 
         if iopt ⊨ none {
@@ -1993,15 +1993,15 @@ class Lower {
         return iopt
     }
 
-    fn lower_call(int expr_node) → state.CallResult {
+    fn lower_call(signed expr_node) → state.CallResult {
         let state.CallResult blank ← state.CallResult { temp ← "", cell ← types.cell_simple(types.CELL_VOID), has_presence ← false, presence ← "" }
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr_node))
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr_node))
         let state.FnInfo ∪ none iopt ← self.resolve_callee_info(ks)
 
         if iopt ⊨ none then return blank
 
         let state.FnInfo info ↤ iopt
-        let list<int> arg_kids ← hir.kids_or_empty(self.ctx.tree, ks[3])
+        let list<signed> arg_kids ← hir.kids_or_empty(self.ctx.tree, ks[3])
 
         if arg_kids.length() - 1 ≢ info.params.length() {
             self.u.fail_not_yet("call with omitted arguments")
@@ -2009,7 +2009,7 @@ class Lower {
         }
 
         mut list<string> passed ← []
-        mut int aidx ← 0
+        mut signed aidx ← 0
         mut bool first ← true
 
         for from arg_kids let anode {
@@ -2039,8 +2039,8 @@ class Lower {
         return state.CallResult { temp ← res, cell ← info.ret, has_presence ← info.ret_has_option, presence ← pres }
     }
 
-    fn pass_call_arg(int anode, state.Slot slot, mut list<string> passed) → void {
-        let list<int> aks ← hir.kids_or_empty(self.ctx.tree, anode)
+    fn pass_call_arg(signed anode, state.Slot slot, mut list<string> passed) → void {
+        let list<signed> aks ← hir.kids_or_empty(self.ctx.tree, anode)
 
         if aks.length() ≺ 5 then return
 
@@ -2049,14 +2049,14 @@ class Lower {
             return
         }
 
-        let int aexpr ← aks[4]
+        let signed aexpr ← aks[4]
 
         if slot.kind ≡ state.SLOT_CELL {
-            let int stripped ← hir.strip(self.ctx.tree, aexpr)
-            let int sk ← hir.expr_kind(self.ctx.tree, stripped)
+            let signed stripped ← hir.strip(self.ctx.tree, aexpr)
+            let signed sk ← hir.expr_kind(self.ctx.tree, stripped)
 
             if sk ≽ 0 and hir.head_sym(self.ctx.tree, sk) ≡ "path" {
-                let int vdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, sk)[1])
+                let signed vdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, sk)[1])
                 let state.Var ∪ none vopt ← self.u.vars.get("§"(vdef))
 
                 if vopt ⊭ none {
@@ -2088,23 +2088,23 @@ class Lower {
         }
     }
 
-    fn is_extremum_reduction(int expr) → bool {
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn is_extremum_reduction(signed expr) → bool {
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
         if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "reduction" then return false
 
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
         let string op ← hir.head_sym(self.ctx.tree, ks[1])
         return op ≡ "max" or op ≡ "min" or op ≡ "first"
     }
 
-    fn pass_option_arg(int val, types.Cell cell, mut list<string> passed) → void {
+    fn pass_option_arg(signed val, types.Cell cell, mut list<string> passed) → void {
         let string payload ← self.u.arg_temp(cell)
 
         if self.has_err() then return
 
         let string pres_arg ← self.u.flag()
-        let int vty ← hir.expr_ty(self.ctx.tree, val)
+        let signed vty ← hir.expr_ty(self.ctx.tree, val)
         let bool has_opt_ty ← vty ≽ 0 and self.opt_int_cell(vty) ⊭ none
 
         if has_opt_ty or self.is_nil_literal(val) or self.is_extremum_reduction(val) {
@@ -2131,7 +2131,7 @@ class Lower {
 
     # ----- Decimal (`d64`) ------------------------------------------------
 
-    fn dec_field_or_call(int expr, string tag) → string {
+    fn dec_field_or_call(signed expr, string tag) → string {
         if tag ≡ "field" {
             let state.NameCell nc ← self.lower_field(expr)
 
@@ -2147,14 +2147,14 @@ class Lower {
         return when cr.cell.kind ≡ types.CELL_DEC and ¬cr.has_presence then cr.temp else self.dec_operand(expr)
     }
 
-    fn dec(int expr_node) → string {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn dec(signed expr_node) → string {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
         if k ≺ 0 then return ""
 
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         switch tag {
             case "literal" { return self.dec_literal(ks[1]) }
@@ -2178,9 +2178,9 @@ class Lower {
         }
     }
 
-    fn dec_literal(int lnode) → string {
+    fn dec_literal(signed lnode) → string {
         let string ltag ← hir.head_sym(self.ctx.tree, lnode)
-        let list<int> lks ← hir.kids_or_empty(self.ctx.tree, lnode)
+        let list<signed> lks ← hir.kids_or_empty(self.ctx.tree, lnode)
 
         if ltag ≡ "float-text" and lks.length() ≽ 3 {
             let string txt ← hir.unquote_string(self.ctx.tree, lks[2])
@@ -2199,7 +2199,7 @@ class Lower {
         return ""
     }
 
-    fn dec_binary(string op, int left, int right) → string {
+    fn dec_binary(string op, signed left, signed right) → string {
         if op ≡ "add" or op ≡ "sub" or op ≡ "mul" {
             let string l ← self.dec(left)
 
@@ -2221,7 +2221,7 @@ class Lower {
         return ""
     }
 
-    fn dec_path(int expr, int def_id) → string {
+    fn dec_path(signed expr, signed def_id) → string {
         let state.ConstEntry ∪ none copt ← self.ctx.consts.get("§"(def_id))
 
         if copt ⊭ none {
@@ -2239,8 +2239,8 @@ class Lower {
         return self.dec_operand(expr)
     }
 
-    fn dec_operand(int expr) → string {
-        let int ty ← hir.expr_ty(self.ctx.tree, expr)
+    fn dec_operand(signed expr) → string {
+        let signed ty ← hir.expr_ty(self.ctx.tree, expr)
 
         if ty ≽ 0 and self.cell_of_ty(ty).is_int() then return self.arith(expr)
 
@@ -2248,7 +2248,7 @@ class Lower {
         return ""
     }
 
-    fn dec_store(string dest, int expr) → void {
+    fn dec_store(string dest, signed expr) → void {
         let string val ← self.dec(expr)
 
         if self.has_err() then return
@@ -2263,7 +2263,7 @@ class Lower {
         self.u.emit("MOVE § TO §"(wide_d, dest))
     }
 
-    fn dec_display(int expr) → string {
+    fn dec_display(signed expr) → string {
         if ¬state.shows_exactly(self.ctx.tree, expr) {
             self.u.fail_not_yet("print of an unrounded decimal product")
             return ""
@@ -2282,7 +2282,7 @@ class Lower {
         }
 
         self.u.text_n ← self.u.text_n + 1
-        let int id ← self.u.text_n
+        let signed id ← self.u.text_n
         let string edit ← "DE-§"(id)
         let string txt ← "DT-§"(id)
         let string len_v ← "DL-§"(id)
@@ -2299,11 +2299,11 @@ class Lower {
 
     # ----- Enums ----------------------------------------------------------
 
-    fn enum_path_operand(int def_id) → string {
-        let int ∪ none idx ← self.ctx.enum_variants.get("§"(def_id))
+    fn enum_path_operand(signed def_id) → string {
+        let signed ∪ none idx ← self.ctx.enum_variants.get("§"(def_id))
 
         if idx ⊭ none {
-            let int v ↤ idx
+            let signed v ↤ idx
             return "§"(v)
         }
 
@@ -2317,11 +2317,11 @@ class Lower {
         return ""
     }
 
-    fn enum_operand(int expr_node) → string {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn enum_operand(signed expr_node) → string {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
         if tag ≡ "path" and ks.length() ≽ 2 then return self.enum_path_operand(hir.decode_def_id(self.ctx.tree, ks[1]))
 
@@ -2351,7 +2351,7 @@ class Lower {
         return ""
     }
 
-    fn enum_display(int expr, int enum_def) → string {
+    fn enum_display(signed expr, signed enum_def) → string {
         let string val ← self.enum_operand(expr)
 
         if self.has_err() then return ""
@@ -2365,11 +2365,11 @@ class Lower {
 
         let state.EnumInfo info ↤ iopt
         mut list<string> labels ← []
-        mut int max_w ← 1
+        mut signed max_w ← 1
 
         for from info.variants let vname {
             let string lbl ← "§.§"(info.name, vname)
-            let int cw ← hir.char_count(lbl)
+            let signed cw ← hir.char_count(lbl)
 
             if cw ≻ max_w {
                 max_w ← cw
@@ -2381,7 +2381,7 @@ class Lower {
         let string word ← self.u.sized_text_temp(max_w)
         self.u.emit("EVALUATE §"(val))
         self.u.indent ← self.u.indent + 1
-        mut int idx ← 0
+        mut signed idx ← 0
 
         for from labels let lbl {
             let string ∪ none q ← state.quote_text(lbl)
@@ -2403,7 +2403,7 @@ class Lower {
 
     # ----- Records --------------------------------------------------------
 
-    fn group_items(string group, int def_id) → GroupDeclResult {
+    fn group_items(string group, signed def_id) → GroupDeclResult {
         let list<state.RecordFieldDef> ∪ none dopt ← self.ctx.records.get("§"(def_id))
 
         if dopt ⊨ none {
@@ -2434,7 +2434,7 @@ class Lower {
         return GroupDeclResult { lines ← lines, fields ← fields }
     }
 
-    fn declare_record(int local_def, string raw, int struct_def) → string {
+    fn declare_record(signed local_def, string raw, signed struct_def) → string {
         let string group ← self.mint_word("V", raw)
 
         if self.has_err() then return ""
@@ -2448,7 +2448,7 @@ class Lower {
         return group
     }
 
-    fn record_param(int pdef, string raw, int struct_def) → RecordParamResult {
+    fn record_param(signed pdef, string raw, signed struct_def) → RecordParamResult {
         let string link ← self.mint_word("P", raw)
 
         if self.has_err() then return RecordParamResult { linkage_name ← "", lines ← [] }
@@ -2465,16 +2465,16 @@ class Lower {
         return RecordParamResult { linkage_name ← link, lines ← gd.lines }
     }
 
-    fn record_argument(int arg_expr, int struct_def) → string {
-        let int stripped ← hir.strip(self.ctx.tree, arg_expr)
-        let int k ← hir.expr_kind(self.ctx.tree, stripped)
+    fn record_argument(signed arg_expr, signed struct_def) → string {
+        let signed stripped ← hir.strip(self.ctx.tree, arg_expr)
+        let signed k ← hir.expr_kind(self.ctx.tree, stripped)
 
         if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "path" {
             self.u.fail_not_yet("struct argument other than a record local")
             return ""
         }
 
-        let int ldef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, k)[1])
+        let signed ldef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, k)[1])
         let state.RecordInstance ∪ none ropt ← self.u.records.get("§"(ldef))
 
         if ropt ⊭ none {
@@ -2487,12 +2487,12 @@ class Lower {
         return ""
     }
 
-    fn try_record_copy_init(int local_def, string raw, int struct_def, bool is_copy, int stripped) → bool {
-        let int k ← hir.expr_kind(self.ctx.tree, stripped)
+    fn try_record_copy_init(signed local_def, string raw, signed struct_def, bool is_copy, signed stripped) → bool {
+        let signed k ← hir.expr_kind(self.ctx.tree, stripped)
 
         if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "path" then return false
 
-        let int sdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, k)[1])
+        let signed sdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, k)[1])
         let state.RecordInstance ∪ none sopt ← self.u.records.get("§"(sdef))
 
         if sopt ⊨ none then return false
@@ -2519,8 +2519,8 @@ class Lower {
         return true
     }
 
-    fn record_local(int local_def, string raw, int struct_def, bool is_copy, int init_expr) → void {
-        let int stripped ← hir.strip(self.ctx.tree, init_expr)
+    fn record_local(signed local_def, string raw, signed struct_def, bool is_copy, signed init_expr) → void {
+        let signed stripped ← hir.strip(self.ctx.tree, init_expr)
 
         if self.try_record_copy_init(local_def, raw, struct_def, is_copy, stripped) then return
 
@@ -2598,14 +2598,14 @@ class Lower {
         return stores
     }
 
-    fn record_construction(int init_expr) → RecordConstruction {
+    fn record_construction(signed init_expr) → RecordConstruction {
         let RecordConstruction blank ← RecordConstruction { def_id ← -1, entries ← [] }
-        let int k ← hir.expr_kind(self.ctx.tree, init_expr)
+        let signed k ← hir.expr_kind(self.ctx.tree, init_expr)
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
         if tag ≡ "struct-literal" and ks.length() ≽ 3 {
-            let int def_id ← hir.decode_def_id(self.ctx.tree, ks[1])
+            let signed def_id ← hir.decode_def_id(self.ctx.tree, ks[1])
             mut list<RecordFieldEntry> entries ← []
             mut bool first ← true
 
@@ -2615,7 +2615,7 @@ class Lower {
                     continue
                 }
 
-                let list<int> fks ← hir.kids_or_empty(self.ctx.tree, fnode)
+                let list<signed> fks ← hir.kids_or_empty(self.ctx.tree, fnode)
 
                 if fks.length() ≽ 3 {
                     entries.append(RecordFieldEntry { name ← hir.unquote_string(self.ctx.tree, fks[1]), expr_node ← fks[2] })
@@ -2633,16 +2633,16 @@ class Lower {
         return blank
     }
 
-    fn ascribe_construction(int target_ty, int entries_node) → RecordConstruction {
+    fn ascribe_construction(signed target_ty, signed entries_node) → RecordConstruction {
         let RecordConstruction blank ← RecordConstruction { def_id ← -1, entries ← [] }
-        let int cur ← types.peel_alias(self.ctx.tree, self.ctx.type_nodes, target_ty)
+        let signed cur ← types.peel_alias(self.ctx.tree, self.ctx.type_nodes, target_ty)
 
         if cur ≺ 0 or hir.head_sym(self.ctx.tree, self.ctx.type_nodes[cur]) ≢ "struct" {
             self.u.fail_unsupported("construction of a non-struct")
             return blank
         }
 
-        let int def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, self.ctx.type_nodes[cur])[1])
+        let signed def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, self.ctx.type_nodes[cur])[1])
         mut list<RecordFieldEntry> entries ← []
         mut bool first ← true
 
@@ -2652,7 +2652,7 @@ class Lower {
                 continue
             }
 
-            let list<int> eks ← hir.kids_or_empty(self.ctx.tree, enode)
+            let list<signed> eks ← hir.kids_or_empty(self.ctx.tree, enode)
 
             if eks.length() ≺ 3 then continue
 
@@ -2668,26 +2668,26 @@ class Lower {
                 return blank
             }
 
-            let list<int> iks ← sexp.kids_of(self.ctx.tree, eks[1])
+            let list<signed> iks ← sexp.kids_of(self.ctx.tree, eks[1])
             entries.append(RecordFieldEntry { name ← hir.unquote_string(self.ctx.tree, iks[1]), expr_node ← eks[2] })
         }
 
         return RecordConstruction { def_id ← def_id, entries ← entries }
     }
 
-    fn try_field(int expr_node) → state.NameCell ∪ none {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+    fn try_field(signed expr_node) → state.NameCell ∪ none {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
         if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "field" then return null
 
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
-        let int base ← hir.strip(self.ctx.tree, ks[1])
-        let int bk ← hir.expr_kind(self.ctx.tree, base)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
+        let signed base ← hir.strip(self.ctx.tree, ks[1])
+        let signed bk ← hir.expr_kind(self.ctx.tree, base)
 
         if bk ≺ 0 or hir.head_sym(self.ctx.tree, bk) ≢ "path" then return null
 
-        let int def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, bk)[1])
+        let signed def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, bk)[1])
         let state.RecordInstance ∪ none ropt ← self.u.records.get("§"(def_id))
 
         if ropt ⊨ none then return null
@@ -2702,26 +2702,26 @@ class Lower {
         return state.NameCell { name ← fw.word, cell ← fw.cell }
     }
 
-    fn lower_field(int expr_node) → state.NameCell {
+    fn lower_field(signed expr_node) → state.NameCell {
         let state.NameCell blank ← state.NameCell { name ← "", cell ← types.cell_simple(types.CELL_VOID) }
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
 
         if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "field" {
             self.u.fail_not_yet("field access")
             return blank
         }
 
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
-        let int base ← hir.strip(self.ctx.tree, ks[1])
-        let int bk ← hir.expr_kind(self.ctx.tree, base)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
+        let signed base ← hir.strip(self.ctx.tree, ks[1])
+        let signed bk ← hir.expr_kind(self.ctx.tree, base)
 
         if bk ≺ 0 or hir.head_sym(self.ctx.tree, bk) ≢ "path" {
             self.u.fail_not_yet("field of something other than a record local")
             return blank
         }
 
-        let int def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, bk)[1])
+        let signed def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, bk)[1])
         let state.RecordInstance ∪ none ropt ← self.u.records.get("§"(def_id))
 
         if ropt ⊨ none {
@@ -2744,15 +2744,15 @@ class Lower {
 
     # ----- Text & Print ---------------------------------------------------
 
-    fn sink_target_kind(int target) → string {
-        let int tk ← hir.expr_kind(self.ctx.tree, target)
+    fn sink_target_kind(signed target) → string {
+        let signed tk ← hir.expr_kind(self.ctx.tree, target)
 
         if tk ≺ 0 or hir.head_sym(self.ctx.tree, tk) ≢ "field" {
             self.u.fail_not_yet("sink target other than console output")
             return ""
         }
 
-        let list<int> tks ← sexp.kids_of(self.ctx.tree, tk)
+        let list<signed> tks ← sexp.kids_of(self.ctx.tree, tk)
 
         if tks.length() ≺ 3 then {
             self.u.fail_not_yet("malformed console sink")
@@ -2767,7 +2767,7 @@ class Lower {
         return ""
     }
 
-    fn lower_sink(list<int> ks) → void {
+    fn lower_sink(list<signed> ks) → void {
         if ks.length() ≺ 3 then {
             self.u.fail_not_yet("malformed console sink")
             return
@@ -2778,9 +2778,9 @@ class Lower {
         if self.has_err() then return
 
         let string upon ← when route ≡ "err" then " UPON SYSERR" else ""
-        let int payload ← ks[2]
-        let int pk ← hir.expr_kind(self.ctx.tree, payload)
-        let list<int> pks ← hir.kids_or_empty(self.ctx.tree, pk)
+        let signed payload ← ks[2]
+        let signed pk ← hir.expr_kind(self.ctx.tree, payload)
+        let list<signed> pks ← hir.kids_or_empty(self.ctx.tree, pk)
 
         if pk ≽ 0 and hir.head_sym(self.ctx.tree, pk) ≡ "format-call" {
             self.lower_sink_format(pks, upon)
@@ -2790,7 +2790,7 @@ class Lower {
         self.lower_sink_value(payload, upon)
     }
 
-    fn lower_sink_format(list<int> pks, string upon) → void {
+    fn lower_sink_format(list<signed> pks, string upon) → void {
         if pks.length() ≺ 3 {
             self.u.fail_not_yet("malformed console format sink")
             return
@@ -2818,7 +2818,7 @@ class Lower {
         }
     }
 
-    fn lower_sink_value(int payload, string upon) → void {
+    fn lower_sink_value(signed payload, string upon) → void {
         if self.is_text_literal(payload) {
             let string raw ← self.text_literal_value(payload)
 
@@ -2860,23 +2860,23 @@ class Lower {
         self.u.emit("DISPLAY §§ WITH NO ADVANCING"(line.join(" "), upon))
     }
 
-    fn is_text_literal(int expr_node) → bool {
-        let int k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
+    fn is_text_literal(signed expr_node) → bool {
+        let signed k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
 
         if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" then return false
 
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
         return ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "string"
     }
 
-    fn text_literal_value(int expr_node) → string {
-        let int k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
-        let list<int> sks ← hir.kids_or_empty(self.ctx.tree, ks[1])
+    fn text_literal_value(signed expr_node) → string {
+        let signed k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
+        let list<signed> sks ← hir.kids_or_empty(self.ctx.tree, ks[1])
         return when sks.length() ≽ 2 then hir.unquote_string(self.ctx.tree, sks[1]) else ""
     }
 
-    fn check_print_line_sharing(list<int> aks) → bool {
+    fn check_print_line_sharing(list<signed> aks) → bool {
         if aks.length() ≼ 2 then return true
 
         mut bool first ← true
@@ -2887,7 +2887,7 @@ class Lower {
                 continue
             }
 
-            let int aty ← hir.expr_ty(self.ctx.tree, arg)
+            let signed aty ← hir.expr_ty(self.ctx.tree, arg)
 
             if aty ≺ 0 or ¬types.shares_a_line(self.ctx.tree, self.ctx.type_nodes, aty) {
                 self.u.fail_not_yet("print of a sized integer or enum beside other values")
@@ -2898,12 +2898,12 @@ class Lower {
         return true
     }
 
-    fn lower_print(string kind, int args_node) → void {
+    fn lower_print(string kind, signed args_node) → void {
         # In Faber, both `print` and `write` emit a trailing newline to stdout
         # (non-advancing output uses `console.write_partial`), while `debug`
         # and `warn` route to stderr (`UPON SYSERR`).
         let string upon ← when kind ≡ "debug" or kind ≡ "warn" then " UPON SYSERR" else ""
-        let list<int> aks ← hir.kids_or_empty(self.ctx.tree, args_node)
+        let list<signed> aks ← hir.kids_or_empty(self.ctx.tree, args_node)
 
         if aks.length() ≼ 1 {
             self.u.fail_not_yet("print without arguments")
@@ -2913,7 +2913,7 @@ class Lower {
         if ¬self.check_print_line_sharing(aks) then return
 
         mut list<string> pieces ← []
-        mut int idx ← 0
+        mut signed idx ← 0
         mut bool first ← true
 
         for from aks let arg {
@@ -2938,7 +2938,7 @@ class Lower {
 
     fn emit_display_lines(list<string> pieces, string upon) → void {
         mut list<string> line ← []
-        mut int width ← 0
+        mut signed width ← 0
 
         for from pieces let piece {
             if width ≻ 0 and width + piece.length() ≻ state.MAX_DISPLAY {
@@ -2954,8 +2954,8 @@ class Lower {
         self.u.emit("DISPLAY §§"(line.join(" "), upon))
     }
 
-    fn display_pieces(int arg, mut list<string> out) → void {
-        let int ty ← hir.expr_ty(self.ctx.tree, arg)
+    fn display_pieces(signed arg, mut list<string> out) → void {
+        let signed ty ← hir.expr_ty(self.ctx.tree, arg)
 
         if self.exact_expr(arg) and ty ≽ 0 and self.cell_of_ty(ty).is_int() {
             let string disp ← self.exact_display(arg)
@@ -2990,7 +2990,7 @@ class Lower {
         self.display_cell(arg, cell, mut out)
     }
 
-    fn display_optional(int arg, types.Cell oc, mut list<string> out) → void {
+    fn display_optional(signed arg, types.Cell oc, mut list<string> out) → void {
         if oc.is_err() {
             self.u.fail_cell(oc)
             return
@@ -3002,7 +3002,7 @@ class Lower {
         if self.has_err() then return
 
         let string edit ← self.u.edit_temp()
-        let int nlen ← hir.char_count(none_tok)
+        let signed nlen ← hir.char_count(none_tok)
         let string word ← self.u.sized_text_temp(when nlen ≻ 21 then nlen else 21)
         let string ∪ none qopt ← state.quote_text(none_tok)
 
@@ -3025,11 +3025,11 @@ class Lower {
         out.append("FUNCTION TRIM (§)"(word))
     }
 
-    fn display_text_cell(int arg, mut list<string> out) → void {
-        let int k ← hir.expr_kind(self.ctx.tree, arg)
+    fn display_text_cell(signed arg, mut list<string> out) → void {
+        let signed k ← hir.expr_kind(self.ctx.tree, arg)
 
         if k ≽ 0 and hir.head_sym(self.ctx.tree, k) ≡ "format-call" {
-            let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+            let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
             self.template_pieces(hir.unquote_string(self.ctx.tree, ks[1]), ks[2], mut out)
             return
         }
@@ -3041,20 +3041,20 @@ class Lower {
         }
     }
 
-    fn display_bool_cell(int arg, mut list<string> out) → void {
+    fn display_bool_cell(signed arg, mut list<string> out) → void {
         let string test ← self.cond(arg)
 
         if self.has_err() then return
 
         let string yes ← self.ctx.display.true_tok
         let string no ← self.ctx.display.false_tok
-        let int w ← when yes.length() ≻ no.length() then yes.length() else no.length()
+        let signed w ← when yes.length() ≻ no.length() then yes.length() else no.length()
         let string word ← self.u.sized_text_temp(w)
         self.u.emit(«IF § MOVE "§" TO § ELSE MOVE "§" TO § END-IF»(test, yes, word, no, word))
         out.append("FUNCTION TRIM (§)"(word))
     }
 
-    fn display_cell(int arg, types.Cell cell, mut list<string> out) → void {
+    fn display_cell(signed arg, types.Cell cell, mut list<string> out) → void {
         if cell.kind ≡ types.CELL_TEXT {
             self.display_text_cell(arg, mut out)
         }
@@ -3104,15 +3104,15 @@ class Lower {
         out.append(quoted)
     }
 
-    fn read_slot_index(list<b8> bytes, mut int pos, mut int next_slot) → int {
-        let int n ← bytes.length()
-        mut int slot_idx ← 0
+    fn read_slot_index(list<b8> bytes, mut signed pos, mut signed next_slot) → signed {
+        let signed n ← bytes.length()
+        mut signed slot_idx ← 0
         mut bool has_digits ← false
 
         for ∞ {
             if pos ≽ n then break
 
-            let int d ← (bytes[pos] ↦ u8) ↦ int
+            let signed d ← (bytes[pos] ↦ u8) ↦ signed
 
             if d ≺ 48 or d ≻ 57 then break
 
@@ -3129,34 +3129,34 @@ class Lower {
         return slot_idx
     }
 
-    fn template_pieces(string raw, int args_node, mut list<string> out) → void {
+    fn template_pieces(string raw, signed args_node, mut list<string> out) → void {
         if raw.contains("\\") {
             self.u.fail_not_yet("escape sequence in a format template (the runner prints it undecoded)")
             return
         }
 
-        let list<int> all_args ← hir.kids_or_empty(self.ctx.tree, args_node)
-        let int argc ← when all_args.length() ≻ 1 then all_args.length() - 1 else 0
+        let list<signed> all_args ← hir.kids_or_empty(self.ctx.tree, args_node)
+        let signed argc ← when all_args.length() ≻ 1 then all_args.length() - 1 else 0
         mut map<string, list<string>> cached ← {}
         let list<b8> bytes ← text.encode(raw)
-        let int n ← bytes.length()
+        let signed n ← bytes.length()
         mut list<b8> lit ← []
-        mut int pos ← 0
-        mut int next_slot ← 0
+        mut signed pos ← 0
+        mut signed next_slot ← 0
 
         for ∞ {
             if pos ≽ n then break
 
-            let int b ← (bytes[pos] ↦ u8) ↦ int
+            let signed b ← (bytes[pos] ↦ u8) ↦ signed
 
-            if b ≡ 0xC2 and pos + 1 ≺ n and ((bytes[pos + 1] ↦ u8) ↦ int) ≡ 0xA7 {
+            if b ≡ 0xC2 and pos + 1 ≺ n and ((bytes[pos + 1] ↦ u8) ↦ signed) ≡ 0xA7 {
                 self.emit_literal_chunk(lit, mut out)
 
                 if self.has_err() then return
 
                 lit ← []
                 pos ← pos + 2
-                let int slot_idx ← self.read_slot_index(bytes, mut pos, mut next_slot)
+                let signed slot_idx ← self.read_slot_index(bytes, mut pos, mut next_slot)
 
                 if slot_idx ≽ argc {
                     self.u.fail_unsupported("format slot without an argument")
@@ -3176,7 +3176,7 @@ class Lower {
         self.emit_literal_chunk(lit, mut out)
     }
 
-    fn append_template_slot(int slot_idx, int arg_expr, mut map<string, list<string>> cached, mut list<string> out) → void {
+    fn append_template_slot(signed slot_idx, signed arg_expr, mut map<string, list<string>> cached, mut list<string> out) → void {
         let string skey ← "§"(slot_idx)
         let list<string> ∪ none prev ← cached.get(skey)
 
@@ -3202,21 +3202,21 @@ class Lower {
         cached[skey] ← piece
     }
 
-    fn text_symbol(int arg) → string ∪ none {
-        let int k ← hir.expr_kind(self.ctx.tree, arg)
+    fn text_symbol(signed arg) → string ∪ none {
+        let signed k ← hir.expr_kind(self.ctx.tree, arg)
 
         if k ≺ 0 then return null
 
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.ctx.tree, k)
 
         if tag ≡ "literal" and ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "string" {
-            let list<int> sks ← sexp.kids_of(self.ctx.tree, ks[1])
+            let list<signed> sks ← sexp.kids_of(self.ctx.tree, ks[1])
             return hir.unquote_string(self.ctx.tree, sks[1])
         }
 
         if tag ≡ "path" and ks.length() ≽ 2 {
-            let int def_id ← hir.decode_def_id(self.ctx.tree, ks[1])
+            let signed def_id ← hir.decode_def_id(self.ctx.tree, ks[1])
             let string dkey ← "§"(def_id)
             let string ∪ none loc ← self.u.texts.get(dkey)
 
@@ -3234,7 +3234,7 @@ class Lower {
         return null
     }
 
-    fn text_piece(int arg) → string {
+    fn text_piece(signed arg) → string {
         let string ∪ none sym ← self.text_symbol(arg)
 
         if sym ⊨ none {
@@ -3257,7 +3257,7 @@ class Lower {
 
     # ----- Wide Exact 128-bit Values & Ranges -----------------------------
 
-    fn exact_unary(int expr, list<int> ks) → string {
+    fn exact_unary(signed expr, list<signed> ks) → string {
         if ks.length() ≽ 3 and (sexp.text(self.ctx.tree, ks[1])) ≡ "neg" {
             let string zero ← self.u.exact_literal(0 ↦ i128)
             let string operand ← self.exact_value(ks[2])
@@ -3268,17 +3268,17 @@ class Lower {
         return ""
     }
 
-    fn exact_value(int expr_node) → string {
-        let int expr ← hir.strip(self.ctx.tree, expr_node)
+    fn exact_value(signed expr_node) → string {
+        let signed expr ← hir.strip(self.ctx.tree, expr_node)
 
         if ¬self.exact_expr(expr) {
             let string val ← self.arith(expr)
             return when self.has_err() then "" else self.u.exact_import(val)
         }
 
-        let int k ← hir.expr_kind(self.ctx.tree, expr)
+        let signed k ← hir.expr_kind(self.ctx.tree, expr)
         let string tag ← hir.head_sym(self.ctx.tree, k)
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
         switch tag {
             case "reduction" { return self.range_reduction(expr) }
@@ -3294,7 +3294,7 @@ class Lower {
         }
     }
 
-    fn exact_path(int expr, int def_id) → string {
+    fn exact_path(signed expr, signed def_id) → string {
         let state.NameCell nc ← self.var_of(def_id)
 
         if self.has_err() then return ""
@@ -3309,9 +3309,9 @@ class Lower {
         return res
     }
 
-    fn exact_literal_expr(int expr, int lnode) → string {
+    fn exact_literal_expr(signed expr, signed lnode) → string {
         let string ltag ← hir.head_sym(self.ctx.tree, lnode)
-        let list<int> lks ← hir.kids_or_empty(self.ctx.tree, lnode)
+        let list<signed> lks ← hir.kids_or_empty(self.ctx.tree, lnode)
 
         if ltag ≡ "int" and lks.length() ≽ 2 {
             let i128 ∪ none val ← hir.parse_i128_str(sexp.text(self.ctx.tree, lks[1]))
@@ -3338,8 +3338,8 @@ class Lower {
         return ""
     }
 
-    fn exact_binary(int expr, string op, int lnode, int rnode) → string {
-        mut int code ← 0
+    fn exact_binary(signed expr, string op, signed lnode, signed rnode) → string {
+        mut signed code ← 0
 
         if op ≡ "add" {
             code ← wide.WIDE_OP_ADD
@@ -3366,7 +3366,7 @@ class Lower {
         return self.u.exact_op(code, l, r)
     }
 
-    fn exact_display(int expr) → string {
+    fn exact_display(signed expr) → string {
         let string val ← self.exact_value(expr)
 
         if self.has_err() then return ""
@@ -3387,7 +3387,7 @@ class Lower {
         return "FUNCTION TRIM(§)"(buf)
     }
 
-    fn exact_range_entry(int start, int end_e, int step_e, bool inclusive, bool descending) → state.ExactRange {
+    fn exact_range_entry(signed start, signed end_e, signed step_e, bool inclusive, bool descending) → state.ExactRange {
         let state.ExactRange blank ← state.ExactRange { cursor ← "", end_var ← "", step ← "", past ← "", first ← "" }
         let string start_v ← self.exact_value(start)
 
@@ -3444,7 +3444,7 @@ class Lower {
 
     # ----- Range Loops & Guards -------------------------------------------
 
-    fn emit_guarded_loop_stmts(list<int> sks, int pend, int stmt_count, int guard_node, int filter_node, int tail_expr) → void {
+    fn emit_guarded_loop_stmts(list<signed> sks, signed pend, signed stmt_count, signed guard_node, signed filter_node, signed tail_expr) → void {
         for exclusive pend let idx {
             self.lower_statement(sks[idx + 1])
 
@@ -3465,17 +3465,17 @@ class Lower {
         }
     }
 
-    fn emit_guarded_loop_body(int body_block, int prelude_len, int guard_node, int filter_node) → void {
+    fn emit_guarded_loop_body(signed body_block, signed prelude_len, signed guard_node, signed filter_node) → void {
         if hir.is_nil(self.ctx.tree, guard_node) and hir.is_nil(self.ctx.tree, filter_node) {
             self.lower_nested(body_block)
             return
         }
 
-        let list<int> bks ← hir.kids_or_empty(self.ctx.tree, body_block)
-        let list<int> sks ← hir.kids_or_empty(self.ctx.tree, bks[1])
-        let int stmt_count ← when sks.length() ≻ 1 then sks.length() - 1 else 0
-        let int pend ← when prelude_len ≺ stmt_count then prelude_len else stmt_count
-        let int mark ← self.u.lines.length()
+        let list<signed> bks ← hir.kids_or_empty(self.ctx.tree, body_block)
+        let list<signed> sks ← hir.kids_or_empty(self.ctx.tree, bks[1])
+        let signed stmt_count ← when sks.length() ≻ 1 then sks.length() - 1 else 0
+        let signed pend ← when prelude_len ≺ stmt_count then prelude_len else stmt_count
+        let signed mark ← self.u.lines.length()
         self.u.indent ← self.u.indent + 1
         self.emit_guarded_loop_stmts(sks, pend, stmt_count, guard_node, filter_node, bks[2])
 
@@ -3486,8 +3486,8 @@ class Lower {
         self.u.indent ← self.u.indent - 1
     }
 
-    fn emit_loop_guard(int guard_node) → void {
-        let list<int> gks ← hir.kids_or_empty(self.ctx.tree, guard_node)
+    fn emit_loop_guard(signed guard_node) → void {
+        let list<signed> gks ← hir.kids_or_empty(self.ctx.tree, guard_node)
         let string pol ← sexp.text(self.ctx.tree, gks[1])
         self.u.begin_statement()
         let string test ← self.cond(gks[2])
@@ -3502,14 +3502,14 @@ class Lower {
         self.u.emit("END-IF")
     }
 
-    fn emit_loop_filter(int filter_node, list<int> sks, int pend, int stmt_count, int tail_expr) → void {
+    fn emit_loop_filter(signed filter_node, list<signed> sks, signed pend, signed stmt_count, signed tail_expr) → void {
         self.u.begin_statement()
         let string ftest ← self.cond(filter_node)
 
         if self.has_err() then return
 
         self.u.emit("IF §"(ftest))
-        let int fmark ← self.u.lines.length()
+        let signed fmark ← self.u.lines.length()
         self.u.indent ← self.u.indent + 1
         self.emit_loop_tail(sks, pend, stmt_count, tail_expr)
 
@@ -3521,7 +3521,7 @@ class Lower {
         self.u.emit("END-IF")
     }
 
-    fn emit_loop_tail(list<int> sks, int pend, int stmt_count, int tail_expr) → void {
+    fn emit_loop_tail(list<signed> sks, signed pend, signed stmt_count, signed tail_expr) → void {
         for range pend ‥ stmt_count let idx {
             self.lower_statement(sks[idx + 1])
 
@@ -3534,15 +3534,15 @@ class Lower {
         }
     }
 
-    fn range_cell(int iter_expr) → types.Cell {
-        let int ity ← hir.expr_ty(self.ctx.tree, iter_expr)
+    fn range_cell(signed iter_expr) → types.Cell {
+        let signed ity ← hir.expr_ty(self.ctx.tree, iter_expr)
 
         if ity ≺ 0 {
             self.u.fail_unsupported("untyped range")
             return types.cell_simple(types.CELL_VOID)
         }
 
-        let int bty ← types.range_bound_ty(self.ctx.tree, self.ctx.type_nodes, ity)
+        let signed bty ← types.range_bound_ty(self.ctx.tree, self.ctx.type_nodes, ity)
 
         if bty ≺ 0 {
             self.u.fail_not_yet("iteration over a non-range")
@@ -3564,7 +3564,7 @@ class Lower {
         return c
     }
 
-    fn range_descending(list<int> rks) → bool {
+    fn range_descending(list<signed> rks) → bool {
         if rks.length() ≺ 7 then {
             self.u.fail_not_yet("malformed range expression")
             return false
@@ -3573,7 +3573,7 @@ class Lower {
         return hir.parse_bool_atom(self.ctx.tree, rks[5])
     }
 
-    fn range_inclusive(list<int> rks) → bool {
+    fn range_inclusive(list<signed> rks) → bool {
         if rks.length() ≺ 7 then {
             self.u.fail_not_yet("malformed range expression")
             return false
@@ -3582,7 +3582,7 @@ class Lower {
         return sexp.text(self.ctx.tree, rks[6]) ≡ "inclusive"
     }
 
-    fn validate_range_for(list<int> ks) → int {
+    fn validate_range_for(list<signed> ks) → signed {
         if ks.length() ≺ 13 {
             self.u.fail_not_yet("iteration")
             return -1
@@ -3598,14 +3598,14 @@ class Lower {
             return -1
         }
 
-        let int ik ← hir.expr_kind(self.ctx.tree, ks[7])
+        let signed ik ← hir.expr_kind(self.ctx.tree, ks[7])
 
         if ik ≺ 0 or hir.head_sym(self.ctx.tree, ik) ≢ "range" {
             self.u.fail_not_yet("iteration over a collection")
             return -1
         }
 
-        let list<int> rks ← hir.kids_or_empty(self.ctx.tree, ik)
+        let list<signed> rks ← hir.kids_or_empty(self.ctx.tree, ik)
 
         if rks.length() ≺ 8 then {
             self.u.fail_not_yet("malformed range expression")
@@ -3615,8 +3615,8 @@ class Lower {
         return ik
     }
 
-    fn bind_range_var(list<int> ks, types.Cell cell, string counter, bool exact) → void {
-        let int bdef ← hir.decode_def_id(self.ctx.tree, ks[4])
+    fn bind_range_var(list<signed> ks, types.Cell cell, string counter, bool exact) → void {
+        let signed bdef ← hir.decode_def_id(self.ctx.tree, ks[4])
         let string bname ← self.mint_word("V", hir.unquote_string(self.ctx.tree, ks[5]))
 
         if self.has_err() then return
@@ -3649,7 +3649,7 @@ class Lower {
         self.u.indent ← self.u.indent - 1
     }
 
-    fn open_native_range_loop(list<int> rks, bool inclusive, bool implied, bool descending, mut string counter) → bool {
+    fn open_native_range_loop(list<signed> rks, bool inclusive, bool implied, bool descending, mut string counter) → bool {
         self.u.ranges_n ← self.u.ranges_n + 1
         counter ← "L-§"(self.u.ranges_n)
         self.u.declare(counter, "PIC S9(20)")
@@ -3669,16 +3669,16 @@ class Lower {
         return has_nonneg
     }
 
-    fn range_loop(int expr_node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr_node))
-        let int ik ← self.validate_range_for(ks)
+    fn range_loop(signed expr_node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr_node))
+        let signed ik ← self.validate_range_for(ks)
 
         if ik ≺ 0 then return
 
         self.range_loop_body(ks, ik)
     }
 
-    fn open_range_counter(list<int> rks, types.Cell cell, list<int> ks, bool exact, bool implied, bool descending, bool inclusive, mut string counter) → bool {
+    fn open_range_counter(list<signed> rks, types.Cell cell, list<signed> ks, bool exact, bool implied, bool descending, bool inclusive, mut string counter) → bool {
         mut bool has_nonneg ← false
 
         if exact {
@@ -3700,12 +3700,12 @@ class Lower {
         return has_nonneg
     }
 
-    fn range_loop_body(list<int> ks, int ik) → void {
+    fn range_loop_body(list<signed> ks, signed ik) → void {
         let types.Cell cell ← self.range_cell(ks[7])
 
         if self.has_err() then return
 
-        let list<int> rks ← sexp.kids_of(self.ctx.tree, ik)
+        let list<signed> rks ← sexp.kids_of(self.ctx.tree, ik)
         let bool implied ← hir.parse_bool_atom(self.ctx.tree, rks[4])
         let bool descending ← self.range_descending(rks)
         let bool inclusive ← self.range_inclusive(rks)
@@ -3732,7 +3732,7 @@ class Lower {
         }
     }
 
-    fn range_header(string counter, int start_e, int end_e, int step_e, bool inclusive, bool implied, bool descending) → state.RangeHeader {
+    fn range_header(string counter, signed start_e, signed end_e, signed step_e, bool inclusive, bool implied, bool descending) → state.RangeHeader {
         let string ∪ none clo ← hir.constant_int(self.ctx.tree, hir.strip(self.ctx.tree, start_e))
         let string ∪ none chi ← hir.constant_int(self.ctx.tree, hir.strip(self.ctx.tree, end_e))
 
@@ -3754,7 +3754,7 @@ class Lower {
         return self.dynamic_range_header(counter, start_e, end_e, step_e, inclusive, implied, descending)
     }
 
-    fn dynamic_range_header(string counter, int start_e, int end_e, int step_e, bool inclusive, bool implied, bool descending) → state.RangeHeader {
+    fn dynamic_range_header(string counter, signed start_e, signed end_e, signed step_e, bool inclusive, bool implied, bool descending) → state.RangeHeader {
         let state.RangeHeader blank ← state.RangeHeader { from_v ← "", until_v ← "", by_v ← "", has_guard ← false, guard_end ← "", length_end ← "" }
         let string low ← "§-LO"(counter)
         let string high ← "§-HI"(counter)
@@ -3797,8 +3797,8 @@ class Lower {
         return state.RangeHeader { from_v ← low, until_v ← past, by_v ← step, has_guard ← implied, guard_end ← high, length_end ← high }
     }
 
-    fn emit_range_step(string step, int step_e) → void {
-        let int sty ← hir.expr_ty(self.ctx.tree, step_e)
+    fn emit_range_step(string step, signed step_e) → void {
+        let signed sty ← hir.expr_ty(self.ctx.tree, step_e)
 
         if sty ≺ 0 {
             self.u.fail_unsupported("untyped range step")
@@ -3836,9 +3836,9 @@ class Lower {
 
     # ----- Lockstep Range Loops -------------------------------------------
 
-    fn range_lockstep_loop(int expr_node) → void {
-        let int k ← hir.expr_kind(self.ctx.tree, expr_node)
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+    fn range_lockstep_loop(signed expr_node) → void {
+        let signed k ← hir.expr_kind(self.ctx.tree, expr_node)
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, k)
 
         if ks.length() ≺ 10 {
             self.u.fail_not_yet("lockstep iteration")
@@ -3855,9 +3855,9 @@ class Lower {
             return
         }
 
-        let list<int> src_kids ← hir.kids_or_empty(self.ctx.tree, ks[1])
-        let list<int> coord_kids ← hir.kids_or_empty(self.ctx.tree, ks[2])
-        let list<int> bind_kids ← hir.kids_or_empty(self.ctx.tree, ks[3])
+        let list<signed> src_kids ← hir.kids_or_empty(self.ctx.tree, ks[1])
+        let list<signed> coord_kids ← hir.kids_or_empty(self.ctx.tree, ks[2])
+        let list<signed> bind_kids ← hir.kids_or_empty(self.ctx.tree, ks[3])
 
         if src_kids.length() ≺ 3 or src_kids.length() ≢ bind_kids.length() or coord_kids.length() ≻ 2 {
             self.u.fail_unsupported("invalid lockstep iteration shape")
@@ -3874,10 +3874,10 @@ class Lower {
         self.run_lockstep_loop(axes, coord_kids, ks)
     }
 
-    fn build_lockstep_axes(list<int> src_kids, list<int> bind_kids, mut list<state.LockstepAxis> axes, mut list<state.RangeLenSpec> lengths) → void {
+    fn build_lockstep_axes(list<signed> src_kids, list<signed> bind_kids, mut list<state.LockstepAxis> axes, mut list<state.RangeLenSpec> lengths) → void {
         for range 1 ‥ src_kids.length() let idx {
-            let int src ← src_kids[idx]
-            let int sk ← hir.expr_kind(self.ctx.tree, src)
+            let signed src ← src_kids[idx]
+            let signed sk ← hir.expr_kind(self.ctx.tree, src)
 
             if sk ≺ 0 or hir.head_sym(self.ctx.tree, sk) ≢ "range" {
                 self.u.fail_not_yet("lockstep iteration over a collection")
@@ -3888,7 +3888,7 @@ class Lower {
 
             if self.has_err() then return
 
-            let list<int> rks ← sexp.kids_of(self.ctx.tree, sk)
+            let list<signed> rks ← sexp.kids_of(self.ctx.tree, sk)
             let bool implied ← hir.parse_bool_atom(self.ctx.tree, rks[4])
             let bool descending ← self.range_descending(rks)
             let bool inclusive ← self.range_inclusive(rks)
@@ -3903,7 +3903,7 @@ class Lower {
             if self.has_err() then return
 
             lengths.append(state.RangeLenSpec { from_v ← rh.from_v, end_v ← rh.length_end, by_v ← rh.by_v, inclusive ← inclusive, implied ← implied })
-            let list<int> bks ← hir.kids_or_empty(self.ctx.tree, bind_kids[idx])
+            let list<signed> bks ← hir.kids_or_empty(self.ctx.tree, bind_kids[idx])
             axes.append(state.LockstepAxis {
                 counter ← counter,
                 from_v ← rh.from_v,
@@ -3918,11 +3918,11 @@ class Lower {
         }
     }
 
-    fn init_lockstep_coord(list<int> coord_kids) → string {
+    fn init_lockstep_coord(list<signed> coord_kids) → string {
         if coord_kids.length() ≢ 2 then return ""
 
-        let list<int> cks ← hir.kids_or_empty(self.ctx.tree, coord_kids[1])
-        let int cdef ← hir.decode_def_id(self.ctx.tree, cks[1])
+        let list<signed> cks ← hir.kids_or_empty(self.ctx.tree, coord_kids[1])
+        let signed cdef ← hir.decode_def_id(self.ctx.tree, cks[1])
         let string coord_word ← self.mint_word("V", hir.unquote_string(self.ctx.tree, cks[2]))
 
         if self.has_err() then return ""
@@ -3935,7 +3935,7 @@ class Lower {
     }
 
     fn pop_lockstep_advance() → void {
-        let int keep_n ← self.u.lockstep_advances.length() - 1
+        let signed keep_n ← self.u.lockstep_advances.length() - 1
         mut list<state.LockstepAdvance> popped ← []
 
         for exclusive keep_n let i {
@@ -3945,7 +3945,7 @@ class Lower {
         self.u.lockstep_advances ← popped
     }
 
-    fn run_lockstep_loop(list<state.LockstepAxis> axes, list<int> coord_kids, list<int> ks) → void {
+    fn run_lockstep_loop(list<state.LockstepAxis> axes, list<signed> coord_kids, list<signed> ks) → void {
         mut list<string> terms ← []
 
         for from axes let ax {
@@ -4006,12 +4006,12 @@ class Lower {
 
     # ----- Range Reductions -----------------------------------------------
 
-    fn range_reduction(int expr_node) → string {
+    fn range_reduction(signed expr_node) → string {
         let ReductionParts rp ← self.range_reduction_parts(expr_node, false)
         return rp.value
     }
 
-    fn optional_range_reduction(int expr_node) → state.OptPair {
+    fn optional_range_reduction(signed expr_node) → state.OptPair {
         let ReductionParts rp ← self.range_reduction_parts(expr_node, true)
 
         if self.has_err() then return state.OptPair { value ← "", tag ← "" }
@@ -4024,17 +4024,17 @@ class Lower {
         return state.OptPair { value ← rp.value, tag ← rp.tag }
     }
 
-    fn reduction_term(int block_node) → int {
-        let list<int> bks ← hir.kids_or_empty(self.ctx.tree, block_node)
-        let list<int> sks ← hir.kids_or_empty(self.ctx.tree, bks[1])
+    fn reduction_term(signed block_node) → signed {
+        let list<signed> bks ← hir.kids_or_empty(self.ctx.tree, block_node)
+        let list<signed> sks ← hir.kids_or_empty(self.ctx.tree, bks[1])
 
         if sks.length() ≡ 1 and ¬hir.is_nil(self.ctx.tree, bks[2]) then return bks[2]
 
         if sks.length() ≡ 2 and hir.is_nil(self.ctx.tree, bks[2]) {
-            let list<int> stks ← hir.kids_or_empty(self.ctx.tree, sks[1])
+            let list<signed> stks ← hir.kids_or_empty(self.ctx.tree, sks[1])
 
             if stks.length() ≽ 4 and hir.head_sym(self.ctx.tree, stks[3]) ≡ "return" {
-                let list<int> rks ← sexp.kids_of(self.ctx.tree, stks[3])
+                let list<signed> rks ← sexp.kids_of(self.ctx.tree, stks[3])
 
                 if rks.length() ≽ 2 and ¬hir.is_nil(self.ctx.tree, rks[1]) then return rks[1]
             }
@@ -4076,7 +4076,7 @@ class Lower {
         return true
     }
 
-    fn resolve_opt_reduction_cell(int rty, string op) → types.Cell {
+    fn resolve_opt_reduction_cell(signed rty, string op) → types.Cell {
         if op ≢ "max" and op ≢ "min" and op ≢ "first" {
             self.u.fail_not_yet("optional reduction result")
             return types.cell_simple(types.CELL_VOID)
@@ -4105,8 +4105,8 @@ class Lower {
         return rcell
     }
 
-    fn reduction_result_cell(int expr_node, string op, bool optional) → types.Cell {
-        let int rty ← hir.expr_ty(self.ctx.tree, expr_node)
+    fn reduction_result_cell(signed expr_node, string op, bool optional) → types.Cell {
+        let signed rty ← hir.expr_ty(self.ctx.tree, expr_node)
 
         if rty ≺ 0 {
             self.u.fail_unsupported("untyped reduction")
@@ -4134,7 +4134,7 @@ class Lower {
         return rcell
     }
 
-    fn has_unsupported_reduction_clauses(list<int> ks) → bool {
+    fn has_unsupported_reduction_clauses(list<signed> ks) → bool {
         if hir.kids_or_empty(self.ctx.tree, ks[4]).length() ≻ 1 or hir.kids_or_empty(self.ctx.tree, ks[5]).length() ≻ 1 then return true
 
         if ¬hir.is_nil(self.ctx.tree, ks[6]) or hir.parse_bool_atom(self.ctx.tree, ks[7]) then return true
@@ -4142,16 +4142,16 @@ class Lower {
         return ¬hir.is_nil(self.ctx.tree, ks[9]) or hir.parse_bool_atom(self.ctx.tree, ks[12])
     }
 
-    fn range_reduction_parts(int expr_node, bool optional) → ReductionParts {
+    fn range_reduction_parts(signed expr_node, bool optional) → ReductionParts {
         let ReductionParts blank ← ReductionParts { value ← "", has_tag ← false, tag ← "" }
-        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr_node))
+        let list<signed> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr_node))
 
         if ks.length() ≺ 13 {
             self.u.fail_not_yet("reduction")
             return blank
         }
 
-        let int sk ← hir.expr_kind(self.ctx.tree, ks[2])
+        let signed sk ← hir.expr_kind(self.ctx.tree, ks[2])
 
         if sk ≺ 0 or hir.head_sym(self.ctx.tree, sk) ≢ "range" {
             self.u.fail_not_yet("reduction over a collection")
@@ -4167,7 +4167,7 @@ class Lower {
 
         if ¬self.validate_reduction_op(op, ¬hir.is_nil(self.ctx.tree, ks[11])) then return blank
 
-        let int term ← self.resolve_reduction_term(ks[8], ks[10])
+        let signed term ← self.resolve_reduction_term(ks[8], ks[10])
 
         if self.has_err() then return blank
 
@@ -4182,12 +4182,12 @@ class Lower {
         return self.emit_range_reduction(ks, sk, op, term, cell, rcell, optional)
     }
 
-    fn resolve_reduction_term(int bind_node, int body_node) → int {
+    fn resolve_reduction_term(signed bind_node, signed body_node) → signed {
         let bool has_b ← ¬hir.is_nil(self.ctx.tree, bind_node)
         let bool has_body ← ¬hir.is_nil(self.ctx.tree, body_node)
 
         if has_b and has_body {
-            let int t ← self.reduction_term(body_node)
+            let signed t ← self.reduction_term(body_node)
 
             if t ≺ 0 {
                 self.u.fail_not_yet("reduction body other than a single term")
@@ -4203,7 +4203,7 @@ class Lower {
         return -1
     }
 
-    fn init_reduction_accum(string op, types.Cell rcell, int id_node, string accum) → void {
+    fn init_reduction_accum(string op, types.Cell rcell, signed id_node, string accum) → void {
         if ¬hir.is_nil(self.ctx.tree, id_node) {
             if rcell.kind ≡ types.CELL_BOOL {
                 let string test ← self.cond(id_node)
@@ -4237,7 +4237,7 @@ class Lower {
         }
     }
 
-    fn build_reduction_companions(int locksteps_node, mut list<state.LockstepAxis> comps, mut list<state.RangeLenSpec> lengths) → void {
+    fn build_reduction_companions(signed locksteps_node, mut list<state.LockstepAxis> comps, mut list<state.RangeLenSpec> lengths) → void {
         mut bool first ← true
 
         for from hir.kids_or_empty(self.ctx.tree, locksteps_node) let mnode {
@@ -4246,9 +4246,9 @@ class Lower {
                 continue
             }
 
-            let list<int> mks ← hir.kids_or_empty(self.ctx.tree, mnode)
-            let int msrc ← mks[1]
-            let int msk ← hir.expr_kind(self.ctx.tree, msrc)
+            let list<signed> mks ← hir.kids_or_empty(self.ctx.tree, mnode)
+            let signed msrc ← mks[1]
+            let signed msk ← hir.expr_kind(self.ctx.tree, msrc)
 
             if msk ≺ 0 or hir.head_sym(self.ctx.tree, msk) ≢ "range" {
                 self.u.fail_not_yet("reduction over a collection")
@@ -4259,7 +4259,7 @@ class Lower {
 
             if self.has_err() then return
 
-            let list<int> mrks ← sexp.kids_of(self.ctx.tree, msk)
+            let list<signed> mrks ← sexp.kids_of(self.ctx.tree, msk)
             let bool mimp ← hir.parse_bool_atom(self.ctx.tree, mrks[4])
             let bool mdesc ← self.range_descending(mrks)
             let bool minc ← self.range_inclusive(mrks)
@@ -4274,7 +4274,7 @@ class Lower {
             if self.has_err() then return
 
             lengths.append(state.RangeLenSpec { from_v ← mrh.from_v, end_v ← mrh.length_end, by_v ← mrh.by_v, inclusive ← minc, implied ← mimp })
-            let list<int> bks ← hir.kids_or_empty(self.ctx.tree, mks[2])
+            let list<signed> bks ← hir.kids_or_empty(self.ctx.tree, mks[2])
             comps.append(state.LockstepAxis {
                 counter ← other,
                 from_v ← mrh.from_v,
@@ -4321,7 +4321,7 @@ class Lower {
         return has_nonneg
     }
 
-    fn setup_reduction_locksteps(list<int> ks, state.RangeHeader rh, bool exact, bool inclusive, bool implied) → list<state.LockstepAxis> {
+    fn setup_reduction_locksteps(list<signed> ks, state.RangeHeader rh, bool exact, bool inclusive, bool implied) → list<state.LockstepAxis> {
         mut list<state.RangeLenSpec> lengths ← []
         mut list<state.LockstepAxis> comps ← []
 
@@ -4342,9 +4342,9 @@ class Lower {
         return comps
     }
 
-    fn emit_range_reduction(list<int> ks, int sk, string op, int term, types.Cell cell, types.Cell rcell, bool optional) → ReductionParts {
+    fn emit_range_reduction(list<signed> ks, signed sk, string op, signed term, types.Cell cell, types.Cell rcell, bool optional) → ReductionParts {
         let ReductionParts blank ← ReductionParts { value ← "", has_tag ← false, tag ← "" }
-        let list<int> rks ← sexp.kids_of(self.ctx.tree, sk)
+        let list<signed> rks ← sexp.kids_of(self.ctx.tree, sk)
         let bool implied ← hir.parse_bool_atom(self.ctx.tree, rks[4])
         let bool descending ← self.range_descending(rks)
         let bool inclusive ← self.range_inclusive(rks)
@@ -4387,7 +4387,7 @@ class Lower {
         return self.run_reduction_loop(ks, rks, counter, cell, rcell, rh, er, exact, comps, op, term, accum, is_ext, init_flag, optional)
     }
 
-    fn run_reduction_loop(list<int> ks, list<int> rks, string counter, types.Cell cell, types.Cell rcell, state.RangeHeader rh, state.ExactRange er, bool exact, list<state.LockstepAxis> comps, string op, int term, string accum, bool is_ext, string init_flag, bool optional) → ReductionParts {
+    fn run_reduction_loop(list<signed> ks, list<signed> rks, string counter, types.Cell cell, types.Cell rcell, state.RangeHeader rh, state.ExactRange er, bool exact, list<state.LockstepAxis> comps, string op, signed term, string accum, bool is_ext, string init_flag, bool optional) → ReductionParts {
         let ReductionParts blank ← ReductionParts { value ← "", has_tag ← false, tag ← "" }
         mut bool has_nonneg ← false
 
@@ -4435,11 +4435,11 @@ class Lower {
         return ReductionParts { value ← accum, has_tag ← is_ext, tag ← init_flag }
     }
 
-    fn bind_reduction_var(int bind_node, types.Cell cell) → string {
+    fn bind_reduction_var(signed bind_node, types.Cell cell) → string {
         if hir.is_nil(self.ctx.tree, bind_node) then return ""
 
-        let list<int> bks ← hir.kids_or_empty(self.ctx.tree, bind_node)
-        let int bdef ← hir.decode_def_id(self.ctx.tree, bks[1])
+        let list<signed> bks ← hir.kids_or_empty(self.ctx.tree, bind_node)
+        let signed bdef ← hir.decode_def_id(self.ctx.tree, bks[1])
         let string binder_word ← self.mint_word("V", hir.unquote_string(self.ctx.tree, bks[2]))
 
         if self.has_err() then return ""
@@ -4455,7 +4455,7 @@ class Lower {
         return binder_word
     }
 
-    fn emit_reduction_body(int bind_node, string counter, types.Cell cell, list<state.LockstepAxis> comps, string op, int term, types.Cell rcell, string accum, string init_flag) → void {
+    fn emit_reduction_body(signed bind_node, string counter, types.Cell cell, list<state.LockstepAxis> comps, string op, signed term, types.Cell rcell, string accum, string init_flag) → void {
         let string binder_word ← self.bind_reduction_var(bind_node, cell)
 
         if self.has_err() then return
@@ -4502,7 +4502,7 @@ class Lower {
         self.u.indent ← self.u.indent - 1
     }
 
-    fn emit_reduction_arith_step(string op, int term, string counter, bool wide_counter, bool wide_res, string accum) → void {
+    fn emit_reduction_arith_step(string op, signed term, string counter, bool wide_counter, bool wide_res, string accum) → void {
         if wide_res {
             mut string tv ← ""
 
@@ -4518,7 +4518,7 @@ class Lower {
 
             if self.has_err() then return
 
-            let int code ← when op ≡ "sum" then wide.WIDE_OP_ADD else wide.WIDE_OP_MUL
+            let signed code ← when op ≡ "sum" then wide.WIDE_OP_ADD else wide.WIDE_OP_MUL
             let string res ← self.u.exact_op(code, accum, tv)
             self.u.emit("MOVE § TO §"(res, accum))
             return
@@ -4532,7 +4532,7 @@ class Lower {
         self.u.compute_into(accum, "(§ § §)"(accum, sign, tv))
     }
 
-    fn emit_reduction_pred_step(string op, int term, string counter, string accum, string init_flag) → void {
+    fn emit_reduction_pred_step(string op, signed term, string counter, string accum, string init_flag) → void {
         # Faber closed reductions (`first`, `all`, `any`) evaluate their term
         # across every walked element (no early exit) so traps match `faber run`.
         if op ≡ "first" {
@@ -4577,7 +4577,7 @@ class Lower {
         }
     }
 
-    fn emit_reduction_step(string op, int term, string counter, bool wide_counter, bool wide_res, string accum, string init_flag) → void {
+    fn emit_reduction_step(string op, signed term, string counter, bool wide_counter, bool wide_res, string accum, string init_flag) → void {
         if op ≡ "sum" or op ≡ "product" {
             self.emit_reduction_arith_step(op, term, counter, wide_counter, wide_res, accum)
             return
@@ -4603,7 +4603,7 @@ fn err_out(string issue, string shape, string msg) → EmitOutput {
     return EmitOutput { ok ← false, code ← "", err_issue ← issue, err_shape ← shape, err_msg ← msg }
 }
 
-fn check_module_preconditions(sexp.Tree tree, int artifact_id, int mod_node, list<int> type_nodes) → EmitOutput ∪ none {
+fn check_module_preconditions(sexp.Tree tree, signed artifact_id, signed mod_node, list<signed> type_nodes) → EmitOutput ∪ none {
     if hir.has_family_pattern(tree, mod_node) {
         return err_out(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target cobol: family pattern")
     }
@@ -4612,7 +4612,7 @@ fn check_module_preconditions(sexp.Tree tree, int artifact_id, int mod_node, lis
 
     if ¬gate.ok then return err_out(gate.issue, gate.shape, gate.message)
 
-    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
+    let list<signed> mks ← hir.kids_or_empty(tree, mod_node)
 
     if mks.length() ≺ 6 then return err_out(protocol.ISSUE_UNSUPPORTED, "malformed module", "malformed HIR module")
 
@@ -4633,17 +4633,17 @@ fn check_module_preconditions(sexp.Tree tree, int artifact_id, int mod_node, lis
 
 @ public
 fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
-    let int artifact_id ← tree.root
+    let signed artifact_id ← tree.root
 
     if hir.head_sym(tree, artifact_id) ≢ "artifact" then return err_out(protocol.ISSUE_UNSUPPORTED, "malformed HIR", "expected (artifact ...) root")
 
-    let int schema ← hir.schema_version(tree, artifact_id)
+    let signed schema ← hir.schema_version(tree, artifact_id)
 
     if schema ≢ protocol.HIR_SCHEMA {
         return err_out(protocol.ISSUE_SCHEMA, "hir-schema", "unsupported HIR schema; expected §"(protocol.HIR_SCHEMA))
     }
 
-    let int mod_node ← hir.find_child_by_tag(tree, artifact_id, "module")
+    let signed mod_node ← hir.find_child_by_tag(tree, artifact_id, "module")
 
     if mod_node ≺ 0 then return err_out(protocol.ISSUE_UNSUPPORTED, "missing module", "missing (module ...) in HIR artifact")
 
@@ -4655,7 +4655,7 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
         return eo
     }
 
-    let list<int> mks ← sexp.kids_of(tree, mod_node)
+    let list<signed> mks ← sexp.kids_of(tree, mod_node)
     mut bool first_item ← true
 
     for from hir.kids_or_empty(tree, mks[1]) let inode {
@@ -4672,7 +4672,7 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
     return emit_all_units(ctx, mks[2])
 }
 
-fn emit_all_units(state.ModuleCtx ctx, int entry_block) → EmitOutput {
+fn emit_all_units(state.ModuleCtx ctx, signed entry_block) → EmitOutput {
     mut list<string> units ← []
     mut bool any_traps ← false
     mut bool any_exact ← false

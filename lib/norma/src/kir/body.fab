@@ -16,58 +16,58 @@ class FoldMeta {
     let string op
     let string ty
     let string scope
-    let int domain_count
-    let int domain_index
+    let signed domain_count
+    let signed domain_index
     let string order_kind
-    let int partials
+    let signed partials
     let bool has_grid
-    let int grid_partials
+    let signed grid_partials
     let string grid_combine
-    let int result
+    let signed result
 }
 
 @ public
 class ScanMeta {
     let string op
     let string total
-    let int domain_count
-    let int domain_index
+    let signed domain_count
+    let signed domain_index
     let string order_kind
-    let int block_size
-    let int group_size
+    let signed block_size
+    let signed group_size
     let string carry_order
 }
 
 @ public
 class EpilogueMeta {
     let string kind
-    let int gate
-    let int place
-    let int residual
-    let int scale
-    let int bias_a
-    let int bias_b
+    let signed gate
+    let signed place
+    let signed residual
+    let signed scale
+    let signed bias_a
+    let signed bias_b
 }
 
 @ public
 class FragMeta {
-    let int frag
+    let signed frag
     let string elem
-    let int m
-    let int n
-    let int k
+    let signed m
+    let signed n
+    let signed k
     let bool transpose
-    let int a
-    let int b
-    let int acc
-    let int epilogue
+    let signed a
+    let signed b
+    let signed acc
+    let signed epilogue
 }
 
 @ public
 class Matmul2dMeta {
-    let int tile_m
-    let int tile_n
-    let int simdgroups
+    let signed tile_m
+    let signed tile_n
+    let signed simdgroups
     let bool transpose_right
     let string elem
     let string acc
@@ -81,7 +81,7 @@ class AtomicMeta {
     let string order
     let bool has_expected
     let bool has_result
-    let int result
+    let signed result
 }
 
 @ public
@@ -99,21 +99,21 @@ class Node {
     let string rounding
     let string width
     let string align
-    let int align_bytes
-    let int var
-    let int type_node
-    let int axis
-    let int meta
-    let int size_node
+    let signed align_bytes
+    let signed var
+    let signed type_node
+    let signed axis
+    let signed meta
+    let signed size_node
     let bool flag_a
     let bool flag_b
-    let list<int> children
+    let list<signed> children
 }
 
 @ public
 class Body {
     let list<Node> nodes
-    let list<int> roots
+    let list<signed> roots
     let list<FoldMeta> folds
     let list<ScanMeta> scans
     let list<FragMeta> frags
@@ -125,17 +125,17 @@ class Body {
 # Node count includes the root block and places; depth is measured in arena edges.
 @ public
 class Limits {
-    let int nodes
-    let int depth
+    let signed nodes
+    let signed depth
 }
 
 @ public
 class Pending {
-    let int wire_node
+    let signed wire_node
     let string role
-    let int depth
-    let int budget
-    let int max_depth
+    let signed depth
+    let signed budget
+    let signed max_depth
 }
 
 @ public
@@ -163,15 +163,15 @@ class NodeDraft {
     mut string rounding
     mut string width
     mut string align
-    mut int align_bytes
-    mut int var
-    mut int type_node
-    mut int axis
-    mut int meta
-    mut int size_node
+    mut signed align_bytes
+    mut signed var
+    mut signed type_node
+    mut signed axis
+    mut signed meta
+    mut signed size_node
     mut bool flag_a
     mut bool flag_b
-    mut list<int> children
+    mut list<signed> children
 }
 
 @ public

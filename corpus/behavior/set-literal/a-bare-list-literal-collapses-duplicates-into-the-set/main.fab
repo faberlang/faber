@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let set<int> s ← [1, 2, 2]
+    let set<signed> s ← [1, 2, 2]
     console.out ⇇ "§\n"(s.length())
 }
 

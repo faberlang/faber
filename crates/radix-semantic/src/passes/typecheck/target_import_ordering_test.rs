@@ -27,7 +27,7 @@ fn ordering_on_unknown_yields_unknown_not_boolean() {
 importa python "math" m
 
 incipit {
-    sit lista<numerus> xs ← m.x ≻ m.y
+    sit lista<signatus> xs ← m.x ≻ m.y
 }
 "#,
         Target::HirPython,

@@ -12,11 +12,11 @@ import from "./expand_lines"
 
 import from "./types_ops"
 
-fn ci_hex_u32_raw(int v) → string {
+fn ci_hex_u32_raw(signed v) → string {
     if v ≡ 0 then return "0"
 
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
-    mut int n ← v
+    mut signed n ← v
     mut list<string> digits_out ← []
 
     for ∞ while n ≻ 0 {
@@ -25,14 +25,14 @@ fn ci_hex_u32_raw(int v) → string {
     }
 
     mut list<string> rev ← []
-    let int cnt ← digits_out.length()
+    let signed cnt ← digits_out.length()
 
     for exclusive cnt let i { rev.append(digits_out[cnt - 1 - i]) }
 
     return rev.join("")
 }
 
-fn fmt_zero_pad(string text, int width) → string {
+fn fmt_zero_pad(string text, signed width) → string {
     if text.length() ≽ width then return text
 
     mut list<string> p ← []
@@ -43,25 +43,25 @@ fn fmt_zero_pad(string text, int width) → string {
     return p.join("")
 }
 
-fn ci_hex_i64(int v) → string {
+fn ci_hex_i64(signed v) → string {
     let i64 w ← v ↦ wrapping<i64>
-    let int vi ← w ↦ int
+    let signed vi ← w ↦ signed
 
     if vi ≽ 0 then return ci_hex_u32_raw(vi)
 
-    let int lo ← vi % 4294967296
-    let int hi ← ((vi - lo) / 4294967296) + 4294967296
+    let signed lo ← vi % 4294967296
+    let signed hi ← ((vi - lo) / 4294967296) + 4294967296
     return ci_hex_u32_raw(hi) + fmt_zero_pad(ci_hex_u32_raw(lo), 8)
 }
 
 fn ci_hex_u64(u64 v) → string {
     let i64 s ← v ↦ wrapping<i64>
-    return ci_hex_i64(s ↦ int)
+    return ci_hex_i64(s ↦ signed)
 }
 
-fn fmt_hex_lower(int v) → string { return ci_hex_i64(v) }
+fn fmt_hex_lower(signed v) → string { return ci_hex_i64(v) }
 
-fn fmt_hex_upper(int v) → string { return ci_hex_i64(v).uppercase() }
+fn fmt_hex_upper(signed v) → string { return ci_hex_i64(v).uppercase() }
 
 fn ci_char_to_string(u32 cp) → string {
     do {
@@ -79,10 +79,10 @@ fn fmt_char_display(u32 cp) → string { return ci_char_to_string(cp) }
 fn fmt_debug_str(string raw) → string {
     mut list<string> parts ← [«"»]
     let list<b8> bs ↤ raw
-    mut int start ← 0
+    mut signed start ← 0
 
     for from bs at [i] let elem {
-        let int b ↤ elem ↦ u8
+        let signed b ↤ elem ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≡ 127 {
             if i ≻ start { parts.append(bs[start ‥ i] ↦ string ⊥ "") }
@@ -100,7 +100,7 @@ fn fmt_debug_str(string raw) → string {
 }
 
 fn fmt_debug_char(u32 cp) → string {
-    let int v ↤ cp
+    let signed v ↤ cp
 
     if v ≡ 39 { return "'\\''" } elif v ≡ 92 { return "'\\\\'" } elif v ≡ 10 { return "'\\n'" } elif v ≡ 13 { return "'\\r'" } elif v ≡ 9 { return "'\\t'" }
 
@@ -121,7 +121,7 @@ fn ci_f64_to_bits(f64 x) → u64 {
     let b64 w ← x ↦ b64
     let list<b8> bs ← w ↦ list<b8> via le
     mut u64 bits ← 0
-    mut int i ← 7
+    mut signed i ← 7
 
     for ∞ while i ≽ 0 {
         let u64 byte_v ← (bs[i] ↦ u8) ↦ u64
@@ -305,13 +305,13 @@ fn cl_115_p3_fn811(mut list<u32> cb3_c0, types.Tuple1_Ty tupled_args) → types.
     l_class ← types_ops.fn_class(t5)
     t7 ← l_class
     t6 ← types_ops.index(t7)
-    t8 ← ((cb3_c0[(t6) ↦ int ⊥ 0]) + (1))
-    cb3_c0[(t6) ↦ int ⊥ 0] ← t8
+    t8 ← ((cb3_c0[(t6) ↦ signed ⊥ 0]) + (1))
+    cb3_c0[(t6) ↦ signed ⊥ 0] ← t8
     t15 ← l_class
     t14 ← types_ops.prefix(t15)
     t18 ← l_class
     t17 ← types_ops.index(t18)
-    t10 ← "§§"(t14, cb3_c0[(t17) ↦ int ⊥ 0])
+    t10 ← "§§"(t14, cb3_c0[(t17) ↦ signed ⊥ 0])
     t9 ← t10
     t28 ← l_ty
     t0 ← types_ops.types_new__String(t9, t28)
@@ -327,7 +327,7 @@ fn instruction_call__cb_103(list<types.Value> cb1_c0, types.Tuple1_radix_kir_mat
     v ← tupled_args.f0
     t6 ← v.f0
     t5 ← (t6) ↦ wrapping<u64>
-    t0 ← cb1_c0[(t5) ↦ int ⊥ 0].reg
+    t0 ← cb1_c0[(t5) ↦ signed ⊥ 0].reg
     return t0
 }
 
@@ -372,7 +372,7 @@ fn expand_instruction_call__cb_104(list<types.Value> cb1_c0, types.Tuple1_radix_
     v ← tupled_args.f0
     t5 ← v.f0
     t4 ← (t5) ↦ wrapping<u64>
-    t0 ← cb1_c0[(t4) ↦ int ⊥ 0].ty
+    t0 ← cb1_c0[(t4) ↦ signed ⊥ 0].ty
     return t0
 }
 
@@ -380,7 +380,7 @@ fn expand_instruction_call__cb_104(list<types.Value> cb1_c0, types.Tuple1_radix_
 fn instruction(radix_kir_math_types.Prog prog, u64 l_index, list<types.Value> regs, types.Value out) → string {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut string t0 ← ""
     mut types.Ty l_ty
     mut string o ← ""
@@ -897,7 +897,7 @@ fn instruction(radix_kir_math_types.Prog prog, u64 l_index, list<types.Value> re
     t13 ← l_ty
     sfx ← types_ops.suffix(t13)
     t16 ← l_index
-    t14 ← prog.ops[(t16) ↦ int ⊥ 0]
+    t14 ← prog.ops[(t16) ↦ signed ⊥ 0]
 
     for ∞ {
         for ∞ {
@@ -1827,7 +1827,7 @@ fn cl_114_p0_fn800(list<types.Value> cb0_c0, types.Tuple1_radix_kir_math_types_V
     v ← tupled_args.f0
     t8 ← v.f0
     t7 ← (t8) ↦ wrapping<u64>
-    t5 ← cb0_c0[(t7) ↦ int ⊥ 0]
+    t5 ← cb0_c0[(t7) ↦ signed ⊥ 0]
     t0 ← types_ops.value_clone(t5)
     return t0
 }
@@ -1836,7 +1836,7 @@ fn cl_114_p0_fn800(list<types.Value> cb0_c0, types.Tuple1_radix_kir_math_types_V
 fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> inputs, mut list<u32> cb3_c0, mut i32 cb4_c0, mut list<string> cb5_c0) → list<types.Value> {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut list<types.Value> t0 ← []
     mut u64 t8 ← 0
     mut u64 t11 ← 0
@@ -1949,7 +1949,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
 
     for ∞ {
         t205 ← true
-        mut int __it_idx_1 ← 0
+        mut signed __it_idx_1 ← 0
 
         for ∞ {
             if __it_idx_1 ≺ (prog.ops).length() {
@@ -1968,7 +1968,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
             op ← t36.f1
 
             for ∞ {
-                mut int __it_idx_3 ← 0
+                mut signed __it_idx_3 ← 0
                 mut u64 ∪ none __pos_4 ← null
                 mut u64 __pi_4 ← 0
 
@@ -1989,9 +1989,9 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
 
                 l_position ← t41
                 t53 ← l_position
-                let int __rm_i_51 ← (t53) ↦ int ⊥ 0
+                let signed __rm_i_51 ← (t53) ↦ signed ⊥ 0
                 let _ __rm_v_51 ← l_open[__rm_i_51]
-                mut int __rm_j_51 ← __rm_i_51
+                mut signed __rm_j_51 ← __rm_i_51
 
                 for ∞ while __rm_j_51 + 1 ≺ l_open.length() {
                     l_open[__rm_j_51] ← l_open[__rm_j_51 + 1]
@@ -2033,7 +2033,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
             }
 
             t73 ← l_index
-            t71 ← prog.tys[(t73) ↦ int ⊥ 0]
+            t71 ← prog.tys[(t73) ↦ signed ⊥ 0]
             t70 ← t71
             l_ty ← ty_of(t70)
 
@@ -2048,7 +2048,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
                     case radix_kir_math_types.Op.Bitcast let v4_23_0, v4_23_1 {
                         t133 ← v4_23_0.f0
                         t132 ← (t133) ↦ wrapping<u64>
-                        t130 ← regs[(t132) ↦ int ⊥ 0]
+                        t130 ← regs[(t132) ↦ signed ⊥ 0]
                         t129 ← t130.ty
                         t128 ← types_ops.fn_class(t129)
                         t136 ← l_ty
@@ -2060,7 +2060,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
                         else {
                             t142 ← v4_23_0.f0
                             t141 ← (t142) ↦ wrapping<u64>
-                            t139 ← regs[(t141) ↦ int ⊥ 0]
+                            t139 ← regs[(t141) ↦ signed ⊥ 0]
                             t137 ← t139.reg
                             t143 ← l_ty
                             l_value ← types_ops.types_new__String(t137, t143)
@@ -2072,7 +2072,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
                         t204 ← true
                         t91 ← v4_24_0.f0
                         t90 ← (t91) ↦ wrapping<u64>
-                        t88 ← regs[(t90) ↦ int ⊥ 0]
+                        t88 ← regs[(t90) ↦ signed ⊥ 0]
                         t92 ← l_name_2
                         l_args_3 ← types.Tuple2_string_string { f0 ← t88.reg, f1 ← t92 }
                         t84 ← "@!§ bra §;"(l_args_3.f0, l_args_3.f1)
@@ -2092,7 +2092,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
                         l_open.append(t104)
                         t118 ← v4_24_0.f0
                         t117 ← (t118) ↦ wrapping<u64>
-                        t115 ← regs[(t117) ↦ int ⊥ 0]
+                        t115 ← regs[(t117) ↦ signed ⊥ 0]
                         t113 ← t115.reg
                         t119 ← types.mk_Ty_Bool()
                         l_value ← types_ops.types_new__String(t113, t119)
@@ -2121,7 +2121,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
                     t153 ← instruction(prog, t155, regs, out)
                     t151 ← t153
                     let list<string> __it_sp_5 ← (t151).split(ci_char_to_string(10))
-                    mut int __it_idx_5 ← 0
+                    mut signed __it_idx_5 ← 0
 
                     for ∞ {
                         if __it_idx_5 ≺ (__it_sp_5).length() {
@@ -2224,7 +2224,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
 
         t205 ← false
         t176 ← l_open
-        mut int __it_idx_7 ← 0
+        mut signed __it_idx_7 ← 0
 
         for ∞ {
             for ∞ {
@@ -2329,7 +2329,7 @@ fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> in
             break
         }
 
-        mut int __it_idx_9 ← 0
+        mut signed __it_idx_9 ← 0
         mut list<types.Value> __col_10 ← []
 
         for from prog.outputs let __itv_10 {
@@ -2383,7 +2383,7 @@ fn lines(radix_kir_math_types.Prog prog) → types.Tuple2_list_string__list_Tupl
     mut bool t43 ← false
     t43 ← false
     counts ← [0, 0, 0, 0, 0, 0]
-    mut int __it_idx_1 ← 0
+    mut signed __it_idx_1 ← 0
     mut types.expand_lines_Builtin __clcap_2 ← types.expand_lines_Builtin { f0 ← counts }
     mut list<types.Value> __col_3 ← []
 
@@ -2396,14 +2396,14 @@ fn lines(radix_kir_math_types.Prog prog) → types.Tuple2_list_string__list_Tupl
     labels ← 0
     outputs ← fn_lower__cb_115_117_118(prog, inputs, mut counts, mut labels, mut text)
     t37 ← outputs
-    mut int __it_idx_4 ← 0
+    mut signed __it_idx_4 ← 0
     t43 ← true
     t38 ← radix_kir_math_ir.output_tys(prog)
     t43 ← false
     t43 ← false
     mut list<types.Tuple2_string_radix_kir_math_types_Ty> __col_5 ← []
     let _ __zsrc_5 ← t38
-    mut int __zi_5 ← 0
+    mut signed __zi_5 ← 0
 
     for ∞ while __zi_5 ≺ t37.length() and __zi_5 ≺ __zsrc_5.length() {
         __col_5.append(cl_120_p0_fn815(types.Tuple1_Tuple2_Value_radix_kir_math_types_Ty { f0 ← types.Tuple2_Value_radix_kir_math_types_Ty { f0 ← t37[__zi_5], f1 ← __zsrc_5[__zi_5] } }))

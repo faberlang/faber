@@ -4,9 +4,9 @@ locale = "la"
 diagnostics = ["E0870"]
 
 +++ faber
-functio probe(numerus values) → vacuum {
+functio probe(signatus values) → vacuum {
     discerne values {
         casu i32 { tacet }
-        casu numerus { tacet }
+        casu signatus { tacet }
     }
 }

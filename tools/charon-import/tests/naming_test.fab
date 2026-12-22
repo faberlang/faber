@@ -20,7 +20,7 @@ import from "norma:process"
 import from "norma:value"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -32,7 +32,7 @@ fn find_binary(string tool) → string ⇥ string {
         throw "could not locate `§` binary"(tool)
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -49,7 +49,7 @@ fn run_cmd(list<string> argv) → RunResult ⇥ string {
         throw "failed to execute command"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
@@ -167,7 +167,7 @@ main {
     let string scalar_fixture ← fs.resolve("fixtures/charon/scalar/scalar.llbc.json")
     let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-naming-§"(process.pid())])
     let string pkg_dir ← fs.join([tmp_dir, "pkg"])
-    mut int exit_code ← 0
+    mut signed exit_code ← 0
 
     do {
         run_naming_suite(tmp_dir, pkg_dir, scalar_fixture)

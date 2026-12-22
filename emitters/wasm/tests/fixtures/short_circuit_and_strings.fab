@@ -5,7 +5,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    let int zero ← 0
+    let signed zero ← 0
     let bool a ← false and ((1 / zero) ≡ 0)
     let bool b ← true or ((1 / zero) ≡ 0)
     console.write_line(«sc=§,§»(a, b))

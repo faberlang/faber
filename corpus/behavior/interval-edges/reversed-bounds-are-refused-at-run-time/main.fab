@@ -14,17 +14,17 @@ import from "norma:console"
 
 # An interval whose low bound is above its high bound is refused when it is
 # built; bounds that are only known at run time are checked there.
-fn low() → int {
+fn low() → signed {
     return 5
 }
 
-fn high() → int {
+fn high() → signed {
     return 1
 }
 
 main {
     console.out ⇇ "§\n"("before")
-    let range<int> backwards ← low() ‥ high()
+    let range<signed> backwards ← low() ‥ high()
     console.out ⇇ "§\n"(backwards)
 }
 

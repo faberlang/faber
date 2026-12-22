@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int stride ← 2
+    mut signed stride ← 2
     stride ← stride - 5
 
     for exclusive 0 step stride let i {

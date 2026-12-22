@@ -53,27 +53,27 @@ store, a reassignment and an element store all act on the duplicate alone.
 import from "norma:console"
 
 class Counter {
-    mut int n = 0
+    mut signed n = 0
 
     fn inc() → void {
         self.n ← self.n + 1
     }
 }
 
-fn take(copy list<int> items) → int {
-    mut list<int> fresh ← items
+fn take(copy list<signed> items) → signed {
+    mut list<signed> fresh ← items
     fresh.append(5)
     return fresh.length()
 }
 
-fn bump(copy Counter c) → int {
+fn bump(copy Counter c) → signed {
     mut Counter mine ← c
     mine.inc()
     return mine.n
 }
 
 main {
-    let list<int> a ← [1, 2]
+    let list<signed> a ← [1, 2]
     console.out ⇇ "§\n"(take(copy a))
     console.out ⇇ "§\n"(a.length())
     mut Counter c ← Counter {}

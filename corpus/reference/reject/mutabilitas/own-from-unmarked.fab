@@ -23,8 +23,8 @@ import from "norma:console"
 # This exemplum intentionally fails to compile.
 
 main {
-    let list<int> a ← [1, 2, 3]
-    let list<int> b ← own a
+    let list<signed> a ← [1, 2, 3]
+    let list<signed> b ← own a
     console.out ⇇ "§\n"(a.length())
     console.out ⇇ "§\n"(b.length())
 }

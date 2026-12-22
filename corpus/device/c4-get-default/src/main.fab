@@ -29,11 +29,11 @@ kernel shift<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> ds
 }
 
 @ cli { name = "c4-get-default" }
-@ operand { type = int, binding = rows }
-@ operand { type = int, binding = cols }
+@ operand { type = signed, binding = rows }
+@ operand { type = signed, binding = cols }
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
+    let signed rows ← args.rows
+    let signed cols ← args.cols
     let size R ← rows
     let size C ← cols
 

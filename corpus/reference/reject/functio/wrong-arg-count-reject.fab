@@ -24,7 +24,7 @@ import from "norma:console"
 # This exemplum intentionally fails to compile: `f` takes one parameter and
 # the call supplies two.
 
-fn f(int a) → int {
+fn f(signed a) → signed {
     return a
 }
 

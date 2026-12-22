@@ -8,7 +8,7 @@ importa ex "norma:console"
 
 # A lockstep clause may carry `filum lane` as one axis of its head; the
 # aligned sources must still have provably equal extents.
-functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
+functio zip_walk(lista<signatus> ks, lista<signatus> vs) → vacuum {
     itera ex ks cum vs apud [i] filum lane sit k cum v {
         console.out ⇇ "§ §\n"( k, v)
     }

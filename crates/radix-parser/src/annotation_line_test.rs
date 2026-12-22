@@ -228,7 +228,7 @@ fn unbraced_optio_typus_payload_does_not_swallow_a_following_line_typus_alias() 
 
 #[test]
 fn unbraced_optio_keeps_same_line_typus_payload() {
-    let result = parse_ok_la("@ optio output typus textus\ntypus Alias = numerus\n");
+    let result = parse_ok_la("@ optio output typus textus\ntypus Alias = signatus\n");
     let optio = sole_option(&result);
     let TypeExprKind::Named(name, params) = &optio.ty.as_ref().expect("type").kind else {
         panic!("expected named option type");

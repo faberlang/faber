@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Cell { mut int value }
+class Cell { mut signed value }
 class Branch { let Cell child }
 class Pair { let Cell left
     let Cell right
@@ -19,13 +19,13 @@ fn snapshot(MaybePair input) → MaybePair {
     return result
 }
 
-fn make_list(int value) → list<Cell, size 2> {
+fn make_list(signed value) → list<Cell, size 2> {
     let Cell cell ← Cell { value = value }
     let list<Cell, size 2> result ← [cell, cell]
     return result
 }
 
-fn make_optional_list(int value) → list<Cell ∪ none, size 2> {
+fn make_optional_list(signed value) → list<Cell ∪ none, size 2> {
     let Cell cell ← Cell { value = value }
     let list<Cell ∪ none, size 2> result ← [null, cell]
     return result

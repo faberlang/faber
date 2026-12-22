@@ -23,7 +23,7 @@ importa ex "norma:console"
 incipit {
     varia d64 a ← 4.2
     varia fractus f ← 4.2
-    varia numerus n ← 4
+    varia signatus n ← 4
     console.out ⇇ "§\n"(a ≅ 4.2)
     console.out ⇇ "§\n"(a ≅ f)
     console.out ⇇ "§\n"(a ≺ f)
@@ -31,7 +31,7 @@ incipit {
     varia d64 b ← 1.0
     console.out ⇇ "§\n"(b ≅ 1)
     console.out ⇇ "§\n"(1 ≅ b)
-    varia numerus m ← 1
+    varia signatus m ← 1
     console.out ⇇ "§\n"(b ≅ m)
     console.out ⇇ "§\n"(m ≅ b)
     console.out ⇇ "§\n"(b ≅ n)

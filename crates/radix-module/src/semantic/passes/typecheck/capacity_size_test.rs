@@ -48,27 +48,27 @@ fn refused_any(source: &str, ids: &[DiagnosticId]) {
 #[test]
 fn inferred_count_holes_require_the_size_marker() {
     refused(
-        "fn f(list<int, _> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(list<signed, _> xs) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
-        "fn f(queue<int, _> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(queue<signed, _> xs) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
-        "fn f(stack<int, _> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(stack<signed, _> xs) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
-        "fn f(string<_> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(string<_> xs) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
-        "fn f(ascii<_> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(ascii<_> xs) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
-        "fn f(vector<f32, _> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(vector<f32, _> xs) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::CapacityHoleRequiresSize,
     );
 }
@@ -76,18 +76,18 @@ fn inferred_count_holes_require_the_size_marker() {
 #[test]
 fn marked_holes_are_count_holes_and_type_holes_stay_bare() {
     accepted(
-        "fn l(list<int, size _> xs) → int { return 0 }\nfn q(queue<int, size _> xs) → int { return 0 }\nfn s(stack<int, size _> xs) → int { return 0 }\nfn t(string<size _> xs) → int { return 0 }\nfn a(ascii<size _> xs) → int { return 0 }\nfn v(vector<f32, size _> xs) → int { return 0 }\nfn shape(tensor<f32, [_]> xs) → int { return 0 }\nfn id<T>(T x) → T { return x }\nfn accept(list<_> xs) → int { return 0 }\nmain { let _ x ← 1\n print id<_>(x) }",
+        "fn l(list<signed, size _> xs) → signed { return 0 }\nfn q(queue<signed, size _> xs) → signed { return 0 }\nfn s(stack<signed, size _> xs) → signed { return 0 }\nfn t(string<size _> xs) → signed { return 0 }\nfn a(ascii<size _> xs) → signed { return 0 }\nfn v(vector<f32, size _> xs) → signed { return 0 }\nfn shape(tensor<f32, [_]> xs) → signed { return 0 }\nfn id<T>(T x) → T { return x }\nfn accept(list<_> xs) → signed { return 0 }\nmain { let _ x ← 1\n print id<_>(x) }",
     );
 }
 
 #[test]
 fn a_bare_capacity_is_retired_by_name() {
     refused(
-        "main { mut queue<int, 4> q ← empty\n print q.length() }",
+        "main { mut queue<signed, 4> q ← empty\n print q.length() }",
         DiagnosticId::CapacityNeedsSize,
     );
     refused(
-        "main { mut stack<int, 4> s ← empty\n print s.length() }",
+        "main { mut stack<signed, 4> s ← empty\n print s.length() }",
         DiagnosticId::CapacityNeedsSize,
     );
     refused(
@@ -97,11 +97,11 @@ fn a_bare_capacity_is_retired_by_name() {
     );
     refused("main { let ascii<4> c ← 'x'\n print c }", DiagnosticId::CapacityNeedsSize);
     refused(
-        "fn depth<size N>(queue<int, N> q) → int { return 0 }\nmain { print 1 }",
+        "fn depth<size N>(queue<signed, N> q) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::CapacityNeedsSize,
     );
     refused(
-        "fn width<size N>(ascii<N> a) → int { return 0 }\nmain { print 1 }",
+        "fn width<size N>(ascii<N> a) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::CapacityNeedsSize,
     );
 }
@@ -115,21 +115,21 @@ const size M = 8
 type BoundedStr = string[8]
 type BoundedAsc = ascii[16]
 type BoundedVec = vector<f32, [4]>
-type BoundedList = list<int, [8]>
-type RangedList = list<int, [1 … 8]>
-type HalfOpenList = list<int, [1 ‥ 8]>
-type OpenList = list<int, [1 … ∞]>
-type BoundedQueue = queue<int, [8]>
-type BoundedStack = stack<int, [8]>
+type BoundedList = list<signed, [8]>
+type RangedList = list<signed, [1 … 8]>
+type HalfOpenList = list<signed, [1 ‥ 8]>
+type OpenList = list<signed, [1 … ∞]>
+type BoundedQueue = queue<signed, [8]>
+type BoundedStack = stack<signed, [8]>
 
 fn holes(
     string[_] s,
     ascii[_] a,
     vector<f32, [_]> v,
-    list<int, [_]> l,
-    queue<int, [_]> q,
-    stack<int, [_]> st
-) → int {
+    list<signed, [_]> l,
+    queue<signed, [_]> q,
+    stack<signed, [_]> st
+) → signed {
     return 0
 }
 
@@ -138,10 +138,10 @@ fn symbolic<size N>(
     string[N + 1] s1,
     ascii[N] a,
     vector<f32, [N]> v,
-    list<int, [N]> l,
-    queue<int, [N]> q,
-    stack<int, [N]> st
-) → int {
+    list<signed, [N]> l,
+    queue<signed, [N]> q,
+    stack<signed, [N]> st
+) → signed {
     return s.length() + s1.length() + a.length() + l.length() + q.length() + st.length()
 }
 
@@ -150,10 +150,10 @@ fn static_const(
     string[M + 1] s1,
     ascii[M] a,
     vector<f32, [4]> v,
-    list<int, [M]> l,
-    queue<int, [M]> q,
-    stack<int, [M]> st
-) → int {
+    list<signed, [M]> l,
+    queue<signed, [M]> q,
+    stack<signed, [M]> st
+) → signed {
     return s.length() + s1.length() + a.length() + l.length() + q.length() + st.length()
 }
 
@@ -172,11 +172,11 @@ fn conversions(string raw, vector<u32, [4]> v) → void ⇥ string {
 }
 
 main {
-    mut list<int, [4]> xs ← [1, 2]
-    mut list<int, [1 … 4]> ys ← [1, 2]
-    mut list<int, [1 ‥ 4]> zs ← [1, 2]
-    mut queue<int, [4]> q ← empty
-    mut stack<int, [4]> st ← empty
+    mut list<signed, [4]> xs ← [1, 2]
+    mut list<signed, [1 … 4]> ys ← [1, 2]
+    mut list<signed, [1 ‥ 4]> zs ← [1, 2]
+    mut queue<signed, [4]> q ← empty
+    mut stack<signed, [4]> st ← empty
     let string[8] s ← "hi" ↦ string[8]
     let ascii[8] a ← 'ok'
     let vector<f32, [2]> v ← [1.0, 2.0] ↦ vector<f32, [2]>
@@ -196,17 +196,17 @@ main {
 #[test]
 fn bracketed_capacities_reject_invalid_shapes_and_non_naturals() {
     for source in [
-        "fn f(string[] s) → int { return 0 }\nmain { print 1 }",
-        "fn f(string[4, 8] s) → int { return 0 }\nmain { print 1 }",
-        "fn f(ascii[] a) → int { return 0 }\nmain { print 1 }",
-        "fn f(ascii[4, 8] a) → int { return 0 }\nmain { print 1 }",
-        "fn f(list<int, []> xs) → int { return 0 }\nmain { print 1 }",
-        "fn f(list<int, [4, 8]> xs) → int { return 0 }\nmain { print 1 }",
-        "fn f(queue<int, []> q) → int { return 0 }\nmain { print 1 }",
-        "fn f(queue<int, [4, 8]> q) → int { return 0 }\nmain { print 1 }",
-        "fn f(stack<int, []> s) → int { return 0 }\nmain { print 1 }",
-        "fn f(stack<int, [4, 8]> s) → int { return 0 }\nmain { print 1 }",
-        "fn f(int n) → void { let string[n] s ← \"a\" ↦ string[n]\n print s }\nmain { print 1 }",
+        "fn f(string[] s) → signed { return 0 }\nmain { print 1 }",
+        "fn f(string[4, 8] s) → signed { return 0 }\nmain { print 1 }",
+        "fn f(ascii[] a) → signed { return 0 }\nmain { print 1 }",
+        "fn f(ascii[4, 8] a) → signed { return 0 }\nmain { print 1 }",
+        "fn f(list<signed, []> xs) → signed { return 0 }\nmain { print 1 }",
+        "fn f(list<signed, [4, 8]> xs) → signed { return 0 }\nmain { print 1 }",
+        "fn f(queue<signed, []> q) → signed { return 0 }\nmain { print 1 }",
+        "fn f(queue<signed, [4, 8]> q) → signed { return 0 }\nmain { print 1 }",
+        "fn f(stack<signed, []> s) → signed { return 0 }\nmain { print 1 }",
+        "fn f(stack<signed, [4, 8]> s) → signed { return 0 }\nmain { print 1 }",
+        "fn f(signed n) → void { let string[n] s ← \"a\" ↦ string[n]\n print s }\nmain { print 1 }",
     ] {
         refused_any(
             source,
@@ -217,29 +217,29 @@ fn bracketed_capacities_reject_invalid_shapes_and_non_naturals() {
         );
     }
     for source in [
-        "fn f(words<[8]> w) → int { return 0 }\nmain { print 1 }",
-        "fn f(pages<[8]> p) → int { return 0 }\nmain { print 1 }",
+        "fn f(words<[8]> w) → signed { return 0 }\nmain { print 1 }",
+        "fn f(pages<[8]> p) → signed { return 0 }\nmain { print 1 }",
     ] {
         refused(source, DiagnosticId::WordsPagesAngleSyntaxRetired);
     }
     refused(
-        "fn f(vector<f32, []> v) → int { return 0 }\nmain { print 1 }",
+        "fn f(vector<f32, []> v) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::VectorWidthSingleDim,
     );
     refused(
-        "fn f(vector<f32, [2, 3]> v) → int { return 0 }\nmain { print 1 }",
+        "fn f(vector<f32, [2, 3]> v) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::VectorWidthSingleDim,
     );
     refused(
-        "fn f(ascii[hex] a) → int { return 0 }\nmain { print 1 }",
+        "fn f(ascii[hex] a) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::SemanticAsciiFormatHintNotCapacity,
     );
     refused(
-        "fn f(list<int, [-1 … 8]> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(list<signed, [-1 … 8]> xs) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::RangedListBoundNegative,
     );
     refused(
-        "fn f(list<int, [4 ‥ 4]> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(list<signed, [4 ‥ 4]> xs) → signed { return 0 }\nmain { print 1 }",
         DiagnosticId::RangedListRangeEmpty,
     );
 }

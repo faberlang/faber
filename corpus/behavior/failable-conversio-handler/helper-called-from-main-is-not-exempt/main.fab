@@ -6,7 +6,7 @@ diagnostics = ["E1138"]
 +++ faber
 importa ex "norma:console"
 
-functio helper(numerus x) → u8 {
+functio helper(signatus x) → u8 {
     redde x ↦ u8
 }
 

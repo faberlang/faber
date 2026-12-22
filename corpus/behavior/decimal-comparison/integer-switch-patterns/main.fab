@@ -5,7 +5,7 @@ locale = "en"
 [case.targets.clif-jit]
 
 +++ faber
-fn hexadecimal(d64 n) → int {
+fn hexadecimal(d64 n) → signed {
     switch n {
         case 0xFF { return 1 }
         case -0xFF { return -1 }
@@ -13,7 +13,7 @@ fn hexadecimal(d64 n) → int {
     }
 }
 
-fn decimal_pattern(d64 n) → int {
+fn decimal_pattern(d64 n) → signed {
     switch n {
         case 255 { return 1 }
         case -255 { return -1 }
@@ -21,7 +21,7 @@ fn decimal_pattern(d64 n) → int {
     }
 }
 
-fn narrow(decimal[32, 2] n) → int {
+fn narrow(decimal[32, 2] n) → signed {
     switch n {
         case 0xFF { return 1 }
         case -0xFF { return -1 }

@@ -27,9 +27,9 @@ import from "norma:console"
 # (ref-bounded-view).
 
 main {
-    mut list<int, [4]> a ← [1, 2, 3, 4]
+    mut list<signed, [4]> a ← [1, 2, 3, 4]
 
-    ref list<int, [4]> b ← a
+    ref list<signed, [4]> b ← a
     a[0] ← 9
     console.out ⇇ "§\n"(b[0])
 }

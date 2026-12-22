@@ -32,7 +32,7 @@ main {
     let fs.FileStatus info ← fs.stat(path)
     # mode() is Unix-only; on other hosts stat reports zero instead.
 
-    mut int mode ← -1
+    mut signed mode ← -1
 
     do { mode ← fs.mode(path) }
     catch err {}

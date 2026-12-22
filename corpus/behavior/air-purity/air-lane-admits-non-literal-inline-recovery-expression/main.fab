@@ -14,7 +14,7 @@ check_only = true
 # literal fallback.
 
 @ radix { lane = "air" }
-functio parse_or_zero(textus s, numerus fallback) → numerus {
-    sit numerus v ← s ↦ numerus ⊥ fallback
+functio parse_or_zero(textus s, signatus fallback) → signatus {
+    sit signatus v ← s ↦ signatus ⊥ fallback
     redde v
 }

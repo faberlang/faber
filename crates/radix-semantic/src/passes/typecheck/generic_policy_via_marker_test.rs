@@ -63,12 +63,12 @@ fn unmarked_concrete_policy_member_in_named_domain_emits_e1575_with_suggestion()
     let fixture = crate::test_support::analyze_source_with_config(
         r"enum Mode { Fast, Safe }
 
-fn tag<via P ∈ Mode>(int x) → int {
+fn tag<via P ∈ Mode>(signed x) → signed {
     return x
 }
 
 main {
-    let int y ← tag<Fast>(7)
+    let signed y ← tag<Fast>(7)
 }",
         en_pass_config(),
     );
@@ -80,35 +80,35 @@ fn unmarked_concrete_policy_covers_latin_listed_unrestricted_mixed_and_forward_c
     let latin_named = crate::test_support::analyze_source_la(
         r"ordo Modus { Celer, Tutus }
 
-functio tag<via P ∈ Modus>(numerus x) → numerus {
+functio tag<via P ∈ Modus>(signatus x) → signatus {
     redde x
 }
 
 incipit {
-    sit numerus y ← tag<Celer>(7)
+    sit signatus y ← tag<Celer>(7)
 }",
     );
     assert_via_marker_required_with_suggestion(&latin_named, "via Celer");
 
     let listed = crate::test_support::analyze_source_with_config(
-        r"fn tag<via P ∈ [fast, safe]>(int x) → int {
+        r"fn tag<via P ∈ [fast, safe]>(signed x) → signed {
     return x
 }
 
 main {
-    let int y ← tag<fast>(7)
+    let signed y ← tag<fast>(7)
 }",
         en_pass_config(),
     );
     assert_via_marker_required_with_suggestion(&listed, "via fast");
 
     let unrestricted = crate::test_support::analyze_source_la(
-        r"functio tag<via V>(numerus x) → numerus {
+        r"functio tag<via V>(signatus x) → signatus {
     redde x
 }
 
 incipit {
-    sit numerus y ← tag<summa>(7)
+    sit signatus y ← tag<summa>(7)
 }",
     );
     assert_via_marker_required_with_suggestion(&unrestricted, "via summa");
@@ -121,7 +121,7 @@ fn mix<T, via P ∈ Mode>(T x) → T {
 }
 
 main {
-    let int y ← mix<int, Fast>(7)
+    let signed y ← mix<signed, Fast>(7)
 }",
         en_pass_config(),
     );
@@ -135,7 +135,7 @@ fn mix<T, via P ∈ Mode>(T x) → T {
 }
 
 main {
-    let int y ← mix<Fast>(7)
+    let signed y ← mix<Fast>(7)
 }",
         en_pass_config(),
     );
@@ -144,12 +144,12 @@ main {
     let mixed_size_and_policy = crate::test_support::analyze_source_with_config(
         r"enum Mode { Fast, Safe }
 
-fn mix<size N, via P ∈ Mode>(int x) → int {
+fn mix<size N, via P ∈ Mode>(signed x) → signed {
     return x
 }
 
 main {
-    let int y ← mix<size 4, Fast>(7)
+    let signed y ← mix<size 4, Fast>(7)
 }",
         en_pass_config(),
     );
@@ -159,10 +159,10 @@ main {
         r"enum Mode { Fast, Safe }
 
 main {
-    let int y ← tag<Fast>(7)
+    let signed y ← tag<Fast>(7)
 }
 
-fn tag<via P ∈ Mode>(int x) → int {
+fn tag<via P ∈ Mode>(signed x) → signed {
     return x
 }",
         en_pass_config(),
@@ -170,11 +170,11 @@ fn tag<via P ∈ Mode>(int x) → int {
     assert_via_marker_required_with_suggestion(&forward_declared, "via Fast");
 
     let forwarded_param = crate::test_support::analyze_source_la(
-        r"functio inner<via W>(numerus x) → numerus {
+        r"functio inner<via W>(signatus x) → signatus {
     redde x
 }
 
-functio outer<via V>(numerus x) → numerus {
+functio outer<via V>(signatus x) → signatus {
     redde inner<V>(x)
 }",
     );
@@ -185,7 +185,7 @@ functio outer<via V>(numerus x) → numerus {
 fn typed_method_receivers_require_policy_marker() {
     let prefix = r"enum Mode { Fast, Safe }
 class Picker {
-    fn tag<via P ∈ Mode>(int x) → int { return x }
+    fn tag<via P ∈ Mode>(signed x) → signed { return x }
     fn id<T>(T x) → T { return x }
 }
 ";
@@ -193,12 +193,12 @@ class Picker {
         "return picker.tag<Fast>(7)",
         "let Picker local ← picker\n    return local.tag<Fast>(7)",
     ] {
-        let source = format!("{prefix}\nfn testIt(Picker picker) → int {{ {body} }}");
+        let source = format!("{prefix}\nfn testIt(Picker picker) → signed {{ {body} }}");
         let fixture = crate::test_support::analyze_source_with_config(&source, en_pass_config());
         assert_via_marker_required_with_suggestion(&fixture, "via Fast");
     }
     let marked =
-        format!("{prefix}\nfn testIt(Picker picker) → int {{ return picker.tag<via Fast>(7) }}");
+        format!("{prefix}\nfn testIt(Picker picker) → signed {{ return picker.tag<via Fast>(7) }}");
     let fixture = crate::test_support::analyze_source_with_config(&marked, en_pass_config());
     assert!(
         !fixture.is_err(),
@@ -207,7 +207,7 @@ class Picker {
     );
 
     let shadowed = format!(
-        "{prefix}\nclass Other {{ fn tag<T>(T x) → T {{ return x }} }}\nfn testIt(Picker picker, Other other) → int {{ let Other picker ← other\n return picker.tag<Fast>(7) }}"
+        "{prefix}\nclass Other {{ fn tag<T>(T x) → T {{ return x }} }}\nfn testIt(Picker picker, Other other) → signed {{ let Other picker ← other\n return picker.tag<Fast>(7) }}"
     );
     let fixture = crate::test_support::analyze_source_with_config(&shadowed, en_pass_config());
     assert!(
@@ -229,8 +229,9 @@ class Picker {
         fixture.result.diagnostics
     );
 
-    let unknown =
-        format!("{prefix}\nfn testIt(Picker picker) → int {{ return picker.id<NoSuchType>(7) }}");
+    let unknown = format!(
+        "{prefix}\nfn testIt(Picker picker) → signed {{ return picker.id<NoSuchType>(7) }}"
+    );
     let fixture = crate::test_support::analyze_source_with_config(&unknown, en_pass_config());
     assert!(
         fixture
@@ -253,7 +254,7 @@ fn id<T>(T x) → T {
 }
 
 main {
-    let int y ← id<Fast>(7)
+    let signed y ← id<Fast>(7)
 }",
         en_pass_config(),
     );
@@ -275,7 +276,7 @@ fn mix<T, via P ∈ Mode>(T x) → T {
 }
 
 main {
-    let int y ← mix<NoSuchType, via Fast>(7)
+    let signed y ← mix<NoSuchType, via Fast>(7)
 }",
         en_pass_config(),
     );
@@ -301,7 +302,7 @@ fn mix<T, via P ∈ Mode>(T x) → T {{
 }}
 
 main {{
-    let int y ← mix<Fast, {explicit}>(7)
+    let signed y ← mix<Fast, {explicit}>(7)
 }}"
         );
         let fixture = crate::test_support::analyze_source_with_config(&source, en_pass_config());
@@ -328,7 +329,7 @@ main {{
 
 #[test]
 fn unmarked_concrete_policy_keeps_e1575_before_an_omitted_or_empty_marker() {
-    for call in ["mix<Fast>(7)", "mix<int, Fast>(7)"] {
+    for call in ["mix<Fast>(7)", "mix<signed, Fast>(7)"] {
         let fixture = crate::test_support::analyze_source_with_config(
             &format!(
                 "enum Mode {{ Fast, Safe }}
@@ -338,7 +339,7 @@ fn mix<T, via P ∈ Mode>(T x) → T {{
 }}
 
 main {{
-    let int y ← {call}
+    let signed y ← {call}
 }}"
             ),
             en_pass_config(),

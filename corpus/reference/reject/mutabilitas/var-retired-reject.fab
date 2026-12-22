@@ -23,6 +23,6 @@ import from "norma:console"
 # The writable run-time name is `mut`: `mut int x ← 5`.
 
 main {
-    var int x ← 5
+    var signed x ← 5
     console.out ⇇ "§\n"(x)
 }

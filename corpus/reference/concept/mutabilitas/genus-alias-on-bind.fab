@@ -28,7 +28,7 @@ class V3 {
 }
 
 class Inner {
-    mut int n = 0
+    mut signed n = 0
 }
 
 class Outer {

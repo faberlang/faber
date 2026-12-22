@@ -25,7 +25,7 @@ fn describe_arg(unit: &test_support::AnalyzedFixture, kind: &HirExpressionKind) 
         HirExpressionKind::Literal(HirLiteral::String(symbol)) => {
             format!("str:{}", unit.interner.resolve(*symbol))
         }
-        HirExpressionKind::Literal(HirLiteral::Int(value)) => format!("int:{value}"),
+        HirExpressionKind::Literal(HirLiteral::Int(value)) => format!("signed:{value}"),
         HirExpressionKind::Literal(HirLiteral::Bool(value)) => format!("bool:{value}"),
         _ => format!("{kind:?}"),
     }
@@ -332,7 +332,7 @@ incipit {
         labeled,
         (
             "hello § §".to_owned(),
-            vec!["int:1".to_owned(), "int:2".to_owned()]
+            vec!["signed:1".to_owned(), "signed:2".to_owned()]
         )
     );
     assert_eq!(labeled, positional);
@@ -644,7 +644,7 @@ fn format_arity_literal_calls() {
 
 #[test]
 fn format_arity_shadowed_and_dynamic_calls() {
-    let source = r#"fn format(string template, int value) → string { return template }
+    let source = r#"fn format(string template, signed value) → string { return template }
 main { let string result ← format("§ §", 1) }"#;
     let unit = format_arity_analyze(source);
     assert!(unit.is_ok(), "{source}: {:?}", unit.diagnostics);

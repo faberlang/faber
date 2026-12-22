@@ -399,7 +399,7 @@ fn param_hole_writeback_materializes_solved_union_on_hir() {
         r"
 functio probe(_ u) → vacuum {
     discerne u {
-        casu numerus sit i { nota i }
+        casu signatus sit i { nota i }
         casu textus sit s { nota s }
     }
 }
@@ -424,7 +424,7 @@ functio probe(_ u) → vacuum {
     assert!(
         members
             .iter()
-            .any(|ty| matches!(result.types.get(*ty), Type::Primitive(Primitive::Int)))
+            .any(|ty| matches!(result.types.get(*ty), Type::Primitive(Primitive::Signed)))
     );
     assert!(
         members

@@ -7,8 +7,8 @@ check_only = true
 
 +++ faber
 incipit {
-    sit tensor<numerus, [4]> lanes ← [1, 2, 3, 4] ↦ tensor<numerus, [4]>
-    varia tensor<numerus, [4]> grid ← vacua
+    sit tensor<signatus, [4]> lanes ← [1, 2, 3, 4] ↦ tensor<signatus, [4]>
+    varia tensor<signatus, [4]> grid ← vacua
 
     itera ex lanes apud [i] filum lane sit value {
         grid[i] ← value

@@ -8,9 +8,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int, [4]> source ← [1, 2]
-    mut list<int, [4]> bound ← copy source
-    mut list<int, [4]> stored ← [9]
+    mut list<signed, [4]> source ← [1, 2]
+    mut list<signed, [4]> bound ← copy source
+    mut list<signed, [4]> stored ← [9]
     stored ← copy source
     bound[0] ← 3
     stored[1] ← 4

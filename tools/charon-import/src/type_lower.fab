@@ -59,7 +59,7 @@ class FaberType {
     let string kind
     let string faber_type
     let string rust_type
-    let int def_id
+    let signed def_id
     let bool is_unsigned
     let bool is_float
     let bool is_bool
@@ -71,8 +71,8 @@ class FaberType {
     let bool is_boxed
     let bool is_ref
     let bool is_copy
-    let int bit_width
-    let int array_len
+    let signed bit_width
+    let signed array_len
     let FaberType ∪ none elem_type
     let list<FaberType> tuple_elems
     let string module_key
@@ -80,7 +80,7 @@ class FaberType {
 
 @ public
 class LoweredField {
-    let int index
+    let signed index
     let string rust_name
     let string faber_name
     let FaberType ty
@@ -89,7 +89,7 @@ class LoweredField {
 
 @ public
 class LoweredVariant {
-    let int variant_id
+    let signed variant_id
     let string discriminant
     let string rust_name
     let string faber_name
@@ -99,7 +99,7 @@ class LoweredVariant {
 
 @ public
 class LoweredAdt {
-    let int def_id
+    let signed def_id
     let string typed_id
     let string rust_path
     let string faber_name
@@ -120,13 +120,13 @@ class TupleClassDef {
 
 @ public
 class SccGroup {
-    let list<int> members
+    let list<signed> members
     let bool is_cyclic
 }
 
 @ public
 class TypeRegistry {
-    let int pointer_width
+    let signed pointer_width
     mut list<LoweredAdt> adts
     mut map<string, LoweredAdt> by_def_id
     mut map<string, LoweredAdt> by_faber_name
@@ -134,7 +134,7 @@ class TypeRegistry {
     mut map<string, TupleClassDef> tuple_by_name
     mut list<SccGroup> scc_groups
     mut map<string, bool> used_names
-    mut map<string, int> visit_state
+    mut map<string, signed> visit_state
     mut map<string, bool> allow_raw_ptr_local
     mut list<diagnostic.Diagnostic> diagnostics
     mut map<string, bool> has_failed_id
@@ -146,16 +146,16 @@ class TypeRegistry {
     mut map<string, bool> foreign_enum_is_unit = empty
     mut map<string, FaberType> foreign_transparent_newtypes = empty
     mut map<string, FaberType> foreign_tuple_cache = empty
-    mut int next_foreign_tuple_id = 900000
+    mut signed next_foreign_tuple_id = 900000
     mut map<string, FaberType> scalar_cache = empty
     mut map<string, FaberType> in_progress_adts = empty
-    mut map<string, int> spec_adt_ids = empty
-    mut map<string, int> spec_adt_origin_id = empty
+    mut map<string, signed> spec_adt_ids = empty
+    mut map<string, signed> spec_adt_origin_id = empty
     mut map<string, string> spec_adt_names = empty
     mut map<string, string> spec_adt_mod_keys = empty
-    mut map<string, int> spec_visit_state = empty
-    mut int next_spec_adt_id = 100000000
-    mut int generic_adt_depth = 0
+    mut map<string, signed> spec_visit_state = empty
+    mut signed next_spec_adt_id = 100000000
+    mut signed generic_adt_depth = 0
     let list<FaberType> empty_tuple_elems = []
     let FaberType unit_ty
     let FaberType never_ty
@@ -168,18 +168,18 @@ class TypeLowerResult {
 }
 
 class TarjanState {
-    let map<string, list<int>> adj
-    mut int next_index
-    mut map<string, int> indices
-    mut map<string, int> lowlinks
+    let map<string, list<signed>> adj
+    mut signed next_index
+    mut map<string, signed> indices
+    mut map<string, signed> lowlinks
     mut map<string, bool> on_stack
-    mut list<int> stack
+    mut list<signed> stack
     mut list<SccGroup> groups
 }
 
 @ public
-fn new_registry(int pointer_width) → TypeRegistry {
-    let int pw ← when pointer_width ≻ 0 then pointer_width else 64
+fn new_registry(signed pointer_width) → TypeRegistry {
+    let signed pw ← when pointer_width ≻ 0 then pointer_width else 64
     let list<FaberType> et ← []
     let FaberType ut ← FaberType { kind ← "unit", faber_type ← "void", rust_type ← "()", def_id ← -1, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← true, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← true, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← et, module_key ← "" }
     let FaberType nt ← FaberType { kind ← "never", faber_type ← "never", rust_type ← "!", def_id ← -1, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← true, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← true, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← et, module_key ← "" }
@@ -215,18 +215,18 @@ fn sanitize_ident(string raw, string fallback) → string {
     if raw.length() ≡ 0 then return fallback
 
     ref list<b8> bytes ← raw.bytes()
-    let int blen ← bytes.length()
+    let signed blen ← bytes.length()
     mut bool needs_clean ← false
-    let int first_b ← (bytes[0] ↦ u8) ↦ int
+    let signed first_b ← (bytes[0] ↦ u8) ↦ signed
 
     if first_b ≽ 48 and first_b ≼ 57 {
         needs_clean ← true
     }
     else {
-        mut int ci ← 0
+        mut signed ci ← 0
 
         for ∞ while ci ≺ blen {
-            let int b ← (bytes[ci] ↦ u8) ↦ int
+            let signed b ← (bytes[ci] ↦ u8) ↦ signed
 
             if ¬ ((b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57) or b ≡ 95) {
                 needs_clean ← true
@@ -242,7 +242,7 @@ fn sanitize_ident(string raw, string fallback) → string {
     mut list<b8> out ← []
 
     for from bytes let rb {
-        let int b ← (rb ↦ u8) ↦ int
+        let signed b ← (rb ↦ u8) ↦ signed
         let bool ok_ch ← (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57) or b ≡ 95
 
         if ok_ch {
@@ -266,7 +266,7 @@ fn sanitize_ident(string raw, string fallback) → string {
 }
 
 @ public
-fn safe_field_name(string raw, int index, bool is_positional) → string {
+fn safe_field_name(string raw, signed index, bool is_positional) → string {
     if is_positional or raw.starts_with("_") {
         return "f§"(index)
     }
@@ -281,7 +281,7 @@ fn safe_field_name(string raw, int index, bool is_positional) → string {
 }
 
 @ public
-fn safe_variant_name(string raw, int index) → string {
+fn safe_variant_name(string raw, signed index) → string {
     let string cleaned ← sanitize_ident(raw, "Variant§"(index))
 
     if naming.is_reserved_name(cleaned, "en") {
@@ -313,7 +313,7 @@ fn alloc_unique_type_name(mut TypeRegistry reg, string raw_name, string module_k
         }
     }
 
-    mut int n ← 2
+    mut signed n ← 2
 
     for ∞ {
         let string next ← "§_§"(candidate, n)
@@ -327,7 +327,7 @@ fn alloc_unique_type_name(mut TypeRegistry reg, string raw_name, string module_k
     }
 }
 
-fn make_scalar_type(string kind, string faber_ty, string rust_ty, bool is_uns, bool is_flt, bool is_bl, bool is_ch, bool is_s, int width) → FaberType {
+fn make_scalar_type(string kind, string faber_ty, string rust_ty, bool is_uns, bool is_flt, bool is_bl, bool is_ch, bool is_s, signed width) → FaberType {
     return FaberType { kind ← kind, faber_type ← faber_ty, rust_type ← rust_ty, def_id ← -1, is_unsigned ← is_uns, is_float ← is_flt, is_bool ← is_bl, is_char ← is_ch, is_str ← is_s, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← true, bit_width ← width, array_len ← 0, elem_type ← null, tuple_elems ← [], module_key ← "" }
 }
 
@@ -367,7 +367,7 @@ fn default_value_expr(FaberType ty) → string {
 }
 
 @ public
-fn lower_scalar_name(string sname, int pointer_width) → FaberType ∪ none {
+fn lower_scalar_name(string sname, signed pointer_width) → FaberType ∪ none {
     if sname ≡ "bool" then return make_scalar_type("bool", "bool", "bool", false, false, true, false, false, 1)
 
     if sname ≡ "char" then return make_scalar_type("char", "u32", "char", true, false, false, true, false, 32)
@@ -389,7 +389,7 @@ fn lower_scalar_name(string sname, int pointer_width) → FaberType ∪ none {
     if sname ≡ "i128" then return make_scalar_type("scalar", "i128", "i128", false, false, false, false, false, 128)
 
     if sname ≡ "isize" {
-        let int pw ← when pointer_width ≡ 32 then 32 else 64
+        let signed pw ← when pointer_width ≡ 32 then 32 else 64
         let string ft ← when pw ≡ 32 then "i32" else "i64"
         return make_scalar_type("scalar", ft, "isize", false, false, false, false, false, pw)
     }
@@ -405,7 +405,7 @@ fn lower_scalar_name(string sname, int pointer_width) → FaberType ∪ none {
     if sname ≡ "u128" then return make_scalar_type("scalar", "u128", "u128", true, false, false, false, false, 128)
 
     if sname ≡ "usize" {
-        let int pw ← when pointer_width ≡ 32 then 32 else 64
+        let signed pw ← when pointer_width ≡ 32 then 32 else 64
         let string ft ← when pw ≡ 32 then "u32" else "u64"
         return make_scalar_type("scalar", ft, "usize", true, false, false, false, false, pw)
     }
@@ -417,7 +417,7 @@ fn lower_scalar_name(string sname, int pointer_width) → FaberType ∪ none {
 fn ensure_tuple_class(mut TypeRegistry reg, list<FaberType> elems) → FaberType {
     mut list<string> sig_parts ← []
     mut list<LoweredField> fields ← []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from elems let et {
         sig_parts.append(sanitize_ident(et.faber_type, "T"))
@@ -551,7 +551,7 @@ fn effective_adt_type_args(mut ir_decode.IrEnv env, ir_decode.IrType ir_ty) → 
     return []
 }
 
-fn ensure_synthetic_union(mut TypeRegistry reg, int def_id, string rpath, string fname, string v0_name, FaberType ∪ none v0_ty, string v1_name, FaberType ∪ none v1_ty) → FaberType {
+fn ensure_synthetic_union(mut TypeRegistry reg, signed def_id, string rpath, string fname, string v0_name, FaberType ∪ none v0_ty, string v1_name, FaberType ∪ none v1_ty) → FaberType {
     let string dkey ← "§"(def_id)
 
     if ¬ reg.by_faber_name.has(fname) {
@@ -683,13 +683,13 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
                 let boundary.BoundaryBinding tb ← bset.bindings_by_symbol_kind[sk]
 
                 if tb.has_fields and tb.fields.length() ≡ elems.length() {
-                    let int syn_id ← reg.next_foreign_tuple_id
+                    let signed syn_id ← reg.next_foreign_tuple_id
                     reg.next_foreign_tuple_id ↑
                     let string skey ← "§"(syn_id)
                     let string talias ← boundary.faber_module_alias(tb.faber_module)
                     let string qname ← when talias.length() ≻ 0 then "§.§"(talias, tb.faber_symbol) else tb.faber_symbol
                     mut list<LoweredField> tfields ← []
-                    mut int ti ← 0
+                    mut signed ti ← 0
 
                     for from elems let el {
                         let boundary.BoundaryFieldSpec bf ← tb.fields[ti]
@@ -1046,7 +1046,7 @@ fn field_is_boxed(ir_decode.IrType field_ty, ir_decode.IrEnv env) → bool {
     return is_box_builtin(field_ty, tpath)
 }
 
-fn collect_unboxed_adt_deps(ir_decode.IrType ty, ir_decode.IrEnv env, mut list<int> out) → void {
+fn collect_unboxed_adt_deps(ir_decode.IrType ty, ir_decode.IrEnv env, mut list<signed> out) → void {
     if ty.kind ≡ "adt" {
         if field_is_boxed(ty, env) then return
 
@@ -1069,7 +1069,7 @@ fn collect_unboxed_adt_deps(ir_decode.IrType ty, ir_decode.IrEnv env, mut list<i
     }
 }
 
-fn collect_all_adt_deps(ir_decode.IrType ty, mut list<int> out) → void {
+fn collect_all_adt_deps(ir_decode.IrType ty, mut list<signed> out) → void {
     if ty.kind ≡ "adt" {
         if ty.adt_def_id ≽ 0 {
             out.append(ty.adt_def_id)
@@ -1119,7 +1119,7 @@ fn parse_boundary_field_type(string ∪ none raw_ty) → FaberType {
     return unit_type()
 }
 
-fn build_foreign_adt_from_specs(int def_id, ir_decode.IrTypeDecl td, boundary.BoundaryBinding b, string alias) → LoweredAdt {
+fn build_foreign_adt_from_specs(signed def_id, ir_decode.IrTypeDecl td, boundary.BoundaryBinding b, string alias) → LoweredAdt {
     mut list<LoweredField> fields ← []
     mut list<LoweredVariant> variants ← []
     mut string adt_kind ← when b.kind ≡ "enum" or b.kind ≡ "union" then "enum" else "struct"
@@ -1133,7 +1133,7 @@ fn build_foreign_adt_from_specs(int def_id, ir_decode.IrTypeDecl td, boundary.Bo
             skind ← "tuple"
         }
 
-        mut int fi ← 0
+        mut signed fi ← 0
 
         for from b.fields let bf {
             let string fname ← safe_field_name(bf.name, fi, bf.is_positional)
@@ -1142,11 +1142,11 @@ fn build_foreign_adt_from_specs(int def_id, ir_decode.IrTypeDecl td, boundary.Bo
         }
     }
     else {
-        mut int vi ← 0
+        mut signed vi ← 0
 
         for from b.variant_specs let vs {
             mut list<LoweredField> vfields ← []
-            mut int fi ← 0
+            mut signed fi ← 0
 
             for from vs.fields let vf {
                 let string vfname ← safe_field_name(vf.name, fi, vf.is_positional)
@@ -1176,7 +1176,7 @@ fn build_foreign_adt_from_specs(int def_id, ir_decode.IrTypeDecl td, boundary.Bo
     return LoweredAdt { def_id ← def_id, typed_id ← td.meta.typed_id, rust_path ← td.meta.rust_path, faber_name ← b.faber_symbol, adt_kind ← adt_kind, struct_kind ← skind, is_public ← true, is_recursive ← false, module_key ← alias, fields ← fields, variants ← variants }
 }
 
-fn ensure_foreign_adt_bound(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id, ir_decode.IrTypeDecl td, boundary.BoundaryBinding b) → diagnostic.Diagnostic ∪ none {
+fn ensure_foreign_adt_bound(mut ir_decode.IrEnv env, mut TypeRegistry reg, signed def_id, ir_decode.IrTypeDecl td, boundary.BoundaryBinding b) → diagnostic.Diagnostic ∪ none {
     let string dkey ← "§"(def_id)
     let string rpath ← td.meta.rust_path
 
@@ -1244,7 +1244,7 @@ fn ensure_foreign_adt_bound(mut ir_decode.IrEnv env, mut TypeRegistry reg, int d
     elif td.kind ≡ "enum" {
         eff_kind ← "enum"
         is_unit_enum ← b.kind ≡ "enum" and boundary_lower.is_enum_all_unit(td)
-        mut int vi ← 0
+        mut signed vi ← 0
 
         for from td.variants let v {
             mut list<LoweredField> vfields ← []
@@ -1288,8 +1288,8 @@ fn ensure_foreign_adt_bound(mut ir_decode.IrEnv env, mut TypeRegistry reg, int d
     return null
 }
 
-fn alloc_spec_adt_id(mut ir_decode.IrEnv env, mut TypeRegistry reg) → int {
-    mut int id ← reg.next_spec_adt_id
+fn alloc_spec_adt_id(mut ir_decode.IrEnv env, mut TypeRegistry reg) → signed {
+    mut signed id ← reg.next_spec_adt_id
 
     for ∞ while env.type_paths.has("§"(id)) or reg.by_def_id.has("§"(id)) {
         id ↑
@@ -1299,16 +1299,16 @@ fn alloc_spec_adt_id(mut ir_decode.IrEnv env, mut TypeRegistry reg) → int {
     return id
 }
 
-fn ensure_synthetic_option_union(mut ir_decode.IrEnv env, mut TypeRegistry reg, int origin_def_id, FaberType inner_ty) → FaberType {
+fn ensure_synthetic_option_union(mut ir_decode.IrEnv env, mut TypeRegistry reg, signed origin_def_id, FaberType inner_ty) → FaberType {
     let string spec_key ← "opt:§:§"(origin_def_id, sanitize_ident(inner_ty.faber_type, "T"))
 
     if reg.spec_adt_ids.has(spec_key) {
-        let int sid ← reg.spec_adt_ids[spec_key]
+        let signed sid ← reg.spec_adt_ids[spec_key]
         let string sname ← reg.spec_adt_names[spec_key]
         return FaberType { kind ← "enum", faber_type ← sname, rust_type ← "Option<§>"(inner_ty.rust_type), def_id ← sid, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← inner_ty, tuple_elems ← [inner_ty], module_key ← "types" }
     }
 
-    let int sid ← alloc_spec_adt_id(mut env, mut reg)
+    let signed sid ← alloc_spec_adt_id(mut env, mut reg)
     let string fname ← alloc_unique_type_name(mut reg, "Option_§"(sanitize_ident(inner_ty.faber_type, "T")), "types")
     let LoweredField some_f ← LoweredField { index ← 0, rust_name ← "_0", faber_name ← "f0", ty ← inner_ty, is_positional ← true }
     let LoweredVariant v0 ← LoweredVariant { variant_id ← 0, discriminant ← "0", rust_name ← "None", faber_name ← "None", kind ← "unit", fields ← [] }
@@ -1324,11 +1324,11 @@ fn ensure_synthetic_option_union(mut ir_decode.IrEnv env, mut TypeRegistry reg, 
     return FaberType { kind ← "enum", faber_type ← fname, rust_type ← "Option<§>"(inner_ty.rust_type), def_id ← sid, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← inner_ty, tuple_elems ← [inner_ty], module_key ← "types" }
 }
 
-fn make_adt_faber_type(string kind, string fname, string rpath, int def_id, string mod_key, bool is_boxed, list<FaberType> empty_elems) → FaberType {
+fn make_adt_faber_type(string kind, string fname, string rpath, signed def_id, string mod_key, bool is_boxed, list<FaberType> empty_elems) → FaberType {
     return FaberType { kind ← kind, faber_type ← fname, rust_type ← rpath, def_id ← def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← is_boxed, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← empty_elems, module_key ← mod_key }
 }
 
-fn lower_generic_adt_inst(mut ir_decode.IrEnv env, mut TypeRegistry reg, int origin_def_id, list<ir_decode.IrType> type_args, bool allow_raw_ptr, string item_ctx) → TypeLowerResult {
+fn lower_generic_adt_inst(mut ir_decode.IrEnv env, mut TypeRegistry reg, signed origin_def_id, list<ir_decode.IrType> type_args, bool allow_raw_ptr, string item_ctx) → TypeLowerResult {
     if origin_def_id ≺ 0 {
         return TypeLowerResult { ty ← null, error ← record_diag(mut reg, ir_decode.lower_diag(REASON_UNSUPPORTED_TYPE, item_ctx, null, "negative generic ADT def_id")) }
     }
@@ -1369,17 +1369,17 @@ fn lower_generic_adt_inst(mut ir_decode.IrEnv env, mut TypeRegistry reg, int ori
     }
 
     let string spec_key ← generic_adt.build_adt_spec_key(origin_def_id, type_args)
-    let int existing_state ← reg.spec_visit_state.get(spec_key) ⁇ 0
+    let signed existing_state ← reg.spec_visit_state.get(spec_key) ⁇ 0
 
     if existing_state ≡ 2 and reg.spec_adt_ids.has(spec_key) {
-        let int sid ← reg.spec_adt_ids[spec_key]
+        let signed sid ← reg.spec_adt_ids[spec_key]
         let string sname ← reg.spec_adt_names[spec_key]
         let string smk ← reg.spec_adt_mod_keys[spec_key]
         return TypeLowerResult { ty ← make_adt_faber_type(td.kind, sname, rpath, sid, smk, false, reg.empty_tuple_elems), error ← null }
     }
 
     if existing_state ≡ 1 and reg.spec_adt_ids.has(spec_key) {
-        let int sid ← reg.spec_adt_ids[spec_key]
+        let signed sid ← reg.spec_adt_ids[spec_key]
         let string sname ← reg.spec_adt_names[spec_key]
         let string smk ← reg.spec_adt_mod_keys[spec_key]
         return TypeLowerResult { ty ← make_adt_faber_type(td.kind, sname, rpath, sid, smk, false, reg.empty_tuple_elems), error ← null }
@@ -1389,7 +1389,7 @@ fn lower_generic_adt_inst(mut ir_decode.IrEnv env, mut TypeRegistry reg, int ori
         return TypeLowerResult { ty ← null, error ← record_diag(mut reg, ir_decode.lower_diag(REASON_GENERIC_TYPE, rpath, td.meta.span, "generic ADT instantiation depth limit exceeded for `§`"(rpath))) }
     }
 
-    let int spec_id ← alloc_spec_adt_id(mut env, mut reg)
+    let signed spec_id ← alloc_spec_adt_id(mut env, mut reg)
     let string mod_key ← module_key_from_segments(td.meta.module_segments)
     let string mangled_raw ← generic_adt.build_adt_spec_faber_name(td.meta.short_name, env, type_args)
     let string fname ← alloc_unique_type_name(mut reg, mangled_raw, mod_key)
@@ -1465,7 +1465,7 @@ fn lower_generic_adt_inst(mut ir_decode.IrEnv env, mut TypeRegistry reg, int ori
             return TypeLowerResult { ty ← null, error ← record_diag(mut reg, ir_decode.lower_diag(REASON_UNSUPPORTED_TYPE, rpath, td.meta.span, "empty enum `§` is not supported"(rpath))) }
         }
 
-        mut int vi ← 0
+        mut signed vi ← 0
 
         for from td.variants let v {
             mut list<LoweredField> vfields ← []
@@ -1531,7 +1531,7 @@ fn lower_generic_adt_inst(mut ir_decode.IrEnv env, mut TypeRegistry reg, int ori
 }
 
 @ public
-fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id) → diagnostic.Diagnostic ∪ none {
+fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, signed def_id) → diagnostic.Diagnostic ∪ none {
     if def_id ≺ 0 {
         return record_diag(mut reg, ir_decode.lower_diag(REASON_UNSUPPORTED_TYPE, null, null, "negative ADT def_id"))
     }
@@ -1540,7 +1540,7 @@ fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id)
 
     if reg.by_def_id.has(dkey) or reg.foreign_adts.has(dkey) then return null
 
-    let int state ← reg.visit_state.get(dkey) ⁇ 0
+    let signed state ← reg.visit_state.get(dkey) ⁇ 0
 
     if state ≡ 1 {
         # Recursive reference encountered — caller checks whether boxed vs unboxed cycle.
@@ -1616,7 +1616,7 @@ fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id)
                 return record_diag(mut reg, ir_decode.lower_diag(REASON_UNSUPPORTED_FIELD, rpath, td.meta.span, "raw pointer field `§` in `§` is not supported"(f.rust_name, rpath)))
             }
 
-            mut list<int> unboxed ← []
+            mut list<signed> unboxed ← []
             collect_unboxed_adt_deps(f.ty, env, mut unboxed)
 
             for from unboxed let uid {
@@ -1648,7 +1648,7 @@ fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id)
             return record_diag(mut reg, ir_decode.lower_diag(REASON_UNSUPPORTED_TYPE, rpath, td.meta.span, "empty enum `§` is not supported"(rpath)))
         }
 
-        mut int vi ← 0
+        mut signed vi ← 0
 
         for from td.variants let v {
             mut list<LoweredField> vfields ← []
@@ -1663,7 +1663,7 @@ fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id)
                     return record_diag(mut reg, ir_decode.lower_diag(REASON_UNSUPPORTED_FIELD, rpath, td.meta.span, "raw pointer field in enum variant `§::§` is not supported"(rpath, v.rust_name)))
                 }
 
-                mut list<int> unboxed ← []
+                mut list<signed> unboxed ← []
                 collect_unboxed_adt_deps(f.ty, env, mut unboxed)
 
                 for from unboxed let uid {
@@ -1706,7 +1706,7 @@ fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id)
     return null
 }
 
-fn tarjan_connect(mut TarjanState st, int v) → void {
+fn tarjan_connect(mut TarjanState st, signed v) → void {
     let string vk ← "§"(v)
     st.indices[vk] ← st.next_index
     st.lowlinks[vk] ← st.next_index
@@ -1720,16 +1720,16 @@ fn tarjan_connect(mut TarjanState st, int v) → void {
 
             if ¬ st.indices.has(wk) {
                 tarjan_connect(mut st, w)
-                let int lv ← st.lowlinks[vk]
-                let int lw ← st.lowlinks[wk]
+                let signed lv ← st.lowlinks[vk]
+                let signed lw ← st.lowlinks[wk]
 
                 if lw ≺ lv {
                     st.lowlinks[vk] ← lw
                 }
             }
             elif st.on_stack.get(wk) ⁇ false {
-                let int lv ← st.lowlinks[vk]
-                let int iw ← st.indices[wk]
+                let signed lv ← st.lowlinks[vk]
+                let signed iw ← st.indices[wk]
 
                 if iw ≺ lv {
                     st.lowlinks[vk] ← iw
@@ -1739,13 +1739,13 @@ fn tarjan_connect(mut TarjanState st, int v) → void {
     }
 
     if st.lowlinks[vk] ≡ st.indices[vk] {
-        mut list<int> members ← []
+        mut list<signed> members ← []
         mut bool done ← false
 
         for ∞ while ¬ done and st.stack.length() ≻ 0 {
-            let int last_idx ← st.stack.length() - 1
-            let int w ← st.stack[last_idx]
-            mut list<int> next_stack ← []
+            let signed last_idx ← st.stack.length() - 1
+            let signed w ← st.stack[last_idx]
+            mut list<signed> next_stack ← []
 
             for exclusive last_idx let i {
                 next_stack.append(st.stack[i])
@@ -1774,7 +1774,7 @@ fn tarjan_connect(mut TarjanState st, int v) → void {
     }
 }
 
-fn collect_lowered_adt_deps(FaberType ty, TypeRegistry reg, mut list<int> deps) → void {
+fn collect_lowered_adt_deps(FaberType ty, TypeRegistry reg, mut list<signed> deps) → void {
     if ty.def_id ≽ 0 and reg.by_def_id.has("§"(ty.def_id)) {
         deps.append(ty.def_id)
         return
@@ -1791,12 +1791,12 @@ fn collect_lowered_adt_deps(FaberType ty, TypeRegistry reg, mut list<int> deps) 
 
 @ public
 fn compute_adt_sccs(mut TypeRegistry reg) → list<SccGroup> {
-    mut map<string, list<int>> adj ← empty
-    mut list<int> ids ← []
+    mut map<string, list<signed>> adj ← empty
+    mut list<signed> ids ← []
 
     for from reg.adts let adt {
         ids.append(adt.def_id)
-        mut list<int> deps ← []
+        mut list<signed> deps ← []
 
         for from adt.fields let f {
             collect_lowered_adt_deps(f.ty, reg, mut deps)
@@ -1811,7 +1811,7 @@ fn compute_adt_sccs(mut TypeRegistry reg) → list<SccGroup> {
         adj["§"(adt.def_id)] ← sort via asc from deps
     }
 
-    let list<int> sorted_ids ← sort via asc from ids
+    let list<signed> sorted_ids ← sort via asc from ids
     mut TarjanState st ← TarjanState { adj ← adj, next_index ← 0, indices ← empty, lowlinks ← empty, on_stack ← empty, stack ← [], groups ← [] }
 
     for from sorted_ids let id {
@@ -1887,7 +1887,7 @@ fn render_adt_decl(LoweredAdt adt, map<string, string> qualifier_by_def_id) → 
     }
 
     lines.append("union § {"(adt.faber_name))
-    mut int vi ← 0
+    mut signed vi ← 0
 
     for from adt.variants let v {
         let string comma ← when vi + 1 ≺ adt.variants.length() then "," else ""

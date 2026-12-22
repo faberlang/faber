@@ -8,4 +8,4 @@ check_only = true
 +++ faber
 type Priority<T, size N> = heap<T, size N, via desc>
 
-fn bad(Priority<list<int>, size 2> h) → void {}
+fn bad(Priority<list<signed>, size 2> h) → void {}

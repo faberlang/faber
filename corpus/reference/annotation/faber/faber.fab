@@ -63,13 +63,13 @@ import from "norma:console"
 
 @ public
 @ faber deprecated { since = "1.28", note = "use current_value", replace = "current_value" }
-fn legacy_value() → int {
+fn legacy_value() → signed {
     return 42
 }
 
 @ public
 @ faber allow(deprecated)
-fn read_legacy() → int {
+fn read_legacy() → signed {
     return legacy_value()
 }
 

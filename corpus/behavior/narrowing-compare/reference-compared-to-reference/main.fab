@@ -11,8 +11,8 @@ import from "norma:console"
 # Two number bindings compared inside a branch that already compared one of
 # them to a literal.
 main {
-    let int counter ← 1
-    let int other ← 1
+    let signed counter ← 1
+    let signed other ← 1
 
     if counter ≡ 1 {
         if counter ≡ other {

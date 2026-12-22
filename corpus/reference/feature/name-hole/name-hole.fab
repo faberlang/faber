@@ -22,20 +22,20 @@ fn ignored(float ?) → float {
     return 1.0
 }
 
-fn increment(mut int count) → int {
+fn increment(mut signed count) → signed {
     count ← count + 1
     return count
 }
 
 main {
     let float ? ← 7.0
-    let int ? ← 7
+    let signed ? ← 7
     let size ? ← 6
-    mut int evaluations ← 0
-    let int ? ← increment(mut evaluations)
+    mut signed evaluations ← 0
+    let signed ? ← increment(mut evaluations)
     let _ closure ← fn (float ?) ∴ 2.0
     let [?, middle, ?] ← [1, 2, 3]
-    mut int count ← 0
+    mut signed count ← 0
 
     for from [4, 5] let ? {
         count ← count + 1

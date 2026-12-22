@@ -21,7 +21,7 @@ importa ex "norma:console"
 # and the sort has no body.
 genus Persona {
     varia textus nomen
-    varia numerus aetas
+    varia signatus aetas
 }
 
 incipit {

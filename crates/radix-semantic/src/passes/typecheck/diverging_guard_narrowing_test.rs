@@ -10,7 +10,7 @@ use crate::test_support;
 
 fn loop_with_guard(guard: &str) -> String {
     format!(
-        "functio f(lista<textus ∪ nihil> xs) → numerus {{\n    varia numerus total ← 0\n    itera ex xs sit x {{\n        {guard}\n        total ← total + x.longitudo()\n    }}\n    redde total\n}}"
+        "functio f(lista<textus ∪ nihil> xs) → signatus {{\n    varia signatus total ← 0\n    itera ex xs sit x {{\n        {guard}\n        total ← total + x.longitudo()\n    }}\n    redde total\n}}"
     )
 }
 

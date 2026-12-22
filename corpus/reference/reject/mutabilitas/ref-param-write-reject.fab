@@ -24,7 +24,7 @@ import from "norma:console"
 # `mut` to write the caller's value.
 
 class Cell {
-    mut int value
+    mut signed value
 }
 
 fn poke(Cell c) → none {

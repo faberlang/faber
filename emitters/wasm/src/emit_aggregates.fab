@@ -19,9 +19,9 @@ import from "./module_builder" let mb
 
 import from "./units" let ug
 
-fn unwrap_annot_str(sexp.Tree htree, int val_node) → string {
+fn unwrap_annot_str(sexp.Tree htree, signed val_node) → string {
     let string head ← hir.head_sym(htree, val_node)
-    let list<int> ks ← hir.kids_or_empty(htree, val_node)
+    let list<signed> ks ← hir.kids_or_empty(htree, val_node)
 
     if head ≡ "expr" and ks.length() ≽ 2 then return unwrap_annot_str(htree, ks[1])
 
@@ -34,20 +34,20 @@ fn unwrap_annot_str(sexp.Tree htree, int val_node) → string {
     return hir.string_atom_text(htree, val_node)
 }
 
-fn extract_json_wire_key(sexp.Tree htree, int field_annots_node, string default_name) → string {
-    let list<int> aks ← hir.kids_or_empty(htree, field_annots_node)
+fn extract_json_wire_key(sexp.Tree htree, signed field_annots_node, string default_name) → string {
+    let list<signed> aks ← hir.kids_or_empty(htree, field_annots_node)
 
     for range 1 ‥ aks.length() let i {
-        let list<int> item ← hir.kids_or_empty(htree, aks[i])
+        let list<signed> item ← hir.kids_or_empty(htree, aks[i])
 
         if item.length() ≺ 3 or hir.head_sym(htree, aks[i]) ≢ "annotation" then continue
 
         if hir.string_atom_text(htree, item[1]) ≢ "json" then continue
 
-        let list<int> fields ← hir.kids_or_empty(htree, item[2])
+        let list<signed> fields ← hir.kids_or_empty(htree, item[2])
 
         for range 1 ‥ fields.length() let j {
-            let list<int> fks ← hir.kids_or_empty(htree, fields[j])
+            let list<signed> fks ← hir.kids_or_empty(htree, fields[j])
 
             if fks.length() ≺ 3 or hir.head_sym(htree, fields[j]) ≢ "field" then continue
 
@@ -72,18 +72,18 @@ fn refuse_unsupported_kind(mut es.EmitErr err, string k, string shape) → bool 
 @ public
 fn option_elem_kind_in(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
-    int ty_id
+    signed ty_id
 ) → string {
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
     if nid ≺ 0 then return "int"
 
     let string head ← hir.head_sym(htree, nid)
-    let int kn ← hir.kid_count(htree, nid)
+    let signed kn ← hir.kid_count(htree, nid)
 
     if head ≡ "option" and kn ≽ 2 {
         return et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)))
@@ -91,8 +91,8 @@ fn option_elem_kind_in(
 
     if head ≡ "union" {
         for range 1 ‥ kn let i {
-            let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
-            let int mid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, mty)
+            let signed mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
+            let signed mid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, mty)
 
             if mid ≺ 0 then continue
 
@@ -109,11 +109,11 @@ fn option_elem_kind_in(
 
 fn opt_target_code_in(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
-    int ty_id
-) → int {
+    signed ty_id
+) → signed {
     if ty_id ≺ 0 then return 0
 
     if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id) ≢ "option" then return 0
@@ -122,10 +122,10 @@ fn opt_target_code_in(
 }
 
 @ public
-fn resolve_struct_idx(mb.WasmModule mod, list<ug.UnitInfo> units, int uid, int local_def_id) → int {
+fn resolve_struct_idx(mb.WasmModule mod, list<ug.UnitInfo> units, signed uid, signed local_def_id) → signed {
     if local_def_id ≡ -1 then return -1
 
-    let int direct ← mod.find_struct(uid, local_def_id)
+    let signed direct ← mod.find_struct(uid, local_def_id)
 
     if direct ≽ 0 then return direct
 
@@ -139,7 +139,7 @@ fn resolve_struct_idx(mb.WasmModule mod, list<ug.UnitInfo> units, int uid, int l
 }
 
 @ public
-fn has_registered_enum(list<int> enum_units, list<int> enum_defs, int uid, int def_id) → bool {
+fn has_registered_enum(list<signed> enum_units, list<signed> enum_defs, signed uid, signed def_id) → bool {
     for range 0 ‥ enum_units.length() let i {
         if enum_units[i] ≡ uid and enum_defs[i] ≡ def_id then return true
     }
@@ -148,7 +148,7 @@ fn has_registered_enum(list<int> enum_units, list<int> enum_defs, int uid, int d
 }
 
 @ public
-fn find_struct_by_unit_name(mb.WasmModule mod, int uid, string name) → int {
+fn find_struct_by_unit_name(mb.WasmModule mod, signed uid, string name) → signed {
     for range 0 ‥ mod.structs.length() let i {
         if mod.structs[i].unit_id ≡ uid and mod.structs[i].name ≡ name then return i
     }
@@ -157,14 +157,14 @@ fn find_struct_by_unit_name(mb.WasmModule mod, int uid, string name) → int {
 }
 
 @ public
-fn link_aliased_enum_variants(mb.WasmModule mod, mut list<ug.UnitInfo> units, int uid, int target_unit, string ename) → void {
+fn link_aliased_enum_variants(mb.WasmModule mod, mut list<ug.UnitInfo> units, signed uid, signed target_unit, string ename) → void {
     let string prefix ← «§::»(ename)
 
     for range 0 ‥ units[uid].struct_aliases.length() let ai {
         let ug.UnitStructAlias al ← units[uid].struct_aliases[ai]
 
         if al.target_unit ≡ target_unit and al.struct_name.starts_with(prefix) and al.canonical_sidx ≺ 0 {
-            let int sidx ← find_struct_by_unit_name(mod, target_unit, al.struct_name)
+            let signed sidx ← find_struct_by_unit_name(mod, target_unit, al.struct_name)
 
             if sidx ≽ 0 {
                 units[uid].struct_aliases[ai].canonical_sidx ← sidx
@@ -178,47 +178,47 @@ fn collect_struct(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
-    mut list<int> enum_units,
-    mut list<int> enum_defs,
-    mut list<int> struct_fn_sidx,
-    mut list<int> struct_fn_slot,
-    mut list<int> struct_fn_ty_id,
+    mut list<signed> enum_units,
+    mut list<signed> enum_defs,
+    mut list<signed> struct_fn_sidx,
+    mut list<signed> struct_fn_slot,
+    mut list<signed> struct_fn_ty_id,
     mut es.EmitErr err,
-    int uid,
-    int def_id,
-    int payload
-) → int {
-    let int existing ← mod.find_struct(uid, def_id)
+    signed uid,
+    signed def_id,
+    signed payload
+) → signed {
+    let signed existing ← mod.find_struct(uid, def_id)
 
     if existing ≽ 0 then return existing
 
-    let int tree_idx ← units[uid].tree_idx
-    let list<int> tnodes ← units[uid].type_nodes
+    let signed tree_idx ← units[uid].tree_idx
+    let list<signed> tnodes ← units[uid].type_nodes
     let sexp.Tree htree ← trees[tree_idx]
-    mut list<int> rtypes ← copy units[uid].resolved_types
+    mut list<signed> rtypes ← copy units[uid].resolved_types
     mut list<string> tkinds ← copy units[uid].type_kinds
-    let list<int> ks ← hir.kids_or_empty(htree, payload)
+    let list<signed> ks ← hir.kids_or_empty(htree, payload)
 
     if ks.length() ≺ 4 then return -1
 
     let string name ← hir.atom_text(htree, ks[1])
-    let list<int> fks ← hir.kids_or_empty(htree, ks[3])
+    let list<signed> fks ← hir.kids_or_empty(htree, ks[3])
     mut list<string> fnames ← []
     mut list<string> fwire_keys ← []
     mut list<bool> fis_opt ← []
-    mut list<int> ftypes ← []
-    mut list<int> fopt_codes ← []
-    mut list<int> fty_ids ← []
+    mut list<signed> ftypes ← []
+    mut list<signed> fopt_codes ← []
+    mut list<signed> fty_ids ← []
     mut string feq_kinds ← ""
 
     for range 1 ‥ fks.length() let i {
-        let list<int> fk ← hir.kids_or_empty(htree, fks[i])
+        let list<signed> fk ← hir.kids_or_empty(htree, fks[i])
 
         if fk.length() ≺ 4 then continue
 
         if fk.length() ≽ 5 and hir.atom_text(htree, fk[4]) ≡ "const" then continue
 
-        let int fty_id ← hir.parse_int_atom(htree, fk[3])
+        let signed fty_id ← hir.parse_int_atom(htree, fk[3])
         let string fkind ← et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id)
 
         if refuse_unsupported_kind(mut err, fkind, «struct field ty §»(fty_id)) then return -1
@@ -245,12 +245,12 @@ fn collect_struct(
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
-    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
+    let signed sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
     mod.structs[sidx].field_wire_keys ← fwire_keys
     mod.structs[sidx].field_is_opt ← fis_opt
 
     for range 0 ‥ fty_ids.length() let fi {
-        let int fty_id ← fty_ids[fi]
+        let signed fty_id ← fty_ids[fi]
 
         if et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id) ≡ "fn" {
             mod.register_closure_imports()
@@ -282,35 +282,35 @@ fn collect_interface_struct(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
-    mut list<int> enum_units,
-    mut list<int> enum_defs,
-    mut list<int> struct_fn_sidx,
-    mut list<int> struct_fn_slot,
-    mut list<int> struct_fn_ty_id,
+    mut list<signed> enum_units,
+    mut list<signed> enum_defs,
+    mut list<signed> struct_fn_sidx,
+    mut list<signed> struct_fn_slot,
+    mut list<signed> struct_fn_ty_id,
     mut es.EmitErr err,
-    int uid,
-    int def_id,
+    signed uid,
+    signed def_id,
     string name,
-    int fields_node
-) → int {
-    let int tree_idx ← units[uid].tree_idx
-    let list<int> tnodes ← units[uid].type_nodes
+    signed fields_node
+) → signed {
+    let signed tree_idx ← units[uid].tree_idx
+    let list<signed> tnodes ← units[uid].type_nodes
     let sexp.Tree htree ← trees[tree_idx]
-    mut list<int> rtypes ← copy units[uid].resolved_types
+    mut list<signed> rtypes ← copy units[uid].resolved_types
     mut list<string> tkinds ← copy units[uid].type_kinds
-    let list<int> fks ← hir.kids_or_empty(htree, fields_node)
+    let list<signed> fks ← hir.kids_or_empty(htree, fields_node)
     mut list<string> fnames ← []
-    mut list<int> ftypes ← []
-    mut list<int> fopt_codes ← []
-    mut list<int> fty_ids ← []
+    mut list<signed> ftypes ← []
+    mut list<signed> fopt_codes ← []
+    mut list<signed> fty_ids ← []
     mut string feq_kinds ← ""
 
     for range 1 ‥ fks.length() let i {
-        let list<int> fk ← hir.kids_or_empty(htree, fks[i])
+        let list<signed> fk ← hir.kids_or_empty(htree, fks[i])
 
         if fk.length() ≺ 3 then continue
 
-        let int fty_id ← hir.parse_int_atom(htree, fk[2])
+        let signed fty_id ← hir.parse_int_atom(htree, fk[2])
         let string fkind ← et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id)
 
         if refuse_unsupported_kind(mut err, fkind, «struct field ty §»(fty_id)) then return -1
@@ -324,10 +324,10 @@ fn collect_interface_struct(
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
-    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
+    let signed sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
 
     for range 0 ‥ fty_ids.length() let fi {
-        let int fty_id ← fty_ids[fi]
+        let signed fty_id ← fty_ids[fi]
 
         if et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id) ≡ "fn" {
             mod.register_closure_imports()
@@ -359,40 +359,40 @@ fn collect_enum_variant(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
-    mut list<int> enum_units,
-    mut list<int> enum_defs,
-    mut list<int> struct_fn_sidx,
-    mut list<int> struct_fn_slot,
-    mut list<int> struct_fn_ty_id,
+    mut list<signed> enum_units,
+    mut list<signed> enum_defs,
+    mut list<signed> struct_fn_sidx,
+    mut list<signed> struct_fn_slot,
+    mut list<signed> struct_fn_ty_id,
     mut es.EmitErr err,
-    int uid,
+    signed uid,
     string ename,
-    int vnode
+    signed vnode
 ) → void {
-    let int tree_idx ← units[uid].tree_idx
-    let list<int> tnodes ← units[uid].type_nodes
+    let signed tree_idx ← units[uid].tree_idx
+    let list<signed> tnodes ← units[uid].type_nodes
     let sexp.Tree htree ← trees[tree_idx]
-    mut list<int> rtypes ← copy units[uid].resolved_types
+    mut list<signed> rtypes ← copy units[uid].resolved_types
     mut list<string> tkinds ← copy units[uid].type_kinds
-    let list<int> vks ← hir.kids_or_empty(htree, vnode)
+    let list<signed> vks ← hir.kids_or_empty(htree, vnode)
 
     if vks.length() ≺ 4 then return
 
-    let int vdef ← hir.decode_def_id(htree, vks[1])
+    let signed vdef ← hir.decode_def_id(htree, vks[1])
     let string vname ← «§::§»(ename, hir.string_atom_text(htree, vks[2]))
-    let list<int> fks ← hir.kids_or_empty(htree, vks[3])
+    let list<signed> fks ← hir.kids_or_empty(htree, vks[3])
     mut list<string> fnames ← []
-    mut list<int> ftypes ← []
-    mut list<int> fopt_codes ← []
-    mut list<int> fty_ids ← []
+    mut list<signed> ftypes ← []
+    mut list<signed> fopt_codes ← []
+    mut list<signed> fty_ids ← []
     mut string feq_kinds ← ""
 
     for range 1 ‥ fks.length() let i {
-        let list<int> fk ← hir.kids_or_empty(htree, fks[i])
+        let list<signed> fk ← hir.kids_or_empty(htree, fks[i])
 
         if fk.length() ≺ 3 then continue
 
-        let int fty_id ← hir.parse_int_atom(htree, fk[2])
+        let signed fty_id ← hir.parse_int_atom(htree, fk[2])
         let string fkind ← et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id)
 
         if refuse_unsupported_kind(mut err, fkind, «variant field ty §»(fty_id)) then return
@@ -406,7 +406,7 @@ fn collect_enum_variant(
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
-    let int ? ← mod.register_struct(uid, vdef, vname, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
+    let signed ? ← mod.register_struct(uid, vdef, vname, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
 
     for from fty_ids let fty_id {
         ensure_type_structs(
@@ -430,15 +430,15 @@ fn collect_enum(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
-    mut list<int> enum_units,
-    mut list<int> enum_defs,
-    mut list<int> struct_fn_sidx,
-    mut list<int> struct_fn_slot,
-    mut list<int> struct_fn_ty_id,
+    mut list<signed> enum_units,
+    mut list<signed> enum_defs,
+    mut list<signed> struct_fn_sidx,
+    mut list<signed> struct_fn_slot,
+    mut list<signed> struct_fn_ty_id,
     mut es.EmitErr err,
-    int uid,
-    int enum_def_id,
-    int payload
+    signed uid,
+    signed enum_def_id,
+    signed payload
 ) → void {
     if has_registered_enum(enum_units, enum_defs, uid, enum_def_id) then return
 
@@ -446,14 +446,14 @@ fn collect_enum(
     enum_defs.append(enum_def_id)
     let ug.UnitInfo u ← units[uid]
     let sexp.Tree htree ← trees[u.tree_idx]
-    let list<int> pks ← hir.kids_or_empty(htree, payload)
+    let list<signed> pks ← hir.kids_or_empty(htree, payload)
     let string ename ← when pks.length() ≽ 2 then hir.string_atom_text(htree, pks[1]) else ""
-    let int variants_node ← hir.find_child_by_tag(htree, payload, "variants")
+    let signed variants_node ← hir.find_child_by_tag(htree, payload, "variants")
 
     if variants_node ≺ 0 then return
 
     mod.register_aggregate_imports()
-    let list<int> vks ← hir.kids_or_empty(htree, variants_node)
+    let list<signed> vks ← hir.kids_or_empty(htree, variants_node)
 
     for range 1 ‥ vks.length() let i {
         collect_enum_variant(
@@ -480,15 +480,15 @@ fn register_aliased_struct(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
-    mut list<int> enum_units,
-    mut list<int> enum_defs,
-    mut list<int> struct_fn_sidx,
-    mut list<int> struct_fn_slot,
-    mut list<int> struct_fn_ty_id,
+    mut list<signed> enum_units,
+    mut list<signed> enum_defs,
+    mut list<signed> struct_fn_sidx,
+    mut list<signed> struct_fn_slot,
+    mut list<signed> struct_fn_ty_id,
     mut es.EmitErr err,
-    int uid,
-    int local_def_id
-) → int {
+    signed uid,
+    signed local_def_id
+) → signed {
     let ug.UnitInfo u ← units[uid]
 
     for range 0 ‥ u.struct_aliases.length() let ai {
@@ -496,7 +496,7 @@ fn register_aliased_struct(
 
         if al.local_def_id ≢ local_def_id then continue
 
-        mut int sidx ← -1
+        mut signed sidx ← -1
 
         if al.target_unit ≽ 0 {
             let ug.UnitInfo tu ← units[al.target_unit]
@@ -555,18 +555,18 @@ fn ensure_struct_registered(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
-    mut list<int> enum_units,
-    mut list<int> enum_defs,
-    mut list<int> struct_fn_sidx,
-    mut list<int> struct_fn_slot,
-    mut list<int> struct_fn_ty_id,
+    mut list<signed> enum_units,
+    mut list<signed> enum_defs,
+    mut list<signed> struct_fn_sidx,
+    mut list<signed> struct_fn_slot,
+    mut list<signed> struct_fn_ty_id,
     mut es.EmitErr err,
-    int uid,
-    int local_def_id
-) → int {
+    signed uid,
+    signed local_def_id
+) → signed {
     if local_def_id ≡ -1 then return -1
 
-    let int existing ← resolve_struct_idx(mod, units, uid, local_def_id)
+    let signed existing ← resolve_struct_idx(mod, units, uid, local_def_id)
 
     if existing ≽ 0 then return existing
 
@@ -612,14 +612,14 @@ fn register_aliased_enum(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
-    mut list<int> enum_units,
-    mut list<int> enum_defs,
-    mut list<int> struct_fn_sidx,
-    mut list<int> struct_fn_slot,
-    mut list<int> struct_fn_ty_id,
+    mut list<signed> enum_units,
+    mut list<signed> enum_defs,
+    mut list<signed> struct_fn_sidx,
+    mut list<signed> struct_fn_slot,
+    mut list<signed> struct_fn_ty_id,
     mut es.EmitErr err,
-    int uid,
-    int enum_def_id
+    signed uid,
+    signed enum_def_id
 ) → void {
     let ug.UnitInfo u ← units[uid]
     let sexp.Tree htree ← trees[u.tree_idx]
@@ -656,7 +656,7 @@ fn register_aliased_enum(
 
         if al.variants_node ≽ 0 {
             mod.register_aggregate_imports()
-            let list<int> vks ← hir.kids_or_empty(htree, al.variants_node)
+            let list<signed> vks ← hir.kids_or_empty(htree, al.variants_node)
 
             for range 1 ‥ vks.length() let vi {
                 collect_enum_variant(
@@ -687,14 +687,14 @@ fn ensure_enum_registered(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
-    mut list<int> enum_units,
-    mut list<int> enum_defs,
-    mut list<int> struct_fn_sidx,
-    mut list<int> struct_fn_slot,
-    mut list<int> struct_fn_ty_id,
+    mut list<signed> enum_units,
+    mut list<signed> enum_defs,
+    mut list<signed> struct_fn_sidx,
+    mut list<signed> struct_fn_slot,
+    mut list<signed> struct_fn_ty_id,
     mut es.EmitErr err,
-    int uid,
-    int enum_def_id
+    signed uid,
+    signed enum_def_id
 ) → void {
     if enum_def_id ≺ 0 or has_registered_enum(enum_units, enum_defs, uid, enum_def_id) then return
 
@@ -740,32 +740,32 @@ fn ensure_type_structs(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
-    mut list<int> enum_units,
-    mut list<int> enum_defs,
-    mut list<int> struct_fn_sidx,
-    mut list<int> struct_fn_slot,
-    mut list<int> struct_fn_ty_id,
+    mut list<signed> enum_units,
+    mut list<signed> enum_defs,
+    mut list<signed> struct_fn_sidx,
+    mut list<signed> struct_fn_slot,
+    mut list<signed> struct_fn_ty_id,
     mut es.EmitErr err,
-    int uid,
-    int ty_id
+    signed uid,
+    signed ty_id
 ) → void {
     if ty_id ≺ 0 then return
 
     let ug.UnitInfo u ← units[uid]
     let sexp.Tree htree ← trees[u.tree_idx]
-    let int nid ← hir.resolve_alias_node(htree, u.type_nodes, ty_id)
+    let signed nid ← hir.resolve_alias_node(htree, u.type_nodes, ty_id)
 
     if nid ≺ 0 then return
 
     let string head ← hir.head_sym(htree, nid)
-    let list<int> ks ← hir.kids_or_empty(htree, nid)
+    let list<signed> ks ← hir.kids_or_empty(htree, nid)
 
     switch head {
         case "record" {
-            let int rec_def ← -1000000 - nid
+            let signed rec_def ← -1000000 - nid
 
             if mod.find_struct(uid, rec_def) ≺ 0 {
-                let int ? ← collect_interface_struct(
+                let signed ? ← collect_interface_struct(
                     trees,
                     mut units,
                     mut mod,
@@ -784,7 +784,7 @@ fn ensure_type_structs(
         }
         case "struct" {
             if ks.length() ≽ 2 {
-                let int ? ← ensure_struct_registered(
+                let signed ? ← ensure_struct_registered(
                     trees,
                     mut units,
                     mut mod,
@@ -902,7 +902,7 @@ fn ensure_type_structs(
 }
 
 @ public
-fn find_struct_def_by_name(list<ug.UnitInfo> units, int uid, string sname) → int {
+fn find_struct_def_by_name(list<ug.UnitInfo> units, signed uid, string sname) → signed {
     if uid ≺ 0 or uid ≽ units.length() then return -1
 
     let ug.UnitInfo u ← units[uid]
@@ -915,7 +915,7 @@ fn find_struct_def_by_name(list<ug.UnitInfo> units, int uid, string sname) → i
 }
 
 @ public
-fn find_struct_field_node(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int def_id, string fname) → int {
+fn find_struct_field_node(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed uid, signed def_id, string fname) → signed {
     if uid ≺ 0 or uid ≽ units.length() or def_id ≺ 0 then return -1
 
     let ug.UnitInfo u ← units[uid]
@@ -924,14 +924,14 @@ fn find_struct_field_node(list<sexp.Tree> trees, list<ug.UnitInfo> units, int ui
         if ref.def_id ≢ def_id then continue
 
         let sexp.Tree htree ← trees[u.tree_idx]
-        let list<int> ks ← hir.kids_or_empty(htree, ref.payload_node)
+        let list<signed> ks ← hir.kids_or_empty(htree, ref.payload_node)
 
         if ks.length() ≺ 4 then return -1
 
-        let list<int> fks ← hir.kids_or_empty(htree, ks[3])
+        let list<signed> fks ← hir.kids_or_empty(htree, ks[3])
 
         for range 1 ‥ fks.length() let i {
-            let list<int> fk ← hir.kids_or_empty(htree, fks[i])
+            let list<signed> fk ← hir.kids_or_empty(htree, fks[i])
 
             if fk.length() ≽ 4 and hir.atom_text(htree, fk[2]) ≡ fname then return fks[i]
         }
@@ -943,13 +943,13 @@ fn find_struct_field_node(list<sexp.Tree> trees, list<ug.UnitInfo> units, int ui
 }
 
 @ public
-fn struct_field_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int def_id, string fname) → int {
-    let int fnode ← find_struct_field_node(trees, units, uid, def_id, fname)
+fn struct_field_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed uid, signed def_id, string fname) → signed {
+    let signed fnode ← find_struct_field_node(trees, units, uid, def_id, fname)
 
     if fnode ≺ 0 then return -1
 
     let sexp.Tree htree ← trees[units[uid].tree_idx]
-    let list<int> fk ← hir.kids_or_empty(htree, fnode)
+    let list<signed> fk ← hir.kids_or_empty(htree, fnode)
 
     if fk.length() ≽ 8 and ¬hir.is_nil(htree, fk[7]) then return fk[7]
 
@@ -957,18 +957,18 @@ fn struct_field_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, int
 }
 
 @ public
-fn struct_field_is_const(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int def_id, string fname) → bool {
-    let int fnode ← find_struct_field_node(trees, units, uid, def_id, fname)
+fn struct_field_is_const(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed uid, signed def_id, string fname) → bool {
+    let signed fnode ← find_struct_field_node(trees, units, uid, def_id, fname)
 
     if fnode ≺ 0 then return false
 
     let sexp.Tree htree ← trees[units[uid].tree_idx]
-    let list<int> fk ← hir.kids_or_empty(htree, fnode)
+    let list<signed> fk ← hir.kids_or_empty(htree, fnode)
     return fk.length() ≽ 5 and hir.atom_text(htree, fk[4]) ≡ "const"
 }
 
 @ public
-fn find_fn_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int def_id, int param_idx) → int {
+fn find_fn_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed uid, signed def_id, signed param_idx) → signed {
     if uid ≺ 0 or uid ≽ units.length() or param_idx ≺ 0 then return -1
 
     let ug.UnitInfo u ← units[uid]
@@ -977,16 +977,16 @@ fn find_fn_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, in
     for from u.fn_items let ref {
         if ref.def_id ≢ def_id then continue
 
-        let list<int> ks ← hir.kids_or_empty(htree, ref.payload_node)
+        let list<signed> ks ← hir.kids_or_empty(htree, ref.payload_node)
 
         if ks.length() ≺ 4 then return -1
 
-        let list<int> pks ← hir.kids_or_empty(htree, ks[3])
-        let int slot ← param_idx + 1
+        let list<signed> pks ← hir.kids_or_empty(htree, ks[3])
+        let signed slot ← param_idx + 1
 
         if slot ≽ pks.length() then return -1
 
-        let list<int> pk ← hir.kids_or_empty(htree, pks[slot])
+        let list<signed> pk ← hir.kids_or_empty(htree, pks[slot])
 
         if pk.length() ≽ 8 and ¬hir.is_nil(htree, pk[7]) then return pk[7]
 
@@ -997,7 +997,7 @@ fn find_fn_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, in
 }
 
 @ public
-fn find_method_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, int uid, int struct_def_id, string mname, int param_idx) → int {
+fn find_method_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed uid, signed struct_def_id, string mname, signed param_idx) → signed {
     if uid ≺ 0 or uid ≽ units.length() or param_idx ≺ 0 then return -1
 
     let ug.UnitInfo u ← units[uid]
@@ -1006,23 +1006,23 @@ fn find_method_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units
     for from u.struct_items let ref {
         if ref.def_id ≢ struct_def_id then continue
 
-        let list<int> ks ← hir.kids_or_empty(htree, ref.payload_node)
+        let list<signed> ks ← hir.kids_or_empty(htree, ref.payload_node)
 
         if ks.length() ≺ 5 then return -1
 
-        let list<int> mks ← hir.kids_or_empty(htree, ks[4])
+        let list<signed> mks ← hir.kids_or_empty(htree, ks[4])
 
         for range 1 ‥ mks.length() let mi {
-            let list<int> mk ← hir.kids_or_empty(htree, mks[mi])
+            let list<signed> mk ← hir.kids_or_empty(htree, mks[mi])
 
             if mk.length() ≺ 5 or hir.string_atom_text(htree, mk[2]) ≢ mname then continue
 
-            let list<int> pks ← hir.kids_or_empty(htree, mk[3])
-            let int slot ← param_idx + 1
+            let list<signed> pks ← hir.kids_or_empty(htree, mk[3])
+            let signed slot ← param_idx + 1
 
             if slot ≽ pks.length() then return -1
 
-            let list<int> pk ← hir.kids_or_empty(htree, pks[slot])
+            let list<signed> pk ← hir.kids_or_empty(htree, pks[slot])
 
             if pk.length() ≽ 8 and ¬hir.is_nil(htree, pk[7]) then return pk[7]
 
@@ -1036,15 +1036,15 @@ fn find_method_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units
 }
 
 @ public
-fn tree_contains_head(sexp.Tree htree, int root, string target) → bool {
+fn tree_contains_head(sexp.Tree htree, signed root, string target) → bool {
     if root ≺ 0 then return false
 
     if hir.head_sym(htree, root) ≡ target then return true
 
-    let int kn ← hir.kid_count(htree, root)
+    let signed kn ← hir.kid_count(htree, root)
 
     for range 0 ‥ kn let i {
-        let int k ← hir.kid_at(htree, root, i)
+        let signed k ← hir.kid_at(htree, root, i)
 
         if tree_contains_head(htree, k, target) then return true
     }
@@ -1099,15 +1099,15 @@ fn pre_register_late_imports(
 }
 
 @ public
-fn find_struct_spread_source(sexp.Tree htree, int fields_node) → int {
-    let int ekn ← hir.kid_count(htree, fields_node)
+fn find_struct_spread_source(sexp.Tree htree, signed fields_node) → signed {
+    let signed ekn ← hir.kid_count(htree, fields_node)
 
     for range 1 ‥ ekn let i {
-        let int of_node ← hir.kid_at(htree, fields_node, i)
+        let signed of_node ← hir.kid_at(htree, fields_node, i)
 
         if hir.kid_count(htree, of_node) ≺ 2 then continue
 
-        let int id_node ← hir.kid_at(htree, of_node, 1)
+        let signed id_node ← hir.kid_at(htree, of_node, 1)
 
         if hir.head_sym(htree, id_node) ≡ "spread" and hir.kid_count(htree, id_node) ≽ 2 {
             return hir.kid_at(htree, id_node, 1)
@@ -1121,9 +1121,9 @@ fn find_struct_spread_source(sexp.Tree htree, int fields_node) → int {
 fn emit_struct_field_copy(
     mut es.FnState st,
     mb.WasmModule mod,
-    int src_loc,
-    int slot,
-    int fty,
+    signed src_loc,
+    signed slot,
+    signed fty,
     bool should_copy
 ) → void {
     st.local_get(src_loc)
@@ -1151,19 +1151,19 @@ fn spread_needs_length(
     list<sexp.Tree> trees,
     list<ug.UnitInfo> units,
     es.FnDecl callee,
-    int emitted_params,
-    int rem
+    signed emitted_params,
+    signed rem
 ) → bool {
     for range 0 ‥ rem let j {
-        let int pidx ← emitted_params + j
-        let int def_expr ← find_fn_param_default_expr(trees, units, callee.unit_id, callee.def_id, pidx)
+        let signed pidx ← emitted_params + j
+        let signed def_expr ← find_fn_param_default_expr(trees, units, callee.unit_id, callee.def_id, pidx)
 
         if def_expr ≽ 0 then return true
 
         if pidx ≺ callee.param_ty_ids.length() {
             let ug.UnitInfo cu ← units[callee.unit_id]
             let sexp.Tree ct ← trees[cu.tree_idx]
-            mut list<int> rtypes ← copy cu.resolved_types
+            mut list<signed> rtypes ← copy cu.resolved_types
             mut list<string> tkinds ← copy cu.type_kinds
 
             if opt_target_code_in(ct, cu.type_nodes, mut rtypes, mut tkinds, callee.param_ty_ids[pidx]) ≻ 0 then return true

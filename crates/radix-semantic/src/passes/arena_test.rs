@@ -330,15 +330,15 @@ union ParseFault {
 }
 
 class Node {
-    let int value
+    let signed value
     let Node ∪ none next
 }
 
-fn plain_helper(int x) → int {
+fn plain_helper(signed x) → signed {
     return x + 1
 }
 
-fn scalar_int(mut int x) arena → int {
+fn scalar_int(mut signed x) arena → signed {
     x ← plain_helper(x)
     return x
 }
@@ -359,7 +359,7 @@ fn scalar_void() arena → void {
     pass
 }
 
-fn opt_int(int x) arena → int ∪ none {
+fn opt_int(signed x) arena → signed ∪ none {
     if x ≻ 0 {
         return x
     }
@@ -386,13 +386,13 @@ fn make_matrix(matrix<f32, [2, 2]> m) arena → matrix<f32, [2, 2]> {
     return m
 }
 
-fn make_map(int n) arena → map<string, int> {
-    mut map<string, int> m ← {}
+fn make_map(signed n) arena → map<string, signed> {
+    mut map<string, signed> m ← {}
     m["n"] ← n
     return m
 }
 
-fn make_node(int v) arena → Node {
+fn make_node(signed v) arena → Node {
     return Node { value ← v, next ← null }
 }
 
@@ -408,43 +408,43 @@ fn make_tensor(tensor<f32, [4]> t) arena → tensor<f32, [4]> {
     return t
 }
 
-fn local_mut_and_closure(int bias) arena → int {
-    mut list<int> xs ← [1, 2, 3]
+fn local_mut_and_closure(signed bias) arena → signed {
+    mut list<signed> xs ← [1, 2, 3]
     xs.append(4)
-    let _ f ← fn (int v) capture → int {
+    let _ f ← fn (signed v) capture → signed {
         return v + bias
     }
     return f(xs[0])
 }
 
-fn pure_arena_fn(int x) pure arena → int {
+fn pure_arena_fn(signed x) pure arena → signed {
     return x * 2
 }
 
-fn readonly_arena_fn(list<int> xs) readonly arena → int {
+fn readonly_arena_fn(list<signed> xs) readonly arena → signed {
     return xs.length()
 }
 
-fn failable_arena(int x) arena → int ⇥ ParseFault {
+fn failable_arena(signed x) arena → signed ⇥ ParseFault {
     if x ≺ 0 {
         throw variant BadSyntax { msg ← "neg" }
     }
     return x
 }
 
-fn non_capturing_param(int x, (int) → int f) arena → int {
+fn non_capturing_param(signed x, (signed) → signed f) arena → signed {
     return f(x)
 }
 
-fn pure_capturing_param(int x, (int) capture pure → int f) arena → int {
+fn pure_capturing_param(signed x, (signed) capture pure → signed f) arena → signed {
     return f(x)
 }
 
 class Point {
-    let int x
-    let int y
+    let signed x
+    let signed y
 
-    fn sum() arena → int {
+    fn sum() arena → signed {
         return self.x + self.y
     }
 }
@@ -456,7 +456,7 @@ class Point {
 fn arena_rejects_mut_non_scalar_param_and_mut_receiver() {
     assert_diagnostic_en(
         r#"
-fn mutate_list(mut list<int> xs) arena → int {
+fn mutate_list(mut list<signed> xs) arena → signed {
     xs.append(1)
     return xs.length()
 }
@@ -467,7 +467,7 @@ fn mutate_list(mut list<int> xs) arena → int {
     assert_diagnostic_en(
         r#"
 class Counter {
-    mut int n
+    mut signed n
 
     fn bump() arena → void {
         self.n ← self.n + 1
@@ -542,7 +542,7 @@ fn arena_rejects_forbidden_input_types_transitively() {
     // Non-pure capturing closure parameter.
     assert_diagnostic_en(
         r#"
-fn with_capture((int) capture → int f) arena → int {
+fn with_capture((signed) capture → signed f) arena → signed {
     return f(1)
 }
 "#,
@@ -553,10 +553,10 @@ fn with_capture((int) capture → int f) arena → int {
     assert_diagnostic_en(
         r#"
 class Holder {
-    let (int) capture → int cb
+    let (signed) capture → signed cb
 }
 
-fn with_holder(Holder h) arena → int {
+fn with_holder(Holder h) arena → signed {
     return 1
 }
 "#,
@@ -567,9 +567,9 @@ fn with_holder(Holder h) arena → int {
     assert_diagnostic_en(
         r#"
 class Service {
-    let (int) capture → int hook
+    let (signed) capture → signed hook
 
-    fn run() arena → int {
+    fn run() arena → signed {
         return 1
     }
 }
@@ -594,7 +594,7 @@ fn with_iface(Drawable d) arena → void {
     // value / unknown parameter.
     assert_diagnostic_en(
         r#"
-fn with_value(value v) arena → int {
+fn with_value(value v) arena → signed {
     return 1
 }
 "#,
@@ -604,7 +604,7 @@ fn with_value(value v) arena → int {
     // sermo parameter (Latin).
     assert_diagnostic_la(
         r#"
-functio cum_sermone(sermo s) arena → numerus {
+functio cum_sermone(sermo s) arena → signatus {
     redde 1
 }
 "#,
@@ -617,8 +617,8 @@ fn arena_rejects_non_promotable_return_and_error_types() {
     // Direct closure return.
     assert_diagnostic_en(
         r#"
-fn ret_closure() arena → (int) → int {
-    return fn (int x) → int { return x }
+fn ret_closure() arena → (signed) → signed {
+    return fn (signed x) → signed { return x }
 }
 "#,
         DiagnosticId::ArenaExitTypeNotPromotable,
@@ -628,11 +628,11 @@ fn ret_closure() arena → (int) → int {
     assert_diagnostic_en(
         r#"
 class WrappedFn {
-    let (int) → int cb
+    let (signed) → signed cb
 }
 
 fn ret_struct_with_fn() arena → WrappedFn {
-    return WrappedFn { cb ← fn (int x) → int { return x } }
+    return WrappedFn { cb ← fn (signed x) → signed { return x } }
 }
 "#,
         DiagnosticId::ArenaExitTypeNotPromotable,
@@ -641,7 +641,7 @@ fn ret_struct_with_fn() arena → WrappedFn {
     // Closure nested inside returned list.
     assert_diagnostic_en(
         r#"
-fn ret_list_of_fn() arena → list<(int) → int> {
+fn ret_list_of_fn() arena → list<(signed) → signed> {
     return []
 }
 "#,
@@ -651,7 +651,7 @@ fn ret_list_of_fn() arena → list<(int) → int> {
     // Closure nested inside returned map.
     assert_diagnostic_en(
         r#"
-fn ret_map_of_fn() arena → map<string, (int) → int> {
+fn ret_map_of_fn() arena → map<string, (signed) → signed> {
     return {}
 }
 "#,
@@ -661,7 +661,7 @@ fn ret_map_of_fn() arena → map<string, (int) → int> {
     // Non-promotable error channel.
     assert_diagnostic_en(
         r#"
-fn bad_err() arena → int ⇥ (int) → int {
+fn bad_err() arena → signed ⇥ (signed) → signed {
     return 1
 }
 "#,
@@ -672,7 +672,7 @@ fn bad_err() arena → int ⇥ (int) → int {
     assert_diagnostic_en(
         r#"
 interface Item {
-    fn id() → int
+    fn id() → signed
 }
 
 fn ret_iface(Item x) arena → Item {
@@ -735,7 +735,7 @@ fn ret_rational(rational q) arena → rational {
 fn arena_rejects_forbidden_postures_and_generics() {
     assert_diagnostic_with_arg_en(
         r#"
-fn f() static arena → int {
+fn f() static arena → signed {
     return 1
 }
 "#,
@@ -746,7 +746,7 @@ fn f() static arena → int {
 
     assert_diagnostic_with_arg_en(
         r#"
-fn f() arena async → int {
+fn f() arena async → signed {
     return 1
 }
 "#,
@@ -757,7 +757,7 @@ fn f() arena async → int {
 
     assert_diagnostic_with_arg_en(
         r#"
-fn f() arena generator → int {
+fn f() arena generator → signed {
     yield 1
 }
 "#,
@@ -829,7 +829,7 @@ fn identity<T>(T x) arena → T {
 class Wrap<T> {
     let T item
 
-    fn get() arena → int {
+    fn get() arena → signed {
         return 1
     }
 }
@@ -842,8 +842,8 @@ class Wrap<T> {
 fn arena_rejects_thread_and_do_device_in_body() {
     assert_diagnostic_en(
         r#"
-fn with_thread(list<int> xs) arena → int {
-    mut int total ← 0
+fn with_thread(list<signed> xs) arena → signed {
+    mut signed total ← 0
     for from xs thread lane let x {
         total ← total + x
     }
@@ -855,7 +855,7 @@ fn with_thread(list<int> xs) arena → int {
 
     assert_diagnostic_en(
         r#"
-fn with_do_device() arena → int {
+fn with_do_device() arena → signed {
     do device {
         pass
     }
@@ -924,7 +924,7 @@ fn check_synthetic_arena_param(
 fn arena_rejects_own_and_from_non_scalar_params() {
     assert_diagnostic_en(
         r#"
-fn take_own_list(own list<int> xs) arena → int {
+fn take_own_list(own list<signed> xs) arena → signed {
     xs.append(1)
     return xs.length()
 }
@@ -935,10 +935,10 @@ fn take_own_list(own list<int> xs) arena → int {
     assert_diagnostic_en(
         r#"
 class Bucket {
-    mut list<int> items
+    mut list<signed> items
 }
 
-fn take_own_class(own Bucket b) arena → int {
+fn take_own_class(own Bucket b) arena → signed {
     return b.items.length()
 }
 "#,
@@ -963,7 +963,7 @@ fn take_own_string(own string s) arena → string {
         from_list_diags
             .iter()
             .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaMutNonScalarParam)),
-        "expected ArenaMutNonScalarParam for From list<int>, got: {from_list_diags:?}"
+        "expected ArenaMutNonScalarParam for From list<signed>, got: {from_list_diags:?}"
     );
 
     let from_int_diags = check_synthetic_arena_param(radix_hir::HirParamMode::From, |types| {
@@ -971,7 +971,7 @@ fn take_own_string(own string s) arena → string {
     });
     assert!(
         from_int_diags.is_empty(),
-        "expected From int to pass, got: {from_int_diags:?}"
+        "expected From signed to pass, got: {from_int_diags:?}"
     );
 
     // Mutable ref type with `Owned` param mode must still be rejected.
@@ -984,7 +984,7 @@ fn take_own_string(own string s) arena → string {
         mut_ref_diags
             .iter()
             .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaMutNonScalarParam)),
-        "expected ArenaMutNonScalarParam for Owned ref mut list<int>, got: {mut_ref_diags:?}"
+        "expected ArenaMutNonScalarParam for Owned ref mut list<signed>, got: {mut_ref_diags:?}"
     );
 }
 
@@ -1085,10 +1085,10 @@ fn arena_receiver_fails_closed_on_aliased_self() {
     assert_diagnostic_en(
         r#"
 class Counter {
-    mut int n
+    mut signed n
 
     fn via_tuple() arena → void {
-        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        let tuple<Counter, signed> pair ← tuple<Counter, signed> [self, 0]
         pair[0].n ← 1
     }
 }
@@ -1100,7 +1100,7 @@ class Counter {
     assert_diagnostic_en(
         r#"
 class Counter {
-    mut int n
+    mut signed n
 
     fn via_list() arena → void {
         let list<Counter> xs ← [self]
@@ -1115,7 +1115,7 @@ class Counter {
     assert_diagnostic_en(
         r#"
 class Counter {
-    mut int n
+    mut signed n
 
     fn via_branch(bool flag, Counter other) arena → void {
         mut Counter target ← other
@@ -1133,10 +1133,10 @@ class Counter {
     assert_diagnostic_en(
         r#"
 class Counter {
-    mut int n
+    mut signed n
 
     fn sneaky() → void {
-        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        let tuple<Counter, signed> pair ← tuple<Counter, signed> [self, 0]
         pair[0].n ← 1
     }
 
@@ -1152,7 +1152,7 @@ class Counter {
     assert_diagnostic_en(
         r#"
 class Bag {
-    mut list<int> items
+    mut list<signed> items
 
     fn push_one() arena → void {
         self.items.append(1)
@@ -1165,14 +1165,14 @@ class Bag {
     assert_ok_en(
         r#"
 class Bag {
-    let list<int> items
-    let int bias
+    let list<signed> items
+    let signed bias
 
-    fn read_bias() → int {
+    fn read_bias() → signed {
         return self.bias + 1
     }
 
-    fn size_plus_bias() arena → int {
+    fn size_plus_bias() arena → signed {
         return self.items.length() + self.read_bias()
     }
 }
@@ -1276,35 +1276,35 @@ union GenTree<T> {
     Branch { list<GenTree<T>> children }
 }
 
-fn ret_box_int(Box<int> b) arena → Box<int> {
+fn ret_box_int(Box<signed> b) arena → Box<signed> {
     return b
 }
 
-fn ret_nested_box(Box<Box<int>> b) arena → Box<Box<int>> {
+fn ret_nested_box(Box<Box<signed>> b) arena → Box<Box<signed>> {
     return b
 }
 
-fn ret_wrap_list(WrapList<int> w) arena → WrapList<int> {
+fn ret_wrap_list(WrapList<signed> w) arena → WrapList<signed> {
     return w
 }
 
-fn ret_pair_swapped(Pair<int, string> p) arena → Pair<int, string> {
+fn ret_pair_swapped(Pair<signed, string> p) arena → Pair<signed, string> {
     return p
 }
 
-fn ret_gen_node(GenNode<int> n) arena → GenNode<int> {
+fn ret_gen_node(GenNode<signed> n) arena → GenNode<signed> {
     return n
 }
 
-fn ret_gen_result(GenResult<int> r) arena → GenResult<int> {
+fn ret_gen_result(GenResult<signed> r) arena → GenResult<signed> {
     return r
 }
 
-fn err_gen_result() arena → int ⇥ GenResult<int> {
+fn err_gen_result() arena → signed ⇥ GenResult<signed> {
     return 1
 }
 
-fn ret_gen_tree(GenTree<int> t) arena → GenTree<int> {
+fn ret_gen_tree(GenTree<signed> t) arena → GenTree<signed> {
     return t
 }
 "#,
@@ -1346,7 +1346,7 @@ class BadBox<T> {
     let regex pat
 }
 
-fn ret_bad_box(BadBox<int> b) arena → BadBox<int> {
+fn ret_bad_box(BadBox<signed> b) arena → BadBox<signed> {
     return b
 }
 "#,
@@ -1390,7 +1390,7 @@ union GenResult<T> {
     Err { string msg }
 }
 
-fn err_gen_result_regex() arena → int ⇥ GenResult<regex> {
+fn err_gen_result_regex() arena → signed ⇥ GenResult<regex> {
     return 1
 }
 "#,
@@ -1409,7 +1409,7 @@ class Pair<A, B> {
     let Swap<B, A> swapped
 }
 
-fn ret_pair_regex(Pair<int, regex> p) arena → Pair<int, regex> {
+fn ret_pair_regex(Pair<signed, regex> p) arena → Pair<signed, regex> {
     return p
 }
 "#,
@@ -1544,7 +1544,7 @@ fn arena_handles_synthetic_applied_uninstantiated_nonregular_and_ref_params() {
     });
     assert!(
         nonregular_ok_diags.is_empty(),
-        "expected non-regular Inf<int> to pass without overflowing, got: {nonregular_ok_diags:?}"
+        "expected non-regular Inf<signed> to pass without overflowing, got: {nonregular_ok_diags:?}"
     );
 
     let nonregular_bad_diags = check_generic_struct(&|interner, types, struct_def| {
@@ -1600,7 +1600,7 @@ fn arena_handles_synthetic_applied_uninstantiated_nonregular_and_ref_params() {
     });
     assert!(
         view_int_diags.is_empty(),
-        "expected View<int> to pass, got: {view_int_diags:?}"
+        "expected View<signed> to pass, got: {view_int_diags:?}"
     );
 }
 

@@ -44,22 +44,22 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   shared-capture.expected
 
-fn counter() → () capture → int {
-    mut int c ← 0
-    return fn () capture → int {
+fn counter() → () capture → signed {
+    mut signed c ← 0
+    return fn () capture → signed {
         c ← c + 1
         return c
     }
 }
 
-fn adder(int k) → (int) capture → int {
-    return fn (int x) capture → int ∴ x + k
+fn adder(signed k) → (signed) capture → signed {
+    return fn (signed x) capture → signed ∴ x + k
 }
 
 main {
     # An outer write after capture is visible inside.
-    mut int n ← 1
-    let () capture → int peek ← fn () capture → int ∴ n
+    mut signed n ← 1
+    let () capture → signed peek ← fn () capture → signed ∴ n
     n ← 5
     console.out ⇇ "§\n"(peek())
 
@@ -71,17 +71,17 @@ main {
     console.out ⇇ "§\n"(n)
 
     # Each escaping counter owns its binding.
-    let () capture → int k ← counter()
-    let () capture → int j ← counter()
+    let () capture → signed k ← counter()
+    let () capture → signed j ← counter()
     console.out ⇇ "§\n"(k())
     console.out ⇇ "§\n"(k())
     console.out ⇇ "§\n"(j())
 
     # Loop bindings are fresh per iteration.
-    mut list<() capture → int> fs ← empty
+    mut list<() capture → signed> fs ← empty
 
     for exclusive 3 let i {
-        fs.append(fn () capture → int ∴ i * 10)
+        fs.append(fn () capture → signed ∴ i * 10)
     }
 
     for from fs let f {
@@ -89,7 +89,7 @@ main {
     }
 
     # An escaping closure keeps its captured parameter.
-    let (int) capture → int add5 ← adder(5)
+    let (signed) capture → signed add5 ← adder(5)
     console.out ⇇ "§\n"(add5(1))
 }
 

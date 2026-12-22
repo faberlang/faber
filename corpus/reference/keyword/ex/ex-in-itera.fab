@@ -42,7 +42,7 @@ import from "norma:console"
 
 main {
     # Iterate over number lista
-    let list<int, [5]> numeri ← [1, 2, 3, 4, 5]
+    let list<signed, [5]> numeri ← [1, 2, 3, 4, 5]
 
     for from numeri let n {
         console.out ⇇ "§\n"(n)
@@ -56,10 +56,10 @@ main {
     }
 
     # Transform values
-    let list<int, [3]> valores ← [10, 20, 30]
+    let list<signed, [3]> valores ← [10, 20, 30]
 
     for from valores let v {
-        let int duplex ← v * 2
+        let signed duplex ← v * 2
         console.out ⇇ "§\n"(duplex)
     }
 }

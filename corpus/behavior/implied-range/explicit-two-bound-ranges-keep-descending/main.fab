@@ -21,7 +21,7 @@ main {
 
     console.out ⇇ "§\n"("-")
 
-    mut int seen ← 0
+    mut signed seen ← 0
 
     for range 5 … 0 let i {
         seen ← seen + 1

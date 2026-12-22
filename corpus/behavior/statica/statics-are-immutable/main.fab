@@ -4,5 +4,5 @@ locale = "la"
 diagnostics = ["E1499"]
 
 +++ faber
-fixum numerus LIMES = 4
+fixum signatus LIMES = 4
 functio f() → vacuum { LIMES ← 5 }

@@ -4,6 +4,6 @@ diagnostics = ["E1666"]
 
 +++ faber
 main {
-    let list<int, [4]> a ← [1]
-    let tuple<list<int, [4]>, int> t ← [a, 1]
+    let list<signed, [4]> a ← [1]
+    let tuple<list<signed, [4]>, signed> t ← [a, 1]
 }

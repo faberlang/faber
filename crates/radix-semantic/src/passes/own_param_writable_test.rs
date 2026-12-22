@@ -20,7 +20,7 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
 }
 
 const CELL: &str = "class Cell {
-    mut int n = 0
+    mut signed n = 0
 
     fn inc() → void {
         self.n ← self.n + 1
@@ -31,11 +31,11 @@ const CELL: &str = "class Cell {
 /// One function per mutation form, with `marker` spelled on the parameter.
 fn form(marker: &str, form: &str) -> String {
     let body = match form {
-        "method" => ("list<int> xs", "xs.append(9)"),
+        "method" => ("list<signed> xs", "xs.append(9)"),
         "class_method" => ("Cell xs", "xs.inc()"),
         "field" => ("Cell xs", "xs.n ← 5"),
-        "reassign" => ("list<int> xs", "xs ← [1, 2]"),
-        "element" => ("list<int> xs", "xs[0] ← 7"),
+        "reassign" => ("list<signed> xs", "xs ← [1, 2]"),
+        "element" => ("list<signed> xs", "xs[0] ← 7"),
         other => panic!("unknown form {other}"),
     };
     format!(
@@ -144,6 +144,6 @@ fn warn009_counts_mutation_as_use_of_an_own_parameter() {
 #[test]
 fn warn009_still_reports_an_untouched_own_parameter() {
     assert!(warns_unused_own(
-        "fn f(own list<int> xs) → void {}\nmain {}"
+        "fn f(own list<signed> xs) → void {}\nmain {}"
     ));
 }

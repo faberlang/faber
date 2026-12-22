@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int, [2 ‥ 5]> ys ← [10, 20]
+    mut list<signed, [2 ‥ 5]> ys ← [10, 20]
 
     do {
         ys.append(30)

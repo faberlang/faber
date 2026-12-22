@@ -21,10 +21,10 @@ fn lookup<K, V>(map<K, V> values, K key) → V ∪ none {
 }
 
 main {
-    let map<int, int> values ← empty
-    console.out ⇇ "§\n"(lookup<int, int>(values, 7))
-    let map<string, int> words ← empty
-    console.out ⇇ "§\n"(lookup<string, int>(words, "key"))
+    let map<signed, signed> values ← empty
+    console.out ⇇ "§\n"(lookup<signed, signed>(values, 7))
+    let map<string, signed> words ← empty
+    console.out ⇇ "§\n"(lookup<string, signed>(words, "key"))
 }
 
 +++ text stdout

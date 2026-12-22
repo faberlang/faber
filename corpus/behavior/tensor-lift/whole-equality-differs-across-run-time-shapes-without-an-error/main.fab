@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio extent(numerus n) → numerus {
+functio extent(signatus n) → signatus {
     redde n
 }
 
 incipit {
-    sit numerus n ← extent(2)
-    sit numerus m ← extent(3)
+    sit signatus n ← extent(2)
+    sit signatus m ← extent(3)
     sit lista<f32> short_data ← [1.0, 2.0]
     sit lista<f32> long_data ← [1.0, 2.0, 3.0]
     sit tensor<f32, [magnitudo n]> short ← short_data ↦ tensor<f32, [magnitudo n]>

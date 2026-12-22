@@ -11,7 +11,7 @@ import from "norma:console"
 # A window over a list of class instances holds the instances themselves: a
 # field write through the window is seen through the source list.
 class Cell {
-    mut int value = 0
+    mut signed value = 0
 }
 
 main {

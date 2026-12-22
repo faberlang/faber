@@ -13,7 +13,7 @@ importa ex "norma:console"
 importa ex "norma:sorted_map"
 
 incipit {
-    varia sorted_map.SortedMap<textus, numerus, via desc> desc_map ← sorted_map.empty<textus, numerus, via desc>()
+    varia sorted_map.SortedMap<textus, signatus, via desc> desc_map ← sorted_map.empty<textus, signatus, via desc>()
     desc_map.put("b", 2)
     desc_map.put("a", 1)
     console.out ⇇ "§\n"( desc_map.keys())
@@ -22,17 +22,17 @@ incipit {
     console.out ⇇ "§\n"( desc_map.keys())
     console.out ⇇ "§\n"( desc_map.values())
 
-    varia sorted_map.SortedMap<textus, numerus> def_map ← sorted_map.empty<textus, numerus>()
+    varia sorted_map.SortedMap<textus, signatus> def_map ← sorted_map.empty<textus, signatus>()
     def_map.put("b", 2)
     def_map.put("a", 1)
     console.out ⇇ "§\n"( def_map.keys())
     console.out ⇇ "§\n"( def_map.values())
 
-    varia tabula<textus, numerus> fons ← {}
+    varia tabula<textus, signatus> fons ← {}
     fons.pone("pear", 3)
     fons.pone("apple", 1)
     fons.pone("fig", 2)
-    sit sorted_map.SortedMap<textus, numerus, via desc> ex_tabula ← sorted_map.from_map<textus, numerus, via desc>(fons)
+    sit sorted_map.SortedMap<textus, signatus, via desc> ex_tabula ← sorted_map.from_map<textus, signatus, via desc>(fons)
     console.out ⇇ "§\n"( ex_tabula.keys())
     console.out ⇇ "§\n"( ex_tabula.values())
 }

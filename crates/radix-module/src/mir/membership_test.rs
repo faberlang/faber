@@ -36,14 +36,16 @@ fn shape(source: &str) -> String {
 }
 
 fn program(condition: &str) -> String {
-    format!("incipit {{\n    sit lista<numerus> xs ← [1, 2]\n    si {condition} {{\n        nota \"hit\"\n    }}\n}}\n")
+    format!(
+        "incipit {{\n    sit lista<signatus> xs ← [1, 2]\n    si {condition} {{\n        nota \"hit\"\n    }}\n}}\n"
+    )
 }
 
 #[test]
 fn member_lowers_to_one_contains_call_with_no_negation() {
     let dump = dump(&program("1 ∈ xs"));
     assert_eq!(
-        dump.matches("runtime collection contains(_0, const int 1)")
+        dump.matches("runtime collection contains(_0, const signed 1)")
             .count(),
         1,
         "{dump}"
@@ -55,7 +57,7 @@ fn member_lowers_to_one_contains_call_with_no_negation() {
 fn not_member_is_contains_followed_by_not() {
     let dump = dump(&program("3 ∉ xs"));
     assert_eq!(
-        dump.matches("runtime collection contains(_0, const int 3)")
+        dump.matches("runtime collection contains(_0, const signed 3)")
             .count(),
         1,
         "{dump}"
@@ -70,20 +72,20 @@ fn not_member_dump_equals_the_negated_positive_form() {
 
 #[test]
 fn literal_range_lowers_to_scalar_compares_with_no_interval_object() {
-    let dump = dump("incipit {\n    sit numerus x ← 5\n    si x ∈ 0‥10 { nota \"hit\" }\n}\n");
+    let dump = dump("incipit {\n    sit signatus x ← 5\n    si x ∈ 0‥10 { nota \"hit\" }\n}\n");
     assert!(!dump.contains("interval_contains"), "{dump}");
     assert!(!dump.contains("interval"), "{dump}");
     assert_eq!(dump.matches(" >= ").count(), 1, "{dump}");
     assert_eq!(dump.matches(" < ").count(), 1, "{dump}");
-    let inclusive = self::dump("incipit {\n    sit numerus x ← 5\n    si x ∈ 0…10 { nota \"hit\" }\n}\n");
+    let inclusive = self::dump("incipit {\n    sit signatus x ← 5\n    si x ∈ 0…10 { nota \"hit\" }\n}\n");
     assert_eq!(inclusive.matches(" <= ").count(), 1, "{inclusive}");
-    let outside = self::dump("incipit {\n    sit numerus x ← 5\n    si x ∉ 0‥10 { nota \"hit\" }\n}\n");
+    let outside = self::dump("incipit {\n    sit signatus x ← 5\n    si x ∉ 0‥10 { nota \"hit\" }\n}\n");
     assert_eq!(outside.matches(" = not %").count(), 1, "{outside}");
 }
 
 #[test]
 fn stored_interval_membership_is_one_interval_contains_call() {
-    let dump = dump("incipit {\n    sit intervallum<numerus> r ← 0‥4\n    si 3 ∉ r { nota \"hit\" }\n}\n");
+    let dump = dump("incipit {\n    sit intervallum<signatus> r ← 0‥4\n    si 3 ∉ r { nota \"hit\" }\n}\n");
     assert_eq!(dump.matches("interval_contains").count(), 1, "{dump}");
     assert_eq!(dump.matches(" = not %").count(), 1, "{dump}");
 }

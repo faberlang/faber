@@ -7,21 +7,21 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn choose(bool left, list<int> ∪ none x, list<int> ∪ none y) → list<int> ∪ none {
+fn choose(bool left, list<signed> ∪ none x, list<signed> ∪ none y) → list<signed> ∪ none {
     if left then return x
 
     return y
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ys ← [2]
-    let list<int> ∪ none x ← xs
-    let list<int> ∪ none y ← ys
-    let list<int> ∪ none absent ← null
-    let list<int> ∪ none selected ← choose(true, choose(false, absent, choose(false, x, y)), x)
-    let list<int> ∪ none conditional ← choose(true, (when false then x else y), x)
-    let list<int> ∪ none independent ← choose(true, (when false then x else ([8] ↦ list<int>)), x)
+    mut list<signed> xs ← [1]
+    mut list<signed> ys ← [2]
+    let list<signed> ∪ none x ← xs
+    let list<signed> ∪ none y ← ys
+    let list<signed> ∪ none absent ← null
+    let list<signed> ∪ none selected ← choose(true, choose(false, absent, choose(false, x, y)), x)
+    let list<signed> ∪ none conditional ← choose(true, (when false then x else y), x)
+    let list<signed> ∪ none independent ← choose(true, (when false then x else ([8] ↦ list<signed>)), x)
     xs.append(3)
     ys[0] ← 9
     ys.append(4)

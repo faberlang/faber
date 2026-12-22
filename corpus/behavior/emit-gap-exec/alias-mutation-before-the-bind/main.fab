@@ -10,9 +10,9 @@ import from "norma:console"
 # The append happens before the bind, so both names see the same finished list
 # and no later write can tell them apart.
 main {
-    mut list<int> a ← [1, 2]
+    mut list<signed> a ← [1, 2]
     a.append(3)
-    let list<int> b ← a
+    let list<signed> b ← a
     console.out ⇇ "§\n"( a.length())
     console.out ⇇ "§\n"( b.length())
 }

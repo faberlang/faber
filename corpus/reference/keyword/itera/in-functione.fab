@@ -41,8 +41,8 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   Sums, maxima, and counts above a threshold for sample listas.
 
-fn summa(list<int> numeri) → int {
-    mut int total ← 0
+fn summa(list<signed> numeri) → signed {
+    mut signed total ← 0
 
     for from numeri let n {
         total ← total + n
@@ -52,8 +52,8 @@ fn summa(list<int> numeri) → int {
 }
 
 # Assumes non-empty lista (seed from first element)
-fn maximum(list<int> numeri) → int {
-    mut int max ← numeri[0]
+fn maximum(list<signed> numeri) → signed {
+    mut signed max ← numeri[0]
 
     for from numeri let n {
         if n ≻ max {
@@ -64,8 +64,8 @@ fn maximum(list<int> numeri) → int {
     return max
 }
 
-fn supra(list<int> numeri, int limen) → int {
-    mut int int ← 0
+fn supra(list<signed> numeri, signed limen) → signed {
+    mut signed int ← 0
 
     for from numeri let n {
         if n ≻ limen {
@@ -77,7 +77,7 @@ fn supra(list<int> numeri, int limen) → int {
 }
 
 main {
-    let list<int> numeri ← [1, 2, 3, 4, 5]
+    let list<signed> numeri ← [1, 2, 3, 4, 5]
 
     console.out ⇇ "§\n"(summa(numeri))
     console.out ⇇ "§\n"(maximum(numeri))

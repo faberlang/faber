@@ -9,11 +9,11 @@ fn line_index_converts_both_utf16_and_one_based_line_col() {
     // UTF-8 bytes: 'a'(1) + '←'(3) + '🎉'(4) + 'b'(1) + '\r'(1) + '\n'(1) = 11 bytes
     // UTF-16 units: 'a'(1) + '←'(1) + '🎉'(2) + 'b'(1) = 5 units
     // Unicode scalars: 'a'(1) + '←'(1) + '🎉'(1) + 'b'(1) = 4 chars
-    let source = "a←🎉b\r\nlet int x ← 1\n";
+    let source = "a←🎉b\r\nlet signed x ← 1\n";
     let index = LineIndex::new(source);
     assert_eq!(index.line_count(), 3);
     assert_eq!(index.line_text(0), Some("a←🎉b"));
-    assert_eq!(index.line_text(1), Some("let int x ← 1"));
+    assert_eq!(index.line_text(1), Some("let signed x ← 1"));
 
     // Byte 8 is 'b': UTF-16 col 4, 1-based Unicode scalar col 4.
     assert_eq!(
@@ -69,7 +69,7 @@ fn diagnostic_raw_span_maps_frontmatter_and_spanless_lines() {
 
 #[test]
 fn apply_utf16_edit_replaces_slice() {
-    let source = "let string s ← \"🎉\"\nlet int x ← 1\n";
+    let source = "let string s ← \"🎉\"\nlet signed x ← 1\n";
     let updated = apply_utf16_edit(
         source,
         Utf16Position {
@@ -83,5 +83,5 @@ fn apply_utf16_edit_replaces_slice() {
         "42",
     )
     .expect("valid edit");
-    assert_eq!(updated, "let string s ← \"🎉\"\nlet int x ← 42\n");
+    assert_eq!(updated, "let string s ← \"🎉\"\nlet signed x ← 42\n");
 }

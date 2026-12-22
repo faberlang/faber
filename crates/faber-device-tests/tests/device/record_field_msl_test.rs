@@ -101,9 +101,9 @@ fn decode_all(tensor<Block, [{count}]> blocks, tensor<i32, [{count}]> positions,
 }}
 
 @ cli "q02-record-fields"
-@ operand int shift
+@ operand signed shift
 main args args {{
-    let int shift ← args.shift
+    let signed shift ← args.shift
     let list<b8> raw ← |{bytes}|
     let tensor<Block, [{count}]> blocks ← raw ↦ tensor<Block, [{count}]> via le
     mut tensor<f32, [{count}]> scales ← tf32[{count}] {{}}

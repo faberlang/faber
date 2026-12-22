@@ -35,10 +35,10 @@ main {
     mut tensor<f32, [size N]> bw ← tf32[size N] {}
 
     for exclusive 4000 let i {
-        let int h ← (i * 2654435761 + 12345) % 1000003
-        let int g ← (i * 40503 + 977) % 999983
-        let int ea ← i % 61 - 30
-        let int eb ← i / 61 % 41 - 20
+        let signed h ← (i * 2654435761 + 12345) % 1000003
+        let signed g ← (i * 40503 + 977) % 999983
+        let signed ea ← i % 61 - 30
+        let signed eb ← i / 61 % 41 - 20
         mut f64 x ← (h ↦ f64) + 0.5
         mut f64 y ← (g ↦ f64) + 0.25
 
@@ -78,7 +78,7 @@ main {
     rem64(a, b, mut out)
     mut tensor<f32, [size N]> out32 ← tf32[size N] {}
     rem32(aw, bw, mut out32)
-    mut int differ ← 0
+    mut signed differ ← 0
 
     for exclusive 4000 let i {
         let f64 want ← a[[i]] % b[[i]]

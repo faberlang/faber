@@ -63,22 +63,22 @@ tighter than comparison: \texttt{a + b ¶ ".2"} is
 +++ faber
 import from "norma:console"
 
-fn line(string heading, float value, int tally) → string {
+fn line(string heading, float value, signed tally) → string {
     return "§|§|§"(heading ¶ "<8", value ¶ "8.2", tally ¶ "4")
 }
 
 fn numbers() → void {
     let float pretium ← 12.5
     console.out ⇇ "§\n"("Summa: §"(pretium ¶ ".2"))
-    let int n ← 42
+    let signed n ← 42
     console.out ⇇ "§\n"(n ¶ ".2")
     console.out ⇇ "§\n"("[§]"(n ¶ "5"))
     console.out ⇇ "§\n"(n ¶ "05")
     console.out ⇇ "§\n"("[§]"(n ¶ "<5"))
     console.out ⇇ "§\n"(n ¶ "*^7")
     console.out ⇇ "§\n"(n ¶ "+")
-    let int a ← 3
-    let int b ← 4
+    let signed a ← 3
+    let signed b ← 4
     console.out ⇇ "§\n"(a + b ¶ ".1")
 }
 

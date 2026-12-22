@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int source ← 128
+    let signed source ← 128
     let i8 result ← call 'runtime:echo' (source) ↦ i8
     console.out ⇇ "§\n"(result)
 }

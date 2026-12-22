@@ -22,7 +22,9 @@ enum IntFamily {
 impl IntFamily {
     fn from_type(ty: &Type) -> Option<Self> {
         match ty {
-            Type::Primitive(Primitive::Int) => Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX }),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX })
+            }
             Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. }
                 if !width.is_wide_int() && !width.is_unbounded() =>
             {
@@ -88,7 +90,7 @@ impl IntFamily {
 /// own signedness. Non-integer families return false.
 fn integer_type_can_be_negative(ty: &Type) -> bool {
     match ty {
-        Type::Primitive(Primitive::Int) => true,
+        Type::Primitive(Primitive::Int | Primitive::Signed) => true,
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width)
@@ -252,7 +254,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         match self.normalized_type(receiver_ty) {
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
             | Type::SizedNumeric(Primitive::Int, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)

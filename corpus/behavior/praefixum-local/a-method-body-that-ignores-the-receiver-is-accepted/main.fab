@@ -7,10 +7,10 @@ check_only = true
 
 +++ faber
 genus Cista {
-    varia numerus n
+    varia signatus n
 
-    functio ter() → numerus {
-        fixum numerus c = praefixum {
+    functio ter() → signatus {
+        fixum signatus c = praefixum {
             redde 3
         }
         redde ego.n * c

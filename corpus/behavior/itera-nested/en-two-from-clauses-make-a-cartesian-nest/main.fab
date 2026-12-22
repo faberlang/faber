@@ -9,8 +9,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [1, 2]
-    let list<int> ys ← [3, 4]
+    let list<signed> xs ← [1, 2]
+    let list<signed> ys ← [3, 4]
 
     for from xs let x {
         for from ys let y {

@@ -38,7 +38,7 @@ fn io_fault(value raw) → fault.IoFault {
 # lengths raise InvalidArgument, even after EOF. The guard is skipped for
 # invalid and zero lengths so the leaf handles them.
 @ public
-fn read_bytes(int byte_length) → list<b8> ∪ none ⇥ fault.IoFault {
+fn read_bytes(signed byte_length) → list<b8> ∪ none ⇥ fault.IoFault {
     if byte_length ≻ 0 and byte_length ≼ 1048576 and input_ended() then return null
 
     return call 'consolum:hauri' (byte_length) ↦ list<b8>
@@ -47,7 +47,7 @@ fn read_bytes(int byte_length) → list<b8> ∪ none ⇥ fault.IoFault {
 # Draw bytes from stdin (async route; Faber blocks on the frame). The same
 # [0, 1_048_576] bound and EOF/zero-length distinction apply.
 @ public
-fn read_bytes_async(int byte_length) → list<b8> ∪ none ⇥ fault.IoFault {
+fn read_bytes_async(signed byte_length) → list<b8> ∪ none ⇥ fault.IoFault {
     if byte_length ≻ 0 and byte_length ≼ 1048576 and input_ended() then return null
 
     return call 'consolum:hauriet' (byte_length) ↦ list<b8>
@@ -237,9 +237,9 @@ fn stderr_is_tty() → bool {
 # `tty_key` never waits: it returns one pending key or `none`. With non-tty
 # stdin it always returns `none`.
 @ public
-fn tty_size() → list<int> {
+fn tty_size() → list<signed> {
     let value raw ↤ call 'consolum:metire'
-    return raw ↦ list<int> ⊥ []
+    return raw ↦ list<signed> ⊥ []
 }
 
 @ public

@@ -50,12 +50,12 @@ import from "norma:console"
 # See design topic: conversio-tensor-coverage
 
 main {
-    let list<int> xs ← [1, 2, 3, 4]
-    let tensor<int, [4]> grid ← xs ↦ tensor<int, [4]>
-    let list<int> flat ← grid ↦ list<int>
+    let list<signed> xs ← [1, 2, 3, 4]
+    let tensor<signed, [4]> grid ← xs ↦ tensor<signed, [4]>
+    let list<signed> flat ← grid ↦ list<signed>
     console.out ⇇ "§\n"(flat.length())
     let tensor<float, [4]> floats ← grid ↠ float
-    let tensor<int, [4]> ints ← floats ↠ int via trunc
+    let tensor<signed, [4]> ints ← floats ↠ signed via trunc
     console.out ⇇ "§\n"(ints.length())
     let tensor<i32, []> narrow ← empty
     let tensor<i64, []> wide ← narrow ↠ i64

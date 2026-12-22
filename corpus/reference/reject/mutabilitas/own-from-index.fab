@@ -21,6 +21,6 @@ check_only = true
 # This exemplum intentionally fails to compile.
 
 main {
-    let list<list<int>> xs ← [[1], [2]]
-    let list<int> b ← own xs[0]
+    let list<list<signed>> xs ← [[1], [2]]
+    let list<signed> b ← own xs[0]
 }

@@ -49,7 +49,7 @@ union T {
     A,
     B,
     C {
-        int n
+        signed n
     },
     D
 }

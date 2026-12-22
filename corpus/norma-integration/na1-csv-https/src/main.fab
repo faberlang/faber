@@ -34,7 +34,7 @@ fn is_serve() → bool {
 
 fn run_serve() → void ⇥ fault.IoFault {
     let server.Listener listener ← server.bind_tls(0, "cert.pem", "key.pem")
-    let int port ← listener.port()
+    let signed port ← listener.port()
     assert port ≻ 0
     fs.write_file(port_path(), port ↦ string)
     let server.Incoming incoming ← listener.accept()
@@ -45,7 +45,7 @@ fn run_serve() → void ⇥ fault.IoFault {
 
 fn wait_port() → string ⇥ fault.IoFault {
     let string path ← port_path()
-    mut int spins ← 0
+    mut signed spins ← 0
 
     for ∞ until fs.exists(path) {
         time.sleep(50)
@@ -67,7 +67,7 @@ fn run_client() → void ⇥ fault.IoFault {
     let list<list<string>> rows ← csv.parse(loaded)
     mut string name ← ""
     mut string age ← ""
-    mut int i ← 0
+    mut signed i ← 0
 
     for from rows let row {
         if i ≡ 1 {
@@ -87,7 +87,7 @@ fn run_client() → void ⇥ fault.IoFault {
     let string wire ← json.stringify(doc)
     let string port ← wait_port()
     let string url ← "https://127.0.0.1:§/json"(port)
-    let int agent ↤ call 'http:agent' ([60000 ↦ value, "ca.pem" ↦ value])
+    let signed agent ↤ call 'http:agent' ([60000 ↦ value, "ca.pem" ↦ value])
     let client.Client session ← client.Client { agent = agent }
     let response.Response reply ← client.post_on(session, url, wire)
     assert reply.status ≡ 200

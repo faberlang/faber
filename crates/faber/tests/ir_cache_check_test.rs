@@ -89,20 +89,20 @@ fn write_diamond_package(root: &Path, base_val: i64, main_offset: i64) {
     fs::write(
         src.join("shared.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → int {{\n  return {base_val}\n}}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → signed {{\n  return {base_val}\n}}\n"
         ),
     )
     .unwrap();
     fs::write(
         src.join("left.fab"),
         "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n\
-         @ public\nfn left_val() → int {\n  return shared.base() + 1\n}\n",
+         @ public\nfn left_val() → signed {\n  return shared.base() + 1\n}\n",
     )
     .unwrap();
     fs::write(
         src.join("right.fab"),
         "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n\
-         @ public\nfn right_val() → int {\n  return shared.base() + 3\n}\n",
+         @ public\nfn right_val() → signed {\n  return shared.base() + 3\n}\n",
     )
     .unwrap();
     fs::write(
@@ -111,7 +111,7 @@ fn write_diamond_package(root: &Path, base_val: i64, main_offset: i64) {
             "+++\nlocale = \"en\"\n+++\n\n\
              import from \"./left\" let left\n\
              import from \"./right\" let right\n\
-             main {{\n  let int ? ← left.left_val() + right.right_val() + {main_offset}\n}}\n"
+             main {{\n  let signed ? ← left.left_val() + right.right_val() + {main_offset}\n}}\n"
         ),
     )
     .unwrap();
@@ -136,20 +136,20 @@ fn write_warning_diamond_package(root: &Path, main_offset: i64, shared_has_warni
     fs::write(
         src.join("shared.fab"),
         format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(int n) → int {{\n  {shared_body}\n}}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(signed n) → signed {{\n  {shared_body}\n}}\n"
         ),
     )
     .unwrap();
     fs::write(
         src.join("left.fab"),
         "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n\
-         @ public\nfn left_val() → int {\n  return shared.base(2) + 1\n}\n",
+         @ public\nfn left_val() → signed {\n  return shared.base(2) + 1\n}\n",
     )
     .unwrap();
     fs::write(
         src.join("right.fab"),
         "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n\
-         @ public\nfn right_val() → int {\n  return shared.base(3) + 3\n}\n",
+         @ public\nfn right_val() → signed {\n  return shared.base(3) + 3\n}\n",
     )
     .unwrap();
     fs::write(
@@ -158,7 +158,7 @@ fn write_warning_diamond_package(root: &Path, main_offset: i64, shared_has_warni
             "+++\nlocale = \"en\"\n+++\n\n\
              import from \"./left\" let left\n\
              import from \"./right\" let right\n\
-             main {{\n  let int ? ← left.left_val() + right.right_val() + {main_offset}\n}}\n"
+             main {{\n  let signed ? ← left.left_val() + right.right_val() + {main_offset}\n}}\n"
         ),
     )
     .unwrap();
@@ -412,7 +412,7 @@ fn check_ir_cache_warnings_locales_deny_warnings_and_errors_match_clean_bytes() 
     let src = pkg.join("src");
     fs::write(
         src.join("shared.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(int n) → int {\n  return \"not-an-int\"\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(signed n) → signed {\n  return \"not-an-int\"\n}\n",
     )
     .unwrap();
     let (clean_err, _) = run_check(&home, &["--no-ir-cache"], &pkg, true, false, None);
@@ -441,7 +441,7 @@ fn check_ir_cache_respects_source_locale_switch() {
     .unwrap();
     fs::write(
         pkg.join("src/helper.fab"),
-        "@ publica\nfunctio valor() → numerus { redde 7 }\n",
+        "@ publica\nfunctio valor() → signatus { redde 7 }\n",
     )
     .unwrap();
     fs::write(
@@ -580,7 +580,7 @@ fn check_ir_cache_exclusions_bypass_standalone_stdin_lower_and_library() {
     .unwrap();
     fs::write(
         lib_pkg.join("src/math.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn one() → int { return 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn one() → signed { return 1 }\n",
     )
     .unwrap();
     let lib_out = faber_cmd(&home)
@@ -616,7 +616,7 @@ fn check_ir_cache_norma_console_warm_exact_hit_and_fail_closed_skip() {
     .unwrap();
     fs::write(
         pkg.join("src/helper.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → int {\n  return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → signed {\n  return 1\n}\n",
     )
     .unwrap();
     fs::write(
@@ -651,7 +651,7 @@ fn check_ir_cache_norma_console_warm_exact_hit_and_fail_closed_skip() {
     // so frontend-skip MUST fail closed without weakening library-facts invariants.
     fs::write(
         pkg.join("src/helper.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → int {\n  return 2\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → signed {\n  return 2\n}\n",
     )
     .unwrap();
     let (clean_edit, _) = run_check(&home, &["--no-ir-cache"], &pkg, true, false, None);

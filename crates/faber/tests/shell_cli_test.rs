@@ -799,7 +799,7 @@ fn interactive_pty_paste_rerun_save_test_and_locale_end_to_end() {
 
     // 2. Bracketed paste with markdown fences and Unicode glyphs (`←`).
     master_writer
-        .write_all(b"\x1b[200~```faber\nlet int x \xe2\x86\x90 6 * 7\nprint x\n```\x1b[201~")
+        .write_all(b"\x1b[200~```faber\nlet signed x \xe2\x86\x90 6 * 7\nprint x\n```\x1b[201~")
         .expect("write bracketed paste");
     master_writer.flush().expect("flush paste");
     cursor = wait_for(&mut transcript, "[pasted 2 lines]", cursor);
@@ -878,7 +878,7 @@ fn interactive_pty_paste_rerun_save_test_and_locale_end_to_end() {
         "\x1b[200~",
         "+++ faber\n",
         "@ publica\n",
-        "functio bis(numerus n) → numerus {\n",
+        "functio bis(signatus n) → signatus {\n",
         "    redde n * 2\n",
         "}\n\n",
         "+++ faber test\n",
@@ -907,7 +907,7 @@ fn interactive_pty_paste_rerun_save_test_and_locale_end_to_end() {
     assert!(
         fs::read_to_string(&saved_path)
             .expect("read saved snippet")
-            .contains("functio bis(numerus n)"),
+            .contains("functio bis(signatus n)"),
         "expected saved snippet to contain last pasted Latin test module"
     );
 
@@ -921,7 +921,7 @@ fn interactive_pty_paste_rerun_save_test_and_locale_end_to_end() {
         "\r",
         "+++ faber\r",
         "@ public\r",
-        "fn dbl(int n) → int {\r",
+        "fn dbl(signed n) → signed {\r",
         "    return n * 2\r",
         "}\r",
         "\r",

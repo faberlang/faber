@@ -6,7 +6,7 @@ diagnostics = ["E0324"]
 import from "norma:console"
 
 main {
-    var int ∪ none changing ← 2
+    var signed ∪ none changing ← 2
     changing ← null
     console.out ⇇ "§\n"(changing coalesce 7)
     changing ← 9

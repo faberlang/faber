@@ -8,10 +8,10 @@ enum Mode {
     Safe
 }
 
-fn tag<via P ∈ Mode>(int x) → int {
+fn tag<via P ∈ Mode>(signed x) → signed {
     return x
 }
 
 main {
-    let int y ← tag<Fast>(7)
+    let signed y ← tag<Fast>(7)
 }

@@ -13,7 +13,7 @@ import from "norma:console"
 
 main {
     let string name ← "Ada"
-    let int count ← 3
+    let signed count ← 3
     let string status ← "ok"
     let _ anonymous ← "§ | § | §"(name, count, status)
     let _ named ← "§{name} | §{count} | §{status}"(name: name, count: count, status: status)

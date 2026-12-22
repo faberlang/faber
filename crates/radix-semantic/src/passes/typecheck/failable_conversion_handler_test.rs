@@ -15,7 +15,7 @@ use crate::types::{Primitive, Type};
 use radix_types::{IndexExpr, NumericWidth};
 
 const ISSUE: &str = "failable_conversio_requires_handler";
-const FAILABLE_FN: &str = "functio f(numerus x) → numerus ⇥ textus {\n    redde x\n}\n\n";
+const FAILABLE_FN: &str = "functio f(signatus x) → signatus ⇥ textus {\n    redde x\n}\n\n";
 
 fn arg<'a>(err: &'a crate::SemanticError, name: &str) -> Option<&'a str> {
     err.args
@@ -28,7 +28,7 @@ fn arg<'a>(err: &'a crate::SemanticError, name: &str) -> Option<&'a str> {
 
 #[test]
 fn unhandled_narrowing_in_a_plain_function_is_rejected_with_structured_facts() {
-    let result = analyze_source_la("functio g(numerus x) → u8 {\n    redde x ↦ u8\n}\n");
+    let result = analyze_source_la("functio g(signatus x) → u8 {\n    redde x ↦ u8\n}\n");
     let err = result
         .diagnostics
         .iter()
@@ -39,7 +39,7 @@ fn unhandled_narrowing_in_a_plain_function_is_rejected_with_structured_facts() {
         })
         .unwrap_or_else(|| panic!("expected {ISSUE}, got {:?}", result.diagnostics));
     assert_eq!(err.kind, crate::SemanticErrorKind::OperandTypesInvalid); // SEM011
-    assert_eq!(arg(err, "source"), Some("numerus"));
+    assert_eq!(arg(err, "source"), Some("signatus"));
     assert_eq!(arg(err, "target"), Some("u8"));
     assert!(test_support::args_have_no_legacy_message(&err.args));
 }
@@ -47,9 +47,9 @@ fn unhandled_narrowing_in_a_plain_function_is_rejected_with_structured_facts() {
 #[test]
 fn every_failable_conversion_kind_is_rejected_without_a_handler() {
     for (param, target) in [
-        ("textus", "numerus"),
-        ("fractus", "numerus"),
-        ("numerus", "u8"),
+        ("textus", "signatus"),
+        ("fractus", "signatus"),
+        ("signatus", "u8"),
         ("u16", "u8"),
         ("d64", "i32"),
     ] {
@@ -71,8 +71,8 @@ fn registered_row_with_a_declared_channel_uses_the_same_rule() {
     // The user-row path shares the funnel: unhandled in a plain function.
     assert_rejects_with_id_la(
         concat!(
-            "genus Mensura { varia numerus valor }\n",
-            "genus Positiva { varia numerus valor }\n",
+            "genus Mensura { varia signatus valor }\n",
+            "genus Positiva { varia signatus valor }\n",
             "@ conversio\n",
             "functio adPositiva(Mensura m) → Positiva ⇥ textus { redde Positiva { valor = m.valor } }\n",
             "functio g(Mensura m) → Positiva {\n    redde m ↦ Positiva\n}\n",
@@ -86,7 +86,7 @@ fn registered_row_with_a_declared_channel_uses_the_same_rule() {
 #[test]
 fn try_catch_covers_the_conversion() {
     assert_accepts_la(concat!(
-        "functio g(numerus x) → numerus {\n",
+        "functio g(signatus x) → signatus {\n",
         "    fac {\n        redde x ↦ u8\n    } cape err {\n        redde 0\n    }\n",
         "}\n",
     ));
@@ -105,7 +105,7 @@ fn capture_covers_the_conversion() {
 fn a_handler_does_not_leak_past_its_boundary() {
     assert_rejects_with_id_la(
         concat!(
-            "functio g(textus s) → numerus {\n",
+            "functio g(textus s) → signatus {\n",
             "    sit _ r ← capta { s ↦ u8 }\n    nota r\n",
             "    sit u8 y ← s ↦ u8\n    redde 0\n",
             "}\n",
@@ -119,13 +119,13 @@ fn closures_do_not_inherit_the_enclosing_error_channel_or_main() {
     // A closure is its own frame: errors do not unwind through it, so it
     // needs its own handler even inside main or a `⇥` function.
     assert_rejects_with_id_la(
-        "incipit {\n    sit _ h ← functio (numerus x) ∴ x ↦ u8\n    nota h(1)\n}\n",
+        "incipit {\n    sit _ h ← functio (signatus x) ∴ x ↦ u8\n    nota h(1)\n}\n",
         radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
     assert_rejects_with_id_la(
         concat!(
             "functio g() → vacuum ⇥ textus {\n",
-            "    sit _ h ← functio (numerus x) ∴ x ↦ u8\n    nota h(1)\n",
+            "    sit _ h ← functio (signatus x) ∴ x ↦ u8\n    nota h(1)\n",
             "}\n",
         ),
         radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
@@ -139,7 +139,7 @@ fn main_body_is_exempt_for_failable_calls() {
     // design note: an unhandled failable call directly in main panics (fi6c), as a
     // failable conversion there does.
     assert_accepts_la(&format!(
-        "{FAILABLE_FN}incipit {{\n    sit numerus n ← f(1)\n    nota n\n}}\n"
+        "{FAILABLE_FN}incipit {{\n    sit signatus n ← f(1)\n    nota n\n}}\n"
     ));
     assert_accepts_la(&format!("{FAILABLE_FN}incipit {{\n    nota f(1)\n}}\n"));
 }
@@ -148,7 +148,7 @@ fn main_body_is_exempt_for_failable_calls() {
 fn closures_in_main_do_not_inherit_the_call_exemption() {
     assert_rejects_with_id_la(
         &format!(
-            "{FAILABLE_FN}incipit {{\n    sit _ h ← functio (numerus x) ∴ f(x)\n    nota h(1)\n}}\n"
+            "{FAILABLE_FN}incipit {{\n    sit _ h ← functio (signatus x) ∴ f(x)\n    nota h(1)\n}}\n"
         ),
         radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
@@ -158,7 +158,7 @@ fn closures_in_main_do_not_inherit_the_call_exemption() {
 fn helper_called_from_main_is_not_exempt_for_failable_calls() {
     assert_rejects_with_id_la(
         &format!(
-            "{FAILABLE_FN}functio g() → numerus {{\n    redde f(1)\n}}\n\nincipit {{\n    nota g()\n}}\n"
+            "{FAILABLE_FN}functio g() → signatus {{\n    redde f(1)\n}}\n\nincipit {{\n    nota g()\n}}\n"
         ),
         radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
@@ -167,7 +167,7 @@ fn helper_called_from_main_is_not_exempt_for_failable_calls() {
 #[test]
 fn a_failable_call_in_a_plain_function_still_needs_a_handler() {
     assert_rejects_with_id_la(
-        &format!("{FAILABLE_FN}functio g() → numerus {{\n    redde f(1)\n}}\n"),
+        &format!("{FAILABLE_FN}functio g() → signatus {{\n    redde f(1)\n}}\n"),
         radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
@@ -177,7 +177,7 @@ fn a_failable_call_in_a_plain_function_still_needs_a_handler() {
 #[test]
 fn policy_word_targets_are_exempt() {
     assert_accepts_la(concat!(
-        "functio g(numerus x) → modulus<u8> {\n",
+        "functio g(signatus x) → modulus<u8> {\n",
         "    sit saturatus<u8> s ← x ↦ saturatus<u8>\n",
         "    redde x ↦ modulus<u8>\n",
         "}\n",
@@ -207,7 +207,7 @@ fn float_into_policy_word_types_the_catch_binding_as_conversion_fault() {
         assert_eq!(bindings.len(), 1);
         assert_eq!(unit.types.get(bindings[0]), &Type::Enum(family), "{word}");
         assert_accepts_la(&program("sit ConversioFault s ← err\n        nota s"));
-        let rejected = analyze_source_la(&program("sit numerus n ← err\n        nota n"));
+        let rejected = analyze_source_la(&program("sit signatus n ← err\n        nota n"));
         assert!(
             rejected
                 .diagnostics
@@ -417,7 +417,7 @@ fn declared_conversion_channels_require_the_family_unless_standalone_legacy() {
         ));
     }
     assert_rejects_with_id_la(
-        "functio f(textus s) → u8 ⇥ textus ∪ numerus { redde s ↦ u8 }",
+        "functio f(textus s) → u8 ⇥ textus ∪ signatus { redde s ↦ u8 }",
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
 }

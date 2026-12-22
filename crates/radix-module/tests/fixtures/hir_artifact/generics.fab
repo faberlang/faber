@@ -14,9 +14,9 @@ functio paria<T>(T a, T b) → lista<T> {
 }
 
 incipit {
-    sit numerus n ← identitas(42)
+    sit signatus n ← identitas(42)
     sit textus s ← identitas("salve")
-    sit lista<numerus> xs ← paria(1, 2)
+    sit lista<signatus> xs ← paria(1, 2)
     nota n
     nota s
     nota xs

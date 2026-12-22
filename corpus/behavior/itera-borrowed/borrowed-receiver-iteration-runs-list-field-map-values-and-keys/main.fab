@@ -11,11 +11,11 @@ importa ex "norma:console"
 # Iterating a borrowed (de) receiver classifies by its pointee: a list
 # parameter, a struct field, a map's values and a map's keys all walk.
 genus Crater {
-    varia lista<numerus> mensurae
+    varia lista<signatus> mensurae
 }
 
-functio summa(de lista<numerus> xs) → numerus {
-    varia numerus total ← 0
+functio summa(de lista<signatus> xs) → signatus {
+    varia signatus total ← 0
 
     itera ex xs sit n {
         total ← total + n
@@ -24,8 +24,8 @@ functio summa(de lista<numerus> xs) → numerus {
     redde total
 }
 
-functio summaCrateris(de Crater c) → numerus {
-    varia numerus total ← 0
+functio summaCrateris(de Crater c) → signatus {
+    varia signatus total ← 0
 
     itera ex c.mensurae sit n {
         total ← total + n
@@ -34,8 +34,8 @@ functio summaCrateris(de Crater c) → numerus {
     redde total
 }
 
-functio summaPondereum(de tabula<textus, numerus> pondera) → numerus {
-    varia numerus total ← 0
+functio summaPondereum(de tabula<textus, signatus> pondera) → signatus {
+    varia signatus total ← 0
 
     itera ex pondera sit v {
         total ← total + v
@@ -44,8 +44,8 @@ functio summaPondereum(de tabula<textus, numerus> pondera) → numerus {
     redde total
 }
 
-functio numerateClaves(de tabula<textus, numerus> pondera) → numerus {
-    varia numerus total ← 0
+functio numerateClaves(de tabula<textus, signatus> pondera) → signatus {
+    varia signatus total ← 0
 
     itera de pondera sit k {
         total ← total + pondera[k]
@@ -55,11 +55,11 @@ functio numerateClaves(de tabula<textus, numerus> pondera) → numerus {
 }
 
 incipit {
-    varia lista<numerus> numeri ← [1, 2, 3]
+    varia lista<signatus> numeri ← [1, 2, 3]
     console.out ⇇ "§\n"(summa(numeri))
     sit Crater crater ← Crater { mensurae = [4, 5] }
     console.out ⇇ "§\n"(summaCrateris(crater))
-    varia tabula<textus, numerus> pondera ← vacua
+    varia tabula<textus, signatus> pondera ← vacua
     pondera.pone("a", 10)
     pondera.pone("b", 32)
     console.out ⇇ "§\n"(summaPondereum(pondera))

@@ -4,8 +4,8 @@ locale = "la"
 diagnostics = ["E0870"]
 
 +++ faber
-functio probe(lista<numerus, [4]> ∪ lista<numerus, [8]> values) → vacuum {
+functio probe(lista<signatus, [4]> ∪ lista<signatus, [8]> values) → vacuum {
     discerne values {
-        casu lista<numerus> { tacet }
+        casu lista<signatus> { tacet }
     }
 }

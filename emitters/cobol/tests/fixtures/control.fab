@@ -2,23 +2,23 @@
 locale = "en"
 
 +++ faber
-fn is_even(int n) → bool {
+fn is_even(signed n) → bool {
     if n ≡ 0 then return true
 
     return is_odd(n - 1)
 }
 
-fn is_odd(int n) → bool {
+fn is_odd(signed n) → bool {
     if n ≡ 0 then return false
 
     return is_even(n - 1)
 }
 
-fn shout(int n) → void {
+fn shout(signed n) → void {
     print "n =", n
 }
 
-fn grade(int score) → int {
+fn grade(signed score) → signed {
     if score ≽ 90 then return 4
     elif score ≽ 80 then return 3
     elif score ≽ 70 then return 2
@@ -29,7 +29,7 @@ main {
     shout(7)
     print is_even(10), is_odd(10)
     print grade(95), grade(85), grade(75), grade(10)
-    mut int seen ← 0
+    mut signed seen ← 0
 
     for exclusive 20 let i {
         switch i % 4 {
@@ -48,7 +48,7 @@ main {
     }
 
     print seen
-    mut int k ← 10
+    mut signed k ← 10
 
     for exclusive 12 {
         if ¬(grade(k * 8) ≻ 0 and k ≺ 20) { break }

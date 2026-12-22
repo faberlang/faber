@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio parse_or_zero(textus ∪ nihil text) → numerus {
-    si text ⊭ nihil ergo redde text ↦ numerus ⊥ 0
+functio parse_or_zero(textus ∪ nihil text) → signatus {
+    si text ⊭ nihil ergo redde text ↦ signatus ⊥ 0
 
     redde 0
 }
 
-functio involve(lista<numerus> values) → lista<numerus> ∪ nihil {
+functio involve(lista<signatus> values) → lista<signatus> ∪ nihil {
     redde values
 }
 
@@ -24,8 +24,8 @@ functio literal_absolute() → f32 {
 }
 
 incipit {
-    sit lista<numerus> base ← [1, 2]
-    varia lista<numerus> ∪ nihil values ← involve(base)
+    sit lista<signatus> base ← [1, 2]
+    varia lista<signatus> ∪ nihil values ← involve(base)
     values!appende(3)
     values!appende(4)
     console.out ⇇ "§\n"(values!longitudo())
@@ -66,7 +66,7 @@ incipit {
     }
 
     totals[["x"]] ← 7
-    varia numerus weighted ← 0
+    varia signatus weighted ← 0
 
     itera ex totals apud [regio] sit amount {
         weighted ← weighted + (regio.longitudo() ↦ i32) * amount

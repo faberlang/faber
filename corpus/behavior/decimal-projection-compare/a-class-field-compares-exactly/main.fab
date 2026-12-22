@@ -15,7 +15,7 @@ class Pt {
 main {
     mut Pt p ← Pt { x = 0.5 }
     mut f64 f ← 1.0
-    mut int i ← 1
+    mut signed i ← 1
     console.out ⇇ "§\n"(p.x ≺ 1.0)
     console.out ⇇ "§\n"(p.x ≺ 1)
     console.out ⇇ "§\n"(p.x ≻ 0)

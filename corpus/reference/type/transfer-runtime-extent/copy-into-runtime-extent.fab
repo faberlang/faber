@@ -36,7 +36,7 @@ import from "norma:console"
 # =============================================================================
 
 fn copy_with_runtime_extent() → void ⇥ string {
-    mut int n ← 2
+    mut signed n ← 2
     let list<f32> l2 ← [1.0, 2.0]
     let list<f32> l3 ← [1.0, 2.0, 3.0]
     mut tf32[size n] d ← l2 ↦ tensor<f32, [size n]>

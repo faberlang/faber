@@ -175,7 +175,7 @@ fn write_test_package(root: &Path) {
     .expect("write test manifest");
     fs::write(
         src.join("lib.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → int {\n  return 40\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base() → signed {\n  return 40\n}\n",
     )
     .expect("write lib.fab");
     fs::write(
@@ -199,12 +199,12 @@ fn clif_build_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     .expect("write wasm manifest");
     fs::write(
         src.join("helper.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn answer() → int {\n  return 42\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn answer() → signed {\n  return 42\n}\n",
     )
     .expect("write wasm helper.fab");
     fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n\nmain {\n  let int ? ← helper.answer()\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n\nmain {\n  let signed ? ← helper.answer()\n}\n",
     )
     .expect("write wasm main.fab");
     let store = pkg.join(STORE_REL);
@@ -603,12 +603,12 @@ fn check_test_run_no_ir_cache_ignore_opt_in_and_preseeded_store() {
     .expect("write wasm manifest");
     fs::write(
         src.join("helper.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn answer() → int {\n  return 42\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn answer() → signed {\n  return 42\n}\n",
     )
     .expect("write wasm helper.fab");
     fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n\nmain {\n  let int ? ← helper.answer()\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n\nmain {\n  let signed ? ← helper.answer()\n}\n",
     )
     .expect("write wasm main.fab");
     let store = pkg.join(STORE_REL);
@@ -722,12 +722,12 @@ fn wasm_build_and_emit_no_ir_cache_block_store_and_child_fragment_env() {
     .expect("write wasm manifest");
     fs::write(
         src.join("helper.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn answer() → int {\n  return 42\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn answer() → signed {\n  return 42\n}\n",
     )
     .expect("write wasm helper.fab");
     fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n\nmain {\n  let int ? ← helper.answer()\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n\nmain {\n  let signed ? ← helper.answer()\n}\n",
     )
     .expect("write wasm main.fab");
     let store = pkg.join(STORE_REL);
@@ -934,7 +934,11 @@ printf '\0asm\x01\x00\x00\x00'
 fn ir_export_commands_never_create_or_mutate_cache_under_opt_in() {
     let work = tempfile::tempdir().expect("tempdir");
     let source = work.path().join("standalone.fab");
-    fs::write(&source, "main {\n    let int x ← 1\n    assert x ≡ 1\n}\n").expect("write source");
+    fs::write(
+        &source,
+        "main {\n    let signed x ← 1\n    assert x ≡ 1\n}\n",
+    )
+    .expect("write source");
     let store = work.path().join(STORE_REL);
     let dual = work.path().join("dual.fab");
     let rev = work.path().join("rev.json");

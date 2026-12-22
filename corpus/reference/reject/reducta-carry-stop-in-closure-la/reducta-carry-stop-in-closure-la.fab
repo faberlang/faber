@@ -15,9 +15,9 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio plica(lista<numerus> xs) → numerus {
+functio plica(lista<signatus> xs) → signatus {
     redde reducta ex xs fer 0 ut acc sit x {
-        sit (numerus) → numerus f ← functio (numerus v) → numerus {
+        sit (signatus) → signatus f ← functio (signatus v) → signatus {
             siste
             redde v
         }

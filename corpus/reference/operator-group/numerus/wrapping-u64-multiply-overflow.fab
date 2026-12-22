@@ -20,7 +20,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn triple(wrapping<u64> value) → int {
+fn triple(wrapping<u64> value) → signed {
     return value * 3
 }
 

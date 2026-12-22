@@ -71,7 +71,7 @@ fn nondum_function_with_a_body_still_parses() {
 #[test]
 fn consecutive_bodyless_nondum_functions_parse() {
     let result = parse_ok_la(
-        "@ nondum \"a\"\nfunctio a() → numerus\n@ nondum \"b\"\nfunctio b() → numerus\n",
+        "@ nondum \"a\"\nfunctio a() → signatus\n@ nondum \"b\"\nfunctio b() → signatus\n",
     );
     assert!(only_function(&result, 0).body.is_none());
     assert!(only_function(&result, 1).body.is_none());
@@ -96,7 +96,7 @@ fn other_annotations_do_not_exempt_a_missing_body() {
 #[test]
 fn nondum_exemption_does_not_leak_to_the_next_declaration() {
     assert_parse_error_matches_la(
-        "@ nondum \"later\"\nfunctio a() → numerus\nfunctio b() → numerus\n",
+        "@ nondum \"later\"\nfunctio a() → signatus\nfunctio b() → signatus\n",
         ParseExpectation::Kind(ParseErrorKind::FunctionBodyAbsent),
     );
 }
@@ -146,7 +146,7 @@ fn bodyless_genus_method_without_nondum_is_function_body_absent() {
 #[test]
 fn nondum_genus_method_exemption_does_not_leak_to_the_next_method() {
     assert_parse_error_matches_la(
-        "genus Animal {\n    @ nondum \"later\"\n    functio a() → numerus\n    functio b() → numerus\n}\n",
+        "genus Animal {\n    @ nondum \"later\"\n    functio a() → signatus\n    functio b() → signatus\n}\n",
         ParseExpectation::Kind(ParseErrorKind::FunctionBodyAbsent),
     );
 }
@@ -154,7 +154,7 @@ fn nondum_genus_method_exemption_does_not_leak_to_the_next_method() {
 #[test]
 fn nondum_on_a_non_function_does_not_exempt_nested_functions() {
     assert_parse_error_matches_la(
-        "@ nondum \"later\"\nincipit {\n    functio inner() → numerus\n}\n",
+        "@ nondum \"later\"\nincipit {\n    functio inner() → signatus\n}\n",
         ParseExpectation::Kind(ParseErrorKind::FunctionBodyAbsent),
     );
 }

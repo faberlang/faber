@@ -17,7 +17,7 @@ use crate::{CompileResult, Diagnostic};
 /// Emits both shape warnings: `_` solved to a multi-member union (WARN016) and
 /// `∪` solved to a single type (WARN017).
 const WARN016_WARN017_SOURCE: &str = r"
-typus Valor = numerus ∪ textus
+typus Valor = signatus ∪ textus
 incipit {
     sit _ v ← 1 ∷ Valor
     sit ∪ only ← 1

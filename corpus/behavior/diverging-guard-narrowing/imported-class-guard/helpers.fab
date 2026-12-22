@@ -8,5 +8,5 @@ check_only = true
 +++ faber
 @ public
 class Box {
-    let int v
+    let signed v
 }

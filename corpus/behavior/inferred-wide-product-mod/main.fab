@@ -10,36 +10,36 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn product_mod(int a, int b, int c, int divisor) → int {
+fn product_mod(signed a, signed b, signed c, signed divisor) → signed {
     return (a * b * c) % divisor
 }
 
-fn product_div(int a, int b, int c, int divisor) → int {
+fn product_div(signed a, signed b, signed c, signed divisor) → signed {
     return ((a * b * c) / divisor) % 97
 }
 
-fn product_bits(int a, int b, int c) → int {
+fn product_bits(signed a, signed b, signed c) → signed {
     return ((∼(a * b * c)) ⊻ -123) % 97
 }
 
-fn product_and_or(int a, int b, int c) → int {
+fn product_and_or(signed a, signed b, signed c) → signed {
     return (((a * b * c) ∧ -321) ∨ 77) % 97
 }
 
-fn chosen(bool pick, int a, int b, int c, int divisor) → int {
+fn chosen(bool pick, signed a, signed b, signed c, signed divisor) → signed {
     return (when pick then a * b * c else a * b * c / divisor) % 97
 }
 
-fn traced(int value) → int {
+fn traced(signed value) → signed {
     console.out ⇇ "§\n"(value)
     return value
 }
 
-fn call_divisor(int a, int b, int c, int divisor) → int {
+fn call_divisor(signed a, signed b, signed c, signed divisor) → signed {
     return (a * b * c) % traced(divisor)
 }
 
-fn product_sum(int a, int b, int c, int d) → int {
+fn product_sum(signed a, signed b, signed c, signed d) → signed {
     return (a * b * c + d - b) % 97
 }
 

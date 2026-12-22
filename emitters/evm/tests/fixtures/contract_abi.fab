@@ -5,32 +5,32 @@ locale = "en"
 @ contract { target = "evm" }
 class Arithmetic {
     @ public
-    fn add(int a, int b) → int {
+    fn add(signed a, signed b) → signed {
         return a + b
     }
 
     @ public
-    fn subtract(int a, int b) → int {
+    fn subtract(signed a, signed b) → signed {
         return a - b
     }
 
-    fn difference(int a, int b) → int {
+    fn difference(signed a, signed b) → signed {
         return a - b
     }
 
-    fn nested(int a, int b) → int {
+    fn nested(signed a, signed b) → signed {
         return self.difference(a, b) * 3 + self.difference(b, a)
     }
 
     @ public
-    fn helpers(int a, int b) → int {
-        let int first ← self.nested(a, b)
-        let int second ← self.difference(a, b)
+    fn helpers(signed a, signed b) → signed {
+        let signed first ← self.nested(a, b)
+        let signed second ← self.difference(a, b)
         return first + second
     }
 
     @ public
-    fn identity(int value) → int {
+    fn identity(signed value) → signed {
         return value
     }
 
@@ -75,12 +75,12 @@ class Arithmetic {
     }
 
     @ public
-    fn enabled(bool flag, int value) → bool {
+    fn enabled(bool flag, signed value) → bool {
         return flag and value ≻ 0
     }
 
     @ public
-    fn divide(int a, int b) → int {
+    fn divide(signed a, signed b) → signed {
         return a / b
     }
 

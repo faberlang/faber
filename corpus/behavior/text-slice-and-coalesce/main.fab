@@ -16,7 +16,7 @@ fn tail_after_triple_slash(string s) → string {
 }
 
 fn after_arrow(string s) → string {
-    let int ∪ none pos ← s.find("←")
+    let signed ∪ none pos ← s.find("←")
 
     if pos ≢ null {
         return s.slice(pos + 1, s.length()) ⊥ ""
@@ -26,7 +26,7 @@ fn after_arrow(string s) → string {
 }
 
 fn ascii_after_colon(ascii a) → ascii {
-    let int ∪ none pos ← a.find(':')
+    let signed ∪ none pos ← a.find(':')
 
     if pos ≢ null {
         return a.slice(pos + 1, a.length()) ⊥ ''
@@ -46,7 +46,7 @@ main {
 
     # Build a > 2048-scalar Unicode string spanning multiple chunks.
     mut list<string> parts ← ["///"]
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ 1100 {
         parts.append("←≡")
@@ -56,12 +56,12 @@ main {
     parts.append("🚀end")
     let string big ← parts.join("")
     let string big_tail ← tail_after_triple_slash(big)
-    let int big_len ← big.length()
-    let int big_tail_len ← big_tail.length()
+    let signed big_len ← big.length()
+    let signed big_tail_len ← big_tail.length()
     console.out ⇇ "§ §\n"(big_len, big_tail_len)
 
-    let int ∪ none rocket_pos ← big.find("🚀")
-    let int rp ← rocket_pos ⁇ 0
+    let signed ∪ none rocket_pos ← big.find("🚀")
+    let signed rp ← rocket_pos ⁇ 0
     console.out ⇇ "§\n"(rp)
     console.out ⇇ "§\n"(big.slice(rp, big.length()) ⊥ "")
     console.out ⇇ "§\n"((big.slice(rp, rp + 1) ⊥ "") ≡ (big.at(rp) ⊥ ""))

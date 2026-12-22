@@ -9,7 +9,7 @@ stderr_contains = "iteration sources must have equal length"
 +++ faber
 import from "norma:console"
 
-fn walk(int limit) {
+fn walk(signed limit) {
     for range limit - 1 ‥ limit + 1 with exclusive 10 let i with j {
         console.out ⇇ "§ §\n"("§"(i), "§"(j))
     }

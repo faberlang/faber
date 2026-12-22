@@ -19,7 +19,7 @@ fn nan_value(f64 x) → f64 {
     return x / 0.0
 }
 
-fn describe(Ev e) → int {
+fn describe(Ev e) → signed {
     match e {
         case Hit as whole {
             return 1

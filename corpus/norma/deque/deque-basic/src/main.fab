@@ -10,7 +10,7 @@ import from "norma:console"
 import from "norma:deque" let deque
 
 main {
-    mut deque.Deque<int> d ← deque.empty<int>()
+    mut deque.Deque<signed> d ← deque.empty<signed>()
     console.out ⇇ "§\n"( d.is_empty())
     d.append(1)
     d.append(2)
@@ -31,7 +31,7 @@ main {
     console.out ⇇ "§\n"( e.to_list())
     console.out ⇇ "§\n"( e.pop_front())
     console.out ⇇ "§\n"( e.first())
-    mut deque.Deque<int> g ← deque.empty<int>()
+    mut deque.Deque<signed> g ← deque.empty<signed>()
     console.out ⇇ "§\n"( g.first())
     console.out ⇇ "§\n"( g.pop_front())
 
@@ -44,15 +44,15 @@ main {
     console.out ⇇ "§\n"( g.length())
 
     for exclusive 1000 let i {
-        let int ∪ none x ← g.pop_front()
+        let signed ∪ none x ← g.pop_front()
     }
 
     console.out ⇇ "§\n"( g.length())
     console.out ⇇ "§\n"( g.first())
 
     # Alternating front/back drain exercises half-split rebalancing.
-    mut deque.Deque<int> alt ← deque.from_list<int>([1, 2, 3, 4, 5, 6])
-    mut list<int> drained ← []
+    mut deque.Deque<signed> alt ← deque.from_list<signed>([1, 2, 3, 4, 5, 6])
+    mut list<signed> drained ← []
 
     for exclusive 3 let ? {
         drained.append(alt.pop_front() ⁇ (-1))
@@ -62,7 +62,7 @@ main {
     assert alt.is_empty()
     console.out ⇇ "§\n"( drained)
 
-    mut deque.Deque<int> big ← deque.empty<int>()
+    mut deque.Deque<signed> big ← deque.empty<signed>()
 
     for exclusive 1024 let i {
         big.append(i)

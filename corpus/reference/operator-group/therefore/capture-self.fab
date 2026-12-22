@@ -36,11 +36,11 @@ import from "norma:console"
 # =============================================================================
 
 class Counter {
-    mut int n
+    mut signed n
     mut string log
 
-    fn bumper(int step) → () capture → int {
-        return fn () capture → int {
+    fn bumper(signed step) → () capture → signed {
+        return fn () capture → signed {
             self.n ← self.n + step
             self.log ← self.log + "+"
             return self.n
@@ -50,8 +50,8 @@ class Counter {
 
 main {
     mut Counter c ← Counter { n = 0, log = "" }
-    let () capture → int by_two ← c.bumper(2)
-    let () capture → int by_ten ← c.bumper(10)
+    let () capture → signed by_two ← c.bumper(2)
+    let () capture → signed by_ten ← c.bumper(10)
     console.out ⇇ "§\n"(by_two())
     console.out ⇇ "§\n"(by_two())
     console.out ⇇ "§\n"(by_ten())

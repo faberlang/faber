@@ -42,7 +42,7 @@ main {
         console.out ⇇ "§\n"(c ↦ string)
     }
 
-    mut int vocales ← 0
+    mut signed vocales ← 0
 
     for from verbum let c {
         if c ≡ "o" {
@@ -56,7 +56,7 @@ main {
 
     console.out ⇇ "§\n"(vocales)
     let string salutatio ← "Grüße👍"
-    mut int litterae ← 0
+    mut signed litterae ← 0
 
     for from salutatio let c {
         console.out ⇇ "§\n"(c)

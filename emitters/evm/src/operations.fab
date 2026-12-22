@@ -34,7 +34,7 @@ fn err_op(string issue, string shape) → OpError {
 }
 
 @ public
-fn emit_constant(mut assemble.Assembly asm, sexp.Tree mtree, int const_node) → OpError {
+fn emit_constant(mut assemble.Assembly asm, sexp.Tree mtree, signed const_node) → OpError {
     let string tag ← mir.variant_tag(mtree, const_node)
 
     if tag ≡ "Int" or tag ≡ "UInt" {
@@ -57,16 +57,16 @@ fn emit_operand(
     mut assemble.Assembly asm,
     frame.Frame fr,
     sexp.Tree mtree,
-    int block_id,
-    int op_node
+    signed block_id,
+    signed op_node
 ) → OpError {
     if fr.is_receiver(mtree, op_node) then return err_op("receiver_as_value", "receiver")
 
     let string tag ← mir.variant_tag(mtree, op_node)
 
     if tag ≡ "Place" {
-        let int place ← mir.variant_newtype(mtree, op_node)
-        let int slot ← fr.place_slot(mtree, place)
+        let signed place ← mir.variant_newtype(mtree, op_node)
+        let signed slot ← fr.place_slot(mtree, place)
 
         if slot ≡ -2 then return err_op("unsupported_projection_not_yet", "Place")
 
@@ -77,8 +77,8 @@ fn emit_operand(
     }
 
     if tag ≡ "Temp" {
-        let int tid ← mir.parse_int_atom(mtree, mir.variant_newtype(mtree, op_node))
-        let int slot ← fr.temp_slot(tid)
+        let signed tid ← mir.parse_int_atom(mtree, mir.variant_newtype(mtree, op_node))
+        let signed slot ← fr.temp_slot(tid)
 
         if slot ≺ 0 then return err_op("missing_temp", "MirTempId(§)"(tid))
 
@@ -87,8 +87,8 @@ fn emit_operand(
     }
 
     if tag ≡ "Value" {
-        let int vid ← mir.parse_int_atom(mtree, mir.variant_newtype(mtree, op_node))
-        let int slot ← fr.value_slot(block_id, vid)
+        let signed vid ← mir.parse_int_atom(mtree, mir.variant_newtype(mtree, op_node))
+        let signed slot ← fr.value_slot(block_id, vid)
 
         if slot ≺ 0 then return err_op("missing_value", "MirValueId(§)"(vid))
 
@@ -101,7 +101,7 @@ fn emit_operand(
     return err_op("unsupported_operand_not_yet", tag)
 }
 
-fn emit_unary(mut assemble.Assembly asm, string op, int trap) → OpError {
+fn emit_unary(mut assemble.Assembly asm, string op, signed trap) → OpError {
     if op ≡ "Neg" {
         asm.push_int(0)
         asm.op(0x03)
@@ -123,7 +123,7 @@ fn emit_unary(mut assemble.Assembly asm, string op, int trap) → OpError {
     return err_op("unsupported_operation_not_yet", op)
 }
 
-fn emit_arithmetic(mut assemble.Assembly asm, int opcode, int trap, bool check_cap) → void {
+fn emit_arithmetic(mut assemble.Assembly asm, signed opcode, signed trap, bool check_cap) → void {
     asm.op(opcode)
 
     if check_cap {
@@ -131,15 +131,15 @@ fn emit_arithmetic(mut assemble.Assembly asm, int opcode, int trap, bool check_c
     }
 }
 
-fn emit_shift_left(mut assemble.Assembly asm, int trap) → void {
+fn emit_shift_left(mut assemble.Assembly asm, signed trap) → void {
     asm.store(0)
     asm.store(32)
     asm.push_int(0)
     asm.load(32)
     asm.op(0x12)
     asm.jump_if(trap)
-    let int zero ← asm.label()
-    let int done ← asm.label()
+    let signed zero ← asm.label()
+    let signed done ← asm.label()
     asm.load(0)
     asm.op(0x15)
     asm.jump_if(zero)
@@ -157,15 +157,15 @@ fn emit_shift_left(mut assemble.Assembly asm, int trap) → void {
     asm.mark(done)
 }
 
-fn emit_shift_right(mut assemble.Assembly asm, int trap) → void {
+fn emit_shift_right(mut assemble.Assembly asm, signed trap) → void {
     asm.store(0)
     asm.store(32)
     asm.push_int(0)
     asm.load(32)
     asm.op(0x12)
     asm.jump_if(trap)
-    let int huge ← asm.label()
-    let int done ← asm.label()
+    let signed huge ← asm.label()
+    let signed done ← asm.label()
     asm.push_int(255)
     asm.load(32)
     asm.op(0x13)
@@ -183,7 +183,7 @@ fn emit_shift_right(mut assemble.Assembly asm, int trap) → void {
     asm.mark(done)
 }
 
-fn emit_division(mut assemble.Assembly asm, bool is_div, int trap) → void {
+fn emit_division(mut assemble.Assembly asm, bool is_div, signed trap) → void {
     asm.store(0)
     asm.store(32)
     asm.load(32)
@@ -193,7 +193,7 @@ fn emit_division(mut assemble.Assembly asm, bool is_div, int trap) → void {
     asm.load(0)
     asm.op(0x07)
     asm.store(64)
-    let int unchanged ← asm.label()
+    let signed unchanged ← asm.label()
     asm.load(64)
     asm.op(0x15)
     asm.jump_if(unchanged)
@@ -221,7 +221,7 @@ fn emit_division(mut assemble.Assembly asm, bool is_div, int trap) → void {
         asm.op(0x01)
     }
 
-    let int done ← asm.label()
+    let signed done ← asm.label()
     asm.jump(done)
     asm.mark(unchanged)
 
@@ -275,7 +275,7 @@ fn emit_binary_cmp(mut assemble.Assembly asm, string op) → bool {
     return false
 }
 
-fn emit_binary_bit(mut assemble.Assembly asm, string op, int trap) → bool {
+fn emit_binary_bit(mut assemble.Assembly asm, string op, signed trap) → bool {
     if op ≡ "And" {
         asm.op(0x16)
         return true
@@ -314,7 +314,7 @@ fn emit_binary_bit(mut assemble.Assembly asm, string op, int trap) → bool {
     return false
 }
 
-fn emit_binary(mut assemble.Assembly asm, string op, int trap, bool wrapping_store_value) → OpError {
+fn emit_binary(mut assemble.Assembly asm, string op, signed trap, bool wrapping_store_value) → OpError {
     if op ≡ "Add" {
         emit_arithmetic(mut asm, 0x01, trap, ¬wrapping_store_value)
         return ok_op()
@@ -352,18 +352,18 @@ fn emit_value(
     mut assemble.Assembly asm,
     frame.Frame fr,
     sexp.Tree mtree,
-    int block_id,
-    int value_node,
-    int trap,
+    signed block_id,
+    signed value_node,
+    signed trap,
     bool wrapping_store_value
 ) → OpError {
-    let int kind ← mir.field_val(mtree, value_node, "kind")
+    let signed kind ← mir.field_val(mtree, value_node, "kind")
     let string tag ← mir.variant_tag(mtree, kind)
 
     if tag ≡ "Operand" then return emit_operand(mut asm, fr, mtree, block_id, mir.variant_newtype(mtree, kind))
 
     if tag ≡ "Unary" {
-        let int st ← mir.variant_struct(mtree, kind)
+        let signed st ← mir.variant_struct(mtree, kind)
         let OpError e ← emit_operand(mut asm, fr, mtree, block_id, mir.field_val(mtree, st, "operand"))
 
         if e.is_err() then return e
@@ -372,7 +372,7 @@ fn emit_value(
     }
 
     if tag ≡ "Binary" {
-        let int st ← mir.variant_struct(mtree, kind)
+        let signed st ← mir.variant_struct(mtree, kind)
         let OpError e_rhs ← emit_operand(mut asm, fr, mtree, block_id, mir.field_val(mtree, st, "rhs"))
 
         if e_rhs.is_err() then return e_rhs

@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia tabula<iuncta<textus>, numerus> totals ← vacua
+    varia tabula<iuncta<textus>, signatus> totals ← vacua
     totals[["east"]] ← 5
 
     itera ex totals apud [regio] sit v {

@@ -159,12 +159,12 @@ entry = "main.fab"
     std::fs::write(
         package.join("src/main.fab"),
         r#"
-fn as_float(int n) → float {
+fn as_float(signed n) → float {
     return n ↦ float
 }
 
-fn parse_int(string s) → int ⇥ string {
-    return s ↦ int
+fn parse_int(string s) → signed ⇥ string {
+    return s ↦ signed
 }
 
 fn compile_re(string s) → regex ⇥ string {
@@ -179,11 +179,11 @@ fn as_flag(string s) → bool {
     return s ↦ bool
 }
 
-fn folded() → int ⇥ string {
-    return "42" ↦ int
+fn folded() → signed ⇥ string {
+    return "42" ↦ signed
 }
 
-fn hot_cast(int n) → float {
+fn hot_cast(signed n) → float {
     mut _ acc ← 0.0
     for exclusive n {
         acc ← acc + (n ↦ float)
@@ -194,11 +194,11 @@ fn hot_cast(int n) → float {
 main {
     do {
         let float a ← as_float(1)
-        let int b ← parse_int("7")
+        let signed b ← parse_int("7")
         let regex r ← compile_re("x")
         let json j ← encode({ "k": 1 } ↦ value)
         let bool flag ← as_flag("x")
-        let int f ← folded()
+        let signed f ← folded()
         let float h ← hot_cast(2)
         print a
         print b
@@ -411,7 +411,7 @@ fn report_over_fixture_package_pins_dominant_classes_and_buckets() {
     );
     assert!(
         bin_count(&report, "C1") >= 1,
-        "C1 textus↦numerus must appear: {report:?}"
+        "C1 textus↦signatus must appear: {report:?}"
     );
     assert!(
         bin_count(&report, "C0") >= 1,

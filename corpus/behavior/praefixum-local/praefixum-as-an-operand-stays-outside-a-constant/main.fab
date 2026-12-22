@@ -5,7 +5,7 @@ diagnostics = ["E1657"]
 
 +++ faber
 incipit {
-    fixum numerus n = 1 + praefixum {
+    fixum signatus n = 1 + praefixum {
         redde 1
     }
 }

@@ -72,8 +72,8 @@ fn imported_generic_enum_variant_construction_substitutes_applied_witness() {
     let unit = analyze_consumer(
         r#"importa ex "./lib" lib
 
-functio facere() → lib.Cista<numerus> {
-    redde finge lib.Plena { res = 1 } ∷ lib.Cista<numerus>
+functio facere() → lib.Cista<signatus> {
+    redde finge lib.Plena { res = 1 } ∷ lib.Cista<signatus>
 }"#,
     );
     let ids = error_ids(&unit);
@@ -89,8 +89,8 @@ fn imported_generic_enum_variant_construction_rejects_mismatched_witness() {
     let unit = analyze_consumer(
         r#"importa ex "./lib" lib
 
-functio facere() → lib.Cista<numerus> {
-    redde finge lib.Plena { res = "x" } ∷ lib.Cista<numerus>
+functio facere() → lib.Cista<signatus> {
+    redde finge lib.Plena { res = "x" } ∷ lib.Cista<signatus>
 }"#,
     );
     let ids = error_ids(&unit);

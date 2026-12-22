@@ -15,29 +15,29 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn next(mut list<int> calls, int ∪ none result) → int ∪ none {
+fn next(mut list<signed> calls, signed ∪ none result) → signed ∪ none {
     calls.append(1)
     return result
 }
 
 main {
-    let list<int ∪ none> xs ← [null, 3]
+    let list<signed ∪ none> xs ← [null, 3]
 
     for from xs let x {
-        console.out ⇇ "§\n"(x ⊨ int)
-        assert (x ⊭ int) ≡ (x ⊨ none)
+        console.out ⇇ "§\n"(x ⊨ signed)
+        assert (x ⊭ signed) ≡ (x ⊨ none)
     }
 
     # Both polarities evaluate an optional-producing call exactly once,
     # whether the returned value is absent or present.
-    mut list<int> calls ← empty
-    assert (next(mut calls, null) ⊨ int) ≡ false
+    mut list<signed> calls ← empty
+    assert (next(mut calls, null) ⊨ signed) ≡ false
     assert calls.length() ≡ 1
-    assert next(mut calls, null) ⊭ int
+    assert next(mut calls, null) ⊭ signed
     assert calls.length() ≡ 2
-    assert next(mut calls, 3) ⊨ int
+    assert next(mut calls, 3) ⊨ signed
     assert calls.length() ≡ 3
-    assert (next(mut calls, 3) ⊭ int) ≡ false
+    assert (next(mut calls, 3) ⊭ signed) ≡ false
     assert calls.length() ≡ 4
 }
 

@@ -13,7 +13,7 @@ fn first_or<T>(list<T> xs, T fallback) → T {
 }
 
 main {
-    let list<int> xs ← [1, 2, 3]
+    let list<signed> xs ← [1, 2, 3]
     console.out ⇇ "§\n"(first_or(xs, 9))
     let list<string> ys ← empty
     console.out ⇇ "§\n"(first_or(ys, "vacua"))

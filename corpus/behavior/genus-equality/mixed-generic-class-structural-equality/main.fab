@@ -12,14 +12,14 @@ import from "norma:console"
 # conditional on its instantiation.
 class Pair<T> {
     let T head
-    let int count
+    let signed count
 }
 
 main {
-    let Pair<int> a ← Pair { head = 1, count = 2 }
-    let Pair<int> b ← Pair { head = 1, count = 2 }
-    let Pair<int> c ← Pair { head = 9, count = 2 }
-    let Pair<int> d ← Pair { head = 1, count = 5 }
+    let Pair<signed> a ← Pair { head = 1, count = 2 }
+    let Pair<signed> b ← Pair { head = 1, count = 2 }
+    let Pair<signed> c ← Pair { head = 9, count = 2 }
+    let Pair<signed> d ← Pair { head = 1, count = 5 }
     console.out ⇇ "§ § §\n"(a ≡ b, a ≢ c, a ≢ d)
 }
 

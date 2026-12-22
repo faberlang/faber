@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 incipit {
-    sit lista<numerus> xs ← vacua
+    sit lista<signatus> xs ← vacua
     console.out ⇇ "§\n"(xs.longitudo())
 }
 

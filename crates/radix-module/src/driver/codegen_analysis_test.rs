@@ -7,7 +7,7 @@ use crate::codegen::input::CodegenAnalysis;
 #[test]
 fn analyzed_module_answers_codegen_analysis_from_its_own_arenas() {
     let session = Session::new(Config::default().with_latin_locale());
-    let source = "functio septem() → numerus { redde 7 }";
+    let source = "functio septem() → signatus { redde 7 }";
     let module = analyze_source(&session, "codegen_analysis.fab", source, AnalyzeRequest::default())
         .unwrap_or_else(|diagnostics| panic!("analysis failed: {diagnostics:?}"));
 

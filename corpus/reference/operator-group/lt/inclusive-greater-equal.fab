@@ -50,12 +50,12 @@ of Booleans $[x_i \ge y_i]$ rather than one answer. Its strict sibling is
 import from "norma:console"
 
 main {
-    let int a ← 2
-    let int b ← 2
+    let signed a ← 2
+    let signed b ← 2
     console.out ⇇ "§\n"(a ≽ b)
     console.out ⇇ "§\n"("abd" ≽ "abc")
-    let list<int> xs ← [1, 2]
-    let list<int> ys ← [1, 2]
+    let list<signed> xs ← [1, 2]
+    let list<signed> ys ← [1, 2]
     console.out ⇇ "§\n"(xs ≽ ys)
 }
 

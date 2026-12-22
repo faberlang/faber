@@ -12,12 +12,12 @@ import from "norma:console"
 # extracts back to its own genus, tests its own type positively and every
 # other negatively, and a failed extraction takes the recovery.
 class Punctum {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 class Other {
-    mut int id
+    mut signed id
 }
 
 main {
@@ -29,7 +29,7 @@ main {
     console.out ⇇ "§\n"(back.x)
     console.out ⇇ "§\n"(g ⊨ Punctum)
     console.out ⇇ "§\n"(g ⊨ Other)
-    console.out ⇇ "§\n"(g ⊨ int)
+    console.out ⇇ "§\n"(g ⊨ signed)
     let Other recovered ← g ↦ Other ⊥ Other { id = 99 }
     console.out ⇇ "§\n"(recovered)
 }

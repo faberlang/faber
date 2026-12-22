@@ -10,15 +10,15 @@ import from "norma:console"
 
 # A grouped count tallies the true terms per bucket; a bucket no key reaches
 # counts zero.
-fn tallies(tensor<bool, [5]> flags, tensor<int, [5]> k) → tensor<int, [4]> {
+fn tallies(tensor<bool, [5]> flags, tensor<signed, [5]> k) → tensor<signed, [4]> {
     return reduce via count from flags at [i] per [k[i]]
 }
 
 main {
     let list<bool> fl ← [false, true, true, true, false]
-    let list<int> kl ← [1, 0, 1, 2, 1]
+    let list<signed> kl ← [1, 0, 1, 2, 1]
     let tensor<bool, [5]> flags ← fl ↦ tensor<bool, [5]>
-    let tensor<int, [5]> k ← kl ↦ tensor<int, [5]>
+    let tensor<signed, [5]> k ← kl ↦ tensor<signed, [5]>
     console.out ⇇ "§\n"(tallies(flags, k))
 }
 

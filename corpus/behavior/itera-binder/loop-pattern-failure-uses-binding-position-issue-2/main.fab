@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1082"]
 
 +++ faber
-functio bad(lista<iuncta<numerus>> pairs) → vacuum {
+functio bad(lista<iuncta<signatus>> pairs) → vacuum {
     itera ex pairs sit [a, b] {
         tacet
     }

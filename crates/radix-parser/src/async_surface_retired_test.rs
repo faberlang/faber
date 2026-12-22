@@ -41,7 +41,7 @@ impl KeywordPack for EnglishAsyncPack {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "int").then_some("numerus")
+        (text == "signed").then_some("signatus")
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -74,7 +74,7 @@ impl KeywordPack for GermanAsyncPack {
         }
     }
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "ganzzahl").then_some("numerus")
+        (text == "ganzzahl").then_some("signatus")
     }
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
         None
@@ -131,11 +131,11 @@ fn assert_retired(source: &str, expected: radix_diagnostics::DiagnosticId) {
 fn glued_async_statement_words_have_named_retirement_diagnostics() {
     for (source, expected) in [
         (
-            "await_const int value ← future",
+            "await_const signed value ← future",
             radix_diagnostics::DiagnosticId::AwaitConstRetired,
         ),
         (
-            "await_var int value ← future",
+            "await_var signed value ← future",
             radix_diagnostics::DiagnosticId::AwaitVarRetired,
         ),
         (
@@ -154,7 +154,7 @@ fn glued_async_statement_words_have_named_retirement_diagnostics() {
 #[test]
 fn glued_async_generator_posture_has_named_retirement_diagnostic() {
     assert_retired(
-        "fn stream() async_generator → int { }",
+        "fn stream() async_generator → signed { }",
         radix_diagnostics::DiagnosticId::AsyncGeneratorRetired,
     );
 }
@@ -181,14 +181,14 @@ fn posture_annotations_have_named_retirement_diagnostics() {
 
 #[test]
 fn stream_posture_replaces_two_words() {
-    let parsed = parse_en("fn values() stream → int { }");
+    let parsed = parse_en("fn values() stream → signed { }");
     assert!(parsed.success(), "{:?}", parsed.errors);
     assert_retired(
-        "fn values() async generator → int { }",
+        "fn values() async generator → signed { }",
         radix_diagnostics::DiagnosticId::AsyncGeneratorRetired,
     );
     let parsed = crate::parse(radix_lexer::lex(
-        "functio values() fiet fiunt → numerus { }",
+        "functio values() fiet fiunt → signatus { }",
     ));
     assert!(
         parsed.errors.iter().any(
@@ -216,7 +216,7 @@ fn bare_import_before_async_main_keeps_the_entry_keyword_out_of_the_binding() {
 
 #[test]
 fn retired_async_words_remain_identifiers_outside_their_old_slots() {
-    let parsed = parse_en("let int async_generator ← 1");
+    let parsed = parse_en("let signed async_generator ← 1");
     assert!(parsed.success(), "{:?}", parsed.errors);
 }
 
@@ -241,7 +241,7 @@ fn retired_carrier_type_heads_name_the_replacement() {
         ("反復子", "generator"),
         ("cursor_t", "generator"),
     ] {
-        let source = format!("fn take({word}<int> value) {{ }}");
+        let source = format!("fn take({word}<signed> value) {{ }}");
         let parsed = parse_en(&source);
         let error = parsed
             .errors
@@ -301,7 +301,7 @@ fn retired_carrier_type_heads_name_the_replacement() {
         );
     }
     for word in ["promise", "promissum", "iterator", "cursor_t"] {
-        let source = format!("functio take({word}<numerus> value) {{ }}");
+        let source = format!("functio take({word}<signatus> value) {{ }}");
         let parsed = crate::test_support::parse_program_la(&source);
         let error = parsed
             .errors
@@ -328,14 +328,14 @@ fn retired_carrier_type_heads_name_the_replacement() {
 #[test]
 fn carrier_type_heads_accept_nested_and_failable_forms() {
     for ty in [
-        "async<int>",
-        "generator<int>",
-        "stream<int>",
-        "async<int ⇥ string>",
-        "stream<int ⇥ string>",
-        "async<generator<int>>",
-        "generator<async<int>>",
-        "stream<async<int>>",
+        "async<signed>",
+        "generator<signed>",
+        "stream<signed>",
+        "async<signed ⇥ string>",
+        "stream<signed ⇥ string>",
+        "async<generator<signed>>",
+        "generator<async<signed>>",
+        "stream<async<signed>>",
     ] {
         let source = format!("fn take({ty} value) {{ }}");
         let parsed = parse_en(&source);
@@ -346,7 +346,7 @@ fn carrier_type_heads_accept_nested_and_failable_forms() {
 #[test]
 fn foreign_carrier_type_heads_suggest_reader_posture() {
     for (word, replacement) in [("asynchron", "async"), ("générateur", "generator")] {
-        let source = format!("fn take({word}<int> value) {{ }}");
+        let source = format!("fn take({word}<signed> value) {{ }}");
         let parsed = parse_en(&source);
         let error = parsed
             .errors

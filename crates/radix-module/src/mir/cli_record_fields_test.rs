@@ -21,7 +21,7 @@ use handroll::FxHashMap;
 
 const SOURCE: &str = r#"
 @ cli "salve"
-@ optio limit longum "limit" typus numerus vel 20
+@ optio limit longum "limit" typus signatus vel 20
 incipit argumenta args {
     nota args.limit
 }

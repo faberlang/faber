@@ -12,6 +12,6 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus ratio ← 3
+    sit signatus ratio ← 3
     console.out ⇇ "§\n"(ratio)
 }

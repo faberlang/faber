@@ -11,7 +11,7 @@ numeri = "@demo/numeri"
 importa ex "norma:console"
 
 @ ad 'numeri:fallax'
-functio fallax() fiunt → numerus ⇥ textus {
+functio fallax() fiunt → signatus ⇥ textus {
     console.out ⇇ "§\n"("produco")
     cede 3
     iace "defecit generator"
@@ -20,7 +20,7 @@ functio fallax() fiunt → numerus ⇥ textus {
 incipit {
     sit sermo s ← aperi 'numeri:fallax'
     console.out ⇇ "§\n"("ante")
-    sit lista<numerus> partes ← s ↦ lista<numerus> ⊥ vacua
+    sit lista<signatus> partes ← s ↦ lista<signatus> ⊥ vacua
     console.out ⇇ "§\n"("post")
 
     fac {

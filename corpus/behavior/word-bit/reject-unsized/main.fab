@@ -3,7 +3,7 @@ locale = "en"
 diagnostics = ["E1947"]
 
 +++ faber
-fn check_unsized(int a, signed b, unsigned c, inf d) → void {
+fn check_unsized(signed a, signed b, unsigned c, inf d) → void {
     a.clz()
     b.ctz()
     c.ones()

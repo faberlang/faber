@@ -11,11 +11,11 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 implendum Mensurabile {
-    functio mensura() → numerus
+    functio mensura() → signatus
 }
 
 genus Arca implet Mensurabile {
-    functio mensura() → numerus { redde 42 }
+    functio mensura() → signatus { redde 42 }
 }
 
 functio vacuum_valor<M implet Mensurabile>() → M {

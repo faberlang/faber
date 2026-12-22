@@ -55,7 +55,7 @@ import from "norma:console"
 
 main {
     # (a) i64 edge: eight values, counted without overflow.
-    mut int n ← 0
+    mut signed n ← 0
 
     for range 9223372036854775800 … 9223372036854775807 let i {
         n ← n + 1
@@ -64,7 +64,7 @@ main {
     console.out ⇇ "§\n"(n)
 
     # (b) run-time step: a non-positive step aborts at loop entry.
-    mut int s ← -2
+    mut signed s ← -2
     console.out ⇇ "§\n"("start")
 
     for exclusive 5 step s let i {

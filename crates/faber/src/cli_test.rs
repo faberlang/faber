@@ -2141,7 +2141,7 @@ const ALL_FOUR_VERDICTS: &str = r#"+++
 locale = "la"
 +++
 @ radix lane "air"
-functio computus_purus(i32 x) → numerus {
+functio computus_purus(i32 x) → signatus {
     redde x + 1
 }
 
@@ -2153,13 +2153,13 @@ functio computus_gyrum() → fractus {
     redde total
 }
 
-functio impura(numerus x) → numerus {
-    varia numerus total ← x
+functio impura(signatus x) → signatus {
+    varia signatus total ← x
     total ← total + 1
     redde total
 }
 
-functio caller(numerus x) → numerus {
+functio caller(signatus x) → signatus {
     redde impura(x)
 }
 

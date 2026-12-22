@@ -41,7 +41,7 @@ import from "norma:kernel"
 # file is the expected verdict, the same on every device. Modes 1-3 (the real
 # 960-wide shape and the lane-owned scratch rows) stay device-workflow in
 # crates/faber/src/package/device/k_for_range_hw_test.rs.
-fn pat(int a, int b, int m) → f32 {
+fn pat(signed a, signed b, signed m) → f32 {
     return ((a * 7 + b * 3) % m ↦ f32) * (3.0 / (m ↦ f32)) - 1.5
 }
 
@@ -111,14 +111,14 @@ kernel scratch_rows<size N, size K>(tensor<f32, [N]> srdom, tensor<f32, [N, K]> 
     }
 }
 
-fn outside(f64 got, f64 want) → int {
+fn outside(f64 got, f64 want) → signed {
     if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
 
     return 0
 }
 
 # `check` 1 prints the host-recompute verdict instead of the kernel values.
-fn run_shape(int n, int k, i32 k32, i32 nb, i32 bs, int step, int check) → void {
+fn run_shape(signed n, signed k, i32 k32, i32 nb, i32 bs, signed step, signed check) → void {
     let size N ← n
     let size K ← k
     mut tensor<f32, [size N]> dom ← tf32[size N] {}
@@ -141,8 +141,8 @@ fn run_shape(int n, int k, i32 k32, i32 nb, i32 bs, int step, int check) → voi
     dot_blocks(dom, w, x, mut o2, nb, bs)
 
     if check ≡ 1 {
-        mut int bad_rows ← 0
-        mut int bad_blocks ← 0
+        mut signed bad_rows ← 0
+        mut signed bad_blocks ← 0
 
         for exclusive n let i {
             mut f64 dot ← 0.0
@@ -170,7 +170,7 @@ fn run_shape(int n, int k, i32 k32, i32 nb, i32 bs, int step, int check) → voi
 
 # The lane-owned scratch row kernel at one shape: the dom elements, weights
 # and the scratch tensor's prior contents are all deterministic fills.
-fn run_scratch(int n, int k, i32 k32, int step) → void {
+fn run_scratch(signed n, signed k, i32 k32, signed step) → void {
     let size N ← n
     let size K ← k
     mut tensor<f32, [size N]> dom ← tf32[size N] {}
@@ -197,9 +197,9 @@ fn run_scratch(int n, int k, i32 k32, int step) → void {
 }
 
 @ cli { name = "k-for-range" }
-@ operand { type = int, binding = mode }
+@ operand { type = signed, binding = mode }
 main args args {
-    let int mode ← args.mode
+    let signed mode ← args.mode
 
     if mode ≡ 0 {
         run_shape(5, 6, 6, 2, 3, 1, 0)

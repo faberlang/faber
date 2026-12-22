@@ -59,7 +59,7 @@ fn check_protocol() → void {
     assert caps_doc ≢ null
     let json parsed_caps ↤ caps_doc
     let value root ↤ parsed_caps
-    assert value.get(root, "protocol_version") ↦ int ⊥ -1 ≡ 1
+    assert value.get(root, "protocol_version") ↦ signed ⊥ -1 ≡ 1
     assert value.get(root, "target") ↦ string ⊥ "" ≡ "demo"
     assert value.get(root, "output_extension") ↦ string ⊥ "" ≡ "ptx"
     assert value.get(root, "library_output_extension") ↦ string ⊥ "" ≡ "lib"
@@ -69,8 +69,8 @@ fn check_protocol() → void {
     assert value.get(root, "supports_build") ↦ bool ⊥ false
     assert value.get(root, "distinct_build_verb") ↦ bool ⊥ false
     let value schemas ← value.get(root, "schema_versions")
-    assert value.get(schemas, "kir") ↦ int ⊥ -1 ≡ 1
-    assert value.get(schemas, "hir") ↦ int ⊥ -1 ≡ 169
+    assert value.get(schemas, "kir") ↦ signed ⊥ -1 ≡ 1
+    assert value.get(schemas, "hir") ↦ signed ⊥ -1 ≡ 169
     let value mir_map ← value.get(root, "mir_options")
     assert ¬ (value.get(mir_map, "range_guard_i64_edges") ↦ bool ⊥ true)
 

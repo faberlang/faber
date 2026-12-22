@@ -24,12 +24,12 @@ import from "norma:console"
 # contains it. A synchronous body has nowhere to suspend, so the binding is
 # refused before any code is emitted.
 
-fn work() async → int {
+fn work() async → signed {
     return 1
 }
 
-fn sync() → int {
-    let int v ↢ work()
+fn sync() → signed {
+    let signed v ↢ work()
     return v
 }
 

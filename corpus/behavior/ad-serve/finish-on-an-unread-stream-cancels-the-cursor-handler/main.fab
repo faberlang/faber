@@ -14,7 +14,7 @@ importa ex "norma:console"
 # `fini` on an unread stream cancels the cursor handler: the cancelled
 # handler is never resumed again, so no `produce 2` ever appears.
 @ ad 'numeri:omnes'
-functio omnes() fiunt → numerus {
+functio omnes() fiunt → signatus {
     itera ∞ sit i donec falsum {
         console.out ⇇ "§\n"("produce §"(i))
         cede i
@@ -23,13 +23,13 @@ functio omnes() fiunt → numerus {
 
 incipit {
     sit sermo s ← aperi 'numeri:omnes'
-    sit tuus<numerus> t ← s.tuus<numerus>()
-    sit scrinium<numerus> ∪ nihil primum ← t.accipe()
+    sit tuus<signatus> t ← s.tuus<signatus>()
+    sit scrinium<signatus> ∪ nihil primum ← t.accipe()
     console.out ⇇ "§\n"(primum?data)
-    sit scrinium<numerus> ∪ nihil secundum ← t.accipe()
+    sit scrinium<signatus> ∪ nihil secundum ← t.accipe()
     console.out ⇇ "§\n"(secundum?data)
     sit status clausum ← t.fini()
-    sit scrinium<numerus> ∪ nihil post ← t.accipe()
+    sit scrinium<signatus> ∪ nihil post ← t.accipe()
     console.out ⇇ "§\n"(post ≡ nulla)
 }
 

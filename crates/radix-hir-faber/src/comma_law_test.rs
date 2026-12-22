@@ -61,7 +61,8 @@ impl KeywordSurface for TestSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(Primitive::String) => "textus",
-            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
+            TypeBindingKind::Primitive(Primitive::Int) => "signatus",
             TypeBindingKind::Primitive(Primitive::Bool) => "bivalens",
             TypeBindingKind::Primitive(Primitive::Void) => "vacuum",
             TypeBindingKind::Collection(radix_types::CollectionKind::List) => "lista",
@@ -369,7 +370,7 @@ fn expression_item_lists_emit_between_only() {
     };
     assert_eq!(
         render_expr(&FaberCodegen::new(&types, &interner), &call_with_type_args),
-        "def_21<numerus, textus>(1, 2)"
+        "def_21<signatus, textus>(1, 2)"
     );
 
     let closure_params = vec![
@@ -407,7 +408,7 @@ fn expression_item_lists_emit_between_only() {
     };
     assert_eq!(
         render_expr(&FaberCodegen::new(&types, &interner), &closure),
-        "kw (numerus a, textus b) → numerus ∴ 0"
+        "kw (signatus a, textus b) → signatus ∴ 0"
     );
     let single_closure = HirExpression {
         id: radix_hir::HirId(17),
@@ -431,7 +432,7 @@ fn expression_item_lists_emit_between_only() {
     };
     assert_eq!(
         render_expr(&FaberCodegen::new(&types, &interner), &single_closure),
-        "kw (numerus only) ∴ 0"
+        "kw (signatus only) ∴ 0"
     );
 
     let tuple = HirExpression {
@@ -641,7 +642,7 @@ fn tuple_without_type_args_derives_iuncta_prefix_from_expression_type() {
     };
     assert_eq!(
         render_expr(&FaberCodegen::new(&types, &interner), &rest_tuple),
-        "iuncta<numerus> [7]"
+        "iuncta<signatus> [7]"
     );
 
     // Internal placeholders (no type args, no painted type) stay bare.
@@ -755,7 +756,7 @@ fn multi_subject_alternatives_roundtrip_through_hir() {
 
 #[test]
 fn interface_member_trivia_and_availability_roundtrip() {
-    let source = "implendum Forma {\n    # first op\n    functio lege() → numerus\n    # second op\n    @ nondum\n    functio metire() → numerus\n}\n";
+    let source = "implendum Forma {\n    # first op\n    functio lege() → signatus\n    # second op\n    @ nondum\n    functio metire() → signatus\n}\n";
     let mut parsed = radix_parser::parse(radix_lexer::lex(source));
     assert!(parsed.success(), "{:?}", parsed.errors);
     let program = parsed.program.take().unwrap();
@@ -772,7 +773,7 @@ fn interface_member_trivia_and_availability_roundtrip() {
         .unwrap()
         .code;
     assert!(
-        output.contains("# first op\n    functio lege() → numerus"),
+        output.contains("# first op\n    functio lege() → signatus"),
         "{output}"
     );
     assert!(output.contains("# second op\n    @ nondum"), "{output}");

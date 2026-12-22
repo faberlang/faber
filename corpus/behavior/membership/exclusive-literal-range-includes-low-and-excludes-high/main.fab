@@ -9,10 +9,10 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus lo ← 0
-    sit numerus mid ← 3
-    sit numerus hi ← 4
-    sit numerus below ← -1
+    sit signatus lo ← 0
+    sit signatus mid ← 3
+    sit signatus hi ← 4
+    sit signatus below ← -1
 
     si lo ∈ 0 ‥ 4 {
         console.out ⇇ "§\n"("yes")

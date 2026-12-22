@@ -43,11 +43,11 @@ class Fahrenheit {
 }
 
 class Reading {
-    mut int value
+    mut signed value
 }
 
 class Gauged {
-    mut int value
+    mut signed value
 }
 
 @ conversion

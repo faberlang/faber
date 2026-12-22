@@ -19,7 +19,7 @@ probandum "conversions out of inf narrow checked or reduce or clamp" {
         adfirma (big ↦ u8 ⊥ 7) ≡ 7
         adfirma (big ↦ u64 ⊥ 9) ≡ 9
         adfirma (neg ↦ u8 ⊥ 8) ≡ 8
-        adfirma (big ↦ numerus ⊥ 5) ≡ 5
+        adfirma (big ↦ signatus ⊥ 5) ≡ 5
         adfirma (mid ↦ i8 ⊥ -1) ≡ -1
     }
     proba "modulus reduces and saturatus clamps" {

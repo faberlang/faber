@@ -20,13 +20,13 @@ import from "norma:console"
 # failure inside the handled block leaves through that block's own handler
 # and iteration continues with the next element.
 
-fn gen(int n) generator → int ⇥ string {
+fn gen(signed n) generator → signed ⇥ string {
     for exclusive n let i {
         yield i
     }
 }
 
-fn risky(int n) → int ⇥ string {
+fn risky(signed n) → signed ⇥ string {
     if n ≡ 2 {
         throw "two"
     }

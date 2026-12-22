@@ -1284,7 +1284,7 @@ fn bounded_kernel_reduction_identity<'a>(
             Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
                 MirConstant::Float(float_identity)
             }
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
+            Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _) => {
                 MirConstant::Int(integer_identity)
             }
             _ => return None,

@@ -24,7 +24,7 @@ main {
         console.print("§"(i))
     }
 
-    mut int total ← 0
+    mut signed total ← 0
 
     for range 1 … 10 let k {
         total ← total + k

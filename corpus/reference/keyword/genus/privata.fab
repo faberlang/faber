@@ -60,27 +60,27 @@ import from "norma:console"
 @ public
 class Table {
     @ private
-    mut int total
+    mut signed total
     @ private
-    mut int count
+    mut signed count
     @ internal
     mut string name
 
-    fn add(int value) → void {
+    fn add(signed value) → void {
         self.total ← self.total + value
         self.count ← self.count + 1
     }
 
-    fn sum() → int {
+    fn sum() → signed {
         return self.total
     }
 
-    fn size() → int {
+    fn size() → signed {
         return self.tally()
     }
 
     @ private
-    fn tally() → int {
+    fn tally() → signed {
         return self.count
     }
 }

@@ -6,6 +6,6 @@ check_only = true
 
 +++ faber
 main {
-    let list<list<int, [4]>> values ← [[1]]
-    let list<int, [4]> ∪ none first ← copy values.first()
+    let list<list<signed, [4]>> values ← [[1]]
+    let list<signed, [4]> ∪ none first ← copy values.first()
 }

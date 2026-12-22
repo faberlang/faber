@@ -17,7 +17,7 @@ main {
     # capture_with: stdin is piped to the child and echoed back on stdout.
     let process.CaptureOptions piped ← process.CaptureOptions { stdin ← "piped-input" }
     let value echoed ← process.capture_with(["cat"], piped)
-    assert (value.get(echoed, "status") ↦ int) ≡ 0
+    assert (value.get(echoed, "status") ↦ signed) ≡ 0
     assert (value.get(echoed, "stdout") ↦ string) ≡ "piped-input"
 
     # capture_with: env overrides reach the child.
@@ -30,7 +30,7 @@ main {
     # capture_with: a deadline kills a slow child, which reports no exit code.
     let process.CaptureOptions timed ← process.CaptureOptions { timeout_ms ← 100 }
     let value killed ← process.capture_with(["sh", "-c", "exec sleep 30"], timed)
-    assert (value.get(killed, "status") ↦ int) ≢ 0
+    assert (value.get(killed, "status") ↦ signed) ≢ 0
 
     # capture_with: raw returns each stream as bytes, not text.
     let process.CaptureOptions raw ← process.CaptureOptions { raw ← true }

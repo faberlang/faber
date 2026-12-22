@@ -11,13 +11,13 @@ import from "norma:console"
 # (which shares spare capacity) is clobbered by the source's next append.
 main {
     do {
-        mut queue<int, [8]> q ← empty
+        mut queue<signed, [8]> q ← empty
         q.append(1)
         q.append(2)
         q.append(3)
         q.append(4)
         q.append(5)
-        mut queue<int, [8]> qc ← copy q
+        mut queue<signed, [8]> qc ← copy q
         qc.append(10)
         q.append(20)
 
@@ -33,13 +33,13 @@ main {
             }
         }
 
-        mut stack<int, [8]> s ← empty
+        mut stack<signed, [8]> s ← empty
         s.append(1)
         s.append(2)
         s.append(3)
         s.append(4)
         s.append(5)
-        mut stack<int, [8]> sc ← copy s
+        mut stack<signed, [8]> sc ← copy s
         sc.append(30)
         s.append(40)
 

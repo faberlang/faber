@@ -36,26 +36,26 @@ import from "norma:console"
 # =============================================================================
 
 class Counter {
-    mut int n
+    mut signed n
 }
 
 fn bump(mut Counter c) → void {
     c.n ← c.n + 1
 }
 
-fn add_one(mut int n) → void {
+fn add_one(mut signed n) → void {
     n ← n + 1
 }
 
-fn note_length(mut list<int> xs) → void {
+fn note_length(mut list<signed> xs) → void {
     xs.append(xs.length())
 }
 
 main {
     mut Counter c ← Counter { n = 0 }
-    mut int total ← 10
-    mut list<int> seen ← []
-    let () capture → int step ← fn () capture → int {
+    mut signed total ← 10
+    mut list<signed> seen ← []
+    let () capture → signed step ← fn () capture → signed {
         bump(mut c)
         add_one(mut total)
         note_length(mut seen)

@@ -10,8 +10,8 @@ importa ex "norma:console"
 # A reducta binder conversion on a tensor source: the converted binder (the
 # widened integer) feeds both the `si` filter and the term, so the filter
 # compares against the conversion target, not the raw i8 element.
-functio wide(tensor<i8, [4]> a) → numerus {
-    redde reducta via summa ex a sit j ↦ numerus si j ≻ 2 ∴ j * 2
+functio wide(tensor<i8, [4]> a) → signatus {
+    redde reducta via summa ex a sit j ↦ signatus si j ≻ 2 ∴ j * 2
 }
 
 incipit {

@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f() → numerus {
+functio f() → signatus {
     fixum u8 d = 200
     redde 0
 }

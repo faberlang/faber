@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio put(varia tf32[16] output, numerus id) → vacuum {
+functio put(varia tf32[16] output, signatus id) → vacuum {
     output[id] ← 1.0
 }

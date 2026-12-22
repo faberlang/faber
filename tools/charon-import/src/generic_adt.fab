@@ -10,7 +10,7 @@ locale = "en"
 import from "./ir_decode"
 
 @ public
-const int MAX_GENERIC_ADT_DEPTH = 32
+const signed MAX_GENERIC_ADT_DEPTH = 32
 
 @ public
 fn ir_type_spec_key(ir_decode.IrType ty) → string {
@@ -38,7 +38,7 @@ fn ir_type_spec_key(ir_decode.IrType ty) → string {
 }
 
 @ public
-fn build_adt_spec_key(int adt_def_id, list<ir_decode.IrType> type_args) → string {
+fn build_adt_spec_key(signed adt_def_id, list<ir_decode.IrType> type_args) → string {
     if type_args.length() ≡ 0 {
         return "§"(adt_def_id)
     }
@@ -113,7 +113,7 @@ fn sanitize_tag(string raw, string fallback) → string {
     mut list<b8> out ← []
 
     for from bytes let rb {
-        let int b ← (rb ↦ u8) ↦ int
+        let signed b ← (rb ↦ u8) ↦ signed
         let bool ok_ch ← (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57) or b ≡ 95
 
         if ok_ch {

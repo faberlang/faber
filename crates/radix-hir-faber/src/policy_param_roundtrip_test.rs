@@ -43,8 +43,8 @@ impl KeywordPack for PolicyParamLocale {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        if self.english && text == "int" {
-            Some("numerus")
+        if self.english && text == "signed" {
+            Some("signatus")
         } else {
             None
         }
@@ -52,8 +52,8 @@ impl KeywordPack for PolicyParamLocale {
 
     fn type_surfaces(&self) -> Vec<(String, String)> {
         vec![(
-            "numerus".to_owned(),
-            if self.english { "int" } else { "numerus" }.to_owned(),
+            "signatus".to_owned(),
+            if self.english { "signed" } else { "signatus" }.to_owned(),
         )]
     }
 
@@ -116,9 +116,9 @@ impl KeywordSurface for PolicyParamLocale {
         match kind {
             TypeBindingKind::Primitive(Primitive::Int) => {
                 if self.english {
-                    "int"
+                    "signed"
                 } else {
-                    "numerus"
+                    "signatus"
                 }
             }
             _ => "type",
@@ -186,16 +186,16 @@ fn assert_roundtrip(
 #[test]
 fn roundtrips_policy_generic_declaration_and_call_in_english() {
     assert_roundtrip(
-        r"fn tag<via V>(int x) → int {
+        r"fn tag<via V>(signed x) → signed {
     return x
 }
 
-fn wrap<via W>(int x) → int {
+fn wrap<via W>(signed x) → signed {
     return tag<via W>(x)
 }
 
 main {
-    let int y ← wrap<via max>(7)
+    let signed y ← wrap<via max>(7)
 }",
         PolicyParamLocale { english: true },
         "fn tag<via V>",
@@ -206,16 +206,16 @@ main {
 #[test]
 fn roundtrips_policy_generic_declaration_and_call_in_latin() {
     assert_roundtrip(
-        r"functio tag<via V>(numerus x) → numerus {
+        r"functio tag<via V>(signatus x) → signatus {
     redde x
 }
 
-functio wrap<via W>(numerus x) → numerus {
+functio wrap<via W>(signatus x) → signatus {
     redde tag<via W>(x)
 }
 
 incipit {
-    sit numerus y ← wrap<via maxima>(7)
+    sit signatus y ← wrap<via maxima>(7)
 }",
         PolicyParamLocale { english: false },
         "functio tag<via V>",
@@ -226,12 +226,12 @@ incipit {
 #[test]
 fn roundtrips_anonymous_policy_domain_and_default() {
     assert_roundtrip(
-        r"fn tag<via V ∈ [par, impar] = par>(int x) → int {
+        r"fn tag<via V ∈ [par, impar] = par>(signed x) → signed {
     return x
 }
 
 main {
-    let int y ← tag<via impar>(7)
+    let signed y ← tag<via impar>(7)
 }",
         PolicyParamLocale { english: true },
         "fn tag<via V ∈ [par, impar] = par>",
@@ -247,7 +247,7 @@ fn roundtrips_named_policy_domain() {
     second
 }
 
-fn tag<via V ∈ Strategy = first>(int x) → int {
+fn tag<via V ∈ Strategy = first>(signed x) → signed {
     return x
 }";
     let mut parsed = parse(lex_with_locale_pack(source, &locale));
@@ -320,8 +320,8 @@ fn tag<via V ∈ Strategy = first>(int x) → int {
 #[test]
 fn roundtrips_policy_dispatch_and_predicates_en() {
     assert_roundtrip(
-        r"fn pick<via L ∈ [interleaved, half] = interleaved>(int x) → int {
-    let int p ← L ≡ half ✓ x + 1 ✗ x + 2
+        r"fn pick<via L ∈ [interleaved, half] = interleaved>(signed x) → signed {
+    let signed p ← L ≡ half ✓ x + 1 ✗ x + 2
     if L ≢ half {
         return p + 10
     }
@@ -343,8 +343,8 @@ fn roundtrips_policy_dispatch_and_predicates_en() {
 #[test]
 fn roundtrips_policy_dispatch_and_predicates_la() {
     assert_roundtrip(
-        r"functio elige<via P ∈ [par, impar] = par>(numerus x) → numerus {
-    sit numerus p ← P ≢ par ✓ x + 1 ✗ x + 2
+        r"functio elige<via P ∈ [par, impar] = par>(signatus x) → signatus {
+    sit signatus p ← P ≢ par ✓ x + 1 ✗ x + 2
     discerne P {
         casu par {
             redde p

@@ -39,7 +39,7 @@ fn is_string(value v) → bool {
 
 @ public
 fn is_int(value v) → bool {
-    return v ⊨ int
+    return v ⊨ signed
 }
 
 @ public
@@ -93,7 +93,7 @@ fn get(value v, string key) → value {
 # Pluck value by index from a list (returns null if out of bounds or
 # non-list).
 @ public
-fn get_index(value v, int index) → value {
+fn get_index(value v, signed index) → value {
     if v ⊨ none then return null
 
     if v ⊭ list<value> then return null
@@ -133,7 +133,7 @@ fn find_part(value current, string part) → value {
 
     if current ⊨ list<value> {
         do {
-            let int idx ↤ part
+            let signed idx ↤ part
             return get_index(current, idx)
         }
         catch err {

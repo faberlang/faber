@@ -10,7 +10,7 @@ import from "norma:console"
 # A case may carry a test section beside its program: the runner judges the
 # program's stdout, then runs the tests with `faber test`, and both must pass.
 @ public
-fn clamp(int x, int lo, int hi) → int {
+fn clamp(signed x, signed lo, signed hi) → signed {
     if x ≺ lo then return lo
 
     if x ≻ hi then return hi

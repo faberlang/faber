@@ -65,9 +65,9 @@ fn errata_bonum(body: &str) -> String {
 fn mut_binding_union_type_test_narrows_then_and_else() {
     assert_accepts_en(
         r#"
-fn pick(int ∪ string seed) → int {
-    mut int ∪ string x ← seed
-    if x ⊨ int {
+fn pick(signed ∪ string seed) → signed {
+    mut signed ∪ string x ← seed
+    if x ⊨ signed {
         return x + 1
     } else {
         return x.length()
@@ -81,9 +81,9 @@ fn pick(int ∪ string seed) → int {
 fn mut_binding_union_diverging_guard_narrows_continuation() {
     assert_accepts_en(
         r#"
-fn pick(int ∪ string seed) → int {
-    mut int ∪ string x ← seed
-    if x ⊭ int {
+fn pick(signed ∪ string seed) → signed {
+    mut signed ∪ string x ← seed
+    if x ⊭ signed {
         return 0
     }
     return x + 1
@@ -134,9 +134,9 @@ functio f(Errata ∪ Bonum seed) → textus {
 fn mut_binding_self_reassignment_uses_narrowed_rhs_then_invalidates() {
     assert_accepts_en(
         r#"
-fn bump(int ∪ string seed) → int {
-    mut int ∪ string x ← seed
-    if x ⊨ int {
+fn bump(signed ∪ string seed) → signed {
+    mut signed ∪ string x ← seed
+    if x ⊨ signed {
         x ← x + 1
     }
     return 0
@@ -145,9 +145,9 @@ fn bump(int ∪ string seed) → int {
     );
     assert_rejects_with_id_en(
         r#"
-fn bump_then_read(int ∪ string seed) → int {
-    mut int ∪ string x ← seed
-    if x ⊨ int {
+fn bump_then_read(signed ∪ string seed) → signed {
+    mut signed ∪ string x ← seed
+    if x ⊨ signed {
         x ← x + 1
         return x + 1
     }
@@ -162,11 +162,11 @@ fn bump_then_read(int ∪ string seed) → int {
 fn mut_binding_repeated_asserts_reassignment_restores_full_declared_union() {
     assert_accepts_en(
         r#"
-fn f(int ∪ string ∪ bool seed) → int {
-    mut int ∪ string ∪ bool x ← seed
+fn f(signed ∪ string ∪ bool seed) → signed {
+    mut signed ∪ string ∪ bool x ← seed
     assert x ⊭ bool
-    assert x ⊨ int
-    let int a ← x + 1
+    assert x ⊨ signed
+    let signed a ← x + 1
     x ← true
     return a
 }
@@ -174,10 +174,10 @@ fn f(int ∪ string ∪ bool seed) → int {
     );
     assert_rejects_with_id_en(
         r#"
-fn f(int ∪ string ∪ bool seed) → int {
-    mut int ∪ string ∪ bool x ← seed
+fn f(signed ∪ string ∪ bool seed) → signed {
+    mut signed ∪ string ∪ bool x ← seed
     assert x ⊭ bool
-    assert x ⊨ int
+    assert x ⊨ signed
     x ← true
     return x + 1
 }
@@ -195,11 +195,11 @@ fn struct_field_union_type_test_narrows_then_and_else_complement() {
     assert_accepts_en(
         r#"
 class Box {
-    let int ∪ string v
+    let signed ∪ string v
 }
 
-fn read(Box b) → int {
-    if b.v ⊨ int {
+fn read(Box b) → signed {
+    if b.v ⊨ signed {
         return b.v + 1
     } else {
         return b.v.length()
@@ -241,23 +241,23 @@ fn nested_immutable_field_chain_union_type_test_narrows_and_persists_after_guard
     assert_accepts_en(
         r#"
 class Inner {
-    let int ∪ string v
+    let signed ∪ string v
 }
 
 class Outer {
     let Inner inner
 }
 
-fn branch(Outer a) → int {
-    if a.inner.v ⊨ int {
+fn branch(Outer a) → signed {
+    if a.inner.v ⊨ signed {
         return a.inner.v + 1
     } else {
         return a.inner.v.length()
     }
 }
 
-fn guard(Outer a) → int {
-    if a.inner.v ⊭ int {
+fn guard(Outer a) → signed {
+    if a.inner.v ⊭ signed {
         return 0
     }
     return a.inner.v + 1
@@ -270,9 +270,9 @@ fn guard(Outer a) → int {
 fn record_field_union_type_test_narrows_in_branch_and_after_diverging_guard() {
     assert_accepts_en(
         r#"
-fn read_record(int ∪ string seed) → int {
+fn read_record(signed ∪ string seed) → signed {
     let _ r ← { v ← seed }
-    if r.v ⊭ int {
+    if r.v ⊭ signed {
         return 0
     }
     return r.v + 1
@@ -383,21 +383,21 @@ fn assert_struct_field_not_null_and_union_type_test_narrow_scope() {
         r#"
 class Box {
     let string ∪ none s
-    let int ∪ string v
+    let signed ∪ string v
 }
 
-fn read_s(Box b) → int {
+fn read_s(Box b) → signed {
     assert b.s ≢ null
     return b.s.length()
 }
 
-fn read_v_pos(Box b) → int {
-    assert b.v ⊨ int
+fn read_v_pos(Box b) → signed {
+    assert b.v ⊨ signed
     return b.v + 1
 }
 
-fn read_v_neg(Box b) → int {
-    assert b.v ⊭ int
+fn read_v_neg(Box b) → signed {
+    assert b.v ⊭ signed
     return b.v.length()
 }
 "#,
@@ -413,7 +413,7 @@ class Pair {
     let string ∪ none t
 }
 
-fn both(Pair p) → int {
+fn both(Pair p) → signed {
     assert p.s ≢ null and p.t ≢ null
     return p.s.length() + p.t.length()
 }
@@ -433,7 +433,7 @@ class Outer {
     let Inner ∪ none inner
 }
 
-fn nested(Outer a) → int {
+fn nested(Outer a) → signed {
     assert a.inner ≢ null
     assert a.inner.s ≢ null
     return a.inner.s.length()
@@ -447,12 +447,12 @@ fn assert_field_narrowing_inside_if_tightens_and_unwinds_at_inner_block_exit() {
     assert_accepts_en(
         r#"
 class Box {
-    let int ∪ string ∪ none v
+    let signed ∪ string ∪ none v
 }
 
-fn tightened(Box b) → int {
+fn tightened(Box b) → signed {
     if b.v ≢ null {
-        assert b.v ⊨ int
+        assert b.v ⊨ signed
         return b.v + 1
     }
     return 0
@@ -462,14 +462,14 @@ fn tightened(Box b) → int {
     assert_rejects_with_id_en(
         r#"
 class Box {
-    let int ∪ string ∪ none v
+    let signed ∪ string ∪ none v
 }
 
-fn unwound(Box b) → int {
+fn unwound(Box b) → signed {
     if b.v ≢ null {
         {
-            assert b.v ⊨ int
-            let int n ← b.v + 1
+            assert b.v ⊨ signed
+            let signed n ← b.v + 1
         }
         return b.v + 1
     }
@@ -488,10 +488,10 @@ class Box {
     let string ∪ none s
 }
 
-fn f(Box b) → int {
+fn f(Box b) → signed {
     {
         assert b.s ≢ null
-        let int n ← b.s.length()
+        let signed n ← b.s.length()
     }
     return b.s.length()
 }
@@ -508,7 +508,7 @@ class Box {
     mut string ∪ none s
 }
 
-fn f(Box b) → int {
+fn f(Box b) → signed {
     assert b.s ≢ null
     b.s ← null
     return b.s.length()
@@ -526,7 +526,7 @@ class Box {
     let string ∪ none s
 }
 
-fn f(Box a, Box other) → int {
+fn f(Box a, Box other) → signed {
     mut Box b ← copy a
     assert b.s ≢ null
     b ← copy other
@@ -549,7 +549,7 @@ fn side_effect() → bool {
     return true
 }
 
-fn f(Box b) → int {
+fn f(Box b) → signed {
     assert b.s ≢ null and side_effect()
     return b.s.length()
 }
@@ -572,11 +572,11 @@ class Box {
     let string label
 }
 
-fn f(Box b, list<int> xs) → int {
+fn f(Box b, list<signed> xs) → signed {
     assert b.s ≢ null
-    let int a ← xs.length()
-    let int c ← b.s.length()
-    let int d ← b.label.length()
+    let signed a ← xs.length()
+    let signed c ← b.s.length()
+    let signed d ← b.label.length()
     return a + c + d + b.s.length()
 }
 "#,
@@ -591,9 +591,9 @@ class Box {
     let string ∪ none s
 }
 
-fn f(Box b, list<int> xs) → int {
+fn f(Box b, list<signed> xs) → signed {
     assert b.s ≢ null
-    mut int total ← 0
+    mut signed total ← 0
     for from xs let x {
         total ← total + b.s.length() + xs.length() + x
     }
@@ -611,7 +611,7 @@ class Box {
     let string ∪ none s
 }
 
-fn f(Box b, mut list<int> xs) → int {
+fn f(Box b, mut list<signed> xs) → signed {
     assert b.s ≢ null
     xs.append(1)
     return b.s.length()
@@ -629,13 +629,13 @@ class Box {
     let string ∪ none s
 }
 
-fn side_effect() → int {
+fn side_effect() → signed {
     return 1
 }
 
-fn f(Box b) → int {
+fn f(Box b) → signed {
     assert b.s ≢ null
-    let int n ← side_effect()
+    let signed n ← side_effect()
     return b.s.length() + n
 }
 "#,
@@ -651,10 +651,10 @@ class Box {
     let string ∪ none s
 }
 
-fn f(Box b, mut list<int> xs, list<int> ys) → int {
+fn f(Box b, mut list<signed> xs, list<signed> ys) → signed {
     assert b.s ≢ null
     for from ys let y {
-        let int n ← b.s.length()
+        let signed n ← b.s.length()
         xs.append(y + n)
     }
     return 0
@@ -672,9 +672,9 @@ genus Box {
     varia textus ∪ nihil s
 }
 
-functio f(Box b) → numerus {
+functio f(Box b) → signatus {
     si b.s ⊭ nihil {
-        sit () → numerus h ← functio () → numerus {
+        sit () → signatus h ← functio () → signatus {
             redde b.s.longitudo()
         }
         redde h()

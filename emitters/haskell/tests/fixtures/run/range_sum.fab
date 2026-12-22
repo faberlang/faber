@@ -2,10 +2,10 @@
 locale = "en"
 
 +++ faber
-const int LIMIT = 10
+const signed LIMIT = 10
 
 main {
-    mut int acc ← 0
+    mut signed acc ← 0
 
     for range 1 … LIMIT let i {
         if i % 2 ≡ 0 {

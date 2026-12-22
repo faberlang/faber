@@ -16,19 +16,19 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio finis(numerus n) → numerus {
+functio finis(signatus n) → signatus {
     console.out ⇇ "§ §\n"("bound", n)
     redde n
 }
 
-functio gradus(numerus n) → numerus {
+functio gradus(signatus n) → signatus {
     console.out ⇇ "§ §\n"("step", n)
     redde n
 }
 
 incipit {
-    sit numerus i ← 3
-    sit numerus j ← 2
+    sit signatus i ← 3
+    sit signatus j ← 2
 
     itera ante finis(i) per gradus(j) cum retro finis(2) … 3 per gradus(1) sit i cum j {
         console.out ⇇ "§ §\n"(i, j)

@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 @ public
-fn clamp(int x) → int {
+fn clamp(signed x) → signed {
     return x
 }
 

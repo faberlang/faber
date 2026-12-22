@@ -17,7 +17,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    let int a ← 1
-    let int b ← 2
+    let signed a ← 1
+    let signed b ← 2
     console.out ⇇ "§\n"(a ≥ b)
 }

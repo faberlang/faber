@@ -91,7 +91,7 @@ fn elige_parenthesized_variants_lower_as_comma_patterns() {
 #[test]
 fn elige_parenthesized_non_variant_still_rejected() {
     assert_rejects_with_id_la(
-        "incipit { sit numerus n ← 1 elige 1 { casu (n) { tacet } } }",
+        "incipit { sit signatus n ← 1 elige 1 { casu (n) { tacet } } }",
         radix_diagnostics::DiagnosticId::SwitchCaseValueShape,
     );
 }
@@ -99,7 +99,7 @@ fn elige_parenthesized_non_variant_still_rejected() {
 #[test]
 fn elige_parenthesized_field_is_not_a_variant_pattern() {
     assert_rejects_with_id_la(
-        "discretio C { a } genus P { varia numerus a } incipit { sit P p ← P { a = 1 } elige 1 { casu (p.a) { tacet } } }",
+        "discretio C { a } genus P { varia signatus a } incipit { sit P p ← P { a = 1 } elige 1 { casu (p.a) { tacet } } }",
         radix_diagnostics::DiagnosticId::SwitchCaseValueShape,
     );
 }
@@ -107,7 +107,7 @@ fn elige_parenthesized_field_is_not_a_variant_pattern() {
 #[test]
 fn elige_parenthesized_effectful_member_is_not_a_variant_pattern() {
     assert_rejects_with_id_la(
-        "discretio C { a } genus P { varia numerus a } functio fac() → P { redde P { a = 1 } } incipit { elige 1 { casu (fac().a) { tacet } } }",
+        "discretio C { a } genus P { varia signatus a } functio fac() → P { redde P { a = 1 } } incipit { elige 1 { casu (fac().a) { tacet } } }",
         radix_diagnostics::DiagnosticId::SwitchCaseValueShape,
     );
 }
@@ -135,7 +135,7 @@ fn match_parenthesized_shadowed_keyword_is_not_literal_pattern() {
 #[test]
 fn match_accepts_negated_number_case_values() {
     let patterns = entry_match_patterns(
-        "incipit {\n    sit numerus n ← -1\n    elige n {\n        casu -1 { tacet }\n        casu 0 { tacet }\n        ceterum { tacet }\n    }\n}",
+        "incipit {\n    sit signatus n ← -1\n    elige n {\n        casu -1 { tacet }\n        casu 0 { tacet }\n        ceterum { tacet }\n    }\n}",
     );
     assert!(matches!(
         patterns[0],

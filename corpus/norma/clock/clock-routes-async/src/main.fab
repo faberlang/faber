@@ -14,9 +14,9 @@ import from "norma:console"
 import from "norma:time"
 
 main async {
-    let int before ← time.monotonic()
+    let signed before ← time.monotonic()
     await time.sleep_async(5)
-    let int after ← time.monotonic()
+    let signed after ← time.monotonic()
     assert after - before ≽ 4000000
     console.out ⇇ "§\n"( "norma/clock/clock-routes-async ok")
 }

@@ -8,7 +8,7 @@ enum Color {
     blue
 }
 
-fn code(Color c) → int {
+fn code(Color c) → signed {
     match c {
         case red {
             return 1
@@ -26,7 +26,7 @@ fn warm(Color c) → bool {
     return c ≡ red
 }
 
-fn digit_name(int n) → void {
+fn digit_name(signed n) → void {
     switch n {
         case 0 {
             print "zero"

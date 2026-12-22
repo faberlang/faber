@@ -8,5 +8,5 @@ check_only = true
 +++ faber
 @ public
 class LayerWeights<size D, size F, size H, size V> {
-    let int value
+    let signed value
 }

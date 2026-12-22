@@ -22,7 +22,7 @@ import from "norma:process"
 import from "norma:value"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -34,7 +34,7 @@ fn find_fsh_binary() → string ⇥ string {
         throw "could not locate `fsh` binary"
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -57,7 +57,7 @@ fn run_cli(string fsh_bin, string entry_path, list<string> cli_args) → RunResu
         throw "failed to execute `§`"(entry_path)
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn expect_ok(RunResult res, string label) → value ⇥ string {
@@ -197,7 +197,7 @@ main {
     let string import_entry ← fs.resolve("tools/charon-import/src/main.fab")
     let string diff_entry ← fs.resolve("tools/charon-diff/src/main.fab")
     let string tmp_dir ← fs.join([fs.temp_dir(), "charon-unified-cli-§"(process.pid())])
-    mut int exit_code ← 0
+    mut signed exit_code ← 0
 
     do {
         let string fsh_bin ← find_fsh_binary()

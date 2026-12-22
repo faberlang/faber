@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 @ radix { lane = "air" }
-functio a(bivalens bad) → numerus {
+functio a(bivalens bad) → signatus {
     fac {
         si bad {
             iace "x"

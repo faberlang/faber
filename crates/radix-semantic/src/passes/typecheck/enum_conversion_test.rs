@@ -48,7 +48,7 @@ const STATUS: &str = "ordo Status { pendens = 10, actum, finitum = -3, deletum }
 #[test]
 fn enum_to_integer_records_implicit_discriminants() {
     let (row, values) = only_enum_route(&format!(
-        "{COLOR}incipit {{ sit numerus n ← Color.viridis ↦ numerus\n nota n }}"
+        "{COLOR}incipit {{ sit signatus n ← Color.viridis ↦ signatus\n nota n }}"
     ));
     assert_eq!(row, HirEnumConversionRow::ToInt);
     assert_eq!(values, vec![Some(0), Some(1), Some(2)]);
@@ -57,7 +57,7 @@ fn enum_to_integer_records_implicit_discriminants() {
 #[test]
 fn enum_to_integer_continues_from_declared_discriminants() {
     let (row, values) = only_enum_route(&format!(
-        "{STATUS}incipit {{ sit numerus n ← Status.actum ↦ numerus\n nota n }}"
+        "{STATUS}incipit {{ sit signatus n ← Status.actum ↦ signatus\n nota n }}"
     ));
     assert_eq!(row, HirEnumConversionRow::ToInt);
     assert_eq!(values, vec![Some(10), Some(11), Some(-3), Some(-2)]);
@@ -86,7 +86,7 @@ fn integer_to_enum_with_default_is_accepted() {
 #[test]
 fn integer_to_enum_propagates_through_a_text_channel() {
     let (row, _) = only_enum_route(&format!(
-        "{COLOR}functio lege(numerus n) → Color ⇥ textus {{ redde n ↦ Color }}\nincipit {{ nota 1 }}"
+        "{COLOR}functio lege(signatus n) → Color ⇥ textus {{ redde n ↦ Color }}\nincipit {{ nota 1 }}"
     ));
     assert_eq!(row, HirEnumConversionRow::FromInt);
 }
@@ -94,7 +94,7 @@ fn integer_to_enum_propagates_through_a_text_channel() {
 #[test]
 fn integer_to_enum_propagation_requires_a_text_channel() {
     assert_rejects_with_id_la(
-        &format!("{COLOR}functio lege(numerus n) → Color ⇥ numerus {{ redde n ↦ Color }}"),
+        &format!("{COLOR}functio lege(signatus n) → Color ⇥ signatus {{ redde n ↦ Color }}"),
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
 }
@@ -102,7 +102,7 @@ fn integer_to_enum_propagation_requires_a_text_channel() {
 #[test]
 fn infallible_enum_rows_reject_a_default() {
     assert_rejects_with_id_la(
-        &format!("{COLOR}incipit {{ sit numerus n ← Color.viridis ↦ numerus ⊥ 0\n nota n }}"),
+        &format!("{COLOR}incipit {{ sit signatus n ← Color.viridis ↦ signatus ⊥ 0\n nota n }}"),
         radix_diagnostics::DiagnosticId::EnumConversionRecoveryUnsupported,
     );
     assert_rejects_with_id_la(
@@ -115,7 +115,7 @@ fn infallible_enum_rows_reject_a_default() {
 fn string_valued_enum_has_no_numeric_rows() {
     let source = "ordo Via { domus = \"home\", opus = \"work\" }\n";
     assert_rejects_with_id_la(
-        &format!("{source}incipit {{ sit numerus n ← Via.opus ↦ numerus\n nota n }}"),
+        &format!("{source}incipit {{ sit signatus n ← Via.opus ↦ signatus\n nota n }}"),
         radix_diagnostics::DiagnosticId::EnumConversionStringMember,
     );
     assert_rejects_with_id_la(
@@ -144,7 +144,7 @@ fn other_enum_pairs_stay_unsupported() {
 #[test]
 fn conversion_assign_through_an_enum_row_fails_closed() {
     assert_rejects_with_id_la(
-        &format!("{COLOR}incipit {{ varia numerus n ← 0\n n ↤ Color.viridis\n nota n }}"),
+        &format!("{COLOR}incipit {{ varia signatus n ← 0\n n ↤ Color.viridis\n nota n }}"),
         radix_diagnostics::DiagnosticId::ConversionAssignRouteUnsupported,
     );
 }

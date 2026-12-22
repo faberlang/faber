@@ -12,12 +12,12 @@ class DbFault {
     let string kind
     let string operation
     let string ∪ none source = null
-    let int ∪ none row = null
+    let signed ∪ none row = null
     let string ∪ none column = null
     let string ∪ none expected = null
     let string ∪ none observed = null
-    let int ∪ none primary_code = null
-    let int ∪ none extended_code = null
+    let signed ∪ none primary_code = null
+    let signed ∪ none extended_code = null
     let string ∪ none message = null
 }
 
@@ -27,10 +27,10 @@ fn optional_text(value raw) → string ∪ none {
     return raw ↦ string ⊥ ""
 }
 
-fn optional_integer(value raw) → int ∪ none {
+fn optional_integer(value raw) → signed ∪ none {
     if raw ⊨ none then return null
 
-    return raw ↦ int ⊥ 0
+    return raw ↦ signed ⊥ 0
 }
 
 @ conversion
@@ -38,11 +38,11 @@ fn db_fault_from_value(value raw) → DbFault {
     return DbFault { kind ↤ (value.get(raw, "kind")) ⊥ "Admission", operation ↤ (value.get(raw, "operation")) ⊥ "db:fault", source ← optional_text(value.get(raw, "source")), row ← optional_integer(value.get(raw, "row")), column ← optional_text(value.get(raw, "column")), expected ← optional_text(value.get(raw, "expected")), observed ← optional_text(value.get(raw, "observed")), primary_code ← optional_integer(value.get(raw, "primary_code")), extended_code ← optional_integer(value.get(raw, "extended_code")), message ← optional_text(value.get(raw, "message")) }
 }
 
-fn parse_integer(value raw) → int ⇥ string {
-    return raw ↦ int
+fn parse_integer(value raw) → signed ⇥ string {
+    return raw ↦ signed
 }
 
-fn checked_integer(value raw, string operation) → int ⇥ DbFault {
+fn checked_integer(value raw, string operation) → signed ⇥ DbFault {
     do {
         return parse_integer(raw)
     }
@@ -51,7 +51,7 @@ fn checked_integer(value raw, string operation) → int ⇥ DbFault {
     }
 }
 
-fn identity(channel lease, string kind, string operation) → int ⇥ DbFault {
+fn identity(channel lease, string kind, string operation) → signed ⇥ DbFault {
     do {
         return lease.resource_id(kind)
     }
@@ -61,37 +61,37 @@ fn identity(channel lease, string kind, string operation) → int ⇥ DbFault {
 }
 
 fn verify(channel lease, string kind, string operation) → void ⇥ DbFault {
-    let int reported ↤ lease
-    let int authenticated ← identity(lease, kind, operation)
+    let signed reported ↤ lease
+    let signed authenticated ← identity(lease, kind, operation)
 
     if reported ≢ authenticated then throw DbFault { kind ← "Admission", operation ← operation, expected ← "authenticated resource identity", observed ← "mismatched result" }
 }
 
-fn finish_commit(int connection, int transaction) → void ⇥ DbFault {
+fn finish_commit(signed connection, signed transaction) → void ⇥ DbFault {
     let list<value> args ← [connection ↦ value, transaction ↦ value]
     return call 'db:commit' (args) ↦ void
 }
 
-fn finish_rollback(int connection, int transaction) → void ⇥ DbFault {
+fn finish_rollback(signed connection, signed transaction) → void ⇥ DbFault {
     let list<value> args ← [connection ↦ value, transaction ↦ value]
     return call 'db:rollback' (args) ↦ void
 }
 
 @ public
 class InsertResult {
-    let int rows_changed
-    let int ∪ none returned_id
+    let signed rows_changed
+    let signed ∪ none returned_id
 }
 
 # The identity is the SQL-selected integer RETURNING column. An INSERT may
 # generate it; it is never inferred from stale connection-wide last-insert state.
 fn insertion_result(value raw) → InsertResult ⇥ DbFault {
-    let int changed ← checked_integer(value.get(raw, "rows_changed"), "db:prepared_returning_id")
+    let signed changed ← checked_integer(value.get(raw, "rows_changed"), "db:prepared_returning_id")
     let value returned ← value.get(raw, "returned_id")
 
     if returned ⊨ none then return InsertResult { rows_changed ← changed, returned_id ← null }
 
-    let int id ← checked_integer(returned, "db:prepared_returning_id")
+    let signed id ← checked_integer(returned, "db:prepared_returning_id")
     return InsertResult { rows_changed ← changed, returned_id ← id }
 }
 
@@ -101,7 +101,7 @@ class Connection {
     let channel lease
 
     @ internal
-    fn native_id(string operation) → int ⇥ DbFault {
+    fn native_id(string operation) → signed ⇥ DbFault {
         return identity(self.lease, "Connection", operation)
     }
 
@@ -109,15 +109,15 @@ class Connection {
         return self.lease.close()
     }
 
-    fn execute(string sql, list<value> parameters) → int ⇥ DbFault {
-        let int connection ← self.native_id("db:execute")
+    fn execute(string sql, list<value> parameters) → signed ⇥ DbFault {
+        let signed connection ← self.native_id("db:execute")
         let list<value> args ← [connection ↦ value, sql ↦ value, parameters ↦ value]
         let value result ↤ call 'db:execute' (args)
         return checked_integer(value.get(result, "rows_changed"), "db:execute")
     }
 
     fn begin(string mode coalesce "Deferred") → Transaction ⇥ DbFault {
-        let int connection ← self.native_id("db:begin")
+        let signed connection ← self.native_id("db:begin")
         let list<value> args ← [connection ↦ value, mode ↦ value]
         let channel token ← open 'db:begin' (args)
         verify(token, "Transaction", "db:begin")
@@ -125,7 +125,7 @@ class Connection {
     }
 
     fn prepare(string sql) → PreparedWrite ⇥ DbFault {
-        let int connection ← self.native_id("db:prepare")
+        let signed connection ← self.native_id("db:prepare")
         let list<value> args ← [connection ↦ value, 0 ↦ value, sql ↦ value]
         let channel token ← open 'db:prepare' (args)
         verify(token, "PreparedWrite", "db:prepare")
@@ -147,7 +147,7 @@ class RowCursor {
     }
 
     fn next() → list<value> ∪ none ⇥ DbFault {
-        let int connection ← self.connection.native_id("db:next")
+        let signed connection ← self.connection.native_id("db:next")
         let value result ↤ call 'db:next' (connection)
         let value raw_done ← value.get(result, "done")
 
@@ -191,7 +191,7 @@ class Transaction {
     let Connection connection
 
     @ internal
-    fn native_id(string operation) → int ⇥ DbFault {
+    fn native_id(string operation) → signed ⇥ DbFault {
         return identity(self.lease, "Transaction", operation)
     }
 
@@ -200,8 +200,8 @@ class Transaction {
     }
 
     fn prepare(string sql) → PreparedWrite ⇥ DbFault {
-        let int connection ← self.connection.native_id("db:prepare")
-        let int owner ← self.native_id("db:prepare")
+        let signed connection ← self.connection.native_id("db:prepare")
+        let signed owner ← self.native_id("db:prepare")
         let list<value> args ← [connection ↦ value, owner ↦ value, sql ↦ value]
         let channel token ← open 'db:prepare' (args)
         verify(token, "PreparedWrite", "db:prepare")
@@ -233,16 +233,16 @@ class PreparedWrite {
     }
 
     @ private
-    fn owner_id(string operation) → int ⇥ DbFault {
+    fn owner_id(string operation) → signed ⇥ DbFault {
         if self.transaction ⊨ none then return 0
 
         return self.transaction!native_id(operation)
     }
 
-    fn execute(list<value> parameters) → int ⇥ DbFault {
-        let int connection ← self.connection.native_id("db:prepared_execute")
-        let int owner ← self.owner_id("db:prepared_execute")
-        let int statement ← identity(self.lease, "PreparedWrite", "db:prepared_execute")
+    fn execute(list<value> parameters) → signed ⇥ DbFault {
+        let signed connection ← self.connection.native_id("db:prepared_execute")
+        let signed owner ← self.owner_id("db:prepared_execute")
+        let signed statement ← identity(self.lease, "PreparedWrite", "db:prepared_execute")
         let list<value> args ← [connection ↦ value, owner ↦ value, statement ↦ value, parameters ↦ value]
         let value result ↤ call 'db:prepared_execute' (args)
         return checked_integer(value.get(result, "rows_changed"), "db:prepared_execute")
@@ -251,9 +251,9 @@ class PreparedWrite {
     fn execute_returning_id(list<value> parameters) → InsertResult ⇥ DbFault {
         if self.transaction ⊨ none then throw DbFault { kind ← "Bind", operation ← "db:prepared_returning_id", expected ← "active transaction", observed ← "connection statement" }
 
-        let int connection ← self.connection.native_id("db:prepared_returning_id")
-        let int owner ← self.owner_id("db:prepared_returning_id")
-        let int statement ← identity(self.lease, "PreparedWrite", "db:prepared_returning_id")
+        let signed connection ← self.connection.native_id("db:prepared_returning_id")
+        let signed owner ← self.owner_id("db:prepared_returning_id")
+        let signed statement ← identity(self.lease, "PreparedWrite", "db:prepared_returning_id")
         let list<value> args ← [connection ↦ value, owner ↦ value, statement ↦ value, parameters ↦ value]
         let value result ↤ call 'db:prepared_returning_id' (args)
         return insertion_result(result)
@@ -272,7 +272,7 @@ fn open(string path) → Connection ⇥ DbFault {
 @ public
 fn query(string path, string sql, list<value> parameters) → RowCursor ⇥ DbFault {
     let Connection connection ← open(path)
-    let int id ← connection.native_id("db:query")
+    let signed id ← connection.native_id("db:query")
     let list<value> args ← [id ↦ value, sql ↦ value, parameters ↦ value]
     let value metadata ↤ call 'db:query' (args)
     let value columns ← value.get(metadata, "columns")

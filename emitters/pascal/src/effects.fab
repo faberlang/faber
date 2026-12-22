@@ -63,7 +63,7 @@ fn fx_all() → Fx {
 
 @ public
 fn any_conflict(list<Fx> operands) → bool {
-    let int n ← operands.length()
+    let signed n ← operands.length()
 
     for range 0 ‥ n let i {
         for range i + 1 ‥ n let j {
@@ -83,21 +83,21 @@ class FnEffects {
 
 @ public
 class FnEntry {
-    let int def_id
-    let int fn_node
+    let signed def_id
+    let signed fn_node
 }
 
 class ScanState {
     let sexp.Tree tree
-    let list<int> type_nodes
+    let list<signed> type_nodes
     let types.NamedTypes named
     let bool has_shared_refs
     mut bool io
     mut bool halts
     mut bool shared
-    mut list<int> callees
+    mut list<signed> callees
 
-    fn scan_node(int node_id) → void {
+    fn scan_node(signed node_id) → void {
         if node_id ≺ 0 or ¬sexp.is_list(self.tree, node_id) then return
 
         let string tag ← hir.head_sym(self.tree, node_id)
@@ -118,11 +118,11 @@ class ScanState {
         }
     }
 
-    fn visit_true_div(int ty_id, int left_node, int right_node) → void {
+    fn visit_true_div(signed ty_id, signed left_node, signed right_node) → void {
         if ty_id ≺ 0 or ¬types.is_single(self.tree, self.type_nodes, ty_id) then return
 
-        let int lty ← hir.expr_ty(self.tree, left_node)
-        let int rty ← hir.expr_ty(self.tree, right_node)
+        let signed lty ← hir.expr_ty(self.tree, left_node)
+        let signed rty ← hir.expr_ty(self.tree, right_node)
 
         if lty ≺ 0 or rty ≺ 0 then return
 
@@ -134,11 +134,11 @@ class ScanState {
         }
     }
 
-    fn visit_call_callee(int callee_node) → void {
-        let int callee_k ← hir.expr_kind(self.tree, callee_node)
+    fn visit_call_callee(signed callee_node) → void {
+        let signed callee_k ← hir.expr_kind(self.tree, callee_node)
 
         if callee_k ≽ 0 and hir.head_sym(self.tree, callee_k) ≡ "path" {
-            let list<int> pks ← sexp.kids_of(self.tree, callee_k)
+            let list<signed> pks ← sexp.kids_of(self.tree, callee_k)
 
             if pks.length() ≽ 2 {
                 self.callees.append(hir.decode_def_id(self.tree, pks[1]))
@@ -149,8 +149,8 @@ class ScanState {
         }
     }
 
-    fn visit_implicit_conv(int target_node) → void {
-        let int slot_id ← hir.parse_int_atom(self.tree, target_node)
+    fn visit_implicit_conv(signed target_node) → void {
+        let signed slot_id ← hir.parse_int_atom(self.tree, target_node)
 
         if slot_id ≺ 0 then return
 
@@ -161,7 +161,7 @@ class ScanState {
         }
     }
 
-    fn note_shared_ty(int ty_id) → void {
+    fn note_shared_ty(signed ty_id) → void {
         if ¬self.has_shared_refs or ty_id ≺ 0 then return
 
         let types.Ty cls ← types.classify(self.tree, self.type_nodes, self.named, ty_id)
@@ -171,15 +171,15 @@ class ScanState {
         }
     }
 
-    fn visit_expr(int expr_node) → void {
-        let int ty_id ← hir.expr_ty(self.tree, expr_node)
+    fn visit_expr(signed expr_node) → void {
+        let signed ty_id ← hir.expr_ty(self.tree, expr_node)
         self.note_shared_ty(ty_id)
-        let int k ← hir.expr_kind(self.tree, expr_node)
+        let signed k ← hir.expr_kind(self.tree, expr_node)
 
         if k ≺ 0 then return
 
         let string ktag ← hir.head_sym(self.tree, k)
-        let list<int> ks ← sexp.kids_of(self.tree, k)
+        let list<signed> ks ← sexp.kids_of(self.tree, k)
 
         switch ktag {
             case "output" { self.io ← true }
@@ -213,7 +213,7 @@ class ScanState {
 
 fn propagate_entry_fx(
     string key,
-    list<int> callees,
+    list<signed> callees,
     bool has_shared,
     mut map<string, FnEffects> fx_map
 ) → bool {
@@ -247,13 +247,13 @@ fn propagate_entry_fx(
 @ public
 fn analyze(
     sexp.Tree tree,
-    list<int> type_nodes,
+    list<signed> type_nodes,
     types.NamedTypes named,
     list<FnEntry> functions
 ) → map<string, FnEffects> {
     let bool has_shared ← named.has_shared_refs()
     mut map<string, FnEffects> fx_map ← {}
-    mut map<string, list<int>> call_map ← {}
+    mut map<string, list<signed>> call_map ← {}
 
     for from functions let entry {
         let ScanState st ← ScanState {

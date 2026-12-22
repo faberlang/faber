@@ -211,7 +211,7 @@ impl TypeChecker<'_> {
     fn is_tensor_scalar_extract_target(ty: &Type) -> bool {
         matches!(
             ty,
-            Type::Primitive(Primitive::Int | Primitive::Float)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
                 | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         )
     }

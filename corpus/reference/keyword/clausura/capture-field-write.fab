@@ -48,12 +48,12 @@ import from "norma:console"
 #   last line proves the enclosing binding changed too.
 
 class Counter {
-    mut int n
+    mut signed n
 }
 
 main {
     mut Counter c ← Counter { n = 0 }
-    let () capture → int bump ← fn () capture → int {
+    let () capture → signed bump ← fn () capture → signed {
         c.n ← c.n + 1
         return c.n
     }

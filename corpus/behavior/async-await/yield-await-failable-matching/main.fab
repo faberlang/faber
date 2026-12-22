@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio pete(bivalens cadit) fiet → numerus ⇥ textus {
+functio pete(bivalens cadit) fiet → signatus ⇥ textus {
     si cadit {
         iace "malum"
     }
@@ -15,7 +15,7 @@ functio pete(bivalens cadit) fiet → numerus ⇥ textus {
     redde 7
 }
 
-functio flumen() flumen → numerus ⇥ textus {
+functio flumen() flumen → signatus ⇥ textus {
     cede exspecta pete(falsum)
     cede exspecta pete(verum)
     cede 99

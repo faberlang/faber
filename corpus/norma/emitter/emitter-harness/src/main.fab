@@ -12,7 +12,7 @@ import from "norma:emitter"
 import from "norma:sexp"
 
 fn sample(sexp.Tree tree) → string ⇥ string {
-    let list<int> children ← sexp.kids_of(tree, tree.root)
+    let list<signed> children ← sexp.kids_of(tree, tree.root)
     return "sample:" + sexp.text(tree, children[0]) + "\n"
 }
 

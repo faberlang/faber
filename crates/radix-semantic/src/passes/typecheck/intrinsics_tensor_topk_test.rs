@@ -117,7 +117,7 @@ fn tensor_topk_rejects_invalid_generics_and_runtime_counts() {
     );
     // Non-size / non-scalar / unresolved runtime size
     assert_rejects_with_id_la(
-        "functio f(tensor<f32, [5]> x) { sit _ p ← x.topk<numerus>() }",
+        "functio f(tensor<f32, [5]> x) { sit _ p ← x.topk<signatus>() }",
         DiagnosticId::TensorTopkSizeInvalid,
     );
     assert_rejects_with_id_la(
@@ -125,7 +125,7 @@ fn tensor_topk_rejects_invalid_generics_and_runtime_counts() {
         DiagnosticId::TensorTopkSizeInvalid,
     );
     assert_rejects_with_id_la(
-        "functio f(tensor<f32, [5]> x, numerus n) { sit _ p ← x.topk<magnitudo n>() }",
+        "functio f(tensor<f32, [5]> x, signatus n) { sit _ p ← x.topk<magnitudo n>() }",
         DiagnosticId::GenericCallSizeShapeUnsupported,
     );
     // Unknown direction policy word
@@ -161,7 +161,7 @@ fn tensor_topk_rejects_invalid_axes_bounds_symbolic_extents_u32_overflow_and_ele
     );
     // Dynamic axis
     assert_rejects_with_id_la(
-        "functio f(tensor<f32, [2, 5]> x, numerus a) { sit _ p ← x.topk<magnitudo 2>(axis a) }",
+        "functio f(tensor<f32, [2, 5]> x, signatus a) { sit _ p ← x.topk<magnitudo 2>(axis a) }",
         DiagnosticId::IndexedAxisNotConstant,
     );
     // Negative and out-of-range axes
@@ -284,7 +284,7 @@ fn tensor_argsort_shapes_directions_and_axis_validation() {
             DiagnosticId::AxisMarkerRequired,
         ),
         (
-            "functio f(tensor<f32, [2, 5]> x, numerus a) { sit _ y ← x.argsort(axis a) }",
+            "functio f(tensor<f32, [2, 5]> x, signatus a) { sit _ y ← x.argsort(axis a) }",
             DiagnosticId::IndexedAxisNotConstant,
         ),
         (

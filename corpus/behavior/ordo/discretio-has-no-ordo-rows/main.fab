@@ -5,4 +5,4 @@ diagnostics = ["E1430"]
 
 +++ faber
 discretio Figura { Circulus { fractus r } }
-functio f(Figura x) → numerus { redde x ↦ numerus }
+functio f(Figura x) → signatus { redde x ↦ signatus }

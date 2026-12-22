@@ -2,19 +2,19 @@
 locale = "en"
 
 +++ faber
-fn add(int a, int b) → int {
+fn add(signed a, signed b) → signed {
     return a + b
 }
 
-fn factorial(int n) → int {
+fn factorial(signed n) → signed {
     if n ≼ 1 then return 1
 
     return n * factorial(n - 1)
 }
 
 main {
-    let int s ← add(20, 22)
-    let int f ← factorial(6)
+    let signed s ← add(20, 22)
+    let signed f ← factorial(6)
     print s
     print f
 }

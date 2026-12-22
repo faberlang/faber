@@ -27,13 +27,13 @@ fn rejects_with_id(result: &crate::SemanticResult, id: DiagnosticId) {
 fn sort_ref_on_a_list_or_a_set_is_refused_by_name() {
     rejects_with_id(
         &compile(
-            "functio f(lista<numerus> xs) {\n    sit lista<numerus> a ← ordinata via ascendens de xs\n}\n",
+            "functio f(lista<signatus> xs) {\n    sit lista<signatus> a ← ordinata via ascendens de xs\n}\n",
         ),
         DiagnosticId::SortRefRequiresMap,
     );
     rejects_with_id(
         &compile(
-            "functio f(copia<numerus> s) {\n    sit lista<numerus> a ← ordinata via ascendens de s\n}\n",
+            "functio f(copia<signatus> s) {\n    sit lista<signatus> a ← ordinata via ascendens de s\n}\n",
         ),
         DiagnosticId::SortRefRequiresMap,
     );
@@ -43,25 +43,25 @@ fn accepts(result: &crate::SemanticResult) {
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
 
-const PERSONA: &str = "genus Persona {\n    varia textus nomen\n    varia numerus aetas\n}\n";
+const PERSONA: &str = "genus Persona {\n    varia textus nomen\n    varia signatus aetas\n}\n";
 
 #[test]
 fn sort_unordered_elements_and_keys_are_refused_by_name() {
     rejects_with_id(
         &compile(
-            "functio f(lista<lista<numerus>> xs) {\n    sit lista<lista<numerus>> a ← ordinata via ascendens ex xs\n}\n",
+            "functio f(lista<lista<signatus>> xs) {\n    sit lista<lista<signatus>> a ← ordinata via ascendens ex xs\n}\n",
         ),
         DiagnosticId::SortSourceUnordered,
     );
     rejects_with_id(
         &compile(
-            "functio f(lista<iuncta<numerus, numerus>> xs) {\n    sit lista<iuncta<numerus, numerus>> a ← ordinata via ascendens ex xs\n}\n",
+            "functio f(lista<iuncta<signatus, signatus>> xs) {\n    sit lista<iuncta<signatus, signatus>> a ← ordinata via ascendens ex xs\n}\n",
         ),
         DiagnosticId::SortSourceUnordered,
     );
     rejects_with_id(
         &compile(
-            "functio f(lista<lista<numerus>> xs) {\n    sit lista<lista<numerus>> a ← ordinata via ascendens ex xs sit p {\n        redde p\n    }\n}\n",
+            "functio f(lista<lista<signatus>> xs) {\n    sit lista<lista<signatus>> a ← ordinata via ascendens ex xs sit p {\n        redde p\n    }\n}\n",
         ),
         DiagnosticId::SortKeyUnordered,
     );
@@ -83,7 +83,7 @@ fn sort_selector_refuses_empty_struct_and_spread_tuple_keys() {
         "redde [p.aetas, sparge ns]",
     ] {
         let source = format!(
-            "{PERSONA}\nfunctio f(lista<Persona> ps, lista<numerus> ns) → lista<Persona> {{\n    sit lista<Persona> a ← ordinata via ascendens ex ps sit p {{\n        {body}\n    }}\n    redde a\n}}\n"
+            "{PERSONA}\nfunctio f(lista<Persona> ps, lista<signatus> ns) → lista<Persona> {{\n    sit lista<Persona> a ← ordinata via ascendens ex ps sit p {{\n        {body}\n    }}\n    redde a\n}}\n"
         );
         rejects_with_id(&compile(&source), DiagnosticId::SortKeyUnordered);
     }

@@ -42,7 +42,7 @@ import from "norma:console"
 # corpus/decimal/conversio_channel.fab.
 # =============================================================================
 
-fn narrow(int x) → u8 {
+fn narrow(signed x) → u8 {
     return x ↦ u8
 }
 

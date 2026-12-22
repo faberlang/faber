@@ -91,11 +91,11 @@ fn round_trip_json(summary: &DeclarationSummary) -> DeclarationSummary {
 fn unrelated_providers_exporting_same_named_types_never_collide() {
     let source = r"@ publica
 genus Item {
-    varia numerus value
+    varia signatus value
 }
 
 @ publica
-functio make_item(numerus v) → Item {
+functio make_item(signatus v) → Item {
     redde Item { value = v }
 }
 ";
@@ -189,7 +189,7 @@ functio make_item(numerus v) → Item {
         r#"importa ex "alpha:item" alpha
 importa ex "beta:item" beta
 
-functio ok() → numerus {
+functio ok() → signatus {
     sit alpha.Item a ← alpha.make_item(1)
     sit beta.Item b ← beta.make_item(2)
     redde a.value + b.value
@@ -219,11 +219,11 @@ functio mix(alpha.Item a) → beta.Item {
 fn consumer_using_two_aliases_of_same_provider_unifies_nominal_identity() {
     let source = r"@ publica
 genus Token {
-    varia numerus code
+    varia signatus code
 }
 
 @ publica
-functio issue(numerus c) → Token {
+functio issue(signatus c) → Token {
     redde Token { code = c }
 }
 ";
@@ -287,7 +287,7 @@ functio pass_through(first.Token tok) → second.Token {
     redde tok
 }
 
-functio call_cross() → numerus {
+functio call_cross() → signatus {
     sit first.Token tok ← second.issue(7)
     redde pass_through(tok).code
 }
@@ -305,7 +305,7 @@ functio compute<T implet Reader = Config>(
     in Config cfg,
     de textus label,
     T x,
-    numerus bias vel 0
+    signatus bias vel 0
 ) → T ⇥ textus {
     redde x
 }
@@ -319,11 +319,11 @@ functio gated(textus s) → textus {
 @ publica
 @ json {}
 genus Config implet Reader {
-    varia numerus limit
+    varia signatus limit
     @ privata
     varia textus tag
 
-    functio next() → numerus {
+    functio next() → signatus {
         redde ego.limit
     }
 
@@ -331,7 +331,7 @@ genus Config implet Reader {
     functio flush() → vacuum
 
     @ faber obsoletum { pro = "read_v2" }
-    functio read() → numerus {
+    functio read() → signatus {
         redde ego.limit
     }
 }
@@ -341,20 +341,20 @@ discretio Outcome {
     @ commune
     textus message
 
-    Ok { numerus code },
+    Ok { signatus code },
     Err { textus detail }
 }
 
 @ publica
 implendum Reader {
-    functio next() → numerus
+    functio next() → signatus
 }
 
 @ publica
-typus Quad = lista<numerus, magnitudo 4>
+typus Quad = lista<signatus, magnitudo 4>
 
 @ publica
-fixum numerus ANSWER = 42
+fixum signatus ANSWER = 42
 "#;
     let export_names = vec![
         "compute".to_owned(),
@@ -716,7 +716,7 @@ functio helper(f32 x) purus generis → f32 {
     // 3. Struct field default HIR expression is flagged RequiresLiveProvider and omitted on reload.
     let default_src = r"@ publica
 genus WithDefault {
-    varia numerus x = 9
+    varia signatus x = 9
 }
 ";
     let default_analysis = analyze(default_src);

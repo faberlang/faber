@@ -9,14 +9,14 @@ import from "norma:console"
 
 # Whole-field replacement proves slot independence, not text storage independence.
 class Container {
-    mut int n
+    mut signed n
     mut string[4] text
     mut ascii[2] code
 }
 
 main {
-    let record<n: int, text: string[4], code: ascii[2]> original ← { n = 1, text = "abcd" ↦ string[4], code = 'ab' }
-    let record<n: int, text: string[4], code: ascii[2]> updated ← record<n: int, text: string[4], code: ascii[2]> { n = 2 } from original
+    let record<n: signed, text: string[4], code: ascii[2]> original ← { n = 1, text = "abcd" ↦ string[4], code = 'ab' }
+    let record<n: signed, text: string[4], code: ascii[2]> updated ← record<n: signed, text: string[4], code: ascii[2]> { n = 2 } from original
     mut Container source ← original ↦ Container
     mut Container copied ← updated ↦ Container
     source.text ← "left" ↦ string[4]

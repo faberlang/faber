@@ -70,14 +70,14 @@ fn faber_host_services_power_explain_doc_and_format_over_mcp() {
             &mut server,
             5,
             "faber_format_source",
-            json!({ "source": "fn add(int a,int b) → int{return a+b}\n" }),
+            json!({ "source": "fn add(signed a,signed b) → signed{return a+b}\n" }),
         );
         assert!(!fmt.is_error, "format failed: {fmt:?}");
         let formatted = fmt.structured_content.expect("structured")["formatted"]
             .as_str()
             .expect("formatted string")
             .to_owned();
-        assert!(formatted.contains("fn add(int a, int b) → int"));
+        assert!(formatted.contains("fn add(signed a, signed b) → signed"));
     }
 }
 
@@ -126,7 +126,7 @@ fn faber_ir_view_provider_powers_mcp_emit_ir_and_lsp_view_ir() {
     use super::lsp::{LspArgs, build_server_config as build_lsp_config};
     use radix_lsp::protocol::{OutgoingMessage, ViewIrResult};
 
-    let sample = "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn double(int x) → int {\n    return x * 2\n}\n\nmain {\n    let int ? ← double(21)\n}\n";
+    let sample = "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn double(signed x) → signed {\n    return x * 2\n}\n\nmain {\n    let signed ? ← double(21)\n}\n";
 
     // 1. MCP `faber_emit_ir` returns real HIR and MIR S-expressions in memory.
     let mcp_config = build_server_config(&McpServeArgs {

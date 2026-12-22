@@ -329,7 +329,7 @@ fn floor_divide(mut cuda_context.KernelPrinter kp, bool quotient, cuda_types.Reg
     let string ty ← a.ty
     let string sfx ← cuda_types.ty_suffix(ty)
     let string uns ← when cuda_types.is_double_word(ty) then "u64" else "u32"
-    let int cls ← cuda_types.ty_class(ty)
+    let signed cls ← cuda_types.ty_class(ty)
     let string one ← kp.reg(cls)
     let string shifted ← kp.reg(cls)
     let string safe ← kp.reg(cls)

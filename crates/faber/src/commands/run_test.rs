@@ -596,7 +596,7 @@ fn clif_jit_stats_file_writes_all_cold_start_phases_for_a_bare_fab() {
     let entry = dir.join("collatz.fab");
     std::fs::write(
         &entry,
-        "+++\nlocale = \"en\"\n+++\nmain {\n    mut int sum ← 0\n    for exclusive 64 let i {\n        sum ← sum + i\n    }\n    print sum\n}\n",
+        "+++\nlocale = \"en\"\n+++\nmain {\n    mut signed sum ← 0\n    for exclusive 64 let i {\n        sum ← sum + i\n    }\n    print sum\n}\n",
     )
     .expect("write bare fab fixture");
     let output = Command::new(crate::commands::format_test::faber_binary())

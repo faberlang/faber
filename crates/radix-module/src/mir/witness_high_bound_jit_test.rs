@@ -70,7 +70,7 @@ fn high_int_witness_trapping_out_of_range_traps_on_clif_jit() {
 locale = "en"
 
 +++ faber
-fn fail_at_top(int n) → i64 {
+fn fail_at_top(signed n) → i64 {
     let size N ← n
     let trapping<i64, 0 ‥ N> x ← n
     return x ↦ i64

@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1190"]
 
 +++ faber
-functio multiplica(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+functio multiplica(lista<signatus> a, lista<signatus> b) → lista<signatus> {
     redde a * b
 }

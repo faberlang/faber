@@ -5,7 +5,7 @@ diagnostics = ["E0992", "E0981"]
 +++ faber
 importa ex "norma:console"
 
-functio f(ratio<a: numerus> r) → ratio<a: numerus> {
+functio f(ratio<a: signatus> r) → ratio<a: signatus> {
     redde mapa ex r sit x {
         console.out ⇇ "§\n"(x)
         redde x

@@ -3,7 +3,7 @@ locale = "la"
 diagnostics = ["E0850"]
 
 +++ faber
-functio valor() fiet → numerus {
+functio valor() fiet → signatus {
     redde 1
 }
 

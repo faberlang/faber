@@ -37,7 +37,7 @@ import from "norma:console"
 # Every function collects one row per input, so a lost iteration shows up as
 # a short list.
 
-fn elif_chain(list<int> xs, string k) → list<string> {
+fn elif_chain(list<signed> xs, string k) → list<string> {
     mut list<string> out ← empty
 
     for from xs let x {
@@ -58,7 +58,7 @@ fn elif_chain(list<int> xs, string k) → list<string> {
     return out
 }
 
-fn if_else(list<int> xs, string k) → list<string> {
+fn if_else(list<signed> xs, string k) → list<string> {
     mut list<string> out ← empty
 
     for from xs let x {
@@ -79,7 +79,7 @@ fn if_else(list<int> xs, string k) → list<string> {
     return out
 }
 
-fn ladder(list<int> xs) → list<string> {
+fn ladder(list<signed> xs) → list<string> {
     mut list<string> out ← empty
 
     for from xs let x {
@@ -108,7 +108,7 @@ fn ladder(list<int> xs) → list<string> {
     return out
 }
 
-fn nested(list<int> xs, string k) → list<string> {
+fn nested(list<signed> xs, string k) → list<string> {
     mut list<string> out ← empty
 
     for from xs let x {
@@ -134,7 +134,7 @@ fn nested(list<int> xs, string k) → list<string> {
     return out
 }
 
-fn arms(list<int> xs) → list<string> {
+fn arms(list<signed> xs) → list<string> {
     mut list<string> out ← empty
 
     for from xs let x {
@@ -161,7 +161,7 @@ fn arms(list<int> xs) → list<string> {
     return out
 }
 
-fn block_scope(list<int> xs) → list<string> {
+fn block_scope(list<signed> xs) → list<string> {
     mut list<string> out ← empty
 
     for from xs let x {
@@ -178,7 +178,7 @@ fn block_scope(list<int> xs) → list<string> {
     return out
 }
 
-fn elif_value(int x) → string {
+fn elif_value(signed x) → string {
     mut string name ← "none"
 
     if x ≡ 1 {

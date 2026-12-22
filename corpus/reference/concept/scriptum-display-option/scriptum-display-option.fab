@@ -37,8 +37,8 @@ import from "norma:console"
 #   scriptum-display-option.expected — each template line, then the same values printed alone.
 
 main {
-    let int ∪ none absent ← null
-    let int ∪ none present ← 4
+    let signed ∪ none absent ← null
+    let signed ∪ none present ← 4
     console.out ⇇ "§\n"("absent=§"(absent))
     console.out ⇇ "§\n"("present=§"(present))
     console.out ⇇ "§\n"(absent)

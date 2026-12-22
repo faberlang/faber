@@ -31,15 +31,15 @@ fn usage_error(string message) → never {
     process.exit_process(64)
 }
 
-fn require_arg(list<string> args, int next_index, string flag) → string {
+fn require_arg(list<string> args, signed next_index, string flag) → string {
     if next_index ≽ args.length() then usage_error("`§` requires a value"(flag))
 
     return args[next_index]
 }
 
-fn parse_non_negative_int(string raw, string flag) → int {
+fn parse_non_negative_int(string raw, string flag) → signed {
     do {
-        let int parsed ↤ raw
+        let signed parsed ↤ raw
 
         if parsed ≺ 0 then usage_error("`§` must be non-negative"(flag))
 
@@ -53,8 +53,8 @@ fn parse_non_negative_int(string raw, string flag) → int {
 
 fn make_default_work_dir() → string {
     let string base ← fs.temp_dir()
-    let int stamp ← time.monotonic()
-    let int pid ← process.pid()
+    let signed stamp ← time.monotonic()
+    let signed pid ← process.pid()
     return fs.join([base, "charon-diff-§-§"(pid, stamp)])
 }
 
@@ -114,13 +114,13 @@ main {
     mut string rust_driver ← ""
     mut string faber_driver ← ""
     mut string report_path ← ""
-    mut int timeout_ms ← -1
+    mut signed timeout_ms ← -1
     mut string work_dir ← ""
     mut bool keep_artifacts ← false
     mut list<string> stage_receipts ← []
     mut string format ← "json"
     mut bool saw_format ← false
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]
@@ -236,7 +236,7 @@ main {
         process.exit_process(1)
     }
 
-    mut int effective_timeout ← timeout_ms
+    mut signed effective_timeout ← timeout_ms
 
     if effective_timeout ≺ 0 {
         if manifest.default_timeout_ms ≽ 0 then effective_timeout ← manifest.default_timeout_ms

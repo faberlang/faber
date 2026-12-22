@@ -4,8 +4,8 @@ locale = "la"
 diagnostics = ["E1430"]
 
 +++ faber
-genus Foo { varia numerus n }
+genus Foo { varia signatus n }
 
-functio bad(Foo f) → numerus {
-    redde f ↦ numerus
+functio bad(Foo f) → signatus {
+    redde f ↦ signatus
 }

@@ -42,9 +42,9 @@ kernel amin<size N>(tensor<f32, [N]> src, mut tensor<i32, [2]> out) → void {
 }
 
 @ cli { name = "c4-reduce-int" }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     let size N ← n
     mut tensor<f32, [size N]> wavy ← tf32[size N] {}
 

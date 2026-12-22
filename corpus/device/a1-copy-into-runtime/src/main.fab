@@ -26,9 +26,9 @@ kernel add<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b, mut tensor<f32, [N]> 
 }
 
 @ cli { name = "a1-copy-into-runtime" }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     let size N ← n
     mut tensor<f32, [size N]> a ← tf32[size N] {}
     mut tensor<f32, [size N]> b ← tf32[size N] {}

@@ -243,17 +243,17 @@ fn range_words_refuse_expression_primary_but_remain_identifiers_across_lines() {
 fn range_words_remain_identifiers_before_calls_indexes_and_binary_operators() {
     let result = parse_en(
         r#"
-fn exclusive(list<int> xs) → int { return xs[0] }
-fn subtract(int inclusive) → int {
-    let int d ← exclusive - 1
-    let int tight ← exclusive -1
-    let int e ← inclusive + 1
+fn exclusive(list<signed> xs) → signed { return xs[0] }
+fn subtract(signed inclusive) → signed {
+    let signed d ← exclusive - 1
+    let signed tight ← exclusive -1
+    let signed e ← inclusive + 1
     return inclusive - 1
 }
 main {
-    let list<int> xs ← [7]
+    let list<signed> xs ← [7]
     print exclusive(xs)
-    let list<int> inclusive ← [11]
+    let list<signed> inclusive ← [11]
     print inclusive[0]
     print subtract(4)
 }

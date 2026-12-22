@@ -93,7 +93,7 @@ main {
     let f32 one ← (pattern ↦ b32) ↦ f32
     console.out ⇇ "§\n"(one)
 
-    let int via ← 7
+    let signed via ← 7
     console.out ⇇ "§\n"(via)
 }
 

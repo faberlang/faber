@@ -44,7 +44,7 @@ fn iteration_carries_binder_mutability() {
     for (modifier, mutable) in [("varia", true), ("sit", false)] {
         assert_flag(
             &format!(
-                "functio f(lista<numerus> xs) → vacuum {{ itera ex xs {modifier} x {{ nota x }} }}"
+                "functio f(lista<signatus> xs) → vacuum {{ itera ex xs {modifier} x {{ nota x }} }}"
             ),
             "Itera",
             mutable,

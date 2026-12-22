@@ -126,7 +126,7 @@ fn declared_forms_match_authored_spelling_and_canonical_witness() {
 fn named_type_forms_retain_interleaved_size_arguments() {
     let fixture = analyze_ok_la(concat!(
         "genus Shelf<T, magnitudo N> { varia T item }\n",
-        "functio consume<magnitudo N>(Shelf<numerus, magnitudo N> value) → vacuum {}\n",
+        "functio consume<magnitudo N>(Shelf<signatus, magnitudo N> value) → vacuum {}\n",
         "incipit {}\n"
     ));
     let hir = fixture.result.hir.as_ref().expect("hir");
@@ -202,7 +202,7 @@ fn list_bits_forms_share_witnesses_with_long_spellings() {
 #[test]
 fn optional_union_preserves_authored_ranged_list_form() {
     let fixture = analyze_ok_la(concat!(
-        "functio show(lista<numerus, magnitudo 0…3> ∪ nihil xs) → vacuum {\n",
+        "functio show(lista<signatus, magnitudo 0…3> ∪ nihil xs) → vacuum {\n",
         "    nota xs\n",
         "}\n",
     ));
@@ -360,8 +360,8 @@ fn alias_uses_carry_named_heads_and_alias_bodies_stay_semantic() {
 fn tuple_labels_ride_the_form_and_by_label_reads_record_their_label() {
     let fixture = analyze_ok_la(concat!(
         "functio probe() {\n",
-        "    sit iuncta<gx: numerus, gw: numerus> par ← iuncta<numerus, numerus> [1, 2]\n",
-        "    sit numerus w ← par.gw\n",
+        "    sit iuncta<gx: signatus, gw: signatus> par ← iuncta<signatus, signatus> [1, 2]\n",
+        "    sit signatus w ← par.gw\n",
         "}\n"
     ));
 
@@ -474,12 +474,12 @@ fn stream_authored_head_is_named() {
 fn typed_stream_annotation_keeps_its_authored_children() {
     let fixture = analyze_ok_la(concat!(
         "@ ad '@demo/numeri:twice'\n",
-        "functio twice(numerus n) → numerus {\n",
+        "functio twice(signatus n) → signatus {\n",
         "    redde n * 2\n",
         "}\n",
         "\n",
         "incipit {\n",
-        "    sit sermo<numerus, numerus> t ← aperi '@demo/numeri:twice' (5)\n",
+        "    sit sermo<signatus, signatus> t ← aperi '@demo/numeri:twice' (5)\n",
         "    sit sermo loose ← t\n",
         "}\n"
     ));
@@ -505,9 +505,9 @@ fn typed_stream_annotation_keeps_its_authored_children() {
         assert!(
             matches!(
                 fixture.result.types.get(child.ty),
-                Type::Primitive(Primitive::Int)
+                Type::Primitive(Primitive::Signed)
             ),
-            "child witnesses the authored `numerus`"
+            "child witnesses the authored `signatus`"
         );
     }
     assert_eq!(Some(form.ty), local_ty, "witness equals HIR type");

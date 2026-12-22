@@ -14,11 +14,11 @@ import from "norma:console"
 import from "norma:sorted_map" let sorted_map
 
 main {
-    mut map<string, int> source ← {}
+    mut map<string, signed> source ← {}
     source.put("pear", 3)
     source.put("apple", 1)
     source.put("fig", 2)
-    let sorted_map.SortedMap<string, int> m ← sorted_map.from_map<string, int>(source)
+    let sorted_map.SortedMap<string, signed> m ← sorted_map.from_map<string, signed>(source)
     console.out ⇇ "§\n"( m.length())
     console.out ⇇ "§\n"( m.keys())
     console.out ⇇ "§\n"( m.values())

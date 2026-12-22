@@ -62,7 +62,7 @@ main {
     console.out ⇇ "§\n"(exp(2.0 * x) ≡ (2.0 * x).exp())
 
     # `abs` on an integer is the integer `abs`.
-    let int n ← -7
+    let signed n ← -7
     console.out ⇇ "§\n"(abs n ≡ n.abs())
     console.out ⇇ "§\n"(abs n)
 }

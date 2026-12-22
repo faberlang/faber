@@ -11,12 +11,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn divide(int n) → int {
+fn divide(signed n) → signed {
     return 1 / n
 }
 
 class Inner {
-    mut int value = divide(0)
+    mut signed value = divide(0)
 }
 
 class Middle {

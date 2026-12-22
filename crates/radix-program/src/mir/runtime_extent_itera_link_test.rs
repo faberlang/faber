@@ -13,7 +13,7 @@ use super::*;
 const REI_MAIN: &str = r#"+++
 locale = "en"
 +++
-fn rt(int v) → int {
+fn rt(signed v) → signed {
     return v
 }
 
@@ -29,7 +29,7 @@ fn sum_with_coords<float F, unsigned U, size N>(tensor<F, [N]> src) → F {
 }
 
 main {
-    let int n ← rt(3)
+    let signed n ← rt(3)
     let list<f32> flat32 ← [1.0, 2.0, 3.0]
     let tf32[size n] a ← flat32 ↦ tensor<f32, [size n]>
     mut f32 s32 ← 0.0

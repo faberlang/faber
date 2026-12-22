@@ -16,13 +16,13 @@ incipit {
     sit valor ratio ← 1.5 ↦ valor
 
     adfirma name ⊨ textus
-    adfirma count ⊨ numerus
+    adfirma count ⊨ signatus
     adfirma tags ⊨ lista<valor>
     adfirma active ⊨ bivalens
     adfirma ratio ⊨ fractus
 
     adfirma count ⊭ textus
-    adfirma name ⊭ numerus
+    adfirma name ⊭ signatus
     adfirma count ⊭ fractus
     adfirma ratio ⊭ bivalens
 

@@ -12,12 +12,12 @@ use radix_diagnostics::DiagnosticId;
 use radix_types::Type;
 
 /// `saluta(textus) → numerus`: O = text, R = number.
-const TEXT_TO_NUM: &str = "@ ad '@demo/x:y'\nfunctio f(textus n) → numerus { redde 1 }\n";
+const TEXT_TO_NUM: &str = "@ ad '@demo/x:y'\nfunctio f(textus n) → signatus { redde 1 }\n";
 /// Zero-parameter handler: O = nihil, R = text.
 const NO_OPENER: &str = "@ ad '@demo/x:z'\nfunctio g() → textus { redde \"a\" }\n";
 /// Cursor handler: R = number, many items.
 const CURSOR: &str =
-    "@ ad '@demo/x:c'\nfunctio h(textus n) fiunt → numerus {\n    cede 1\n    cede 2\n}\n";
+    "@ ad '@demo/x:c'\nfunctio h(textus n) fiunt → signatus {\n    cede 1\n    cede 2\n}\n";
 /// Vacuum handler: R = vacuum.
 const VACUUM: &str = "@ ad '@demo/x:v'\nfunctio v(textus n) { }\n";
 
@@ -37,31 +37,30 @@ fn rejects(handlers: &str, body: &str, id: DiagnosticId) {
 
 #[test]
 fn stream_handler_failure_channel_composes_text() {
-    const FAILING_HANDLER: &str =
-        "@ ad '@demo/m:fail'\nfunctio fail(numerus n) → numerus ⇥ textus { iace \"malum §\"(n) }\n";
+    const FAILING_HANDLER: &str = "@ ad '@demo/m:fail'\nfunctio fail(signatus n) → signatus ⇥ textus { iace \"malum §\"(n) }\n";
     accepts(
         &format!(
-            "{FAILING_HANDLER}functio wrap() → numerus ⇥ textus {{\n    sit numerus b ← ad '@demo/m:fail' (4) ↦ numerus\n    redde b\n}}\n"
+            "{FAILING_HANDLER}functio wrap() → signatus ⇥ textus {{\n    sit signatus b ← ad '@demo/m:fail' (4) ↦ signatus\n    redde b\n}}\n"
         ),
-        "fac {\n    sit numerus r ← wrap()\n    nota r\n} cape err { }",
+        "fac {\n    sit signatus r ← wrap()\n    nota r\n} cape err { }",
     );
     accepts(
         FAILING_HANDLER,
-        "fac {\n    sit numerus b ← ad '@demo/m:fail' (4) ↦ numerus\n    nota b\n} cape err { nota err }",
+        "fac {\n    sit signatus b ← ad '@demo/m:fail' (4) ↦ signatus\n    nota b\n} cape err { nota err }",
     );
 }
 
 #[test]
 fn stream_handler_failure_channel_remains_text_in_catch() {
     const FAILING_HANDLER: &str =
-        "@ ad '@demo/m:fail'\nfunctio fail(numerus n) → numerus ⇥ textus { iace \"malum\" }\n";
+        "@ ad '@demo/m:fail'\nfunctio fail(signatus n) → signatus ⇥ textus { iace \"malum\" }\n";
     accepts(
         FAILING_HANDLER,
-        "fac {\n    sit numerus b ← ad '@demo/m:fail' (4) ↦ numerus\n    nota b\n} cape err { sit textus message ← err\n nota message }",
+        "fac {\n    sit signatus b ← ad '@demo/m:fail' (4) ↦ signatus\n    nota b\n} cape err { sit textus message ← err\n nota message }",
     );
     rejects(
         FAILING_HANDLER,
-        "fac {\n    sit numerus b ← ad '@demo/m:fail' (4) ↦ numerus\n    nota b\n} cape err { sit numerus message ← err\n nota message }",
+        "fac {\n    sit signatus b ← ad '@demo/m:fail' (4) ↦ signatus\n    nota b\n} cape err { sit signatus message ← err\n nota message }",
         DiagnosticId::InitializerAnnotationMismatch,
     );
 }
@@ -70,7 +69,7 @@ fn stream_handler_failure_channel_remains_text_in_catch() {
 fn materialize_to_reply_type_is_accepted() {
     accepts(
         TEXT_TO_NUM,
-        "sit numerus n ← ad '@demo/x:y' (\"a\") ↦ numerus\nnota n",
+        "sit signatus n ← ad '@demo/x:y' (\"a\") ↦ signatus\nnota n",
     );
 }
 
@@ -92,7 +91,7 @@ fn inferred_local_carries_route_types() {
     );
     accepts(
         TEXT_TO_NUM,
-        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit numerus n ← s ↦ numerus\nnota n",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit signatus n ← s ↦ signatus\nnota n",
     );
 }
 
@@ -100,7 +99,7 @@ fn inferred_local_carries_route_types() {
 fn opener_must_match_handler_parameter() {
     rejects(
         TEXT_TO_NUM,
-        "sit numerus n ← ad '@demo/x:y' (5) ↦ numerus\nnota n",
+        "sit signatus n ← ad '@demo/x:y' (5) ↦ signatus\nnota n",
         DiagnosticId::AdRouteOpenerTypeMismatch,
     );
 }
@@ -109,7 +108,7 @@ fn opener_must_match_handler_parameter() {
 fn missing_opener_is_rejected_when_handler_takes_one() {
     rejects(
         TEXT_TO_NUM,
-        "sit numerus n ← ad '@demo/x:y' ↦ numerus\nnota n",
+        "sit signatus n ← ad '@demo/x:y' ↦ signatus\nnota n",
         DiagnosticId::AdRouteOpenerMissing,
     );
 }
@@ -128,7 +127,7 @@ fn opener_is_rejected_when_handler_takes_none() {
 fn cursor_handler_materializes_as_list_of_reply() {
     accepts(
         CURSOR,
-        "sit lista<numerus> xs ← aperi '@demo/x:c' (\"a\") ↦ lista<numerus>\nnota xs",
+        "sit lista<signatus> xs ← aperi '@demo/x:c' (\"a\") ↦ lista<signatus>\nnota xs",
     );
     rejects(
         CURSOR,
@@ -163,7 +162,7 @@ fn input_type_must_match_reply() {
     );
     accepts(
         TEXT_TO_NUM,
-        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ t ← s.tuus<numerus>()\nnota t.fini()",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ t ← s.tuus<signatus>()\nnota t.fini()",
     );
 }
 
@@ -171,7 +170,7 @@ fn input_type_must_match_reply() {
 fn omitted_input_type_is_inferred_from_reply() {
     accepts(
         TEXT_TO_NUM,
-        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ t ← s.tuus()\nsit scrinium<numerus> ∪ nihil f ← t.accipe()\nnota f",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ t ← s.tuus()\nsit scrinium<signatus> ∪ nihil f ← t.accipe()\nnota f",
     );
     rejects(
         TEXT_TO_NUM,
@@ -184,7 +183,7 @@ fn omitted_input_type_is_inferred_from_reply() {
 fn output_type_must_match_opener() {
     rejects(
         TEXT_TO_NUM,
-        "sit _ s ← aperi '@demo/x:y' (\"a\")\nnota s.meus<numerus>().fini()",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nnota s.meus<signatus>().fini()",
         DiagnosticId::StreamViewTypeMismatch,
     );
 }
@@ -201,7 +200,7 @@ fn output_flush_is_legal_on_a_view() {
 fn input_flush_is_rejected() {
     rejects(
         TEXT_TO_NUM,
-        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit tuus<numerus> t ← s.tuus<numerus>()\nt.flush()",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit tuus<signatus> t ← s.tuus<signatus>()\nt.flush()",
         DiagnosticId::UnknownMethod,
     );
 }
@@ -242,7 +241,7 @@ fn typed_conversation_assigns_to_bare_stream() {
 fn written_typed_form_matching_the_route_is_accepted() {
     accepts(
         TEXT_TO_NUM,
-        "sit sermo<textus, numerus> s ← aperi '@demo/x:y' (\"a\")\nsit numerus n ← s ↦ numerus\nnota n",
+        "sit sermo<textus, signatus> s ← aperi '@demo/x:y' (\"a\")\nsit signatus n ← s ↦ signatus\nnota n",
     );
 }
 
@@ -287,7 +286,7 @@ fn stream_with_value_input_and_output_is_the_bare_form() {
 fn host_route_stays_value_to_value() {
     accepts(
         "",
-        "sit textus t ← ad 'solum:lege' (5) ↦ textus\nsit _ s ← ad 'solum:lege' (\"a\")\nsit _ v ← s.tuus<numerus>()\nnota t\nnota v.fini()",
+        "sit textus t ← ad 'solum:lege' (5) ↦ textus\nsit _ s ← ad 'solum:lege' (\"a\")\nsit _ v ← s.tuus<signatus>()\nnota t\nnota v.fini()",
     );
 }
 
@@ -297,7 +296,7 @@ fn host_route_stays_value_to_value() {
 fn finalized_hir_carries_the_bare_stream_carrier() {
     let result = analyze_source_la(&program(
         TEXT_TO_NUM,
-        "sit _ s ← aperi '@demo/x:y' (\"a\")\nnota s ↦ numerus",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nnota s ↦ signatus",
     ));
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     let tys = entry_local_tys(&result);
@@ -311,17 +310,17 @@ fn finalized_hir_carries_the_bare_stream_carrier() {
 
 // ---- external route contracts & overrides ----
 
-const EXTERNAL_TEXT_TO_NUM: &str = "responsum '@demo/host:ping' (textus n) externa → numerus\n";
+const EXTERNAL_TEXT_TO_NUM: &str = "responsum '@demo/host:ping' (textus n) externa → signatus\n";
 
 #[test]
 fn external_route_checks_opener_and_reply_statically() {
     accepts(
         EXTERNAL_TEXT_TO_NUM,
-        "sit numerus n ← ad '@demo/host:ping' (\"a\") ↦ numerus\nnota n",
+        "sit signatus n ← ad '@demo/host:ping' (\"a\") ↦ signatus\nnota n",
     );
     rejects(
         EXTERNAL_TEXT_TO_NUM,
-        "sit numerus n ← ad '@demo/host:ping' (5) ↦ numerus\nnota n",
+        "sit signatus n ← ad '@demo/host:ping' (5) ↦ signatus\nnota n",
         DiagnosticId::AdRouteOpenerTypeMismatch,
     );
     rejects(
@@ -335,45 +334,45 @@ fn external_route_checks_opener_and_reply_statically() {
 fn external_route_implicit_error_channel_requires_handler_outside_main() {
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    redde ad '@demo/host:ping' (\"a\") ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio helper() → signatus {{\n    redde ad '@demo/host:ping' (\"a\") ↦ signatus\n}}\n"
         ),
         "nota helper()",
         DiagnosticId::FailableConversionRequiresHandler,
     );
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio helper() → signatus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ signatus\n}}\n"
         ),
         "nota helper()",
         DiagnosticId::FailableConversionRequiresHandler,
     );
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    sit _ alias ← s\n    redde alias ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio helper() → signatus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    sit _ alias ← s\n    redde alias ↦ signatus\n}}\n"
         ),
         "nota helper()",
         DiagnosticId::FailableConversionRequiresHandler,
     );
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    varia sermo s\n    s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio helper() → signatus {{\n    varia sermo s\n    s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ signatus\n}}\n"
         ),
         "nota helper()",
         DiagnosticId::FailableConversionRequiresHandler,
     );
     accepts(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio bound_default() → numerus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ numerus ⊥ 0\n}}\n\
-             functio bound_catch() → numerus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    fac {{ redde s ↦ numerus }} cape err {{ redde 0 }}\n}}\n\
-             functio bound_propagate() → numerus ⇥ valor {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio bound_default() → signatus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ signatus ⊥ 0\n}}\n\
+             functio bound_catch() → signatus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    fac {{ redde s ↦ signatus }} cape err {{ redde 0 }}\n}}\n\
+             functio bound_propagate() → signatus ⇥ valor {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ signatus\n}}\n"
         ),
         "nota bound_default()\nnota bound_catch()\nfac { nota bound_propagate() } cape err { }",
     );
     accepts(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio with_default() → numerus {{\n    redde ad '@demo/host:ping' (\"a\") ↦ numerus ⊥ 0\n}}\n\
-             functio with_catch() → numerus {{\n    fac {{ redde ad '@demo/host:ping' (\"a\") ↦ numerus }} cape err {{ redde 0 }}\n}}\n\
-             functio with_propagate() → numerus ⇥ valor {{\n    redde ad '@demo/host:ping' (\"a\") ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio with_default() → signatus {{\n    redde ad '@demo/host:ping' (\"a\") ↦ signatus ⊥ 0\n}}\n\
+             functio with_catch() → signatus {{\n    fac {{ redde ad '@demo/host:ping' (\"a\") ↦ signatus }} cape err {{ redde 0 }}\n}}\n\
+             functio with_propagate() → signatus ⇥ valor {{\n    redde ad '@demo/host:ping' (\"a\") ↦ signatus\n}}\n"
         ),
         "nota with_default()\nnota with_catch()\nfac { nota with_propagate() } cape err { }",
     );
@@ -383,7 +382,7 @@ fn external_route_implicit_error_channel_requires_handler_outside_main() {
 fn bodied_override_with_mismatched_signature_is_rejected() {
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}responsum '@demo/host:ping' (numerus n) → numerus {{ redde n }}\n"
+            "{EXTERNAL_TEXT_TO_NUM}responsum '@demo/host:ping' (signatus n) → signatus {{ redde n }}\n"
         ),
         "nota 1",
         DiagnosticId::AnswerOverrideSignatureMismatch,
@@ -397,7 +396,7 @@ fn bodied_override_with_mismatched_signature_is_rejected() {
     );
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}responsum '@demo/host:ping' (textus n) fiunt → numerus {{ cede 1 }}\n"
+            "{EXTERNAL_TEXT_TO_NUM}responsum '@demo/host:ping' (textus n) fiunt → signatus {{ cede 1 }}\n"
         ),
         "nota 1",
         DiagnosticId::AnswerOverrideSignatureMismatch,
@@ -406,11 +405,11 @@ fn bodied_override_with_mismatched_signature_is_rejected() {
 
 #[test]
 fn override_error_types_must_match() {
-    let external = "responsum '@demo/host:ping' (textus n) externa → numerus ⇥ textus\n";
+    let external = "responsum '@demo/host:ping' (textus n) externa → signatus ⇥ textus\n";
     for error in [" ⇥ valor", ""] {
         rejects(
             &format!(
-                "{external}responsum '@demo/host:ping' (textus n) → numerus{error} {{ redde 1 }}\n"
+                "{external}responsum '@demo/host:ping' (textus n) → signatus{error} {{ redde 1 }}\n"
             ),
             "nota 1",
             DiagnosticId::AnswerOverrideSignatureMismatch,
@@ -418,13 +417,13 @@ fn override_error_types_must_match() {
     }
     accepts(
         &format!(
-            "{external}responsum '@demo/host:ping' (textus n) → numerus ⇥ textus {{ redde 1 }}\n"
+            "{external}responsum '@demo/host:ping' (textus n) → signatus ⇥ textus {{ redde 1 }}\n"
         ),
         "nota 1",
     );
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}responsum '@demo/host:ping' (textus n) → numerus ⇥ textus {{ redde 1 }}\n"
+            "{EXTERNAL_TEXT_TO_NUM}responsum '@demo/host:ping' (textus n) → signatus ⇥ textus {{ redde 1 }}\n"
         ),
         "nota 1",
         DiagnosticId::AnswerOverrideSignatureMismatch,
@@ -439,8 +438,8 @@ fn imported_external_route_preserves_declared_failure_channel() {
     use std::collections::BTreeMap;
 
     let provider = analyze_ok_la(
-        "responsum '@demo/host:typed' (textus n) externa → numerus ⇥ textus\n\
-         responsum '@demo/host:default' (textus n) externa → numerus",
+        "responsum '@demo/host:typed' (textus n) externa → signatus ⇥ textus\n\
+         responsum '@demo/host:default' (textus n) externa → signatus",
     );
     let result = &provider.result;
     let mut interface = FileInterface::new();
@@ -460,11 +459,11 @@ fn imported_external_route_preserves_declared_failure_channel() {
         )
     };
     let good = analyze(
-        "functio wrap() → numerus ⇥ textus { redde ad '@demo/host:typed' (\"a\") ↦ numerus }\nincipit { tacet }",
+        "functio wrap() → signatus ⇥ textus { redde ad '@demo/host:typed' (\"a\") ↦ signatus }\nincipit { tacet }",
     );
     assert!(!good.is_err(), "{:?}", good.diagnostics);
     let bad = analyze(
-        "functio wrap() → numerus ⇥ valor { redde ad '@demo/host:typed' (\"a\") ↦ numerus }\nincipit { tacet }",
+        "functio wrap() → signatus ⇥ valor { redde ad '@demo/host:typed' (\"a\") ↦ signatus }\nincipit { tacet }",
     );
     assert!(
         bad.diagnostics
@@ -474,7 +473,7 @@ fn imported_external_route_preserves_declared_failure_channel() {
         bad.diagnostics
     );
     let other = analyze(
-        "functio wrap() → numerus ⇥ bivalens { redde ad '@demo/host:typed' (\"a\") ↦ numerus }\nincipit { tacet }",
+        "functio wrap() → signatus ⇥ bivalens { redde ad '@demo/host:typed' (\"a\") ↦ signatus }\nincipit { tacet }",
     );
     assert!(
         other
@@ -485,11 +484,11 @@ fn imported_external_route_preserves_declared_failure_channel() {
         other.diagnostics
     );
     let catch = analyze(
-        "incipit { fac { sit numerus n ← ad '@demo/host:typed' (\"a\") ↦ numerus } cape err { sit textus message ← err } }",
+        "incipit { fac { sit signatus n ← ad '@demo/host:typed' (\"a\") ↦ signatus } cape err { sit textus message ← err } }",
     );
     assert!(!catch.is_err(), "{:?}", catch.diagnostics);
     let missing = analyze(
-        "functio wrap() → numerus { redde ad '@demo/host:typed' (\"a\") ↦ numerus }\nincipit { tacet }",
+        "functio wrap() → signatus { redde ad '@demo/host:typed' (\"a\") ↦ signatus }\nincipit { tacet }",
     );
     assert!(
         missing
@@ -500,11 +499,11 @@ fn imported_external_route_preserves_declared_failure_channel() {
         missing.diagnostics
     );
     let default = analyze(
-        "functio wrap() → numerus ⇥ valor { redde ad '@demo/host:default' (\"a\") ↦ numerus }\nincipit { tacet }",
+        "functio wrap() → signatus ⇥ valor { redde ad '@demo/host:default' (\"a\") ↦ signatus }\nincipit { tacet }",
     );
     assert!(!default.is_err(), "{:?}", default.diagnostics);
     let default_bad = analyze(
-        "functio wrap() → numerus ⇥ textus { redde ad '@demo/host:default' (\"a\") ↦ numerus }\nincipit { tacet }",
+        "functio wrap() → signatus ⇥ textus { redde ad '@demo/host:default' (\"a\") ↦ signatus }\nincipit { tacet }",
     );
     assert!(
         default_bad
@@ -515,7 +514,7 @@ fn imported_external_route_preserves_declared_failure_channel() {
         default_bad.diagnostics
     );
     let local = program(
-        "responsum '@demo/host:typed' (textus n) externa → numerus ⇥ textus\nfunctio wrap() → numerus ⇥ textus { redde ad '@demo/host:typed' (\"a\") ↦ numerus }",
+        "responsum '@demo/host:typed' (textus n) externa → signatus ⇥ textus\nfunctio wrap() → signatus ⇥ textus { redde ad '@demo/host:typed' (\"a\") ↦ signatus }",
         "tacet",
     );
     assert_accepts_la(&local);
@@ -523,7 +522,7 @@ fn imported_external_route_preserves_declared_failure_channel() {
 
 #[test]
 fn direct_route_call_evaluates_to_reply_type_for_classes_optionals_and_void_recovery() {
-    let decls = "genus VolumeSpace {\n    sit numerus total\n    sit numerus available\n}\n\
+    let decls = "genus VolumeSpace {\n    sit signatus total\n    sit signatus available\n}\n\
         responsum '@demo/fs:volume_space' (textus path) externa → VolumeSpace\n\
         responsum '@demo/fs:read_text' (textus path) externa → textus ∪ nihil\n\
         responsum '@demo/hud:show' (textus msg) externa → vacuum\n";

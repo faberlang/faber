@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus S {
-    varia lista<numerus> f
+    varia lista<signatus> f
 }
 
 incipit {

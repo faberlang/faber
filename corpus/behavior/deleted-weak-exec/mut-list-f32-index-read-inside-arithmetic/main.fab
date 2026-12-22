@@ -14,13 +14,13 @@ import from "norma:console"
 
 # Reading a `mut list<f32>` at a variable index inside arithmetic is checked:
 # an in-range read adds, an out-of-range read traps.
-fn add_at(mut list<f32> values, int index) → f32 {
+fn add_at(mut list<f32> values, signed index) → f32 {
     return values[index] + 0.5 ∷ f32
 }
 
 main {
     mut list<f32> samples ← [1.0, 2.0]
-    mut int index ← 1
+    mut signed index ← 1
     console.out ⇇ "§\n"(add_at(mut samples, index))
     index ← 2
     console.out ⇇ "§\n"(add_at(mut samples, index))

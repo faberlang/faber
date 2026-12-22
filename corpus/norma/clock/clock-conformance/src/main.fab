@@ -11,8 +11,8 @@ import from "norma:console"
 
 main {
     let void ? ← call 'tempus:dormiet' (0) ↦ void
-    let int before ← call 'tempus:monotonicum' ↦ int
-    let int after ← call 'tempus:monotonicum' ↦ int
+    let signed before ← call 'tempus:monotonicum' ↦ signed
+    let signed after ← call 'tempus:monotonicum' ↦ signed
     assert after ≽ before
     console.out ⇇ "§\n"( "clock-ok")
 }

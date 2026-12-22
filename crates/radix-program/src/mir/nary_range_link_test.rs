@@ -5,7 +5,7 @@ use crate::mir::with_interpreted_lowered_package_mir;
 use radix_module::driver::Config;
 use std::fs;
 
-const RANGE_UTIL: &str = "@ public\nfn row_max() → int {\n    return 2\n}\n\n@ public\nfn col_max() → int {\n    return 3\n}\n\n@ public\nfn emit_cell(int v) → int {\n    return v\n}\n";
+const RANGE_UTIL: &str = "@ public\nfn row_max() → signed {\n    return 2\n}\n\n@ public\nfn col_max() → signed {\n    return 3\n}\n\n@ public\nfn emit_cell(signed v) → signed {\n    return v\n}\n";
 
 const RANGE_MAIN: &str = "import from \"./util\" * as utilModule\n\nmain {\n    for range 0‥utilModule.row_max(), range 0‥utilModule.col_max() let i, j {\n        print utilModule.emit_cell(i * 10 + j)\n    }\n}\n";
 

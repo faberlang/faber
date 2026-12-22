@@ -22,7 +22,7 @@ target = "go"
 # axis to bind it, by name.
 
 class Grid {
-    fn count<size N>() → int {
+    fn count<size N>() → signed {
         return N
     }
 }

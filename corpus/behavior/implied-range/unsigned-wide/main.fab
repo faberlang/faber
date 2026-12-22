@@ -17,8 +17,8 @@ fn collect(u64 n) → list<u64> {
     return values
 }
 
-fn fill(u64 n) → list<int> {
-    mut list<int> values ← []
+fn fill(u64 n) → list<signed> {
+    mut list<signed> values ← []
 
     for exclusive n let i {
         values.append(7)

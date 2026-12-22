@@ -618,7 +618,7 @@ impl TypeChecker<'_> {
         }
         let result = self.resolve_inferred_type(target);
         let is_unsized_peer = |this: &Self, resolved: TypeId| match this.types.get(resolved) {
-            Type::Primitive(Primitive::Int | Primitive::Float) => true,
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float) => true,
             Type::SizedNumeric(_, width) => width.is_unbounded(),
             _ => false,
         };
@@ -657,7 +657,7 @@ impl TypeChecker<'_> {
             let bits_to_int = source_is_scalar_param
                 && matches!(
                     self.types.get(other_resolved),
-                    Type::Primitive(Primitive::Int)
+                    Type::Primitive(Primitive::Int | Primitive::Signed)
                 );
             if is_unsized_peer(self, other_resolved) && !bits_to_int {
                 self.invalid_conversion(
@@ -808,7 +808,8 @@ impl TypeChecker<'_> {
                 && let Type::Array(elem) = self.types.get(self.resolve_inferred_type(target))
                 && matches!(
                     self.types.get(self.numeric_expected_type(*elem)),
-                    Type::SizedNumeric(..) | Type::Primitive(Primitive::Int | Primitive::Float)
+                    Type::SizedNumeric(..)
+                        | Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
                 )
             {
                 self.invalid_conversion(
@@ -909,7 +910,7 @@ impl TypeChecker<'_> {
             Type::SizedNumeric(_, w) if w.is_unsigned_int() => w
                 .int_bit_width()
                 .is_some_and(|target| u32::from(target) >= width.bits()),
-            Type::Primitive(Primitive::Int) => true,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => true,
             _ => false,
         }
     }
@@ -1016,7 +1017,7 @@ impl TypeChecker<'_> {
                     .intern_index(radix_types::IndexExpr::Literal(bits));
                 radix_types::index_terms_linear_equal(bits_width, lit, self.types)
             }
-            Type::Primitive(Primitive::Int) if src_sym.is_some() => true,
+            Type::Primitive(Primitive::Int | Primitive::Signed) if src_sym.is_some() => true,
             Type::Param(sym) if self.numeric_param_family(sym).is_some() => true,
             Type::SizedNumeric(_, radix_types::NumericWidth::Inf)
             | Type::Primitive(

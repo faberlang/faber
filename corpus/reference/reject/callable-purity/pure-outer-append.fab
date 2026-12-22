@@ -17,8 +17,8 @@ check_only = true
 
 +++ faber
 main {
-    mut list<int> xs ← [10]
-    let () capture pure → int inc ← fn () capture pure → int {
+    mut list<signed> xs ← [10]
+    let () capture pure → signed inc ← fn () capture pure → signed {
         xs.append(99)
         return xs[0]
     }

@@ -62,7 +62,7 @@ fn fresh_array_initializer_is_recorded_at_expression_and_binding_sites() {
     let (hir, locals) = local_rows(
         r"
 incipit {
-    sit lista<numerus> fresh ← [1, 2, 3]
+    sit lista<signatus> fresh ← [1, 2, 3]
 }
 ",
     );
@@ -80,13 +80,13 @@ incipit {
 fn aliases_and_calls_remain_conservatively_unknown() {
     let (hir, locals) = local_rows(
         r"
-functio make() → lista<numerus> {
+functio make() → lista<signatus> {
     redde [4, 5, 6]
 }
 incipit {
-    sit lista<numerus> fresh ← [1, 2, 3]
-    sit lista<numerus> alias ← fresh
-    sit lista<numerus> called ← make()
+    sit lista<signatus> fresh ← [1, 2, 3]
+    sit lista<signatus> alias ← fresh
+    sit lista<signatus> called ← make()
 }
 ",
     );
@@ -110,8 +110,8 @@ fn own_transfer_records_dead_source_identity_and_spans() {
     let (hir, types, locals) = typed_local_rows(
         r"
 incipit {
-    sit lista<numerus> source ← own [1, 2, 3]
-    sit lista<numerus> destination ← own source
+    sit lista<signatus> source ← own [1, 2, 3]
+    sit lista<signatus> destination ← own source
 }
 ",
     );
@@ -138,8 +138,8 @@ fn provably_dead_unmarked_source_records_transfer_death() {
     let (hir, types, locals) = typed_local_rows(
         r"
 incipit {
-    sit lista<numerus> source ← [1, 2, 3]
-    sit lista<numerus> destination ← own source
+    sit lista<signatus> source ← [1, 2, 3]
+    sit lista<signatus> destination ← own source
 }
 ",
     );
@@ -158,8 +158,8 @@ fn explicit_copy_keeps_the_exclusive_source_live() {
     let (hir, types, locals) = typed_local_rows(
         r"
 incipit {
-    sit lista<numerus> source ← own [1, 2, 3]
-    sit lista<numerus> copied ← copy source
+    sit lista<signatus> source ← own [1, 2, 3]
+    sit lista<signatus> copied ← copy source
     nota source.longitudo()
 }
 ",
@@ -179,7 +179,7 @@ fn scope_exit_records_an_unused_exclusive_source() {
     let (hir, types, locals) = typed_local_rows(
         r"
 incipit {
-    sit lista<numerus> scoped ← own [1, 2, 3]
+    sit lista<signatus> scoped ← own [1, 2, 3]
 }
 ",
     );
@@ -202,9 +202,9 @@ functio incertum() → bivalens {
     redde verum
 }
 incipit {
-    sit lista<numerus> source ← own [1, 2, 3]
+    sit lista<signatus> source ← own [1, 2, 3]
     si incertum() {
-        sit lista<numerus> destination ← own source
+        sit lista<signatus> destination ← own source
     }
 }
 ",
@@ -284,7 +284,7 @@ fn admitted_constructor_shapes_are_fresh() {
 #[test]
 fn analyzed_application_carries_access_facts() {
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(
-        "incipit { sit lista<numerus> fresh ← [1, 2, 3] }",
+        "incipit { sit lista<signatus> fresh ← [1, 2, 3] }",
         &la_pack(),
     ));
     assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
@@ -349,8 +349,8 @@ functio incertum() → bivalens {
     redde verum
 }
 incipit {
-    sit lista<numerus> source ← [1, 2, 3]
-    sit lista<numerus> destination ← own source
+    sit lista<signatus> source ← [1, 2, 3]
+    sit lista<signatus> destination ← own source
     si incertum() {
         nota source.longitudo()
     }
@@ -383,11 +383,11 @@ fn closure_capture_suppresses_scope_end_fact() {
     let (hir, types, locals) = typed_local_rows(
         r"
 incipit {
-    sit lista<numerus> source ← own [1, 2, 3]
-    sit (numerus) → numerus reader ← functio (numerus x) → numerus {
+    sit lista<signatus> source ← own [1, 2, 3]
+    sit (signatus) → signatus reader ← functio (signatus x) → signatus {
         redde source.longitudo() + x
     }
-    sit numerus out ← reader(1)
+    sit signatus out ← reader(1)
 }
 ",
     );
@@ -405,10 +405,10 @@ functio incertum() → bivalens {
     redde verum
 }
 incipit {
-    sit lista<numerus> source ← own [1, 2, 3]
+    sit lista<signatus> source ← own [1, 2, 3]
     custodi {
         si incertum() {
-            sit lista<numerus> moved ← own source
+            sit lista<signatus> moved ← own source
         }
     }
 }
@@ -425,8 +425,8 @@ fn own_assignment_revives_transferred_binding_for_scope_end() {
     let (hir, types, locals) = typed_local_rows(
         r"
 incipit {
-    varia lista<numerus> source ← own [1, 2, 3]
-    sit lista<numerus> first ← own source
+    varia lista<signatus> source ← own [1, 2, 3]
+    sit lista<signatus> first ← own source
     source ← [4, 5, 6]
 }
 ",
@@ -450,9 +450,9 @@ functio incertum() → bivalens {
     redde falsum
 }
 incipit {
-    sit lista<numerus> source ← own [1, 2, 3]
+    sit lista<signatus> source ← own [1, 2, 3]
     itera ∞ dum incertum() {
-        sit lista<numerus> moved ← own source
+        sit lista<signatus> moved ← own source
     }
 }
 ",

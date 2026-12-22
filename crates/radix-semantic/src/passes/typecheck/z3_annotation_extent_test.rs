@@ -38,10 +38,10 @@ fn diagnostic_args(result: &AnalyzedFixture, id: DiagnosticId, arg: &str) -> Vec
 
 #[test]
 fn bare_value_name_annotation_extent_is_refused_with_did_you_mean() {
-    let source = r#"fn runtime_extent(int value) → int { return value }
+    let source = r#"fn runtime_extent(signed value) → signed { return value }
 
 main {
-    let int n ← runtime_extent(2)
+    let signed n ← runtime_extent(2)
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     let tf32[2, n] a ← flat ↦ tf32[2, size n]
 }
@@ -60,7 +60,7 @@ main {
 fn bare_value_param_name_annotation_extent_is_refused_with_did_you_mean() {
     // The value name lowers through the parameter path (ScalarParameter);
     // the refusal must cover it identically.
-    let source = r#"fn probe(int n) → int {
+    let source = r#"fn probe(signed n) → signed {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     let tf32[2, n] a ← flat ↦ tf32[2, size n]
     return 1
@@ -80,7 +80,7 @@ main {}
 #[test]
 fn bare_affine_extent_is_refused_but_parenthesized_lift_stays_green() {
     let refused = analyze(
-        "fn runtime_size(int value) → int { return value }\nmain {\n    let int n ← runtime_size(4)\n    let list<f32> flat ← [1.0, 2.0, 3.0]\n    let tensor<f32, [n - 1]> dynamic ← flat ↦ tensor<f32, [size (n - 1)]>\n}\n",
+        "fn runtime_size(signed value) → signed { return value }\nmain {\n    let signed n ← runtime_size(4)\n    let list<f32> flat ← [1.0, 2.0, 3.0]\n    let tensor<f32, [n - 1]> dynamic ← flat ↦ tensor<f32, [size (n - 1)]>\n}\n",
     );
     assert!(refused.is_err(), "bare affine extent must refuse");
     assert_eq!(
@@ -95,7 +95,7 @@ fn bare_affine_extent_is_refused_but_parenthesized_lift_stays_green() {
     );
 
     let lifted = analyze(
-        "fn runtime_size(int value) → int { return value }\nmain {\n    let int n ← runtime_size(4)\n    let list<f32> flat ← [1.0, 2.0, 3.0]\n    let tensor<f32, [size (n - 1)]> dynamic ← flat ↦ tensor<f32, [size (n - 1)]>\n}\n",
+        "fn runtime_size(signed value) → signed { return value }\nmain {\n    let signed n ← runtime_size(4)\n    let list<f32> flat ← [1.0, 2.0, 3.0]\n    let tensor<f32, [size (n - 1)]> dynamic ← flat ↦ tensor<f32, [size (n - 1)]>\n}\n",
     );
     assert!(
         lifted.is_ok(),
@@ -116,7 +116,7 @@ fn declared_size_names_stay_admissible_in_annotations() {
     );
 
     let runtime_size = analyze(
-        "fn probe(int h) {\n    let size H ← h\n    let list<f32> zeros ← [0.0, 0.0]\n    do {\n        mut tf32[H + 1] values ← zeros ↦ tf32[H + 1]\n    }\n    catch err {\n    }\n}\nmain {}\n",
+        "fn probe(signed h) {\n    let size H ← h\n    let list<f32> zeros ← [0.0, 0.0]\n    do {\n        mut tf32[H + 1] values ← zeros ↦ tf32[H + 1]\n    }\n    catch err {\n    }\n}\nmain {}\n",
     );
     assert!(
         runtime_size.is_ok(),

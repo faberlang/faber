@@ -9,8 +9,8 @@ import from "norma:console"
 
 # An inherited nested bounded field must be copied at every level.
 class Container {
-    mut int n
-    mut list<list<int, [2]>, [2]> values
+    mut signed n
+    mut list<list<signed, [2]>, [2]> values
 }
 
 main {

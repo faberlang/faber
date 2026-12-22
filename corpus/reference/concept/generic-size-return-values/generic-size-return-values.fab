@@ -18,7 +18,7 @@ import from "norma:console"
 class Session<size C> {
     mut list<tensor<f32, [C, 4]>> ka
     mut tensor<f32, [2, C]> sc
-    mut int length
+    mut signed length
 }
 
 fn caches<size C>(tensor<f32, [2, C]> sc) → list<tensor<f32, [C, 4]>> {

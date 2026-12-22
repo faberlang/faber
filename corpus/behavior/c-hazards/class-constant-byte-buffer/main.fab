@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Tab {
-    const int LIMIT = 3
+    const signed LIMIT = 3
     const list<b8> DATA = |de ad|
 }
 

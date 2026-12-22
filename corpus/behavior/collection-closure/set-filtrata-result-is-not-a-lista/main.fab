@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-functio bad(copia<numerus> s) → lista<numerus> {
+functio bad(copia<signatus> s) → lista<signatus> {
     redde s.filtrata(functio (_ n) ∴ n ≻ 2)
 }

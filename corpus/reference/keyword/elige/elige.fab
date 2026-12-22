@@ -65,7 +65,7 @@ main {
         }
     }
 
-    let int codex ← 200
+    let signed codex ← 200
 
     switch codex {
         case 200 {

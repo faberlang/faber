@@ -177,7 +177,7 @@ fn github_managed_install_and_failed_update_preserve_provenance() {
     }
     let home = tempfile::tempdir().unwrap();
     let spec = GithubSpec::parse("owner/repo@main").unwrap();
-    let one = package("1.0.0", "@ public\nfn a() → int { return 1 }\n");
+    let one = package("1.0.0", "@ public\nfn a() → signed { return 1 }\n");
     local_install::install_github_using(home.path(), &spec, transport('a', one)).unwrap();
     let active = home.path().join("libraries/demo/src/a.fab");
     assert!(
@@ -189,7 +189,7 @@ fn github_managed_install_and_failed_update_preserve_provenance() {
     );
     let old = std::fs::read(&active).unwrap();
     let other = GithubSpec::parse("other/repo@main").unwrap();
-    let collision = package("9.0.0", "@ public\nfn a() → int { return 9 }\n");
+    let collision = package("9.0.0", "@ public\nfn a() → signed { return 9 }\n");
     assert!(
         local_install::install_github_using(home.path(), &other, transport('d', collision))
             .is_err()
@@ -205,7 +205,7 @@ fn github_managed_install_and_failed_update_preserve_provenance() {
             .unwrap()
             .contains(&"a".repeat(40))
     );
-    let two = package("2.0.0", "@ public\nfn a() → int { return 2 }\n");
+    let two = package("2.0.0", "@ public\nfn a() → signed { return 2 }\n");
     local_install::update_github_using(home.path(), "demo", transport('c', two)).unwrap();
     assert!(
         std::fs::read_to_string(active)
@@ -235,7 +235,7 @@ fn github_managed_install_and_failed_update_preserve_provenance() {
         current
     );
     let previous_link = std::fs::read_link(home.path().join("libraries/demo")).unwrap();
-    let replacement = package("3.0.0", "@ public\nfn a() → int { return 3 }\n");
+    let replacement = package("3.0.0", "@ public\nfn a() → signed { return 3 }\n");
     local_install::install_github_using_force(
         home.path(),
         &other,
@@ -261,7 +261,7 @@ fn github_managed_install_and_failed_update_preserve_provenance() {
     );
     local_install::remove(home.path(), "demo").unwrap();
     std::fs::write(home.path().join("libraries/demo"), "unmanaged").unwrap();
-    let candidate = package("4.0.0", "@ public\nfn a() → int { return 4 }\n");
+    let candidate = package("4.0.0", "@ public\nfn a() → signed { return 4 }\n");
     assert!(
         local_install::install_github_using_force(
             home.path(),

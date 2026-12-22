@@ -34,7 +34,7 @@ fn literal_rms(tensor<f32, [0, 4]> x, tensor<f32, [4]> g, mut tensor<f32, [0, 4]
 }
 
 main {
-    let int rows ← 0
+    let signed rows ← 0
     let size R ← rows
     let tensor<f32, [size R, 4]> x ← tf32[size R, 4] {}
     let tensor<f32, [4]> g ← tf32[4] {}

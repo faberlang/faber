@@ -153,7 +153,7 @@ fn f(tf32[2] x) → f32 {
     return x.sum()
 }
 
-fn keep() → int {
+fn keep() → signed {
     return 1
 }
 "#;
@@ -167,7 +167,7 @@ fn keep() → int {
 fn mir_lane_rejects_python_with_e1667() {
     let source = r#"
 @ faber { lane = "mir" }
-fn compute() → int {
+fn compute() → signed {
     return 1
 }
 "#;

@@ -13,7 +13,7 @@ import from "norma:console"
 # target: the conversion into a modular word is admitted everywhere,
 # including the clif native build.
 
-fn f(int tick) → wrapping<u64> {
+fn f(signed tick) → wrapping<u64> {
     let wrapping<u64> t ↤ tick
     return t + 5
 }

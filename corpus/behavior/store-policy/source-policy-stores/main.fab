@@ -21,8 +21,8 @@ incipit {
     console.out ⇇ "§\n"(ranged_sum)
 
     varia saturatus<u8> source ← 200
-    sit numerus plain ← source
-    sit numerus plain_sum ← source + 0
+    sit signatus plain ← source
+    sit signatus plain_sum ← source + 0
     console.out ⇇ "§\n"(plain)
     console.out ⇇ "§\n"(plain_sum)
 }

@@ -63,8 +63,8 @@ fn tensor_slice_legal_empty_full_and_stepped_windows_are_unchanged() {
                 print grid.slice(2, 2).flatten()\n\
                 print grid.slice(0, 2).flatten()\n\
                 print grid.slice(0, 2, 2).flatten()\n\
-                let int start ← 1\n\
-                let int end ← 2\n\
+                let signed start ← 1\n\
+                let signed end ← 2\n\
                 do { print grid.slice(start, end).flatten() } catch err { print err }";
     assert_eq!(ok(body), ["[]", "[10.0, 20.0]", "[10.0]", "[20.0]"]);
 }
@@ -92,8 +92,8 @@ fn pick(tensor<f32, [1, 8]> src, mut tensor<f32, [1, 1]> dst) → void {
         .unwrap_or_else(|errors| panic!("device lowering: {errors:?}"));
     let program = lowered.validated.program();
     let dump = dump_program(program);
-    assert!(dump.contains(" * const int 2"), "stepped axis must multiply by two:\n{dump}");
-    assert!(dump.contains(" + const int 1"), "slice start must be composed:\n{dump}");
+    assert!(dump.contains(" * const signed 2"), "stepped axis must multiply by two:\n{dump}");
+    assert!(dump.contains(" + const signed 1"), "slice start must be composed:\n{dump}");
     assert!(dump.contains("_0["), "the composed read must use the base tensor:\n{dump}");
     assert!(!dump.contains("tensor_slice_nd"), "{dump}");
     let debug = format!("{program:?}");
@@ -141,10 +141,13 @@ fn scatter(tensor<f32, [1, 8]> src, mut tensor<f32, [1]> dst) → void {
     let program = lowered.validated.program();
     let dump = dump_program(program);
     assert!(
-        dump.contains(" * const int 2"),
+        dump.contains(" * const signed 2"),
         "the stepped axis must multiply by two:\n{dump}"
     );
-    assert!(dump.contains(" + const int 1"), "the kept axis start must be composed:\n{dump}");
+    assert!(
+        dump.contains(" + const signed 1"),
+        "the kept axis start must be composed:\n{dump}"
+    );
     assert!(!dump.contains("tensor_slice_nd"), "{dump}");
     let debug = format!("{program:?}");
     assert!(

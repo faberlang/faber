@@ -20,7 +20,7 @@ fn run_en(body: &str) -> Vec<String> {
 #[test]
 fn loop_body_var_captured_and_mutated_is_fresh_per_iteration() {
     let out = run_en(
-        "main {\n    mut list<() capture → int> fs ← empty\n    for range 0‥3 let i {\n        mut int acc ← i\n        fs.append(fn () capture → int { acc ← acc + 100\n return acc })\n    }\n    for from fs let f { print f() }\n    for from fs let f { print f() }\n}\n",
+        "main {\n    mut list<() capture → signed> fs ← empty\n    for range 0‥3 let i {\n        mut signed acc ← i\n        fs.append(fn () capture → signed { acc ← acc + 100\n return acc })\n    }\n    for from fs let f { print f() }\n    for from fs let f { print f() }\n}\n",
     );
     assert_eq!(out, ["100", "101", "102", "200", "201", "202"]);
 }
@@ -29,7 +29,7 @@ fn loop_body_var_captured_and_mutated_is_fresh_per_iteration() {
 #[test]
 fn nested_closures_share_one_binding() {
     let out = run_en(
-        "main {\n    mut int n ← 0\n    let () capture → void outer ← fn () capture → void {\n        let () capture → void inner ← fn () capture → void { n ← n + 10 }\n        inner()\n        n ← n + 1\n    }\n    outer()\n    outer()\n    print n\n}\n",
+        "main {\n    mut signed n ← 0\n    let () capture → void outer ← fn () capture → void {\n        let () capture → void inner ← fn () capture → void { n ← n + 10 }\n        inner()\n        n ← n + 1\n    }\n    outer()\n    outer()\n    print n\n}\n",
     );
     assert_eq!(out, ["22"]);
 }
@@ -38,7 +38,7 @@ fn nested_closures_share_one_binding() {
 #[test]
 fn two_closures_share_one_captured_var() {
     let out = run_en(
-        "main {\n    mut int n ← 0\n    let () capture → void inc ← fn () capture → void { n ← n + 1 }\n    let () capture → int get ← fn () capture → int ∴ n\n    inc()\n    inc()\n    print get()\n    n ← 40\n    inc()\n    print get()\n}\n",
+        "main {\n    mut signed n ← 0\n    let () capture → void inc ← fn () capture → void { n ← n + 1 }\n    let () capture → signed get ← fn () capture → signed ∴ n\n    inc()\n    inc()\n    print get()\n    n ← 40\n    inc()\n    print get()\n}\n",
     );
     assert_eq!(out, ["2", "41"]);
 }
@@ -66,7 +66,7 @@ fn never_rebound_capture_copies_without_a_shared_cell() {
     // A `var` that is captured but never rebound is observably a value:
     // capture stays a plain copy and no cell is allocated.
     let dump = dump_en(
-        "main {\n    mut int n ← 1\n    let () capture → int f ← fn () capture → int ∴ n\n    let int ? ← f()\n}\n",
+        "main {\n    mut signed n ← 1\n    let () capture → signed f ← fn () capture → signed ∴ n\n    let signed ? ← f()\n}\n",
     );
     assert!(!dump.contains("shared_cell"), "{dump}");
     assert!(!dump.contains(".cell"), "{dump}");
@@ -75,7 +75,7 @@ fn never_rebound_capture_copies_without_a_shared_cell() {
 #[test]
 fn rebound_capture_is_stored_in_a_shared_cell() {
     let dump = dump_en(
-        "main {\n    mut int n ← 1\n    let () capture → int f ← fn () capture → int ∴ n\n    n ← 5\n    let int ? ← f()\n}\n",
+        "main {\n    mut signed n ← 1\n    let () capture → signed f ← fn () capture → signed ∴ n\n    n ← 5\n    let signed ? ← f()\n}\n",
     );
     assert!(dump.contains("construct shared_cell"), "{dump}");
     assert!(dump.contains(".cell"), "{dump}");
@@ -105,7 +105,7 @@ fn shared_text_rebinding_reads_before_it_stores() {
 #[test]
 fn increment_through_a_captured_var() {
     let out = run_en(
-        "main {\n    mut int n ← 0\n    let () capture → void tick ← fn () capture → void { n↑ }\n    tick()\n    tick()\n    tick()\n    print n\n}\n",
+        "main {\n    mut signed n ← 0\n    let () capture → void tick ← fn () capture → void { n↑ }\n    tick()\n    tick()\n    tick()\n    print n\n}\n",
     );
     assert_eq!(out, ["3"]);
 }
@@ -114,7 +114,7 @@ fn increment_through_a_captured_var() {
 #[test]
 fn captured_list_mutated_after_capture_is_visible_inside() {
     let out = run_en(
-        "main {\n    mut list<int> xs ← [1]\n    let () capture → int f ← fn () capture → int ∴ xs.length()\n    xs.append(2)\n    xs.append(3)\n    print f()\n}\n",
+        "main {\n    mut list<signed> xs ← [1]\n    let () capture → signed f ← fn () capture → signed ∴ xs.length()\n    xs.append(2)\n    xs.append(3)\n    print f()\n}\n",
     );
     assert_eq!(out, ["3"]);
 }

@@ -53,13 +53,13 @@ import from "norma:console"
 
 class Persona {
     mut string nomen
-    mut int aetas
+    mut signed aetas
 }
 
 main {
     let _ p ← Persona { nomen ← "Marcus", aetas ← 30 }
     let string nomen ← p.nomen
-    let int aetas ← p.aetas
+    let signed aetas ← p.aetas
     console.out ⇇ "§\n"(nomen)
     console.out ⇇ "§\n"(aetas)
 }

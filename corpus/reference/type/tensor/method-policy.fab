@@ -45,7 +45,7 @@ import from "norma:console"
 main {
     mut tf32[3] input ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
     let f32 in_bounds ← input.get([1])
-    let int dynamic_index ← 1
+    let signed dynamic_index ← 1
     let f32 dynamic_in_bounds ← input.get([dynamic_index]) ⊥ 0.0
     input.set([2], 8.0)
     let f32 updated ← input.get([2])

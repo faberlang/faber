@@ -113,7 +113,7 @@ unsafe extern "C" fn is_struct(
 #[test]
 fn optional_mut_record_jit_result() {
     let source = r#"
-class Cache { let int n }
+class Cache { let signed n }
 fn put(mut Cache ∪ none a) → void { a ← Cache { n = 7 } }
 fn forward(mut Cache ∪ none a) → void { put(mut a) }
 fn forward_twice(mut Cache ∪ none a) → void { forward(mut a) }
@@ -122,41 +122,41 @@ fn failable(mut Cache ∪ none a, bool fail) → void ⇥ int {
     a ← Cache { n = 9 }
     if fail { throw 42 }
 }
-fn probe_success() → int {
+fn probe_success() → signed {
     mut Cache ∪ none a ← null
     do { failable(mut a, false) } catch error { return -2 }
     if a ⊨ Cache { return a.n }
     return -1
 }
-fn probe_failure() → int {
+fn probe_failure() → signed {
     mut Cache ∪ none a ← null
     do { failable(mut a, true) } catch error { }
     if a ⊨ Cache { return a.n }
     return -1
 }
-fn put_list(mut list<int> ∪ none a) → void { a ← [7] }
-fn clear_list(mut list<int> ∪ none a) → void { a ← null }
-fn failable_list(mut list<int> ∪ none a, bool fail) → void ⇥ int {
+fn put_list(mut list<signed> ∪ none a) → void { a ← [7] }
+fn clear_list(mut list<signed> ∪ none a) → void { a ← null }
+fn failable_list(mut list<signed> ∪ none a, bool fail) → void ⇥ int {
     a ← [9]
     if fail { throw 42 }
 }
-fn probe_list() → int {
-    mut list<int> ∪ none a ← null
+fn probe_list() → signed {
+    mut list<signed> ∪ none a ← null
     put_list(mut a)
     return a![0]
 }
-fn probe_list_success() → int {
-    mut list<int> ∪ none a ← [6]
+fn probe_list_success() → signed {
+    mut list<signed> ∪ none a ← [6]
     do { failable_list(mut a, false) } catch error { return -2 }
     return a![0]
 }
-fn probe_list_failure() → int {
-    mut list<int> ∪ none a ← [6]
+fn probe_list_failure() → signed {
+    mut list<signed> ∪ none a ← [6]
     do { failable_list(mut a, true) } catch error { }
     return a![0]
 }
-fn probe_list_clear() → int {
-    mut list<int> ∪ none a ← [6]
+fn probe_list_clear() → signed {
+    mut list<signed> ∪ none a ← [6]
     clear_list(mut a)
     if a ≡ null { return 17 }
     return -1
@@ -167,7 +167,7 @@ fn cached(mut Cache ∪ none a, mut i32 calls) → void {
         a ← Cache { n = 7 }
     }
 }
-fn probe_siblings() → int {
+fn probe_siblings() → signed {
     mut Cache ∪ none a ← null
     mut i32 calls ← 0
     cached(mut a, mut calls)
@@ -175,25 +175,25 @@ fn probe_siblings() → int {
     cached(mut a, mut calls)
     return calls
 }
-fn probe() → int {
+fn probe() → signed {
     mut Cache ∪ none a ← null
     forward_twice(mut a)
     if a ⊨ Cache { return a.n }
     return -1
 }
-fn probe_present() → int {
+fn probe_present() → signed {
     mut Cache ∪ none a ← Cache { n = 6 }
     put(mut a)
     if a ⊨ Cache { return a.n }
     return -1
 }
-fn probe_clear() → int {
+fn probe_clear() → signed {
     mut Cache ∪ none a ← Cache { n = 6 }
     clear(mut a)
     if a ⊨ Cache { return a.n }
     return 17
 }
-fn probe_loop() → int {
+fn probe_loop() → signed {
     mut Cache ∪ none a ← null
     for exclusive 3 let i { put(mut a) }
     if a ⊨ Cache { return a.n }

@@ -28,7 +28,7 @@ main {
     let tf32[2] a ← [1.0, 2.0] ↦ tensor<f32, [2]>
     let tf32[2] b ← [3.0, 4.0] ↦ tensor<f32, [2]>
     let record<a: tf32[2], b: tf32[2]> weights ← { a = a, b = b }
-    let record<weights: record<a: tf32[2], b: tf32[2]>, history: list<int, [1 … 4]>> initial ← { weights = weights, history = [0] }
+    let record<weights: record<a: tf32[2], b: tf32[2]>, history: list<signed, [1 … 4]>> initial ← { weights = weights, history = [0] }
     let _ result ← reduce exclusive 3 carry initial as state let i {
         let _ backward ← loss_backward(state.weights, null, 1.0)
         let _ gradients ← backward[0]
@@ -305,7 +305,7 @@ main {
     let tf32[2] b ← [3.0, 4.0] ↦ tensor<f32, [2]>
     let record<a: tf32[2], b: tf32[2]> weights ← { a = a, b = b }
     let record<a: tf32[2], b: tf32[2]> extra ← { a = a, b = b }
-    let record<weights: record<a: tf32[2], b: tf32[2]>, extra: record<a: tf32[2], b: tf32[2]>, history: list<int, [1 … 4]>> initial ← { weights = weights, extra = extra, history = [0] }
+    let record<weights: record<a: tf32[2], b: tf32[2]>, extra: record<a: tf32[2], b: tf32[2]>, history: list<signed, [1 … 4]>> initial ← { weights = weights, extra = extra, history = [0] }
     let _ result ← reduce exclusive 3 carry initial as state let i {
         let _ backward ← loss_backward(state.weights, null, 1.0)
         let _ gradients ← backward[0]
@@ -687,7 +687,7 @@ fn step("#,
     let f32 total ← reduce from scales with rates carry 0.0 as acc let sx with sy {
         return acc + sx * sy
     }
-    let int steps ← scales.length()
+    let signed steps ← scales.length()
     for exclusive steps let s {
         let f32 sx ← scales[s]
         let f32 sy ← rates[s]

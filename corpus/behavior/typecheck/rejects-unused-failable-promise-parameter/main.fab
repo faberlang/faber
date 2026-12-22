@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1820"]
 
 +++ faber
-functio discard(fiet<numerus ⇥ textus> pending) {}
+functio discard(fiet<signatus ⇥ textus> pending) {}

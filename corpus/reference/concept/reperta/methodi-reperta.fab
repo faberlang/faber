@@ -39,39 +39,39 @@ import from "norma:console"
 # See also: any, all, filter, first
 # =============================================================================
 
-fn watch(int x) → bool {
+fn watch(signed x) → bool {
     console.out ⇇ "§\n"("visit §"(x))
     return x ≻ 10
 }
 
 main {
-    let list<int> xs ← [3, 12, 7, 15]
+    let list<signed> xs ← [3, 12, 7, 15]
 
     # First match in list order, not the largest or the last.
-    let int ∪ none hit ← xs.find(fn (int x) ∴ x ≻ 10)
+    let signed ∪ none hit ← xs.find(fn (signed x) ∴ x ≻ 10)
     console.out ⇇ "§\n"(hit)
     console.out ⇇ "§\n"(hit ≡ null)
     console.out ⇇ "§\n"(hit ≢ null)
 
     # No match: none.
-    let int ∪ none miss ← xs.find(fn (int x) ∴ x ≻ 100)
+    let signed ∪ none miss ← xs.find(fn (signed x) ∴ x ≻ 100)
     console.out ⇇ "§\n"(miss)
     console.out ⇇ "§\n"(miss ≡ null)
     console.out ⇇ "§\n"(miss ≢ null)
 
     # An empty list never matches; its first element is also none.
-    let list<int> empty_values ← empty
-    console.out ⇇ "§\n"(empty_values.find(fn (int x) ∴ x ≻ 0))
-    let int ∪ none first_empty ← empty_values.first()
+    let list<signed> empty_values ← empty
+    console.out ⇇ "§\n"(empty_values.find(fn (signed x) ∴ x ≻ 0))
+    let signed ∪ none first_empty ← empty_values.first()
     console.out ⇇ "§\n"(first_empty ≡ null)
     console.out ⇇ "§\n"(first_empty ≢ null)
 
     # The result is an ordinary option: a default through `coalesce`.
-    console.out ⇇ "§\n"(xs.find(fn (int x) ∴ x ≻ 100) coalesce (-1))
+    console.out ⇇ "§\n"(xs.find(fn (signed x) ∴ x ≻ 100) coalesce (-1))
 
     # Evaluation order is any's: visit 3, visit 12, then stop.
-    console.out ⇇ "§\n"(xs.any(fn (int x) ∴ watch(x)))
-    let int ∪ none seen ← xs.find(fn (int x) ∴ watch(x))
+    console.out ⇇ "§\n"(xs.any(fn (signed x) ∴ watch(x)))
+    let signed ∪ none seen ← xs.find(fn (signed x) ∴ watch(x))
     console.out ⇇ "§\n"(seen)
 }
 

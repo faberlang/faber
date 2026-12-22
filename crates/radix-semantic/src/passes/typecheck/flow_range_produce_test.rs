@@ -75,8 +75,8 @@ fn is_axis(key: &BoundKey) -> bool {
 
 fn int_fn(params: &str, body: &str) -> String {
     format!(
-        "functio g(numerus a) → numerus {{ redde a }}\n\
-         functio f({params}) → numerus {{\n    varia numerus n ← 0\n{body}\n    redde n\n}}"
+        "functio g(signatus a) → signatus {{ redde a }}\n\
+         functio f({params}) → signatus {{\n    varia signatus n ← 0\n{body}\n    redde n\n}}"
     )
 }
 
@@ -84,19 +84,19 @@ fn int_fn(params: &str, body: &str) -> String {
 
 #[test]
 fn guards_normalise_integer_strictness_in_both_operand_orders() {
-    let strict_lo = int_fn("numerus x", "    si x ≻ 5 { n ← x }");
+    let strict_lo = int_fn("signatus x", "    si x ≻ 5 { n ← x }");
     assert_eq!(
         reads(&strict_lo, "x")[1],
         Some(at_least(6)),
         "`> 5` is `≽ 6`"
     );
-    let flipped = int_fn("numerus x", "    si 10 ≻ x { n ← x }");
+    let flipped = int_fn("signatus x", "    si 10 ≻ x { n ← x }");
     assert_eq!(
         reads(&flipped, "x")[1],
         Some(at_most(9)),
         "`10 > x` is `x ≼ 9`"
     );
-    let inclusive = int_fn("numerus x", "    si x ≼ 5 { n ← x } secus { n ← x }");
+    let inclusive = int_fn("signatus x", "    si x ≼ 5 { n ← x } secus { n ← x }");
     assert_eq!(
         reads(&inclusive, "x"),
         vec![None, Some(at_most(5)), Some(at_least(6))]
@@ -105,9 +105,9 @@ fn guards_normalise_integer_strictness_in_both_operand_orders() {
 
 #[test]
 fn equality_gives_a_point_and_inequality_gives_it_on_the_else_edge() {
-    let eq = int_fn("numerus x", "    si x ≡ 5 { n ← x } secus { n ← x }");
+    let eq = int_fn("signatus x", "    si x ≡ 5 { n ← x } secus { n ← x }");
     assert_eq!(reads(&eq, "x"), vec![None, Some(within(5, 5)), None]);
-    let ne = int_fn("numerus x", "    si x ≢ 5 { n ← x } secus { n ← x }");
+    let ne = int_fn("signatus x", "    si x ≢ 5 { n ← x } secus { n ← x }");
     assert_eq!(reads(&ne, "x"), vec![None, None, Some(within(5, 5))]);
 }
 
@@ -130,7 +130,7 @@ fn equality_transfers_the_other_operands_interval() {
 fn a_guard_alone_never_proves_a_lower_bound() {
     // `i ≺ n` bounds `i` above only. A bound against an unsigned `n` is a
     // relation, not a floor: `i` could still be negative.
-    let source = int_fn("numerus i, u32 len", "    si i ≺ len { n ← i }");
+    let source = int_fn("signatus i, u32 len", "    si i ≺ len { n ← i }");
     let seen = reads(&source, "i");
     let fact = seen[1].clone().expect("an upper bound");
     assert!(fact.lo.is_none(), "{fact:?}");
@@ -145,7 +145,7 @@ fn the_negated_edge_inherits_the_other_operands_origin_floor() {
     // `i ≽ len` with an unsigned `len` does put `i` at or above zero: the floor
     // comes from the unsigned cell, not from the guard.
     let source = int_fn(
-        "numerus i, u32 len",
+        "signatus i, u32 len",
         "    si i ≺ len { n ← 1 } secus { n ← i }",
     );
     assert_eq!(lower_const(&reads(&source, "i")[1]), Some(0));
@@ -153,24 +153,24 @@ fn the_negated_edge_inherits_the_other_operands_origin_floor() {
 
 #[test]
 fn a_mutable_or_unbounded_operand_gives_no_fact() {
-    let mutable = int_fn("numerus x, varia numerus m", "    si x ≺ m { n ← x }");
+    let mutable = int_fn("signatus x, varia signatus m", "    si x ≺ m { n ← x }");
     assert_eq!(reads(&mutable, "x")[1], None, "nothing is known about `m`");
     let local = int_fn(
-        "numerus x",
-        "    varia numerus m ← 3\n    si x ≺ m { n ← x }",
+        "signatus x",
+        "    varia signatus m ← 3\n    si x ≺ m { n ← x }",
     );
     assert_eq!(reads(&local, "x")[1], None);
 }
 
 #[test]
 fn a_float_comparison_produces_nothing() {
-    let source = "functio f(fractus y) → numerus {\n    varia numerus n ← 0\n    si y ≺ 1.5 { n ← 1 } secus { n ← 2 }\n    redde n\n}";
+    let source = "functio f(fractus y) → signatus {\n    varia signatus n ← 0\n    si y ≺ 1.5 { n ← 1 } secus { n ← 2 }\n    redde n\n}";
     assert!(reads(source, "y").iter().all(Option::is_none));
 }
 
 #[test]
 fn a_comparison_of_two_bindings_bounds_the_left_one_against_an_immutable_right() {
-    let source = int_fn("numerus i, numerus end", "    si i ≺ end { n ← i }");
+    let source = int_fn("signatus i, signatus end", "    si i ≺ end { n ← i }");
     assert!(matches!(
         upper_key(&reads(&source, "i")[1]),
         Some((BoundKey::Binding(_), true))
@@ -181,7 +181,7 @@ fn a_comparison_of_two_bindings_bounds_the_left_one_against_an_immutable_right()
 
 fn range_loop(range: &str) -> String {
     int_fn(
-        "numerus x",
+        "signatus x",
         &format!("    itera ab {range} sit i {{ n ← i }}"),
     )
 }
@@ -268,7 +268,7 @@ fn unbounded_range_loops_seed_half_bounded_binder_facts() {
 
 fn implied_loop(clause: &str) -> String {
     int_fn(
-        "numerus x",
+        "signatus x",
         &format!("    itera {clause} sit i {{ n ← i }}"),
     )
 }
@@ -327,7 +327,10 @@ fn a_proven_empty_implied_loop_retains_no_fact() {
     assert_eq!(reads(&implied_loop("ante -3"), "i"), vec![None]);
     assert_eq!(reads(&implied_loop("usque -3"), "i"), vec![None]);
     assert_eq!(reads(&implied_loop("ante 0"), "i"), vec![None]);
-    let dynamic = int_fn("numerus x", "    si x ≺ 0 { itera ante x sit i { n ← i } }");
+    let dynamic = int_fn(
+        "signatus x",
+        "    si x ≺ 0 { itera ante x sit i { n ← i } }",
+    );
     assert_eq!(
         reads(&dynamic, "i"),
         vec![None],
@@ -352,10 +355,10 @@ fn a_proven_empty_explicit_loop_retains_no_fact() {
         reads(inclusive, "i")[0].is_some(),
         "inclusive walk has one member"
     );
-    let reduction = "functio f() → numerus { redde reducta via summa ex 5‥5 sit i { redde i } }";
+    let reduction = "functio f() → signatus { redde reducta via summa ex 5‥5 sit i { redde i } }";
     assert_eq!(reads(reduction, "i"), vec![None], "empty reduction");
     let dynamic_reduction =
-        "functio f(u32 x) → numerus { redde reducta via summa ex x‥x sit i { redde i } }";
+        "functio f(u32 x) → signatus { redde reducta via summa ex x‥x sit i { redde i } }";
     assert_eq!(
         reads(dynamic_reduction, "i"),
         vec![None],
@@ -366,8 +369,8 @@ fn a_proven_empty_explicit_loop_retains_no_fact() {
 #[test]
 fn a_dynamic_negative_endpoint_still_floors_the_implied_binder_at_zero() {
     let source = int_fn(
-        "numerus x",
-        "    varia numerus m ← x\n    itera ante m sit i { n ← i }",
+        "signatus x",
+        "    varia signatus m ← x\n    itera ante m sit i { n ← i }",
     );
     assert_eq!(reads(&source, "i"), vec![Some(at_least(0))]);
 }
@@ -375,7 +378,7 @@ fn a_dynamic_negative_endpoint_still_floors_the_implied_binder_at_zero() {
 #[test]
 fn a_loop_to_a_signed_endpoint_of_unknown_sign_proves_nothing() {
     // `0‥x` descends when `x` is negative, so neither side holds.
-    let source = int_fn("numerus x", "    itera ab 0‥x sit i { n ← i }");
+    let source = int_fn("signatus x", "    itera ab 0‥x sit i { n ← i }");
     assert_eq!(reads(&source, "i"), vec![None]);
 }
 
@@ -383,7 +386,7 @@ fn a_loop_to_a_signed_endpoint_of_unknown_sign_proves_nothing() {
 fn implied_range_loop_is_ascending_even_for_unknown_signed_end() {
     for (head, strict) in [("ante", true), ("usque", false)] {
         let source = int_fn(
-            "numerus x",
+            "signatus x",
             &format!("    itera {head} x per 2 sit i {{ n ← i }}"),
         );
         let seen = reads(&source, "i");
@@ -431,7 +434,7 @@ fn a_stepped_range_with_an_unproven_step_keeps_both_directions() {
     // A run-time stride may be negative, so the walk can start at either
     // endpoint; neither one bounds the binder.
     let source = int_fn(
-        "numerus m, numerus x, numerus s",
+        "signatus m, signatus x, signatus s",
         "    itera ab m‥x per s sit i { n ← i }",
     );
     let seen = reads(&source, "i");
@@ -456,7 +459,7 @@ fn a_loop_to_an_unsigned_endpoint_is_bounded_by_it() {
 #[test]
 fn a_loop_over_a_lists_length_is_bounded_by_the_live_length() {
     let source = int_fn(
-        "varia lista<numerus> s",
+        "varia lista<signatus> s",
         "    itera ab 0‥s.longitudo() sit i { n ← s[i] }",
     );
     let seen = reads(&source, "i");
@@ -468,7 +471,7 @@ fn a_loop_over_a_lists_length_is_bounded_by_the_live_length() {
 #[test]
 fn a_body_that_may_write_the_list_drops_its_length_bound_at_entry() {
     let source = int_fn(
-        "varia lista<numerus> s",
+        "varia lista<signatus> s",
         "    itera ab 0‥s.longitudo() sit i {\n        s[0] ← 9\n        n ← i\n    }",
     );
     let seen = reads(&source, "i");
@@ -484,7 +487,7 @@ fn a_body_that_may_write_the_list_drops_its_length_bound_at_entry() {
 fn an_immutable_list_loses_its_length_bound_through_calls_in_the_body() {
     // Was `..._keeps_...`: an unmarked parameter may alias a list a call writes.
     let source = int_fn(
-        "lista<numerus> s",
+        "lista<signatus> s",
         "    itera ab 0‥s.longitudo() sit i {\n        n ← g(i)\n        n ← i\n    }",
     );
     let seen = reads(&source, "i");
@@ -506,7 +509,7 @@ fn a_mutable_endpoint_is_not_a_bound() {
     // The endpoint is read once at entry, but the name can change, so it cannot
     // be the bound.
     let source = int_fn(
-        "numerus x",
+        "signatus x",
         "    varia u32 m ← 5\n    itera ab 0‥m sit i { n ← i }",
     );
     let seen = reads(&source, "i");
@@ -516,7 +519,7 @@ fn a_mutable_endpoint_is_not_a_bound() {
 
 #[test]
 fn a_binder_the_body_assigns_loses_its_fact() {
-    let source = "functio f(numerus x) → numerus {\n    varia numerus n ← 0\n    itera ab 0‥10 varia i {\n        n ← i\n        i ← 3\n    }\n    redde n\n}";
+    let source = "functio f(signatus x) → signatus {\n    varia signatus n ← 0\n    itera ab 0‥10 varia i {\n        n ← i\n        i ← 3\n    }\n    redde n\n}";
     let mut seen = reads(source, "i");
     assert_eq!(
         seen.remove(0),
@@ -529,8 +532,8 @@ fn a_binder_the_body_assigns_loses_its_fact() {
 fn nested_range_clause_preserves_range_facts() {
     let _ = test_support::analyze_ok_la(
         r"
-functio f(numerus x) → numerus {
-    varia numerus n ← 0
+functio f(signatus x) → signatus {
+    varia signatus n ← 0
     itera ab 0‥3, ab 1…5 sit i, j { n ← i
         n ← j }
     redde n
@@ -541,15 +544,15 @@ functio f(numerus x) → numerus {
 
 #[test]
 fn a_loop_binders_fact_does_not_outlive_the_loop() {
-    let source = int_fn("numerus x", "    itera ab 0‥10 sit i { n ← i }\n    n ← x");
+    let source = int_fn("signatus x", "    itera ab 0‥10 sit i { n ← i }\n    n ← x");
     assert_eq!(reads(&source, "x"), vec![None]);
 }
 
 #[test]
 fn a_mutable_loop_counter_loses_its_fact_at_a_call() {
     let source = int_fn(
-        "numerus x",
-        "    varia numerus k ← 0\n    itera ∞ donec k ≽ 10 {\n        n ← g(k)\n        n ← k\n        k ← k + 1\n    }",
+        "signatus x",
+        "    varia signatus k ← 0\n    itera ∞ donec k ≽ 10 {\n        n ← g(k)\n        n ← k\n        k ← k + 1\n    }",
     );
     let seen = reads(&source, "k");
     // cond, the call argument (still bounded), after the call (killed), `k + 1`.
@@ -559,8 +562,8 @@ fn a_mutable_loop_counter_loses_its_fact_at_a_call() {
 
 #[test]
 fn a_successful_conversion_inside_a_catchable_block_keeps_its_range() {
-    let source = "functio f(lista<numerus> xs, numerus index) → numerus {\n\
-        varia numerus n ← 0\n\
+    let source = "functio f(lista<signatus> xs, signatus index) → signatus {\n\
+        varia signatus n ← 0\n\
         si index ≽ 0 et index ≺ xs.longitudo() {\n\
             fac {\n\
                 sit u8 converted ← index ↦ u8\n\
@@ -584,7 +587,7 @@ fn a_successful_conversion_inside_a_catchable_block_keeps_its_range() {
 #[test]
 fn a_list_coordinate_is_below_the_lists_live_length() {
     let source = int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ex xs apud [i] sit v { n ← i }",
     );
     let seen = reads(&source, "i");
@@ -595,7 +598,7 @@ fn a_list_coordinate_is_below_the_lists_live_length() {
 
 #[test]
 fn a_list_coordinate_over_an_unnamed_source_has_a_floor_only() {
-    let source = "functio make() → lista<numerus> { redde [1, 2] }\nfunctio f() → numerus {\n    varia numerus n ← 0\n    itera ex make() apud [i] sit v { n ← i }\n    redde n\n}";
+    let source = "functio make() → lista<signatus> { redde [1, 2] }\nfunctio f() → signatus {\n    varia signatus n ← 0\n    itera ex make() apud [i] sit v { n ← i }\n    redde n\n}";
     let seen = reads(source, "i");
     assert_eq!(lower_const(&seen[0]), Some(0));
     assert_eq!(upper_key(&seen[0]), None, "no stable source to name");
@@ -604,7 +607,7 @@ fn a_list_coordinate_over_an_unnamed_source_has_a_floor_only() {
 #[test]
 fn a_lockstep_coordinate_is_below_the_first_sources_length() {
     let source = int_fn(
-        "lista<numerus> xs",
+        "lista<signatus> xs",
         "    itera ex xs cum xs apud [i] sit a cum b { n ← i }",
     );
     let seen = reads(&source, "i");
@@ -616,7 +619,7 @@ fn a_lockstep_coordinate_is_below_the_first_sources_length() {
 
 #[test]
 fn a_tensor_coordinate_is_bounded_per_axis_by_its_resolved_extent() {
-    let source = "functio f<magnitudo N, magnitudo M>(tensor<f32, [N, M]> t) → numerus {\n    varia numerus n ← 0\n    itera ex t apud [i, j] sit v { n ← i\n        n ← j }\n    redde n\n}";
+    let source = "functio f<magnitudo N, magnitudo M>(tensor<f32, [N, M]> t) → signatus {\n    varia signatus n ← 0\n    itera ex t apud [i, j] sit v { n ← i\n        n ← j }\n    redde n\n}";
     let (i, j) = (reads(source, "i"), reads(source, "j"));
     let (ki, si) = upper_key(&i[0]).expect("i bounded");
     let (kj, sj) = upper_key(&j[0]).expect("j bounded");
@@ -627,13 +630,13 @@ fn a_tensor_coordinate_is_bounded_per_axis_by_its_resolved_extent() {
 
 #[test]
 fn a_literal_extent_gives_a_literal_bound() {
-    let source = "functio f(tensor<f32, [4]> t) → numerus {\n    varia numerus n ← 0\n    itera ex t apud [i] sit v { n ← i }\n    redde n\n}";
+    let source = "functio f(tensor<f32, [4]> t) → signatus {\n    varia signatus n ← 0\n    itera ex t apud [i] sit v { n ← i }\n    redde n\n}";
     assert_eq!(reads(source, "i"), vec![Some(within(0, 3))]);
 }
 
 #[test]
 fn equal_extents_give_equal_bounds_and_unrelated_ones_do_not() {
-    let source = "functio f<magnitudo N, magnitudo K>(tensor<f32, [N]> t, tensor<f32, [N]> u, tensor<f32, [K]> w) → numerus {\n    varia numerus n ← 0\n    itera ex t apud [i] sit v { n ← i }\n    itera ex u apud [p] sit v { n ← p }\n    itera ex w apud [q] sit v { n ← q }\n    redde n\n}";
+    let source = "functio f<magnitudo N, magnitudo K>(tensor<f32, [N]> t, tensor<f32, [N]> u, tensor<f32, [K]> w) → signatus {\n    varia signatus n ← 0\n    itera ex t apud [i] sit v { n ← i }\n    itera ex u apud [p] sit v { n ← p }\n    itera ex w apud [q] sit v { n ← q }\n    redde n\n}";
     let key = |name| upper_key(&reads(source, name)[0]).expect("bounded").0;
     assert_eq!(key("i"), key("p"), "the same size parameter on two tensors");
     assert_ne!(key("i"), key("q"), "another parameter is another extent");
@@ -641,13 +644,13 @@ fn equal_extents_give_equal_bounds_and_unrelated_ones_do_not() {
 
 #[test]
 fn a_mismatched_coordinate_count_proves_nothing() {
-    let source = "functio f(tensor<f32, [4, 5]> t) → numerus {\n    varia numerus n ← 0\n    itera ex t apud [i] sit v { n ← i }\n    redde n\n}";
+    let source = "functio f(tensor<f32, [4, 5]> t) → signatus {\n    varia signatus n ← 0\n    itera ex t apud [i] sit v { n ← i }\n    redde n\n}";
     assert_eq!(reads_rejected(source, "i"), vec![None]);
 }
 
 #[test]
 fn a_reduction_coordinate_is_bounded_by_its_axis() {
-    let source = "functio f(tensor<f32, [6]> xs) → f32 {\n    redde reducta via summa ex xs apud [i] sit v {\n        sit numerus c ← i\n        redde v\n    }\n}";
+    let source = "functio f(tensor<f32, [6]> xs) → f32 {\n    redde reducta via summa ex xs apud [i] sit v {\n        sit signatus c ← i\n        redde v\n    }\n}";
     assert_eq!(reads(source, "i"), vec![Some(within(0, 5))]);
 }
 
@@ -655,7 +658,7 @@ fn a_reduction_coordinate_is_bounded_by_its_axis() {
 fn a_shifted_coordinate_is_not_proven_from_the_coordinate_alone() {
     // The c4-index-fault shape: `j` is in range of its axis, `j + shift` is not
     // known to be.
-    let source = "functio f<magnitudo M>(tensor<f32, [M]> t, numerus shift) → numerus {\n    varia numerus n ← 0\n    itera ex t apud [j] sit v {\n        sit numerus plain ← j\n        sit numerus moved ← j + shift\n        n ← plain\n        n ← moved\n    }\n    redde n\n}";
+    let source = "functio f<magnitudo M>(tensor<f32, [M]> t, signatus shift) → signatus {\n    varia signatus n ← 0\n    itera ex t apud [j] sit v {\n        sit signatus plain ← j\n        sit signatus moved ← j + shift\n        n ← plain\n        n ← moved\n    }\n    redde n\n}";
     let plain = reads(source, "plain");
     let moved = reads(source, "moved");
     assert!(upper_key(&plain[0]).is_some_and(|(key, _)| is_axis(&key)));
@@ -665,7 +668,7 @@ fn a_shifted_coordinate_is_not_proven_from_the_coordinate_alone() {
 // ── lets, declared types, extrema and remainder ──────────────────────────
 
 fn let_fn(params: &str, init: &str) -> String {
-    int_fn(params, &format!("    sit numerus m ← {init}\n    n ← m"))
+    int_fn(params, &format!("    sit signatus m ← {init}\n    n ← m"))
 }
 
 #[test]
@@ -686,18 +689,18 @@ fn a_ranged_cell_reads_inside_its_declared_range() {
 
 #[test]
 fn a_mutable_let_keeps_no_initializer_fact() {
-    let source = int_fn("numerus x", "    varia numerus m ← 4\n    n ← m");
+    let source = int_fn("signatus x", "    varia signatus m ← 4\n    n ← m");
     assert_eq!(reads(&source, "m"), vec![None]);
 }
 
 #[test]
 fn max_gives_only_a_lower_bound_and_min_only_an_upper_one() {
     assert_eq!(
-        reads(&let_fn("numerus x", "x ⊔ 0"), "m"),
+        reads(&let_fn("signatus x", "x ⊔ 0"), "m"),
         vec![Some(at_least(0))]
     );
     assert_eq!(
-        reads(&let_fn("numerus x", "x ⊓ 9"), "m"),
+        reads(&let_fn("signatus x", "x ⊓ 9"), "m"),
         vec![Some(at_most(9))]
     );
 }
@@ -705,7 +708,7 @@ fn max_gives_only_a_lower_bound_and_min_only_an_upper_one() {
 #[test]
 fn a_clamp_composes_both_bounds() {
     assert_eq!(
-        reads(&let_fn("numerus x", "(x ⊔ 0) ⊓ 9"), "m"),
+        reads(&let_fn("signatus x", "(x ⊔ 0) ⊓ 9"), "m"),
         vec![Some(within(0, 9))]
     );
 }
@@ -719,7 +722,7 @@ fn max_of_bounded_operands_is_bounded_above_by_the_larger_ceiling() {
 #[test]
 fn a_remainder_by_a_positive_constant_is_below_it() {
     assert_eq!(
-        reads(&let_fn("numerus x", "x % 8"), "m"),
+        reads(&let_fn("signatus x", "x % 8"), "m"),
         vec![Some(within(0, 7))]
     );
 }
@@ -727,12 +730,12 @@ fn a_remainder_by_a_positive_constant_is_below_it() {
 #[test]
 fn a_remainder_by_a_divisor_of_unknown_sign_proves_nothing() {
     assert_eq!(
-        reads(&let_fn("numerus x, numerus d", "x % d"), "m"),
+        reads(&let_fn("signatus x, signatus d", "x % d"), "m"),
         vec![None]
     );
     assert_eq!(
         reads(
-            &let_fn("numerus x, lista<numerus> s", "x % s.longitudo()"),
+            &let_fn("signatus x, lista<signatus> s", "x % s.longitudo()"),
             "m"
         ),
         vec![None],
@@ -743,8 +746,8 @@ fn a_remainder_by_a_divisor_of_unknown_sign_proves_nothing() {
 #[test]
 fn a_remainder_by_a_guarded_positive_divisor_is_below_the_divisor() {
     let source = int_fn(
-        "numerus x, numerus d",
-        "    si d ≽ 1 {\n        sit numerus m ← x % d\n        n ← m\n    }",
+        "signatus x, signatus d",
+        "    si d ≽ 1 {\n        sit signatus m ← x % d\n        n ← m\n    }",
     );
     let seen = reads(&source, "m");
     assert_eq!(lower_const(&seen[0]), Some(0));
@@ -757,7 +760,7 @@ fn a_remainder_by_a_guarded_positive_divisor_is_below_the_divisor() {
 #[test]
 fn a_size_parameter_copied_into_a_let_is_that_extent() {
     // `let i32 w ← W` makes `w` the extent `W`, both ways.
-    let source = "functio f<magnitudo W>(tensor<f32, [W]> t) → numerus {\n    varia numerus n ← 0\n    sit i32 w ← W\n    n ← w\n    redde n\n}";
+    let source = "functio f<magnitudo W>(tensor<f32, [W]> t) → signatus {\n    varia signatus n ← 0\n    sit i32 w ← W\n    n ← w\n    redde n\n}";
     let seen = reads(source, "w");
     let fact = seen[0].clone().expect("w holds the extent");
     let (lo, hi) = (fact.lo.expect("lo"), fact.hi.expect("hi"));
@@ -771,10 +774,10 @@ fn a_clamp_against_an_extent_proves_the_ceiling_only_when_the_extent_is_known_po
     // empty axis, so `< w` is not proven; guarded by `w ≽ 1` it is.
     let clamp = |guard: &str| {
         format!(
-            "functio f<magnitudo W>(tensor<f32, [W]> t, i32 x) → numerus {{\n    varia numerus n ← 0\n    sit i32 w ← W\n{guard}\n    redde n\n}}"
+            "functio f<magnitudo W>(tensor<f32, [W]> t, i32 x) → signatus {{\n    varia signatus n ← 0\n    sit i32 w ← W\n{guard}\n    redde n\n}}"
         )
     };
-    let unguarded = clamp("    sit numerus cx ← (x ⊔ 0) ⊓ ((w ⊔ 1) - 1)\n    n ← cx");
+    let unguarded = clamp("    sit signatus cx ← (x ⊔ 0) ⊓ ((w ⊔ 1) - 1)\n    n ← cx");
     let seen = reads(&unguarded, "cx");
     assert_eq!(
         lower_const(&seen[0]),
@@ -788,7 +791,7 @@ fn a_clamp_against_an_extent_proves_the_ceiling_only_when_the_extent_is_known_po
     );
 
     let guarded = clamp(
-        "    si w ≽ 1 {\n        sit numerus cx ← (x ⊔ 0) ⊓ ((w ⊔ 1) - 1)\n        n ← cx\n    }",
+        "    si w ≽ 1 {\n        sit signatus cx ← (x ⊔ 0) ⊓ ((w ⊔ 1) - 1)\n        n ← cx\n    }",
     );
     let seen = reads(&guarded, "cx");
     assert_eq!(lower_const(&seen[0]), Some(0));
@@ -873,7 +876,7 @@ fn finite_arithmetic_uses_loop_facts_and_seeds_immutable_intermediates() {
         let source = int_fn(
             "",
             &format!(
-                "    itera ab -3…2 sit x {{\n        itera ab -2…4 sit y {{\n            sit numerus m ← {init}\n            n ← m\n        }}\n    }}"
+                "    itera ab -3…2 sit x {{\n        itera ab -2…4 sit y {{\n            sit signatus m ← {init}\n            n ← m\n        }}\n    }}"
             ),
         );
         assert_eq!(reads(&source, "m"), vec![Some(expected)], "{init}");
@@ -885,7 +888,7 @@ fn finite_arithmetic_uses_loop_facts_and_seeds_immutable_intermediates() {
 #[test]
 fn a_length_read_does_not_end_facts_but_another_method_does() {
     let source = int_fn(
-        "varia lista<numerus> s, numerus x",
+        "varia lista<signatus> s, signatus x",
         "    si x ≺ s.longitudo() {\n        n ← x\n        n ← s.longitudo()\n        n ← x\n        s.appende(1)\n        n ← x\n    }",
     );
     let seen = reads(&source, "x");
@@ -906,7 +909,7 @@ fn unbounded_range_nested_inside_finite_loop_head_is_refused() {
         "itera ante take(0 ‥ ∞) sit i { nota i }",
     ] {
         let source = format!(
-            "functio take(intervallum<numerus> r) → numerus {{ redde 1 }}\nincipit {{\n    {head}\n}}"
+            "functio take(intervallum<signatus> r) → signatus {{ redde 1 }}\nincipit {{\n    {head}\n}}"
         );
         let result = crate::test_support::analyze_source_la(&source);
         assert!(result.is_err(), "{head} should reject");
@@ -929,7 +932,7 @@ fn never_guard_removes_only_a_nonrecovering_edge() {
     for (handler, expected) in [("", Some(at_least(0))), ("cape err { nota err }", None)] {
         let source = format!(
             "{declarations}
-             functio f(numerus boundary) → numerus ⇥ textus {{
+             functio f(signatus boundary) → signatus ⇥ textus {{
                  si boundary ≺ 0 {{ fail() }} {handler}
                  redde boundary
              }}",

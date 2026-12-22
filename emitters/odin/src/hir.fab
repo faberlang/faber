@@ -17,28 +17,28 @@ locale = "en"
 import from "norma:sexp"
 
 @ public
-const int TY_INT = 1
+const signed TY_INT = 1
 @ public
-const int TY_TEXT = 2
+const signed TY_TEXT = 2
 
 # A type ID indexes the type table assembled by main.fab; its entries are
 # S-expression node IDs. An out-of-range ID yields -1. Alias resolution follows
 # targets recursively when an alias has a target child; an alias with too few
 # children is returned as its own node. Invalid parsed targets yield -1.
 @ public
-fn type_node(list<int> type_nodes, int ty_id) → int {
+fn type_node(list<signed> type_nodes, signed ty_id) → signed {
     if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return -1
 
     return type_nodes[ty_id]
 }
 
-fn resolve_alias_node(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
-    let int nid ← type_node(type_nodes, ty_id)
+fn resolve_alias_node(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → signed {
+    let signed nid ← type_node(type_nodes, ty_id)
 
     if nid ≺ 0 then return -1
 
     if head_sym(tree, nid) ≡ "alias" {
-        let list<int> ks ← sexp.kids_of(tree, nid)
+        let list<signed> ks ← sexp.kids_of(tree, nid)
 
         if ks.length() ≽ 3 then return resolve_alias_node(tree, type_nodes, parse_int_atom(tree, ks[2]))
     }
@@ -50,7 +50,7 @@ fn resolve_alias_node(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
 # classify as scalar text but cannot be reduction accumulators; signed-bits and
 # unsigned-bits integer widths qualify for reduction but do not classify here.
 # i64 integers classify and are also reduction-eligible.
-fn is_i64_or_wide_int_width(sexp.Tree tree, int w) → bool {
+fn is_i64_or_wide_int_width(sexp.Tree tree, signed w) → bool {
     if sexp.is_symbol(tree, w) and sexp.text(tree, w) ≡ "i64" then return true
 
     let string wtag ← head_sym(tree, w)
@@ -58,12 +58,12 @@ fn is_i64_or_wide_int_width(sexp.Tree tree, int w) → bool {
 }
 
 @ public
-fn is_reduction_int_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
+fn is_reduction_int_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed nid ← resolve_alias_node(tree, type_nodes, ty_id)
 
     if nid ≺ 0 then return false
 
-    let list<int> ks ← sexp.kids_of(tree, nid)
+    let list<signed> ks ← sexp.kids_of(tree, nid)
     let string tag ← kids_head_sym(tree, ks)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 then return sexp.text(tree, ks[1]) ≡ "int"
@@ -81,12 +81,12 @@ fn is_reduction_int_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bo
 # for reductions; this classifier accepts only primitive int/string and sized
 # i64 integer types.
 @ public
-fn classify_type_code(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
-    let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
+fn classify_type_code(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → signed {
+    let signed nid ← resolve_alias_node(tree, type_nodes, ty_id)
 
     if nid ≺ 0 then return 0
 
-    let list<int> ks ← sexp.kids_of(tree, nid)
+    let list<signed> ks ← sexp.kids_of(tree, nid)
     let string tag ← kids_head_sym(tree, ks)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 {
@@ -110,12 +110,12 @@ fn classify_type_code(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
 # about the source construct, not internal S-expression tags: emitter.fab uses
 # them in structured refusals when scalar classification fails.
 @ public
-fn classify_type_refusal(sexp.Tree tree, list<int> type_nodes, int ty_id) → string {
-    let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
+fn classify_type_refusal(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → string {
+    let signed nid ← resolve_alias_node(tree, type_nodes, ty_id)
 
     if nid ≺ 0 then return "type outside the scalar subset"
 
-    let list<int> ks ← sexp.kids_of(tree, nid)
+    let list<signed> ks ← sexp.kids_of(tree, nid)
     let string tag ← kids_head_sym(tree, ks)
 
     if tag ≡ "ref" and ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "copy" {
@@ -146,14 +146,14 @@ fn item_construct_name(string ktag) → string {
 # Child IDs exclude the parent list head. Search only list children and return
 # the matching child's node ID, or -1 when absent.
 @ public
-fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
-    let list<int> ks ← sexp.kids_of(tree, parent_id)
+fn find_child_by_tag(sexp.Tree tree, signed parent_id, string tag) → signed {
+    let list<signed> ks ← sexp.kids_of(tree, parent_id)
 
     for range 1 ‥ ks.length() let i {
-        let int cid ← ks[i]
+        let signed cid ← ks[i]
 
         if sexp.is_list(tree, cid) {
-            let list<int> cks ← sexp.kids_of(tree, cid)
+            let list<signed> cks ← sexp.kids_of(tree, cid)
 
             if cks.length() ≻ 0 and sexp.is_symbol(tree, cks[0]) and sexp.text(tree, cks[0]) ≡ tag {
                 return cid
@@ -166,7 +166,7 @@ fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
 
 # Return the head symbol of a materialized child list, or empty text when its
 # head is absent or not a symbol; callers can reuse kids_of's result.
-fn kids_head_sym(sexp.Tree tree, list<int> ks) → string {
+fn kids_head_sym(sexp.Tree tree, list<signed> ks) → string {
     if ks.length() ≡ 0 then return ""
 
     if ¬sexp.is_symbol(tree, ks[0]) then return ""
@@ -175,10 +175,10 @@ fn kids_head_sym(sexp.Tree tree, list<int> ks) → string {
 }
 
 @ public
-fn head_sym(sexp.Tree tree, int id) → string {
+fn head_sym(sexp.Tree tree, signed id) → string {
     if ¬sexp.is_list(tree, id) then return ""
 
-    let list<int> kids ← sexp.kids_of(tree, id)
+    let list<signed> kids ← sexp.kids_of(tree, id)
 
     if kids.length() ≡ 0 then return ""
 
@@ -188,12 +188,12 @@ fn head_sym(sexp.Tree tree, int id) → string {
 }
 
 @ public
-fn is_nil(sexp.Tree tree, int id) → bool {
+fn is_nil(sexp.Tree tree, signed id) → bool {
     return sexp.is_symbol(tree, id) and sexp.text(tree, id) ≡ "#nil"
 }
 
 @ public
-fn is_true(sexp.Tree tree, int id) → bool {
+fn is_true(sexp.Tree tree, signed id) → bool {
     if ¬sexp.is_symbol(tree, id) then return false
 
     let string t ← sexp.text(tree, id)
@@ -201,8 +201,8 @@ fn is_true(sexp.Tree tree, int id) → bool {
 }
 
 @ public
-fn def_key(sexp.Tree tree, int id) → string {
-    let list<int> ks ← sexp.kids_of(tree, id)
+fn def_key(sexp.Tree tree, signed id) → string {
+    let list<signed> ks ← sexp.kids_of(tree, id)
 
     if ks.length() ≢ 3 then return ""
 
@@ -212,14 +212,14 @@ fn def_key(sexp.Tree tree, int id) → string {
 # HIR atoms are text in the S-expression tree. Invalid integer text uses the
 # explicit fallback (-1 here, zero for i128 below), avoiding unchecked parsing.
 @ public
-fn parse_int_atom(sexp.Tree tree, int id) → int {
+fn parse_int_atom(sexp.Tree tree, signed id) → signed {
     let string raw ← sexp.text(tree, id)
-    let int v ↤ raw ⊥ -1
+    let signed v ↤ raw ⊥ -1
     return v
 }
 
 @ public
-fn parse_i128_atom(sexp.Tree tree, int id) → i128 {
+fn parse_i128_atom(sexp.Tree tree, signed id) → i128 {
     let string raw ← sexp.text(tree, id)
     let i128 v ↤ raw ⊥ 0
     return v
@@ -228,10 +228,10 @@ fn parse_i128_atom(sexp.Tree tree, int id) → i128 {
 # Recursively inspect the module subtree for a `(family ...)` pattern before
 # emission; a non-list node cannot contain a matching pattern.
 @ public
-fn scan_family_pattern(sexp.Tree tree, int id) → bool {
+fn scan_family_pattern(sexp.Tree tree, signed id) → bool {
     if ¬sexp.is_list(tree, id) then return false
 
-    let list<int> ks ← sexp.kids_of(tree, id)
+    let list<signed> ks ← sexp.kids_of(tree, id)
 
     if ks.length() ≻ 0 and sexp.is_symbol(tree, ks[0]) and sexp.text(tree, ks[0]) ≡ "family" {
         return true
@@ -257,16 +257,16 @@ fn describe_primitive(string name) → string {
 }
 
 @ public
-fn describe_type_node(sexp.Tree tree, int nid) → string {
+fn describe_type_node(sexp.Tree tree, signed nid) → string {
     if nid ≺ 0 then return "type outside the scalar subset"
 
-    let list<int> ks ← sexp.kids_of(tree, nid)
+    let list<signed> ks ← sexp.kids_of(tree, nid)
     let string tag ← kids_head_sym(tree, ks)
 
     return describe_type_parts(tree, tag, ks)
 }
 
-fn describe_type_parts(sexp.Tree tree, string tag, list<int> ks) → string {
+fn describe_type_parts(sexp.Tree tree, string tag, list<signed> ks) → string {
     switch tag {
         case "primitive" {
             if ks.length() ≽ 2 then return describe_primitive(sexp.text(tree, ks[1]))

@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # A none test that guards the block narrows the value inside it.
-fn size(list<int> ∪ none xs) → int {
+fn size(list<signed> ∪ none xs) → signed {
     if xs ⊭ none then return xs.length()
 
     return 0

@@ -5,14 +5,14 @@ diagnostics = ["E1539"]
 +++ faber
 import from "norma:console"
 
-fn first_view(list<int, [4]> xs) → ref list<int, [4]> {
-    ref list<int, [4]> r ← xs
+fn first_view(list<signed, [4]> xs) → ref list<signed, [4]> {
+    ref list<signed, [4]> r ← xs
     return r
 }
 
 main {
-    mut list<int, [4]> buf ← [1, 2, 3, 4]
-    ref list<int, [4]> view ← first_view(buf)
+    mut list<signed, [4]> buf ← [1, 2, 3, 4]
+    ref list<signed, [4]> view ← first_view(buf)
     buf[1] ← 99
     console.out ⇇ "view=§\n"(view[1])
 }

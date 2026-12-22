@@ -15,8 +15,8 @@ diagnostics = ["E1974"]
 check_only = true
 
 +++ faber
-fn make_cb() arena → (int) → int {
-    return fn (int x) → int { return x }
+fn make_cb() arena → (signed) → signed {
+    return fn (signed x) → signed { return x }
 }
 
 main {}

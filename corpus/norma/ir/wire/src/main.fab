@@ -68,22 +68,22 @@ main {
 
     do {
         wire.expect_tag(native_hir, native_hir.root, "artifact")
-        let int header ← wire.child(native_hir, native_hir.root, 1)
+        let signed header ← wire.child(native_hir, native_hir.root, 1)
         wire.expect_tag(native_hir, header, "header")
         assert wire.integer(native_hir, wire.child(native_hir, header, 1), false) ≡ "161"
         assert wire.integer(native_hir, wire.child(native_hir, header, 2), false) ≡ "2274128918431553436"
-        let int interner ← wire.child(native_hir, native_hir.root, 3)
+        let signed interner ← wire.child(native_hir, native_hir.root, 3)
         wire.expect_tag(native_hir, interner, "interner")
         assert wire.string_atom(native_hir, wire.child(native_hir, interner, 1)) ≡ "Salve, Munde!"
 
         wire.expect_tag(native_kir, native_kir.root, "kir")
-        let int document ← wire.child(native_kir, native_kir.root, 1)
+        let signed document ← wire.child(native_kir, native_kir.root, 1)
         wire.expect_tag(native_kir, document, "object")
-        let int schema ← wire.string_field(native_kir, document, 1, "schema", 8)
+        let signed schema ← wire.string_field(native_kir, document, 1, "schema", 8)
         wire.expect_tag(native_kir, schema, "number")
         assert wire.unsigned_bits(native_kir, wire.child(native_kir, schema, 1)) ≡ "1"
-        let int program ← wire.string_field(native_kir, document, 1, "program", 8)
-        let int name ← wire.string_field(native_kir, program, 1, "name", 16)
+        let signed program ← wire.string_field(native_kir, document, 1, "program", 8)
+        let signed name ← wire.string_field(native_kir, program, 1, "name", 16)
         wire.expect_tag(native_kir, name, "string")
         assert wire.string_atom(native_kir, wire.child(native_kir, name, 1)) ≡ "t"
     }
@@ -124,17 +124,17 @@ main {
 
     do {
         assert wire.arity(emitted, emitted.root) ≡ 6
-        let int signed ← wire.child(emitted, emitted.root, 1)
+        let signed signed ← wire.child(emitted, emitted.root, 1)
         assert wire.signed_decimal_string(emitted, wire.child(emitted, signed, 1)) ≡ "-170141183460469231731687303715884105728"
-        let int str_node ← wire.child(emitted, emitted.root, 2)
+        let signed str_node ← wire.child(emitted, emitted.root, 2)
         let string decoded ← wire.string_atom(emitted, wire.child(emitted, str_node, 1))
         let list<b8> raw ← decoded ↦ list<b8>
         assert raw.length() ≡ 4
-        assert ((raw[0] ↦ u8) ↦ int) ≡ 195 and ((raw[1] ↦ u8) ↦ int) ≡ 169
-        assert ((raw[2] ↦ u8) ↦ int) ≡ 10 and ((raw[3] ↦ u8) ↦ int) ≡ 1
-        let int negative_zero ← wire.child(emitted, emitted.root, 3)
-        let int payload ← wire.child(emitted, emitted.root, 4)
-        let int max_bits ← wire.child(emitted, emitted.root, 5)
+        assert ((raw[0] ↦ u8) ↦ signed) ≡ 195 and ((raw[1] ↦ u8) ↦ signed) ≡ 169
+        assert ((raw[2] ↦ u8) ↦ signed) ≡ 10 and ((raw[3] ↦ u8) ↦ signed) ≡ 1
+        let signed negative_zero ← wire.child(emitted, emitted.root, 3)
+        let signed payload ← wire.child(emitted, emitted.root, 4)
+        let signed max_bits ← wire.child(emitted, emitted.root, 5)
         assert wire.unsigned_bits(emitted, wire.child(emitted, negative_zero, 1)) ≡ "9223372036854775808"
         assert wire.unsigned_bits(emitted, wire.child(emitted, payload, 1)) ≡ "9221120237041095220"
         assert wire.unsigned_bits(emitted, wire.child(emitted, max_bits, 1)) ≡ "18446744073709551615"
@@ -149,7 +149,7 @@ main {
         assert wire.json_number(numbers, wire.child(numbers, numbers.root, 2), 20) ≡ "10.25"
         assert wire.json_number(numbers, wire.child(numbers, numbers.root, 3), 20) ≡ "-0.0e+10"
         assert wire.json_number(numbers, wire.child(numbers, numbers.root, 4), 20) ≡ "1E-2"
-        mut int refused ← 0
+        mut signed refused ← 0
 
         for range 5 ‥ 10 let i {
             do { wire.json_number(numbers, wire.child(numbers, numbers.root, i), 20) }
@@ -224,7 +224,7 @@ main {
 
     # Duplicate/missing fields, out-of-range handles, forged arena, and budgets.
     let sexp.Tree dup_fields ← parse_hir_ok("((a 1) (a 2))", limits, "duplicate field parse failed")
-    mut int wire_rejects ← 0
+    mut signed wire_rejects ← 0
 
     do { wire.field(dup_fields, dup_fields.root, "a", 2) } catch err { wire_rejects ← wire_rejects + 1 }
 
@@ -241,7 +241,7 @@ main {
     assert wire_rejects ≡ 5
 
     let sexp.Limits tight ← sexp.Limits { bytes = 5, nodes = 3, children = 2, atom_bytes = 1, depth = 1 }
-    mut int parse_rejects ← 0
+    mut signed parse_rejects ← 0
 
     do { wire.parse_hir("(a b )" ↦ list<b8>, tight) } catch err { parse_rejects ← parse_rejects + 1 }
 
@@ -277,20 +277,20 @@ main {
     do {
         assert wire.integer(quoted_tree, wire.child(quoted_tree, quoted_tree.root, 1), false) ≡ "1"
         assert wire.arity(h, h.root) ≡ 2
-        let int a ← wire.field(h, h.root, "a", 2)
+        let signed a ← wire.field(h, h.root, "a", 2)
         wire.node(h, a)
         assert wire.symbol(h, a) ≡ "+1"
         assert wire.integer(h, a, true) ≡ "+1"
-        let int bits ← wire.field(h, h.root, "bits", 2)
+        let signed bits ← wire.field(h, h.root, "bits", 2)
         wire.expect_arity(h, bits, 2)
         wire.expect_tag(h, bits, "f64-bits")
         assert wire.float_bits(h, bits) ≡ "9223372036854775808"
-        let int n ← wire.string_field(k, k.root, 1, "n", 2)
-        let int value ← wire.child(k, n, 1)
+        let signed n ← wire.string_field(k, k.root, 1, "n", 2)
+        let signed value ← wire.child(k, n, 1)
         assert wire.string_atom(k, value) ≡ "-42"
         assert wire.decimal_string(k, value, 3) ≡ "-42"
         assert wire.signed_decimal_string(k, value) ≡ "-42"
-        let int b ← wire.string_field(k, k.root, 1, "bits", 2)
+        let signed b ← wire.string_field(k, k.root, 1, "bits", 2)
         assert wire.unsigned_bits(k, wire.child(k, b, 1)) ≡ "18446744073709551615"
         assert wire.symbol(bounded_tree, wire.child(bounded_tree, bounded_tree.root, 0)) ≡ "a"
         assert wire.symbol(profile_tree, wire.child(profile_tree, profile_tree.root, 0)) ≡ "b"

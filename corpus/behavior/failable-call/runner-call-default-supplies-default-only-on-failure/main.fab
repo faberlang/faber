@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio dimidium(numerus n) → numerus ⇥ textus {
+functio dimidium(signatus n) → signatus ⇥ textus {
     si n % 2 ≢ 0 {
         iace "impar"
     }
@@ -16,14 +16,14 @@ functio dimidium(numerus n) → numerus ⇥ textus {
     redde n / 2
 }
 
-functio subsidium() → numerus {
+functio subsidium() → signatus {
     console.out ⇇ "§\n"("subsidium")
     redde -1
 }
 
 incipit {
-    sit numerus a ← dimidium(8) ⊥ subsidium()
-    sit numerus b ← dimidium(7) ⊥ subsidium()
+    sit signatus a ← dimidium(8) ⊥ subsidium()
+    sit signatus b ← dimidium(7) ⊥ subsidium()
     console.out ⇇ "§ §\n"(a, b)
 }
 

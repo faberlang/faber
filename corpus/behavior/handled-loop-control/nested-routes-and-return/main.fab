@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn choose(bool early) → int {
+fn choose(bool early) → signed {
     do {
         if early {
             return 7
@@ -20,7 +20,7 @@ fn choose(bool early) → int {
     return 3
 }
 
-fn reduction(bool fail) → int ⇥ string {
+fn reduction(bool fail) → signed ⇥ string {
     if fail {
         throw "bad"
     }

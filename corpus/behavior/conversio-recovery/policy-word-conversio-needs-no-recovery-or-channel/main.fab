@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio narrow(numerus x, d64 d) → modulus<u8> {
+functio narrow(signatus x, d64 d) → modulus<u8> {
     sit modulus<u8> a ← x ↦ modulus<u8>
     sit saturatus<u8> b ← x ↦ saturatus<u8>
     sit modulus<u8> c ← b ↦ modulus<u8>

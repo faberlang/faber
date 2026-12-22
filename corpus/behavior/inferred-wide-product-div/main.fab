@@ -10,24 +10,24 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn product_div(int a, int b, int c) → int {
+fn product_div(signed a, signed b, signed c) → signed {
     return (a * b * c) / a / b
 }
 
-fn traced(int value) → int {
+fn traced(signed value) → signed {
     console.out ⇇ "§\n"(value)
     return value
 }
 
-fn ordered(int a, int b, int c) → int {
+fn ordered(signed a, signed b, signed c) → signed {
     return (traced(a) * traced(b) * traced(c)) / traced(a) / traced(b)
 }
 
-fn wide_return(int a, int b, int c) → i128 {
+fn wide_return(signed a, signed b, signed c) → i128 {
     return (a * b * c) / a
 }
 
-fn convert_product(int a, int b, int c) → i32 {
+fn convert_product(signed a, signed b, signed c) → i32 {
     return (a * b * c) ↦ i32 ⊥ 7
 }
 

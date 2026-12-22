@@ -9,11 +9,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # `is int` over a nullable element counts the present ones.
-fn present(list<int ∪ none> values) → int {
-    mut int count ← 0
+fn present(list<signed ∪ none> values) → signed {
+    mut signed count ← 0
 
     for from values let value {
-        if value ⊨ int {
+        if value ⊨ signed {
             count ← count + 1
         }
     }

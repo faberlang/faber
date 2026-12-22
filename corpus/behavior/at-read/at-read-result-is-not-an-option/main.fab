@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-functio f(lista<numerus> xs) → textus {
+functio f(lista<signatus> xs) → textus {
     redde xs.apud(1) ⊥ 0
 }

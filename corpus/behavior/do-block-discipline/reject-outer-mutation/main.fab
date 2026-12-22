@@ -3,4 +3,4 @@ locale = "la"
 diagnostics = ["E0988"]
 
 +++ faber
-incipit { varia numerus x ← 1 fac immutata { x ↑ } }
+incipit { varia signatus x ← 1 fac immutata { x ↑ } }

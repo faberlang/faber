@@ -52,17 +52,17 @@ one is expected.
 +++ faber
 import from "norma:console"
 
-fn add_one(int x) pure → int {
+fn add_one(signed x) pure → signed {
     return x + 1
 }
 
-fn apply((int) capture → int f, int v) → int {
+fn apply((signed) capture → signed f, signed v) → signed {
     return f(v)
 }
 
 main {
-    let int base ← 10
-    let (int) capture → int f ← fn (int x) capture → int ∴ x + base
+    let signed base ← 10
+    let (signed) capture → signed f ← fn (signed x) capture → signed ∴ x + base
     console.out ⇇ "§\n"(f(32))
     console.out ⇇ "§\n"(apply(f, 9))
     console.out ⇇ "§\n"(apply(add_one, 9))

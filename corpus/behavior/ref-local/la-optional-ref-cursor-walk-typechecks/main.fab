@@ -12,11 +12,11 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 genus Nodus {
-    varia numerus valor
+    varia signatus valor
     varia Nodus proximus sponte
 }
 
-functio ultimus(Nodus caput) → numerus {
+functio ultimus(Nodus caput) → signatus {
     de Nodus ∪ nihil cursus ← caput
 
     itera ∞ donec cursus ⊨ nihil {

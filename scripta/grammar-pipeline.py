@@ -1086,10 +1086,10 @@ def mark_template(
     def mark_inline(body: str) -> str:
         # Only type positions in declarations, not identifiers or Latin type
         # mentions in prose. Mark these before the keyword pass preserves holes.
-        if "numerus" in inline_keys:
+        if "signatus" in inline_keys:
             body = re.sub(
-                r"\b(fixum|sit|varia|columna)\s+(numerus)\b(?=\s+[A-Za-z_])",
-                lambda m: m.group(1) + " §{numerus}",
+                r"\b(fixum|sit|varia|columna)\s+(signatus)\b(?=\s+[A-Za-z_])",
+                lambda m: m.group(1) + " §{signatus}",
                 body,
             )
         return mark_inline_keyword_holes(body, keys)
@@ -1180,7 +1180,7 @@ def render_with_glossary(
     path: str = "",
     locale: str | None = None,
 ) -> str:
-    inline_types = {"numerus"} if locale else set()
+    inline_types = {"signatus"} if locale else set()
     surfaces = dict(glossary)
     if locale:
         pack_path = RADIX / "locale" / locale / "pack.toml"

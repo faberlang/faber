@@ -22,10 +22,10 @@ functio i(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
     redde a % 2.0
 }
 
-functio j(tensor<numerus, [4]> a) → tensor<numerus, [4]> {
+functio j(tensor<signatus, [4]> a) → tensor<signatus, [4]> {
     redde a / 3
 }
 
-functio k(tensor<numerus, [4]> a) → tensor<u8, [4]> {
+functio k(tensor<signatus, [4]> a) → tensor<u8, [4]> {
     redde a % 3
 }

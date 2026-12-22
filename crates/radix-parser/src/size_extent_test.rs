@@ -60,7 +60,7 @@ fn spelled_lift_extent_parses_as_lift_shape() {
 
 #[test]
 fn spelled_lift_inference_hole_parses_distinctly() {
-    let result = parse_source("mut list<int, size _> xs ← empty");
+    let result = parse_source("mut list<signed, size _> xs ← empty");
     assert!(result.success(), "{:?}", result.errors);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(decl) = &program.statements[0].kind else {

@@ -50,7 +50,7 @@ import from "norma:console"
 #   3), then the failing loop's throw at i = 0 exits the loop and the
 #   handler fires once.
 
-fn divisio(int a, int b) → int ⇥ string {
+fn divisio(signed a, signed b) → signed ⇥ string {
     if b ≡ 0 {
         throw "per nihil"
     }

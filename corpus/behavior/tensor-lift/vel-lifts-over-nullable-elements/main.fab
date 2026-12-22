@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio g(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> {
+functio g(tensor<signatus ∪ nihil, [2]> a) → tensor<signatus, [2]> {
     redde a vel singula 0
 }

@@ -17,7 +17,7 @@ main {
     let lib.Divisor ok ← lib.make(25)
 
     do {
-        let int r ← ok.reciprocal()
+        let signed r ← ok.reciprocal()
         console.out ⇇ "§\n"(r)
     }
     catch err {
@@ -27,7 +27,7 @@ main {
     let lib.Divisor bad ← lib.make(0)
 
     do {
-        let int r2 ← bad.reciprocal()
+        let signed r2 ← bad.reciprocal()
         console.out ⇇ "§\n"(r2)
     }
     catch err {

@@ -8,8 +8,8 @@ check_only = true
 +++ faber test
 probandum "floor division and remainder round toward negative infinity (ruling 14)" {
     proba "-7 by 2" {
-        varia numerus a ← -7
-        varia numerus b ← 2
+        varia signatus a ← -7
+        varia signatus b ← 2
         adfirma a / b ≡ -4
         adfirma a % b ≡ 1
     }

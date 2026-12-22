@@ -10,12 +10,12 @@ genus G {
     sit textus signum
 }
 
-functio f(G g) → numerus {
+functio f(G g) → signatus {
     si g.nomen ⊨ nihil {
         redde 0
     }
 
-    sit numerus n ← g.signum.longitudo()
+    sit signatus n ← g.signum.longitudo()
 
     redde g.nomen.longitudo() + n
 }

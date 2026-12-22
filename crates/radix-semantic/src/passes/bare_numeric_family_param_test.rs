@@ -37,7 +37,7 @@ fn analyze_en(source: &str) -> Vec<SemanticError> {
 #[test]
 fn latin_bare_family_keywords_warn_and_marked_names_do_not() {
     let source = r#"
-functio nuda<fractus, signatus, insignatus, bits, decimalis, verbum, pagina>() → numerus {
+functio nuda<fractus, signatus, insignatus, bits, decimalis, verbum, pagina>() → signatus {
     redde 1
 }
 

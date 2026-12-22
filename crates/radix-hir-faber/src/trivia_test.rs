@@ -62,7 +62,8 @@ impl KeywordSurface for TestSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(radix_types::Primitive::String) => "textus",
-            TypeBindingKind::Primitive(radix_types::Primitive::Int) => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
+            TypeBindingKind::Primitive(radix_types::Primitive::Int) => "signatus",
             // The tensor-family kinds must not be swallowed silently by the
             // catch-all: keep the Latin emit behavior for leaf tests.
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Tensor) => "tensor",
@@ -247,7 +248,7 @@ fn emits_awaited_name_hole_with_its_await_arrow() {
         .expect("emission should succeed")
         .code;
     assert!(
-        output.contains("sit numerus ? ↢ 7"),
+        output.contains("sit signatus ? ↢ 7"),
         "the awaited discard must re-emit as a typed name hole: {output}"
     );
 }
@@ -307,11 +308,11 @@ fn emits_await_wrapped_name_hole_without_duplicating_keyword() {
         .expect("emission should succeed")
         .code;
     assert!(
-        output.contains("sit numerus ? ↢ 7\n"),
+        output.contains("sit signatus ? ↢ 7\n"),
         "assignment discard must not duplicate exspecta: {output}"
     );
     assert!(
-        output.contains("sit numerus ? ← exspecta 8\n"),
+        output.contains("sit signatus ? ← exspecta 8\n"),
         "arrow discard must not duplicate exspecta: {output}"
     );
 }

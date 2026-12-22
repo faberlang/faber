@@ -43,7 +43,7 @@ import from "norma:console"
 #   7, 11, 7
 
 class In {
-    mut int v
+    mut signed v
 }
 
 class Out {

@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [1, 2, 3]
-    console.out ⇇ "§\n"(xs.reduce(fn (int acc, int x) ∴ acc + x, 0))
-    console.out ⇇ "§\n"(xs.cumulate(fn (int acc, int x) ∴ acc + x, 0))
-    console.out ⇇ "§\n"(xs.reduce(fn (int acc, int x) ∴ acc - x, 10))
-    let list<int> empty ← []
-    console.out ⇇ "§\n"(empty.reduce(fn (int acc, int x) ∴ acc + x, 7))
-    console.out ⇇ "§\n"(empty.cumulate(fn (int acc, int x) ∴ acc + x, 7))
+    let list<signed> xs ← [1, 2, 3]
+    console.out ⇇ "§\n"(xs.reduce(fn (signed acc, signed x) ∴ acc + x, 0))
+    console.out ⇇ "§\n"(xs.cumulate(fn (signed acc, signed x) ∴ acc + x, 0))
+    console.out ⇇ "§\n"(xs.reduce(fn (signed acc, signed x) ∴ acc - x, 10))
+    let list<signed> empty ← []
+    console.out ⇇ "§\n"(empty.reduce(fn (signed acc, signed x) ∴ acc + x, 7))
+    console.out ⇇ "§\n"(empty.cumulate(fn (signed acc, signed x) ∴ acc + x, 7))
 }
 
 +++ text stdout

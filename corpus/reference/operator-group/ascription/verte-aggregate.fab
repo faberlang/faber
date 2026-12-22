@@ -50,13 +50,13 @@ import from "norma:console"
 class Civis {
     mut string nomen
     mut string regio = "Roma"
-    mut int aetas optional
+    mut signed aetas optional
 }
 
 main {
     let Civis civis ← Civis { nomen = "Livia" }
-    let list<int> numeri ← [1, 2, 3] ∷ list<int>
-    let map<string, int> puncta ← { "alpha": 10, "beta": 20 }
+    let list<signed> numeri ← [1, 2, 3] ∷ list<signed>
+    let map<string, signed> puncta ← { "alpha": 10, "beta": 20 }
     console.out ⇇ "§\n"(civis.nomen)
     console.out ⇇ "§\n"(civis.regio)
     console.out ⇇ "§\n"(civis.aetas coalesce 0)

@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 import from "./types"
 
-fn ci_int_to_le_bytes(u64 x, int n) → list<u8> {
+fn ci_int_to_le_bytes(u64 x, signed n) → list<u8> {
     mut list<u8> out ← []
     mut u64 v ← x
 
@@ -16,10 +16,10 @@ fn ci_int_to_le_bytes(u64 x, int n) → list<u8> {
     return out
 }
 
-fn ci_int_to_be_bytes(u64 x, int n) → list<u8> {
+fn ci_int_to_be_bytes(u64 x, signed n) → list<u8> {
     let list<u8> le ← ci_int_to_le_bytes(x, n)
     mut list<u8> out ← []
-    mut int i ← n - 1
+    mut signed i ← n - 1
 
     for ∞ while i ≽ 0 {
         out.append(le[i])
@@ -42,32 +42,32 @@ fn ci_str_bytes(string s) → list<u8> {
 
 fn ci_str_chars(string s) → list<u32> {
     let list<b8> bs ↤ s
-    let int n ← bs.length()
+    let signed n ← bs.length()
     mut list<u32> out ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
-        let int b0 ↤ bs[i] ↦ u8
+        let signed b0 ↤ bs[i] ↦ u8
 
         if b0 ≺ 0x80 {
             out.append(b0 ↦ wrapping<u32>)
             i ← i + 1
         }
         elif b0 ≺ 0xe0 and i + 1 ≺ n {
-            let int b1 ↤ bs[i + 1] ↦ u8
+            let signed b1 ↤ bs[i + 1] ↦ u8
             out.append(((b0 % 32) * 64 + (b1 % 64)) ↦ wrapping<u32>)
             i ← i + 2
         }
         elif b0 ≺ 0xf0 and i + 2 ≺ n {
-            let int b1 ↤ bs[i + 1] ↦ u8
-            let int b2 ↤ bs[i + 2] ↦ u8
+            let signed b1 ↤ bs[i + 1] ↦ u8
+            let signed b2 ↤ bs[i + 2] ↦ u8
             out.append(((b0 % 16) * 4096 + (b1 % 64) * 64 + (b2 % 64)) ↦ wrapping<u32>)
             i ← i + 3
         }
         elif i + 3 ≺ n {
-            let int b1 ↤ bs[i + 1] ↦ u8
-            let int b2 ↤ bs[i + 2] ↦ u8
-            let int b3 ↤ bs[i + 3] ↦ u8
+            let signed b1 ↤ bs[i + 1] ↦ u8
+            let signed b2 ↤ bs[i + 2] ↦ u8
+            let signed b3 ↤ bs[i + 3] ↦ u8
             out.append(((b0 % 8) * 262144 + (b1 % 64) * 4096 + (b2 % 64) * 64 + (b3 % 64)) ↦ wrapping<u32>)
             i ← i + 4
         }
@@ -230,8 +230,8 @@ fn push_fixed16(mut list<u8> out, list<u8> l_name) → void {
     t12 ← n
     t18 ← n
 
-    for exclusive (l_name.take((t18) ↦ int ⊥ 0) ⊥ []).length() let cfs_i7 {
-        buf[cfs_i7] ← (l_name.take((t18) ↦ int ⊥ 0) ⊥ [])[cfs_i7]
+    for exclusive (l_name.take((t18) ↦ signed ⊥ 0) ⊥ []).length() let cfs_i7 {
+        buf[cfs_i7] ← (l_name.take((t18) ↦ signed ⊥ 0) ⊥ [])[cfs_i7]
     }
 
     t21 ← buf
@@ -263,9 +263,9 @@ fn pad_to(mut list<u8> out, u64 l_target) → void {
 
     t10 ← l_target
 
-    for ∞ while out.length() ≻ ((t10) ↦ int ⊥ 0) and out.length() ≻ 0 { let _ ? ← out.remove_last() }
+    for ∞ while out.length() ≻ ((t10) ↦ signed ⊥ 0) and out.length() ≻ 0 { let _ ? ← out.remove_last() }
 
-    for ∞ while out.length() ≺ ((t10) ↦ int ⊥ 0) { out.append(0) }
+    for ∞ while out.length() ≺ ((t10) ↦ signed ⊥ 0) { out.append(0) }
 
     return
 }
@@ -315,7 +315,7 @@ fn push_u16(mut list<u8> out, u16 v) → void {
 fn emit_arm64_object(types.MachOInput input) → list<u8> {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut list<u8> t0 ← []
     mut bool has_const ← false
     mut bool t3 ← false
@@ -602,7 +602,7 @@ fn emit_arm64_object(types.MachOInput input) → list<u8> {
 
     for ∞ {
         for ∞ {
-            mut int __it_idx_1 ← 0
+            mut signed __it_idx_1 ← 0
 
             for ∞ {
                 if __it_idx_1 ≺ (input.symbols).length() {
@@ -641,7 +641,7 @@ fn emit_arm64_object(types.MachOInput input) → list<u8> {
                         if bm_v_62 ≢ null { bm_vals_62.append(bm_v_62) }
                     }
 
-                    mut int __it_idx_3 ← 0
+                    mut signed __it_idx_3 ← 0
 
                     for ∞ {
                         if __it_idx_3 ≺ (bm_vals_62).length() {
@@ -672,7 +672,7 @@ fn emit_arm64_object(types.MachOInput input) → list<u8> {
 
                     for ∞ {
                         t554 ← true
-                        mut int __it_idx_5 ← 0
+                        mut signed __it_idx_5 ← 0
 
                         for ∞ {
                             if __it_idx_5 ≺ (input.text_relocs).length() {
@@ -723,11 +723,11 @@ fn emit_arm64_object(types.MachOInput input) → list<u8> {
                                 for ∞ {
                                     t556 ← false
                                     t112 ← local_syms
-                                    mut int __it_idx_7 ← 0
+                                    mut signed __it_idx_7 ← 0
                                     t553 ← true
                                     t555 ← false
                                     t114 ← ext_syms
-                                    mut int __it_idx_8 ← 0
+                                    mut signed __it_idx_8 ← 0
                                     t553 ← false
                                     mut _ iter_ch_110 ← copy t112
 
@@ -735,7 +735,7 @@ fn emit_arm64_object(types.MachOInput input) → list<u8> {
                                         iter_ch_110.append(iter_cel_110)
                                     }
 
-                                    mut int iter_idx_110 ← 0
+                                    mut signed iter_idx_110 ← 0
                                     t553 ← false
 
                                     for ∞ {
@@ -819,7 +819,7 @@ fn emit_arm64_object(types.MachOInput input) → list<u8> {
 
                                     t554 ← false
                                     t151 ← undef_names
-                                    mut int __it_idx_10 ← 0
+                                    mut signed __it_idx_10 ← 0
 
                                     for ∞ {
                                         for ∞ {
@@ -1085,7 +1085,7 @@ fn emit_arm64_object(types.MachOInput input) → list<u8> {
                                         t458 ← reloff
                                         t457 ← (t458) ↦ wrapping<u64>
                                         pad_to(mut out, t457)
-                                        mut int __it_idx_12 ← 0
+                                        mut signed __it_idx_12 ← 0
 
                                         for ∞ {
                                             if __it_idx_12 ≺ (input.text_relocs).length() {
@@ -1134,7 +1134,7 @@ fn emit_arm64_object(types.MachOInput input) → list<u8> {
                                     t500 ← symoff
                                     t499 ← (t500) ↦ wrapping<u64>
                                     pad_to(mut out, t499)
-                                    mut int __it_idx_14 ← 0
+                                    mut signed __it_idx_14 ← 0
 
                                     for ∞ {
                                         if __it_idx_14 ≺ (nlist).length() {

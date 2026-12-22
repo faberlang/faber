@@ -51,19 +51,19 @@ locale = "en"
 +++ faber
 @ public
 class Handle {
-    mut int index
+    mut signed index
 }
 
 @ public
 class Store {
-    mut list<int> items
+    mut list<signed> items
 
-    fn at(ref Handle handle, int fallback) → int {
+    fn at(ref Handle handle, signed fallback) → signed {
         if handle.index ≽ self.items.length() then return fallback
         return self.items[handle.index]
     }
 
-    fn first() → int {
+    fn first() → signed {
         return self.at(Handle {index = 0}, -1)
     }
 }
@@ -181,7 +181,7 @@ fn green_channel(ref math.Color c) → f64 {
 }
 
 @ public
-fn greet_len(ref string text) → int {
+fn greet_len(ref string text) → signed {
     return text.length()
 }
 "#,

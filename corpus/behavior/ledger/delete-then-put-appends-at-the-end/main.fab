@@ -11,7 +11,7 @@ import from "norma:console"
 # Deleting a key removes its entry; putting the key back appends it at the
 # end, so iteration shows the re-inserted key last.
 main {
-    mut ledger<string, int> x ← { "b": 2, "a": 1, "c": 3 }
+    mut ledger<string, signed> x ← { "b": 2, "a": 1, "c": 3 }
     x.delete("b")
     x.put("b", 7)
 

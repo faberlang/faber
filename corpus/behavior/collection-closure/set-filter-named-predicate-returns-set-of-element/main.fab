@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio keep(numerus n) → bivalens {
+functio keep(signatus n) → bivalens {
     redde n ≻ 2
 }
 
-functio large(copia<numerus> s) → copia<numerus> {
+functio large(copia<signatus> s) → copia<signatus> {
     redde s.filtrata(keep)
 }

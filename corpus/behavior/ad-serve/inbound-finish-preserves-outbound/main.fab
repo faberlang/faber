@@ -11,7 +11,7 @@ numbers = "@demo/numbers"
 import from "norma:console"
 
 @ answer 'numbers:stream'
-fn numbers() generator → int {
+fn numbers() generator → signed {
     console.out ⇇ "started\n"
     yield 1
     console.out ⇇ "resumed\n"
@@ -20,8 +20,8 @@ fn numbers() generator → int {
 
 main {
     let channel s ← open 'numbers:stream'
-    let receive<int> incoming ← s.receive<int>()
-    let send<int> outgoing ← s.send<int>()
+    let receive<signed> incoming ← s.receive<signed>()
+    let send<signed> outgoing ← s.send<signed>()
     let status finished ← incoming.finish()
     assert finished ≡ status.cancel
     assert incoming.finish() ≡ status.cancel

@@ -16,13 +16,13 @@ fn pick(tf32[3] xs) → f32 ∪ none {
 }
 
 main {
-    let list<int, [0 … 3]> pair ← [1, 2]
+    let list<signed, [0 … 3]> pair ← [1, 2]
     console.print("§"(pair))
-    let list<int ∪ none> xs ← [null, 7]
-    let int ∪ none seven ← xs.find(fn (int ∪ none x) → bool ∴ x ≢ null)
+    let list<signed ∪ none> xs ← [null, 7]
+    let signed ∪ none seven ← xs.find(fn (signed ∪ none x) → bool ∴ x ≢ null)
     console.print("§"(seven))
-    mut list<int> joined ← [1, 2]
-    let list<int> tail ← [3, 4, 5]
+    mut list<signed> joined ← [1, 2]
+    let list<signed> tail ← [3, 4, 5]
     joined.extend(tail)
     console.print("§"(joined))
 }

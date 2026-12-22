@@ -35,11 +35,11 @@ fn id_copy(copy tf32[2, 2] a) → tf32[2, 2] {
     return a
 }
 
-fn list_first(ref list<int> selected, ref list<int> ignored) → ref list<int> {
+fn list_first(ref list<signed> selected, ref list<signed> ignored) → ref list<signed> {
     return selected
 }
 
-fn list_rebound(ref list<int> selected, ref list<int> ignored) → ref list<int> {
+fn list_rebound(ref list<signed> selected, ref list<signed> ignored) → ref list<signed> {
     selected ← ignored
     return selected
 }
@@ -56,7 +56,7 @@ fn cg_alias_vector(ref list<f32> source) → list<f32> {
     return source
 }
 
-fn mut_list_read(mut list<int> target, list<int> view) → void {
+fn mut_list_read(mut list<signed> target, list<signed> view) → void {
     target.append(9)
     print view.length()
 }
@@ -291,7 +291,7 @@ fn call_result_alias_chains_through_a_bind_alias() {
 #[test]
 fn returned_list_alias_is_limited_to_the_parameter_that_is_returned() {
     let found = errors(
-        "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_first(xs, ys)\n    mut_list_read(mut ys, result)",
+        "    mut list<signed> xs ← [1]\n    mut list<signed> ys ← [2]\n    let ref list<signed> result ← list_first(xs, ys)\n    mut_list_read(mut ys, result)",
     );
     assert!(
         found.is_empty(),
@@ -302,7 +302,7 @@ fn returned_list_alias_is_limited_to_the_parameter_that_is_returned() {
 #[test]
 fn returned_list_still_conflicts_with_its_actual_source() {
     assert_rejects(
-        "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_first(xs, ys)\n    mut_list_read(mut xs, result)",
+        "    mut list<signed> xs ← [1]\n    mut list<signed> ys ← [2]\n    let ref list<signed> result ← list_first(xs, ys)\n    mut_list_read(mut xs, result)",
         DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
@@ -329,7 +329,7 @@ fn vector_result_returning_its_ref_list_argument_still_aliases_it() {
 #[test]
 fn returned_list_tracks_a_rebound_parameter_source() {
     let original_source = errors(
-        "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_rebound(xs, ys)\n    mut_list_read(mut xs, result)",
+        "    mut list<signed> xs ← [1]\n    mut list<signed> ys ← [2]\n    let ref list<signed> result ← list_rebound(xs, ys)\n    mut_list_read(mut xs, result)",
     );
     assert!(
         !original_source
@@ -338,7 +338,7 @@ fn returned_list_tracks_a_rebound_parameter_source() {
         "a rebind to the second parameter must detach the first source: {original_source:?}"
     );
     assert_rejects(
-        "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_rebound(xs, ys)\n    mut_list_read(mut ys, result)",
+        "    mut list<signed> xs ← [1]\n    mut list<signed> ys ← [2]\n    let ref list<signed> result ← list_rebound(xs, ys)\n    mut_list_read(mut ys, result)",
         DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
@@ -663,8 +663,8 @@ fn imported_program(body: &str) -> String {
         r#"import from "./library" library
 
 main {{
-    mut list<int> xs ← [1]
-    mut list<int> ys ← [2]
+    mut list<signed> xs ← [1]
+    mut list<signed> ys ← [2]
     let library.Mutator m ← library.Mutator {{}}
 {body}
 }}
@@ -697,7 +697,7 @@ fn imported_method_same_storage_overlap_is_rejected() {
 #[test]
 fn imported_method_alias_spelled_overlap_is_rejected() {
     let found = imported_errors(&imported_program(
-        "    mut list<int> alias ← xs\n    m.read(mut xs, alias)",
+        "    mut list<signed> alias ← xs\n    m.read(mut xs, alias)",
     ));
     assert!(
         found.iter().any(|(kind, id)| {

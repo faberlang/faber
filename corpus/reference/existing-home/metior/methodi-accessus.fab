@@ -62,11 +62,11 @@ reads with \texttt{first}, \texttt{last}, \texttt{take} and
 import from "norma:console"
 
 main {
-    let list<int> res ← [1, 2, 3, 4, 5] ∷ list<int>
-    let int ∪ none primus ← res.first()
-    let int ∪ none ultimus ← res.last()
-    let int ∪ none tertius ← res.get(2)
-    let int longitudo ← res.length()
+    let list<signed> res ← [1, 2, 3, 4, 5] ∷ list<signed>
+    let signed ∪ none primus ← res.first()
+    let signed ∪ none ultimus ← res.last()
+    let signed ∪ none tertius ← res.get(2)
+    let signed longitudo ← res.length()
     let bool vacuaest ← res.is_empty()
     let bool habettres ← res.contains(3)
     console.out ⇇ "§ § §\n"(primus, ultimus, tertius)

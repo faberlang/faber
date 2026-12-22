@@ -15,15 +15,15 @@ import from "norma:console"
 # A panicking none-guard narrows the value, so the later non-null field read
 # sees the present value; the absent case dies at the guard.
 class Frame {
-    let int data
+    let signed data
 }
 
-fn read(Frame ∪ none result) → int {
+fn read(Frame ∪ none result) → signed {
     if result ⊨ none {
         panic "missing"
     }
 
-    let int value ← result!data
+    let signed value ← result!data
     return value
 }
 

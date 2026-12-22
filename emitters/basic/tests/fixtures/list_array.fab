@@ -9,8 +9,8 @@ import from "norma:console"
 # its length is a constant (nothing resizes a list here).
 
 main {
-    let list<int> xs ← [10, 20, 30]
-    mut int total ← 0
+    let list<signed> xs ← [10, 20, 30]
+    mut signed total ← 0
 
     for from xs let x {
         total ← total + x

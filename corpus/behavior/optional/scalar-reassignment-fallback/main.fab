@@ -7,13 +7,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fallback() → int {
+fn fallback() → signed {
     console.out ⇇ "§\n"("fallback")
     return 7
 }
 
 main {
-    mut int ∪ none changing ← 2
+    mut signed ∪ none changing ← 2
     console.out ⇇ "§\n"(changing coalesce fallback())
     changing ← null
     console.out ⇇ "§\n"(changing coalesce fallback())

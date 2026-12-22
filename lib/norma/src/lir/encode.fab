@@ -10,8 +10,8 @@ import from "norma:lir/types"
 import from "norma:lir/ir"
 import from "norma:lir/program"
 
-const int INDENT = 2
-const int MAX_WIDTH = 72
+const signed INDENT = 2
+const signed MAX_WIDTH = 72
 
 union Node {
     List {
@@ -27,7 +27,7 @@ union Node {
         string text
     },
     Uint {
-        int value
+        signed value
     },
     Float {
         string raw
@@ -50,41 +50,41 @@ fn str_node(string text) → Node {
     return variant Str { text ← text }
 }
 
-fn uint_node(int value) → Node {
+fn uint_node(signed value) → Node {
     return variant Uint { value ← value }
 }
 
-fn int_node(int value) → Node {
+fn int_node(signed value) → Node {
     if value ≽ 0 then return variant Int { text ← "+§"(value) }
 
     return variant Int { text ← "§"(value) }
 }
 
-fn val_sym(int v) → Node {
+fn val_sym(signed v) → Node {
     return sym("v§"(v))
 }
 
-fn bb_sym(int b) → Node {
+fn bb_sym(signed b) → Node {
     return sym("bb§"(b))
 }
 
-fn slot_sym(int s) → Node {
+fn slot_sym(signed s) → Node {
     return sym("s§"(s))
 }
 
-fn fn_sym(int f) → Node {
+fn fn_sym(signed f) → Node {
     return sym("fn§"(f))
 }
 
-fn imp_sym(int i) → Node {
+fn imp_sym(signed i) → Node {
     return sym("imp§"(i))
 }
 
-fn data_sym(int d) → Node {
+fn data_sym(signed d) → Node {
     return sym("data§"(d))
 }
 
-fn hex_digit(int n) → string {
+fn hex_digit(signed n) → string {
     switch n {
         case 0 then return "0"
         case 1 then return "1"
@@ -105,14 +105,14 @@ fn hex_digit(int n) → string {
     }
 }
 
-fn escape_text(string text, int quote_byte) → string {
+fn escape_text(string text, signed quote_byte) → string {
     let list<b8> bytes ↤ text
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
     mut string out ← ""
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
-        let int b ↤ bytes[i] ↦ u8
+        let signed b ↤ bytes[i] ↦ u8
 
         if b ≡ 92 {
             out ← out + "\\\\"
@@ -150,7 +150,7 @@ fn escape_text(string text, int quote_byte) → string {
             i ↑
         }
         else {
-            mut int width ← 2
+            mut signed width ← 2
 
             if b ≽ 240 {
                 width ← 4
@@ -159,7 +159,7 @@ fn escape_text(string text, int quote_byte) → string {
                 width ← 3
             }
 
-            let int stop ← when i + width ≼ n then i + width else n
+            let signed stop ← when i + width ≼ n then i + width else n
             let string ch ↤ bytes[i ‥ stop] ⊥ ""
             out ← out + ch
             i ← stop
@@ -169,7 +169,7 @@ fn escape_text(string text, int quote_byte) → string {
     return out
 }
 
-fn is_ascii_digit(int b) → bool {
+fn is_ascii_digit(signed b) → bool {
     return b ≽ 48 and b ≼ 57
 }
 
@@ -182,39 +182,39 @@ fn is_special_float(string text) → bool {
 }
 
 fn is_numeric_shape(list<b8> bytes) → bool {
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if n ≡ 0 then return false
 
-    mut int pos ← 0
-    let int first ↤ bytes[0] ↦ u8
+    mut signed pos ← 0
+    let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 then pos ← 1
 
-    let int whole_start ← pos
+    let signed whole_start ← pos
 
-    for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ int) {
+    for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ signed) {
         pos ↑
     }
 
     if pos ≡ whole_start then return false
 
-    if pos ≺ n and (bytes[pos] ↦ u8) ↦ int ≡ 46 {
+    if pos ≺ n and (bytes[pos] ↦ u8) ↦ signed ≡ 46 {
         pos ↑
 
-        for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ int) {
+        for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ signed) {
             pos ↑
         }
     }
 
-    if pos ≺ n and ((bytes[pos] ↦ u8) ↦ int ≡ 101 or (bytes[pos] ↦ u8) ↦ int ≡ 69) {
+    if pos ≺ n and ((bytes[pos] ↦ u8) ↦ signed ≡ 101 or (bytes[pos] ↦ u8) ↦ signed ≡ 69) {
         pos ↑
 
-        if pos ≺ n and ((bytes[pos] ↦ u8) ↦ int ≡ 43 or (bytes[pos] ↦ u8) ↦ int ≡ 45) then pos ↑
+        if pos ≺ n and ((bytes[pos] ↦ u8) ↦ signed ≡ 43 or (bytes[pos] ↦ u8) ↦ signed ≡ 45) then pos ↑
 
-        let int exp_start ← pos
+        let signed exp_start ← pos
 
-        for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ int) {
+        for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ signed) {
             pos ↑
         }
 
@@ -228,12 +228,12 @@ fn is_bare_symbol(string text) → bool {
     if text.length() ≡ 0 or text.starts_with("+++") then return false
 
     let list<b8> bytes ↤ text
-    let int first ↤ bytes[0] ↦ u8
+    let signed first ↤ bytes[0] ↦ u8
 
     if is_ascii_digit(first) or first ≡ 35 or first ≡ 124 then return false
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≼ 32 or b ≡ 127 or b ≡ 40 or b ≡ 41 or b ≡ 34 or b ≡ 59 or b ≡ 124 then return false
     }
@@ -243,7 +243,7 @@ fn is_bare_symbol(string text) → bool {
     return true
 }
 
-fn spaces(int count) → string {
+fn spaces(signed count) → string {
     mut string out ← ""
 
     for exclusive count {
@@ -257,7 +257,7 @@ fn write_compact(Node node) → string {
     match node {
         case List let items {
             mut string out ← "("
-            mut int idx ← 0
+            mut signed idx ← 0
 
             for from items let item {
                 if idx ≻ 0 then out ← out + " "
@@ -286,7 +286,7 @@ fn write_compact(Node node) → string {
     }
 }
 
-fn write_pretty(Node node, int depth) → string {
+fn write_pretty(Node node, signed depth) → string {
     match node {
         case List let items {
             if items.length() ≡ 0 then return "()"
@@ -423,7 +423,7 @@ fn encode_op(ir.Op op) → Node {
     }
 }
 
-fn encode_edge(int target, list<int> args) → Node {
+fn encode_edge(signed target, list<signed> args) → Node {
     mut list<Node> items ← [bb_sym(target)]
 
     for from args let a {
@@ -672,7 +672,7 @@ fn build_program_node_with_header(program.Program prog, list<Node> header) → N
             mut list<Node> by ← [sym("bytes")]
 
             for from d.bytes let raw {
-                let int bv ↤ raw ↦ u8
+                let signed bv ↤ raw ↦ u8
                 by.append(uint_node(bv))
             }
 

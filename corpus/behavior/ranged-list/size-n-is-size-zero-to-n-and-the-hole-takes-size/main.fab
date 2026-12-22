@@ -10,15 +10,15 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn take<size N>(list<int, [N]> x) → int {
+fn take<size N>(list<signed, [N]> x) → signed {
     return 0
 }
 
 main {
-    let list<int, [3]> a ← [1, 2, 3]
-    let list<int, [0 … 3]> b ← copy a
-    let list<int, [0 ‥ 4]> c ← copy a
-    let list<int, [1]> h ← [1]
+    let list<signed, [3]> a ← [1, 2, 3]
+    let list<signed, [0 … 3]> b ← copy a
+    let list<signed, [0 ‥ 4]> c ← copy a
+    let list<signed, [1]> h ← [1]
     console.out ⇇ "§\n"(b)
     console.out ⇇ "§\n"(c)
     console.out ⇇ "§\n"(h)

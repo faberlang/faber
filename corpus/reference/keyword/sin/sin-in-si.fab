@@ -47,7 +47,7 @@ import from "norma:console"
 #   Afternoon (hour=14 matches first sin branch).
 
 main {
-    let int hour ← 14
+    let signed hour ← 14
 
     if hour ≺ 6 {
         console.out ⇇ "§\n"("Late night")

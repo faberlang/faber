@@ -247,7 +247,7 @@ targets = ["rust"]
     .expect("manifest");
     fs::write(
         dir.join("src/lib.fab"),
-        r"fn identity(int n) → int {
+        r"fn identity(signed n) → signed {
     return n
 }
 ",
@@ -401,7 +401,7 @@ fn package_inline_test_file_runs_on_runner_after_analyze() {
     fs::write(
         dir.join("src/lib.fab"),
         r#"
-fn identity(int n) → int {
+fn identity(signed n) → signed {
     return n
 }
 
@@ -447,7 +447,7 @@ fn entryless_package_test_files_link_once_and_run_with_original_ids() {
     fs::write(
         dir.join("src/lib.fab"),
         r"@ public
-fn double(int n) → int {
+fn double(signed n) → signed {
     return n + n
 }
 ",
@@ -591,7 +591,7 @@ locale = "en"
     .expect("manifest");
     fs::write(
         dir.join("src/lib.fab"),
-        r"fn identity(int n) → int {
+        r"fn identity(signed n) → signed {
     return n
 }
 ",
@@ -848,7 +848,7 @@ fn test_route_standalone_file_uses_package_analysis_and_keeps_no_package_bare() 
     let fab = dir.join("alone.fab");
     fs::write(
         &fab,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn n() → int { return 1 }\n\n+++ faber test\ntest \"ok\" { assert n() ≡ 1 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn n() → signed { return 1 }\n\n+++ faber test\ntest \"ok\" { assert n() ≡ 1 }\n",
     )
     .expect("write");
     assert_eq!(
@@ -866,12 +866,12 @@ fn test_route_standalone_file_uses_package_analysis_and_keeps_no_package_bare() 
 fn write_standalone_import_chain(dir: &Path) {
     fs::write(
         dir.join("inner.fab"),
-        "@ public\nfn seven() → int {\n    return 7\n}\n",
+        "@ public\nfn seven() → signed {\n    return 7\n}\n",
     )
     .expect("inner.fab");
     fs::write(
         dir.join("helper.fab"),
-        "import from \"./inner\" inner\n\n@ public\nfn seven() → int {\n    return inner.seven()\n}\n",
+        "import from \"./inner\" inner\n\n@ public\nfn seven() → signed {\n    return inner.seven()\n}\n",
     )
     .expect("helper.fab");
 }
@@ -967,7 +967,7 @@ fn deny_read(path: &Path, is_directory: bool) -> Option<RestorePermissions> {
 fn standalone_test_reports_unreadable_imported_module() {
     let dir = test_temp_dir("standalone-unreadable-import");
     let secret = dir.path().join("secret.fab");
-    fs::write(&secret, "@ public\nfn seven() → int { return 7 }\n").expect("secret.fab");
+    fs::write(&secret, "@ public\nfn seven() → signed { return 7 }\n").expect("secret.fab");
     let Some(guard) = deny_read(&secret, false) else {
         eprintln!("skipping: this process can still read a 0o000 file");
         return;
@@ -1037,7 +1037,7 @@ test "missing import must error" {
 fn write_erroneous_faber_section(path: &Path) {
     fs::write(
         path,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn broken() → int {\n    return $\n}\n\n+++ faber test\ntest \"never runs\" {\n    assert 1 ≡ 1\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn broken() → signed {\n    return $\n}\n\n+++ faber test\ntest \"never runs\" {\n    assert 1 ≡ 1\n}\n",
     )
     .expect("erroneous .fab");
 }
@@ -1116,7 +1116,7 @@ locale = "en"
 
 +++ faber
 @ public
-fn value() → int {
+fn value() → signed {
     return 1
 }
 
@@ -1149,7 +1149,7 @@ test "explicit manifest-backed entry" {
 #[test]
 fn test_route_manifest_less_directory_is_guiding_diagnostic() {
     let dir = test_temp_dir("route-no-toml");
-    fs::write(dir.join("src.fab"), "fn n() → int { return 1 }\n").expect("src");
+    fs::write(dir.join("src.fab"), "fn n() → signed { return 1 }\n").expect("src");
     assert_eq!(
         test_input_route(dir.path(), false),
         TestInputRoute::ManifestLessDirectory

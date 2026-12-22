@@ -394,7 +394,7 @@ impl TypeChecker<'_> {
             if let Type::Bits(bits_width) = self.types.get(source_ty)
                 && matches!(
                     self.types.get(self.numeric_expected_type(target_ty)),
-                    Type::Primitive(Primitive::Int)
+                    Type::Primitive(Primitive::Int | Primitive::Signed)
                 )
             {
                 return Some(NumericFact {
@@ -524,9 +524,10 @@ impl TypeChecker<'_> {
         fact: &NumericFact,
     ) -> Option<NumericWidth> {
         match (self.types.get(target_ty), fact.family) {
-            (Type::Primitive(Primitive::Int), NumericFactFamily::SignedInt { .. }) => {
-                Some(NumericWidth::I64)
-            }
+            (
+                Type::Primitive(Primitive::Int | Primitive::Signed),
+                NumericFactFamily::SignedInt { .. },
+            ) => Some(NumericWidth::I64),
             (
                 Type::SizedNumeric(Primitive::Int, width),
                 NumericFactFamily::SignedInt { .. } | NumericFactFamily::UnsignedInt { .. },

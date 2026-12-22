@@ -43,7 +43,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let int n ← 150
+    let signed n ← 150
     let list<trapping<u8>> fine ← [n + 50, 5]
     console.out ⇇ "§\n"(fine)
     console.out ⇇ "§\n"("before")

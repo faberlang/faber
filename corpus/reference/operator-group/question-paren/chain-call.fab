@@ -54,15 +54,15 @@ default value.
 +++ faber
 import from "norma:console"
 
-type Op = (int) → int
+type Op = (signed) → signed
 
 main {
-    let Op ∪ none present ← fn (int x) → int ∴ x * 2
+    let Op ∪ none present ← fn (signed x) → signed ∴ x * 2
     let Op ∪ none absent ← null
     console.out ⇇ "§\n"(present?(5))
     console.out ⇇ "§\n"(absent?(5))
     console.out ⇇ "§\n"(absent?(5) coalesce (-1))
-    let int ∪ none found ← present?(1)
+    let signed ∪ none found ← present?(1)
     console.out ⇇ "§\n"(found)
 }
 

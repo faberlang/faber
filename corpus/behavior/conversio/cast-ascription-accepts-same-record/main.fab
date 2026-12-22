@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus P {
-    varia numerus x
+    varia signatus x
 }
 
 functio probe(P p) → P {

@@ -47,7 +47,7 @@ import from "norma:console"
 #   error-channel.expected — the thrown payload and the happy-path value.
 
 main {
-    let (int) → int ⇥ string guard ← fn (int x) → int ⇥ string {
+    let (signed) → signed ⇥ string guard ← fn (signed x) → signed ⇥ string {
         if x ≻ 3 {
             throw "too big"
         }

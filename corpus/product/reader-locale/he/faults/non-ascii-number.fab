@@ -4,6 +4,6 @@ locale = "he"
 +++ faber
 # Fault: non-ASCII digit in a number literal.
 ראשי {
-  יהי שלם ערך ← ١٢٣
+  יהי עם_סימן ערך ← ١٢٣
   הדפס ערך
 }

@@ -44,12 +44,12 @@ import from "norma:console"
 
 main {
     let list<f32> plana ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-    let list<int> shape ← [2, 3]
+    let list<signed> shape ← [2, 3]
     mut tf32[2, 3] grid ← plana ↦ tensor<f32, [2, 3]>
-    let list<int, [2]> dims ← grid.shape()
-    let list<int> newshape ← [3, 2]
+    let list<signed, [2]> dims ← grid.shape()
+    let list<signed> newshape ← [3, 2]
     let tf32[3, 2] reshaped ← grid.reshape(newshape).materialize()
-    let list<int> origin ← [0, 0]
+    let list<signed> origin ← [0, 0]
     grid.set(origin, 9.0)
     let f32 corner ← grid.get(origin) ⊥ 0.0
     mut tf32[2, 3] filler ← tf32[2, 3] {}

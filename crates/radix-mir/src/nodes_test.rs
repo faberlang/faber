@@ -205,7 +205,7 @@ fn explicit_entry_function_finds_number_returning_sourceless_entry() {
     assert_eq!(explicit.id, MirFunctionId(0));
     let inherited = names
         .entry_function()
-        .expect("entry_function must inherit the numerus fallback");
+        .expect("entry_function must inherit the signatus fallback");
     assert_eq!(inherited.id, MirFunctionId(0));
 }
 

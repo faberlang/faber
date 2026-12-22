@@ -14,7 +14,7 @@ import from "norma:console"
 
 main {
     let string s ← "ab"
-    let int i ← 5
+    let signed i ← 5
     console.out ⇇ "§\n"(s[i])
 }
 

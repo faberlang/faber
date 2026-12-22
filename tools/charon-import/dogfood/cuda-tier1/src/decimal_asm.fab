@@ -4,30 +4,30 @@ locale = "en"
 +++ faber
 import from "./types"
 
-fn ci_hex_u32_raw(int v) → string {
+fn ci_hex_u32_raw(signed v) → string {
     if v ≡ 0 then return "0"
 
-    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
-    mut int n ← v
-    mut list<string> digits_out ← []
+    let list<string> digits←["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    mut signed n←v
+    mut list<string> digits_out←[]
 
     for ∞ while n ≻ 0 {
         digits_out.append(digits[n % 16])
-        n ← n / 16
+        n←n / 16
     }
 
-    mut list<string> rev ← []
-    let int cnt ← digits_out.length()
+    mut list<string> rev←[]
+    let signed cnt←digits_out.length()
 
     for exclusive cnt let i { rev.append(digits_out[cnt - 1 - i]) }
 
     return rev.join("")
 }
 
-fn fmt_zero_pad(string text, int width) → string {
+fn fmt_zero_pad(string text, signed width) → string {
     if text.length() ≽ width then return text
 
-    mut list<string> p ← []
+    mut list<string> p←[]
 
     for exclusive (width - text.length()) { p.append("0") }
 
@@ -35,33 +35,33 @@ fn fmt_zero_pad(string text, int width) → string {
     return p.join("")
 }
 
-fn ci_hex_i64(int v) → string {
-    let i64 w ← v ↦ wrapping<i64>
-    let int vi ← w ↦ int
+fn ci_hex_i64(signed v) → string {
+    let i64 w←v ↦ wrapping<i64>
+    let signed vi←w ↦ signed
 
     if vi ≽ 0 then return ci_hex_u32_raw(vi)
 
-    let int lo ← vi % 4294967296
-    let int hi ← ((vi - lo) / 4294967296) + 4294967296
+    let signed lo←vi % 4294967296
+    let signed hi←((vi - lo) / 4294967296) + 4294967296
     return ci_hex_u32_raw(hi) + fmt_zero_pad(ci_hex_u32_raw(lo), 8)
 }
 
 fn ci_hex_u64(u64 v) → string {
-    let i64 s ← v ↦ wrapping<i64>
-    return ci_hex_i64(s ↦ int)
+    let i64 s←v ↦ wrapping<i64>
+    return ci_hex_i64(s ↦ signed)
 }
 
-fn fmt_hex_lower(int v) → string { return ci_hex_i64(v) }
+fn fmt_hex_lower(signed v) → string { return ci_hex_i64(v) }
 
-fn fmt_hex_upper(int v) → string { return ci_hex_i64(v).uppercase() }
+fn fmt_hex_upper(signed v) → string { return ci_hex_i64(v).uppercase() }
 
 fn ci_char_to_string(u32 cp) → string {
     do {
-        let char ch ← cp ↦ char via code
+        let char ch←cp ↦ char via code
         return ch ↦ string
     }
     catch err {
-        let _ ? ← err
+        let _ ?←err
         panic "invalid Unicode scalar"
     }
 }
@@ -69,19 +69,19 @@ fn ci_char_to_string(u32 cp) → string {
 fn fmt_char_display(u32 cp) → string { return ci_char_to_string(cp) }
 
 fn fmt_debug_str(string raw) → string {
-    mut list<string> parts ← [«"»]
+    mut list<string> parts←[«"»]
     let list<b8> bs ↤ raw
-    mut int start ← 0
+    mut signed start←0
 
     for from bs at [i] let elem {
-        let int b ↤ elem ↦ u8
+        let signed b ↤ elem ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≡ 127 {
             if i ≻ start { parts.append(bs[start ‥ i] ↦ string ⊥ "") }
 
             if b ≡ 9 { parts.append("\\t") } elif b ≡ 10 { parts.append("\\n") } elif b ≡ 13 { parts.append("\\r") } elif b ≡ 34 { parts.append("\\\"") } elif b ≡ 92 { parts.append("\\\\") } else { parts.append("\\x" + fmt_zero_pad(ci_hex_u32_raw(b), 2)) }
 
-            start ← i + 1
+            start←i + 1
         }
     }
 
@@ -92,7 +92,7 @@ fn fmt_debug_str(string raw) → string {
 }
 
 fn fmt_debug_char(u32 cp) → string {
-    let int v ↤ cp
+    let signed v ↤ cp
 
     if v ≡ 39 { return "'\\''" } elif v ≡ 92 { return "'\\\\'" } elif v ≡ 10 { return "'\\n'" } elif v ≡ 13 { return "'\\r'" } elif v ≡ 9 { return "'\\t'" }
 
@@ -100,24 +100,24 @@ fn fmt_debug_char(u32 cp) → string {
 }
 
 fn ci_f32_to_le_bytes(f32 x) → list<u8> {
-    let u32 bits ← (x ↦ b32) ↦ u32
+    let u32 bits←(x ↦ b32) ↦ u32
     return [(bits % 256) ↦ u8, ((bits / 256) % 256) ↦ u8, ((bits / 65536) % 256) ↦ u8, ((bits / 16777216) % 256) ↦ u8]
 }
 
 fn ci_f32_to_be_bytes(f32 x) → list<u8> {
-    let list<u8> b ← ci_f32_to_le_bytes(x)
+    let list<u8> b←ci_f32_to_le_bytes(x)
     return [b[3], b[2], b[1], b[0]]
 }
 
 fn ci_f64_to_bits(f64 x) → u64 {
-    let b64 w ← x ↦ b64
-    let list<b8> bs ← w ↦ list<b8> via le
-    mut u64 bits ← 0
-    mut int i ← 7
+    let b64 w←x ↦ b64
+    let list<b8> bs←w ↦ list<b8> via le
+    mut u64 bits←0
+    mut signed i←7
 
     for ∞ while i ≽ 0 {
-        let u64 byte_v ← (bs[i] ↦ u8) ↦ u64
-        bits ← (bits * 256) + byte_v
+        let u64 byte_v←(bs[i] ↦ u8) ↦ u64
+        bits←(bits * 256) + byte_v
         i ↓
     }
 
@@ -125,42 +125,42 @@ fn ci_f64_to_bits(f64 x) → u64 {
 }
 
 fn ci_f64_to_le_bytes(f64 x) → list<u8> {
-    let b64 w ← x ↦ b64
-    let list<b8> bs ← w ↦ list<b8> via le
+    let b64 w←x ↦ b64
+    let list<b8> bs←w ↦ list<b8> via le
     return [bs[0] ↦ u8, bs[1] ↦ u8, bs[2] ↦ u8, bs[3] ↦ u8, bs[4] ↦ u8, bs[5] ↦ u8, bs[6] ↦ u8, bs[7] ↦ u8]
 }
 
 fn ci_f64_to_be_bytes(f64 x) → list<u8> {
-    let list<u8> b ← ci_f64_to_le_bytes(x)
+    let list<u8> b←ci_f64_to_le_bytes(x)
     return [b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]]
 }
 
 fn ci_f32_copysign(f32 mag, f32 sgn) → f32 {
-    let b32 m ← (mag ↦ b32) ∧ ((0x7fff_ffff ↦ u32) ↦ b32)
-    let b32 s ← (sgn ↦ b32) ∧ ((0x8000_0000 ↦ u32) ↦ b32)
+    let b32 m←(mag ↦ b32) ∧ ((0x7fff_ffff ↦ u32) ↦ b32)
+    let b32 s←(sgn ↦ b32) ∧ ((0x8000_0000 ↦ u32) ↦ b32)
     return (m ∨ s) ↦ f32
 }
 
 fn ci_f64_copysign(f64 mag, f64 sgn) → f64 {
-    let b64 m ← (mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)
-    let b64 s ← (sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)
+    let b64 m←(mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)
+    let b64 s←(sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)
     return (m ∨ s) ↦ f64
 }
 
 fn ci_pow_u128(u128 base, u32 exp) → u128 {
-    mut u128 acc ← 1
-    mut u128 b ← base
-    mut u32 e ← exp
+    mut u128 acc←1
+    mut u128 b←base
+    mut u32 e←exp
 
     for ∞ while e ≻ 0 {
         if e % 2 ≡ 1 {
-            acc ← (acc * b) ↦ wrapping<u128>
+            acc←(acc * b) ↦ wrapping<u128>
         }
 
-        e ← e / 2
+        e←e / 2
 
         if e ≻ 0 {
-            b ← (b * b) ↦ wrapping<u128>
+            b←(b * b) ↦ wrapping<u128>
         }
     }
 
@@ -168,19 +168,19 @@ fn ci_pow_u128(u128 base, u32 exp) → u128 {
 }
 
 fn ci_pow_i128(i128 base, u32 exp) → i128 {
-    mut i128 acc ← 1
-    mut i128 b ← base
-    mut u32 e ← exp
+    mut i128 acc←1
+    mut i128 b←base
+    mut u32 e←exp
 
     for ∞ while e ≻ 0 {
         if e % 2 ≡ 1 {
-            acc ← (acc * b) ↦ wrapping<i128>
+            acc←(acc * b) ↦ wrapping<i128>
         }
 
-        e ← e / 2
+        e←e / 2
 
         if e ≻ 0 {
-            b ← (b * b) ↦ wrapping<i128>
+            b←(b * b) ↦ wrapping<i128>
         }
     }
 
@@ -189,70 +189,70 @@ fn ci_pow_i128(i128 base, u32 exp) → i128 {
 
 @ public
 fn cl_70_p0_fn664(types.Tuple1_u32 tupled_args) → string {
-    mut string t0 ← ""
-    mut u32 k ← 0
-    mut u128 v ← 0
-    mut u32 t5 ← 0
-    mut string t6 ← ""
-    mut u64 t10 ← 0
-    mut u128 t11 ← 0
-    mut u64 t13 ← 0
-    mut u128 t14 ← 0
-    mut u128 t15 ← 0
-    k ← tupled_args.f0
-    t5 ← k
-    v ← ci_pow_u128((10) ↦ wrapping<u128>, (t5) ↦ wrapping<u32>)
-    t11 ← v
-    t10 ← (t11) ↦ wrapping<u64>
-    t15 ← v
-    t14 ← ((t15) ⇒ ((64) % 128))
-    t13 ← (t14) ↦ wrapping<u64>
-    t6 ← "    §, §"(("0x" + fmt_zero_pad(ci_hex_u64(t10), 16)), ("0x" + fmt_zero_pad(ci_hex_u64(t13), 16)))
-    t0 ← t6
+    mut string t0←""
+    mut u32 k←0
+    mut u128 v←0
+    mut u32 t5←0
+    mut string t6←""
+    mut u64 t10←0
+    mut u128 t11←0
+    mut u64 t13←0
+    mut u128 t14←0
+    mut u128 t15←0
+    k←tupled_args.f0
+    t5←k
+    v←ci_pow_u128((10) ↦ wrapping<u128>, (t5) ↦ wrapping<u32>)
+    t11←v
+    t10←(t11) ↦ wrapping<u64>
+    t15←v
+    t14←((t15) ⇒ ((64) % 128))
+    t13←(t14) ↦ wrapping<u64>
+    t6←"    §, §"(("0x" + fmt_zero_pad(ci_hex_u64(t10), 16)), ("0x" + fmt_zero_pad(ci_hex_u64(t13), 16)))
+    t0←t6
     return t0
 }
 
 @ public
 fn power_table() → string {
-    mut string t0 ← ""
-    mut string text ← ""
-    mut string t2 ← ""
-    mut u32 t6 ← 0
-    mut u32 t7 ← 0
-    mut u32 t8 ← 0
-    mut list<string> rows ← []
+    mut string t0←""
+    mut string text←""
+    mut string t2←""
+    mut u32 t6←0
+    mut u32 t7←0
+    mut u32 t8←0
+    mut list<string> rows←[]
     mut list<u32> t21
-    mut string t26 ← ""
-    mut string t29 ← ""
-    mut string t39 ← ""
-    mut u32 t40 ← 0
-    mut bool t41 ← false
-    t41 ← false
-    t7 ← ((types.MAX_POWER) + (1))
-    t6 ← t7
-    t8 ← ((2) * (t6))
-    t40 ← types.decimal_asm_power_table_Builtin
-    t39 ← types.Builtin_38
-    t2 ← ".const .align 8 .u64 §[§] = {\n"(t39, t40)
-    text ← t2
-    t41 ← true
-    mut list<string> __col_1 ← []
-    mut int __itv_1 ← (0) ↦ int ⊥ 0
-    let int __itv_end_1 ← ((((types.MAX_POWER) ↦ int ⊥ 0) + 1)) ↦ int ⊥ 0
+    mut string t26←""
+    mut string t29←""
+    mut string t39←""
+    mut u32 t40←0
+    mut bool t41←false
+    t41←false
+    t7←((types.MAX_POWER) + (1))
+    t6←t7
+    t8←((2) * (t6))
+    t40←types.decimal_asm_power_table_Builtin
+    t39←types.Builtin_38
+    t2←".const .align 8 .u64 §[§] = {\n"(t39, t40)
+    text←t2
+    t41←true
+    mut list<string> __col_1←[]
+    mut signed __itv_1←(0) ↦ signed ⊥ 0
+    let signed __itv_end_1←((((types.MAX_POWER) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
 
     for ∞ while __itv_1 ≺ __itv_end_1 {
-        __col_1.append(cl_70_p0_fn664(types.Tuple1_u32 { f0 ← (__itv_1) ↦ u32 ⊥ 0 }))
+        __col_1.append(cl_70_p0_fn664(types.Tuple1_u32 { f0←(__itv_1) ↦ u32 ⊥ 0 }))
         __itv_1 ↑
     }
 
-    rows ← __col_1
-    t29 ← rows.join(",\n")
-    t26 ← t29
-    text ← text + t26
-    text ← text + "\n};\n"
-    t41 ← false
-    t0 ← text
-    t41 ← false
+    rows←__col_1
+    t29←rows.join(",\n")
+    t26←t29
+    text←text + t26
+    text←text + "\n};\n"
+    t41←false
+    t0←text
+    t41←false
     return t0
 
     if ¬ (t41) {
@@ -266,54 +266,54 @@ fn power_table() → string {
 @ public
 fn new(string l_name) → types.Asm {
     mut types.Asm t0
-    mut string t2 ← ""
-    mut string t3 ← ""
-    t2 ← l_name
-    t3 ← ""
-    t0 ← types.Asm { f_name ← t2, body ← t3, rd ← 0, r ← 0, p ← 0, labels ← 0 }
+    mut string t2←""
+    mut string t3←""
+    t2←l_name
+    t3←""
+    t0←types.Asm { f_name←t2, body←t3, rd←0, r←0, p←0, labels←0 }
     return t0
 }
 
 @ public
 fn rd(mut types.Asm l_self) → string {
-    mut string t0 ← ""
-    mut u32 t2 ← 0
-    mut string t3 ← ""
-    t2 ← ((l_self.rd) + (1))
-    l_self.rd ← t2
-    t3 ← "%rd§"(l_self.rd)
-    t0 ← t3
+    mut string t0←""
+    mut u32 t2←0
+    mut string t3←""
+    t2←((l_self.rd) + (1))
+    l_self.rd←t2
+    t3←"%rd§"(l_self.rd)
+    t0←t3
     return t0
 }
 
 @ public
 fn w(mut types.Asm l_self) → types.W {
     mut types.W t0
-    mut string t2 ← ""
-    mut string t4 ← ""
-    t2 ← rd(mut l_self)
-    t4 ← rd(mut l_self)
-    t0 ← types.W { lo ← t2, hi ← t4 }
+    mut string t2←""
+    mut string t4←""
+    t2←rd(mut l_self)
+    t4←rd(mut l_self)
+    t0←types.W { lo←t2, hi←t4 }
     return t0
 }
 
 @ public
 fn r(mut types.Asm l_self) → string {
-    mut string t0 ← ""
-    mut u32 t2 ← 0
-    mut string t3 ← ""
-    t2 ← ((l_self.r) + (1))
-    l_self.r ← t2
-    t3 ← "%r§"(l_self.r)
-    t0 ← t3
+    mut string t0←""
+    mut u32 t2←0
+    mut string t3←""
+    t2←((l_self.r) + (1))
+    l_self.r←t2
+    t3←"%r§"(l_self.r)
+    t0←t3
     return t0
 }
 
 @ public
 fn fn_line__String(mut types.Asm l_self, string text) → void {
-    l_self.body ← l_self.body + "    "
-    l_self.body ← l_self.body + text
-    l_self.body ← l_self.body + ci_char_to_string(10)
+    l_self.body←l_self.body + "    "
+    l_self.body←l_self.body + text
+    l_self.body←l_self.body + ci_char_to_string(10)
     return
 }
 
@@ -322,35 +322,35 @@ fn load(mut types.Asm l_self, string l_param) → types.D {
     mut types.D t0
     mut types.D d
     mut types.W t4
-    mut string t6 ← ""
-    mut string t8 ← ""
-    mut string t12 ← ""
-    mut string t13 ← ""
-    mut string t29 ← ""
-    mut string t30 ← ""
-    mut string t46 ← ""
-    mut string t47 ← ""
-    mut string t63 ← ""
-    mut string t64 ← ""
-    t4 ← w(mut l_self)
+    mut string t6←""
+    mut string t8←""
+    mut string t12←""
+    mut string t13←""
+    mut string t29←""
+    mut string t30←""
+    mut string t46←""
+    mut string t47←""
+    mut string t63←""
+    mut string t64←""
+    t4←w(mut l_self)
 
     for ∞ {
-        t6 ← r(mut l_self)
-        t8 ← r(mut l_self)
-        d ← types.D { v ← t4, scale ← t6, bad ← t8 }
-        t13 ← "ld.param.b64 §, [§];"(d.v.lo, l_param)
-        t12 ← t13
+        t6←r(mut l_self)
+        t8←r(mut l_self)
+        d←types.D { v←t4, scale←t6, bad←t8 }
+        t13←"ld.param.b64 §, [§];"(d.v.lo, l_param)
+        t12←t13
         fn_line__String(mut l_self, t12)
-        t30 ← "ld.param.b64 §, [§+8];"(d.v.hi, l_param)
-        t29 ← t30
+        t30←"ld.param.b64 §, [§+8];"(d.v.hi, l_param)
+        t29←t30
         fn_line__String(mut l_self, t29)
-        t47 ← "ld.param.b32 §, [§+16];"(d.scale, l_param)
-        t46 ← t47
+        t47←"ld.param.b32 §, [§+16];"(d.scale, l_param)
+        t46←t47
         fn_line__String(mut l_self, t46)
-        t64 ← "ld.param.b32 §, [§+20];"(d.bad, l_param)
-        t63 ← t64
+        t64←"ld.param.b32 §, [§+20];"(d.bad, l_param)
+        t63←t64
         fn_line__String(mut l_self, t63)
-        t0 ← d
+        t0←d
         return t0
         break
         break
@@ -361,82 +361,82 @@ fn load(mut types.Asm l_self, string l_param) → types.D {
 
 @ public
 fn p(mut types.Asm l_self) → string {
-    mut string t0 ← ""
-    mut u32 t2 ← 0
-    mut string t3 ← ""
-    t2 ← ((l_self.p) + (1))
-    l_self.p ← t2
-    t3 ← "%p§"(l_self.p)
-    t0 ← t3
+    mut string t0←""
+    mut u32 t2←0
+    mut string t3←""
+    t2←((l_self.p) + (1))
+    l_self.p←t2
+    t3←"%p§"(l_self.p)
+    t0←t3
     return t0
 }
 
 @ public
 fn pick32(mut types.Asm l_self, string p, string a, string b) → string {
-    mut string t0 ← ""
-    mut string out ← ""
-    mut string t9 ← ""
-    mut string t10 ← ""
-    out ← r(mut l_self)
-    t10 ← "selp.b32 §, §, §, §;"(out, a, b, p)
-    t9 ← t10
+    mut string t0←""
+    mut string out←""
+    mut string t9←""
+    mut string t10←""
+    out←r(mut l_self)
+    t10←"selp.b32 §, §, §, §;"(out, a, b, p)
+    t9←t10
     fn_line__String(mut l_self, t9)
-    t0 ← out
+    t0←out
     return t0
 }
 
 @ public
 fn pow10(mut types.Asm l_self, string k) → types.W {
     mut types.W t0
-    mut string base ← ""
-    mut string addr ← ""
+    mut string base←""
+    mut string addr←""
     mut types.Tuple2_string_string t5
-    mut string t6 ← ""
-    mut string t8 ← ""
-    mut string t12 ← ""
-    mut string t13 ← ""
-    mut string t29 ← ""
-    mut string t30 ← ""
+    mut string t6←""
+    mut string t8←""
+    mut string t12←""
+    mut string t13←""
+    mut string t29←""
+    mut string t30←""
     mut types.W out
-    mut string t51 ← ""
-    mut string t52 ← ""
-    mut string t68 ← ""
-    mut string t69 ← ""
-    mut string t83 ← ""
-    t6 ← rd(mut l_self)
-    t8 ← rd(mut l_self)
-    t5 ← types.Tuple2_string_string { f0 ← t6, f1 ← t8 }
-    base ← t5.f0
-    addr ← t5.f1
-    t83 ← types.decimal_asm_pow10_Builtin
-    t13 ← "mov.u64 §, §;"(base, t83)
-    t12 ← t13
+    mut string t51←""
+    mut string t52←""
+    mut string t68←""
+    mut string t69←""
+    mut string t83←""
+    t6←rd(mut l_self)
+    t8←rd(mut l_self)
+    t5←types.Tuple2_string_string { f0←t6, f1←t8 }
+    base←t5.f0
+    addr←t5.f1
+    t83←types.decimal_asm_pow10_Builtin
+    t13←"mov.u64 §, §;"(base, t83)
+    t12←t13
     fn_line__String(mut l_self, t12)
-    t30 ← "mad.wide.u32 §, §, 16, §;"(addr, k, base)
-    t29 ← t30
+    t30←"mad.wide.u32 §, §, 16, §;"(addr, k, base)
+    t29←t30
     fn_line__String(mut l_self, t29)
-    out ← w(mut l_self)
-    t52 ← "ld.const.u64 §, [§];"(out.lo, addr)
-    t51 ← t52
+    out←w(mut l_self)
+    t52←"ld.const.u64 §, [§];"(out.lo, addr)
+    t51←t52
     fn_line__String(mut l_self, t51)
-    t69 ← "ld.const.u64 §, [§+8];"(out.hi, addr)
-    t68 ← t69
+    t69←"ld.const.u64 §, [§+8];"(out.hi, addr)
+    t68←t69
     fn_line__String(mut l_self, t68)
-    t0 ← out
+    t0←out
     return t0
 }
 
 @ public
 fn is_negative(mut types.Asm l_self, types.W a) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t7 ← ""
-    mut string t8 ← ""
-    l_p ← p(mut l_self)
-    t8 ← "setp.lt.s64 §, §, 0;"(l_p, a.hi)
-    t7 ← t8
+    mut string t0←""
+    mut string l_p←""
+    mut string t7←""
+    mut string t8←""
+    l_p←p(mut l_self)
+    t8←"setp.lt.s64 §, §, 0;"(l_p, a.hi)
+    t7←t8
     fn_line__String(mut l_self, t7)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
 
@@ -444,18 +444,18 @@ fn is_negative(mut types.Asm l_self, types.W a) → string {
 fn negate(mut types.Asm l_self, types.W a) → types.W {
     mut types.W t0
     mut types.W out
-    mut string t7 ← ""
-    mut string t8 ← ""
-    mut string t24 ← ""
-    mut string t25 ← ""
-    out ← w(mut l_self)
-    t8 ← "sub.cc.u64 §, 0, §;"(out.lo, a.lo)
-    t7 ← t8
+    mut string t7←""
+    mut string t8←""
+    mut string t24←""
+    mut string t25←""
+    out←w(mut l_self)
+    t8←"sub.cc.u64 §, 0, §;"(out.lo, a.lo)
+    t7←t8
     fn_line__String(mut l_self, t7)
-    t25 ← "subc.u64 §, 0, §;"(out.hi, a.hi)
-    t24 ← t25
+    t25←"subc.u64 §, 0, §;"(out.hi, a.hi)
+    t24←t25
     fn_line__String(mut l_self, t24)
-    t0 ← out
+    t0←out
     return t0
 }
 
@@ -463,40 +463,40 @@ fn negate(mut types.Asm l_self, types.W a) → types.W {
 fn pick(mut types.Asm l_self, string p, types.W a, types.W b) → types.W {
     mut types.W t0
     mut types.W out
-    mut string t9 ← ""
-    mut string t10 ← ""
-    mut string t32 ← ""
-    mut string t33 ← ""
-    out ← w(mut l_self)
-    t10 ← "selp.b64 §, §, §, §;"(out.lo, a.lo, b.lo, p)
-    t9 ← t10
+    mut string t9←""
+    mut string t10←""
+    mut string t32←""
+    mut string t33←""
+    out←w(mut l_self)
+    t10←"selp.b64 §, §, §, §;"(out.lo, a.lo, b.lo, p)
+    t9←t10
     fn_line__String(mut l_self, t9)
-    t33 ← "selp.b64 §, §, §, §;"(out.hi, a.hi, b.hi, p)
-    t32 ← t33
+    t33←"selp.b64 §, §, §, §;"(out.hi, a.hi, b.hi, p)
+    t32←t33
     fn_line__String(mut l_self, t32)
-    t0 ← out
+    t0←out
     return t0
 }
 
 @ public
 fn magnitude(mut types.Asm l_self, types.W a) → types.Tuple2_W_string {
     mut types.Tuple2_W_string t0
-    mut string negative ← ""
+    mut string negative←""
     mut types.W flipped
     mut types.W t9
-    mut string t12 ← ""
-    mut string t18 ← ""
-    mut bool t19 ← false
-    t19 ← false
-    t19 ← true
-    negative ← is_negative(mut l_self, a)
-    flipped ← negate(mut l_self, a)
-    t12 ← negative
-    t9 ← pick(mut l_self, t12, flipped, a)
-    t19 ← false
-    t18 ← negative
-    t0 ← types.Tuple2_W_string { f0 ← t9, f1 ← t18 }
-    t19 ← false
+    mut string t12←""
+    mut string t18←""
+    mut bool t19←false
+    t19←false
+    t19←true
+    negative←is_negative(mut l_self, a)
+    flipped←negate(mut l_self, a)
+    t12←negative
+    t9←pick(mut l_self, t12, flipped, a)
+    t19←false
+    t18←negative
+    t0←types.Tuple2_W_string { f0←t9, f1←t18 }
+    t19←false
     return t0
 
     if ¬ (t19) {
@@ -509,93 +509,93 @@ fn magnitude(mut types.Asm l_self, types.W a) → types.Tuple2_W_string {
 
 @ public
 fn xor(mut types.Asm l_self, string a, string b) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t8 ← ""
-    mut string t9 ← ""
-    l_p ← p(mut l_self)
-    t9 ← "xor.pred §, §, §;"(l_p, a, b)
-    t8 ← t9
+    mut string t0←""
+    mut string l_p←""
+    mut string t8←""
+    mut string t9←""
+    l_p←p(mut l_self)
+    t9←"xor.pred §, §, §;"(l_p, a, b)
+    t8←t9
     fn_line__String(mut l_self, t8)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
 
 @ public
 fn fn_and(mut types.Asm l_self, string a, string b) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t8 ← ""
-    mut string t9 ← ""
-    l_p ← p(mut l_self)
-    t9 ← "and.pred §, §, §;"(l_p, a, b)
-    t8 ← t9
+    mut string t0←""
+    mut string l_p←""
+    mut string t8←""
+    mut string t9←""
+    l_p←p(mut l_self)
+    t9←"and.pred §, §, §;"(l_p, a, b)
+    t8←t9
     fn_line__String(mut l_self, t8)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
 
 @ public
 fn fn_or(mut types.Asm l_self, string a, string b) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t8 ← ""
-    mut string t9 ← ""
-    l_p ← p(mut l_self)
-    t9 ← "or.pred §, §, §;"(l_p, a, b)
-    t8 ← t9
+    mut string t0←""
+    mut string l_p←""
+    mut string t8←""
+    mut string t9←""
+    l_p←p(mut l_self)
+    t9←"or.pred §, §, §;"(l_p, a, b)
+    t8←t9
     fn_line__String(mut l_self, t8)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
 
 @ public
 fn imm64(mut types.Asm l_self, u64 l_value) → string {
-    mut string t0 ← ""
-    mut string out ← ""
-    mut string t7 ← ""
-    mut string t8 ← ""
-    out ← rd(mut l_self)
-    t8 ← "mov.u64 §, §;"(out, ("0x" + ci_hex_u64(l_value)))
-    t7 ← t8
+    mut string t0←""
+    mut string out←""
+    mut string t7←""
+    mut string t8←""
+    out←rd(mut l_self)
+    t8←"mov.u64 §, §;"(out, ("0x" + ci_hex_u64(l_value)))
+    t7←t8
     fn_line__String(mut l_self, t7)
-    t0 ← out
+    t0←out
     return t0
 }
 
 @ public
 fn fn_not(mut types.Asm l_self, string a) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t7 ← ""
-    mut string t8 ← ""
-    l_p ← p(mut l_self)
-    t8 ← "not.pred §, §;"(l_p, a)
-    t7 ← t8
+    mut string t0←""
+    mut string l_p←""
+    mut string t7←""
+    mut string t8←""
+    l_p←p(mut l_self)
+    t8←"not.pred §, §;"(l_p, a)
+    t7←t8
     fn_line__String(mut l_self, t7)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
 
 @ public
 fn mul_checked(mut types.Asm l_self, types.W a, types.W b) → types.Tuple2_W_string {
-    mut bool __cf_brk ← false
-    mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut bool __cf_brk←false
+    mut bool __cf_cont←false
+    mut signed __cf_lvl←0
     mut types.Tuple2_W_string t0
     mut types.W ma
-    mut string na ← ""
+    mut string na←""
     mut types.Tuple2_W_string t6
     mut types.W mb
-    mut string nb ← ""
+    mut string nb←""
     mut types.Tuple2_W_string t11
-    mut string negative ← ""
-    mut string t17 ← ""
-    mut string t21 ← ""
-    mut string p00lo ← ""
-    mut string p00hi ← ""
-    mut string p01lo ← ""
-    mut string p01hi ← ""
+    mut string negative←""
+    mut string t17←""
+    mut string t21←""
+    mut string p00lo←""
+    mut string p00hi←""
+    mut string p01lo←""
+    mut string p01hi←""
     mut string p10lo ← ""
     mut string p10hi ← ""
     mut types.Tuple4_string_string_string_string t32
@@ -1245,7 +1245,7 @@ fn place(mut types.Asm l_self, string label) → void {
 fn mod10(mut types.Asm l_self, types.W a) → string {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut string t0 ← ""
     mut string reciprocal ← ""
     mut string ql ← ""
@@ -1342,7 +1342,7 @@ fn mod10(mut types.Asm l_self, types.W a) → string {
                     t176 ← t177
                     fn_line__String(mut l_self, t176)
                     t192 ← [40, 20, 10]
-                    mut int __it_idx_1 ← 0
+                    mut signed __it_idx_1 ← 0
 
                     for ∞ {
                         for ∞ {
@@ -1602,7 +1602,7 @@ fn mul_low(mut types.Asm l_self, types.W a, types.W b) → types.W {
 fn normalize(mut types.Asm l_self, types.D a) → types.D {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut types.D t0
     mut types.D out
     mut types.W t4
@@ -1836,7 +1836,7 @@ fn normalize(mut types.Asm l_self, types.D a) → types.D {
                 t283 ← types.Tuple3_u32_u64_u64 { f0 ← 2, f1 ← 10330176681277348905, f2 ← 737869762948382064 }
                 t284 ← types.Tuple3_u32_u64_u64 { f0 ← 1, f1 ← 14757395258967641293, f2 ← 3689348814741910323 }
                 t280 ← [t281, t282, t283, t284]
-                mut int __it_idx_1 ← 0
+                mut signed __it_idx_1 ← 0
 
                 for ∞ {
                     for ∞ {
@@ -2372,7 +2372,7 @@ fn cl_219_p0_fn1105(types.Tuple1_string tupled_args) → string {
 fn finish(types.Asm l_self, list<string> params, string returns) → string {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut string t0 ← ""
     mut string text ← ""
     mut string t5 ← ""
@@ -2404,7 +2404,7 @@ fn finish(types.Asm l_self, list<string> params, string returns) → string {
     text ← t5
 
     for ∞ {
-        mut int __it_idx_1 ← 0
+        mut signed __it_idx_1 ← 0
         mut list<string> __col_2 ← []
 
         for from params let __itv_2 {
@@ -2425,7 +2425,7 @@ fn finish(types.Asm l_self, list<string> params, string returns) → string {
             t55 ← l_self.p
             t50 ← types.Tuple3_string_string_u32 { f0 ← ".pred", f1 ← "%p", f2 ← t55 }
             t41 ← [t42, t44, t50]
-            mut int __it_idx_3 ← 0
+            mut signed __it_idx_3 ← 0
 
             for ∞ {
                 if __it_idx_3 ≺ (t41).length() {
@@ -2523,7 +2523,7 @@ fn finish(types.Asm l_self, list<string> params, string returns) → string {
 fn add_or_sub(bool subtract) → string {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut string t0 ← ""
     mut string l_name ← ""
     mut bool t3 ← false
@@ -2996,7 +2996,7 @@ fn multiply() → string {
 fn limbs(mut types.Asm l_self, types.W w) → list<string> {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut list<string> t0 ← []
     mut string l0 ← ""
     mut string l1 ← ""
@@ -3160,7 +3160,7 @@ fn limbs(mut types.Asm l_self, types.W w) → list<string> {
 fn less(mut types.Asm l_self, types.W a, types.W b, string hi_type) → string {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut string t0 ← ""
     mut string below ← ""
     mut string same ← ""
@@ -3341,7 +3341,7 @@ fn pack(mut types.Asm l_self, list<string> limbs) → types.W {
 fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut types.Tuple2_W_W t0
     mut list<string> quotient ← []
     mut string remainder ← ""
@@ -3381,12 +3381,12 @@ fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_
     remainder ← imm64(mut l_self, 0)
 
     for ∞ {
-        mut int __it_rev_1 ← (4) ↦ int ⊥ 0
-        mut int __it_cur_2 ← (4) ↦ int ⊥ 0
-        let int __it_end_2 ← (4) ↦ int ⊥ 0
+        mut signed __it_rev_1 ← (4) ↦ signed ⊥ 0
+        mut signed __it_cur_2 ← (4) ↦ signed ⊥ 0
+        let signed __it_end_2 ← (4) ↦ signed ⊥ 0
 
         for ∞ {
-            if __it_cur_2 ≻ (0) ↦ int ⊥ 0 {
+            if __it_cur_2 ≻ (0) ↦ signed ⊥ 0 {
                 __it_cur_2 ↓
                 t11 ← __it_cur_2
             } else {
@@ -3542,8 +3542,8 @@ fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_
         }
 
         if true {
-            mut int __ri ← 0
-            mut int __rj ← quotient.length() - 1
+            mut signed __ri ← 0
+            mut signed __rj ← quotient.length() - 1
 
             for ∞ while __ri ≺ __rj {
                 let _ __sw ← quotient[__ri]
@@ -3571,7 +3571,7 @@ fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_
 fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut types.Tuple2_W_W t0
     mut list<string> u ← []
     mut list<string> t7 ← []
@@ -4028,7 +4028,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
 
     for ∞ {
         t7 ← n
-        mut int __it_idx_1 ← 0
+        mut signed __it_idx_1 ← 0
 
         for ∞ {
             if __it_idx_1 ≺ (t7).length() {
@@ -4091,7 +4091,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
 
         for ∞ {
             t41 ← d
-            mut int __it_idx_3 ← 0
+            mut signed __it_idx_3 ← 0
 
             for ∞ {
                 if __it_idx_3 ≺ (t41).length() {
@@ -4152,7 +4152,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
             t81 ← vn
             t82 ← ((t81) - (1))
             t80 ← t82
-            t78 ← v[(t80) ↦ int ⊥ 0]
+            t78 ← v[(t80) ↦ signed ⊥ 0]
             t74 ← "clz.b64 §, §;"(shift, t78)
             t73 ← t74
             fn_line__String(mut l_self, t73)
@@ -4174,12 +4174,12 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                 t149 ← t150
                 fn_line__String(mut l_self, t149)
                 t167 ← vn
-                mut int __it_rev_5 ← (t167) ↦ int ⊥ 0
-                mut int __it_cur_6 ← (t167) ↦ int ⊥ 0
-                let int __it_end_6 ← (t167) ↦ int ⊥ 0
+                mut signed __it_rev_5 ← (t167) ↦ signed ⊥ 0
+                mut signed __it_cur_6 ← (t167) ↦ signed ⊥ 0
+                let signed __it_end_6 ← (t167) ↦ signed ⊥ 0
 
                 for ∞ {
-                    if __it_cur_6 ≻ (1) ↦ int ⊥ 0 {
+                    if __it_cur_6 ≻ (1) ↦ signed ⊥ 0 {
                         __it_cur_6 ↓
                         t169 ← __it_cur_6
                     } else {
@@ -4199,7 +4199,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                         high ← t175.f0
                         low ← t175.f1
                         t189 ← i
-                        t187 ← v[(t189) ↦ int ⊥ 0]
+                        t187 ← v[(t189) ↦ signed ⊥ 0]
                         t183 ← "shl.b64 §, §, §;"(high, t187, shift)
                         t182 ← t183
                         fn_line__String(mut l_self, t182)
@@ -4209,12 +4209,12 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                         t227 ← i
                         t228 ← ((t227) - (1))
                         t226 ← t228
-                        t224 ← v[(t226) ↦ int ⊥ 0]
+                        t224 ← v[(t226) ↦ signed ⊥ 0]
                         t220 ← "shr.u64 §, §, §;"(low, t224, back)
                         t219 ← t220
                         fn_line__String(mut l_self, t219)
                         t251 ← i
-                        t249 ← v[(t251) ↦ int ⊥ 0]
+                        t249 ← v[(t251) ↦ signed ⊥ 0]
                         t245 ← "or.b64 §, §, §;"(t249, high, low)
                         t244 ← t245
                         fn_line__String(mut l_self, t244)
@@ -4270,33 +4270,33 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                     break
                 }
 
-                t272 ← v[(0) ↦ int ⊥ 0]
-                t275 ← v[(0) ↦ int ⊥ 0]
+                t272 ← v[(0) ↦ signed ⊥ 0]
+                t275 ← v[(0) ↦ signed ⊥ 0]
                 t268 ← "shl.b64 §, §, §;"(t272, t275, shift)
                 t267 ← t268
                 fn_line__String(mut l_self, t267)
-                t296 ← v[(0) ↦ int ⊥ 0]
-                t299 ← v[(0) ↦ int ⊥ 0]
+                t296 ← v[(0) ↦ signed ⊥ 0]
+                t299 ← v[(0) ↦ signed ⊥ 0]
                 t292 ← "and.b64 §, §, 0xffffffff;"(t296, t299)
                 t291 ← t292
                 fn_line__String(mut l_self, t291)
                 top ← rd(mut l_self)
 
                 for ∞ {
-                    t319 ← u[(3) ↦ int ⊥ 0]
+                    t319 ← u[(3) ↦ signed ⊥ 0]
                     t315 ← "shr.u64 §, §, §;"(top, t319, back)
                     t314 ← t315
                     fn_line__String(mut l_self, t314)
-                    t341 ← u[(4) ↦ int ⊥ 0]
+                    t341 ← u[(4) ↦ signed ⊥ 0]
                     t337 ← "mov.u64 §, §;"(t341, top)
                     t336 ← t337
                     fn_line__String(mut l_self, t336)
-                    mut int __it_rev_7 ← (4) ↦ int ⊥ 0
-                    mut int __it_cur_8 ← (4) ↦ int ⊥ 0
-                    let int __it_end_8 ← (4) ↦ int ⊥ 0
+                    mut signed __it_rev_7 ← (4) ↦ signed ⊥ 0
+                    mut signed __it_cur_8 ← (4) ↦ signed ⊥ 0
+                    let signed __it_end_8 ← (4) ↦ signed ⊥ 0
 
                     for ∞ {
-                        if __it_cur_8 ≻ (1) ↦ int ⊥ 0 {
+                        if __it_cur_8 ≻ (1) ↦ signed ⊥ 0 {
                             __it_cur_8 ↓
                             t357 ← __it_cur_8
                         } else {
@@ -4316,7 +4316,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             high_2 ← t363.f0
                             low_2 ← t363.f1
                             t377 ← i_2
-                            t375 ← u[(t377) ↦ int ⊥ 0]
+                            t375 ← u[(t377) ↦ signed ⊥ 0]
                             t371 ← "shl.b64 §, §, §;"(high_2, t375, shift)
                             t370 ← t371
                             fn_line__String(mut l_self, t370)
@@ -4326,12 +4326,12 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             t415 ← i_2
                             t416 ← ((t415) - (1))
                             t414 ← t416
-                            t412 ← u[(t414) ↦ int ⊥ 0]
+                            t412 ← u[(t414) ↦ signed ⊥ 0]
                             t408 ← "shr.u64 §, §, §;"(low_2, t412, back)
                             t407 ← t408
                             fn_line__String(mut l_self, t407)
                             t439 ← i_2
-                            t437 ← u[(t439) ↦ int ⊥ 0]
+                            t437 ← u[(t439) ↦ signed ⊥ 0]
                             t433 ← "or.b64 §, §, §;"(t437, high_2, low_2)
                             t432 ← t433
                             fn_line__String(mut l_self, t432)
@@ -4387,13 +4387,13 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                         break
                     }
 
-                    t460 ← u[(0) ↦ int ⊥ 0]
-                    t463 ← u[(0) ↦ int ⊥ 0]
+                    t460 ← u[(0) ↦ signed ⊥ 0]
+                    t463 ← u[(0) ↦ signed ⊥ 0]
                     t456 ← "shl.b64 §, §, §;"(t460, t463, shift)
                     t455 ← t456
                     fn_line__String(mut l_self, t455)
-                    t484 ← u[(0) ↦ int ⊥ 0]
-                    t487 ← u[(0) ↦ int ⊥ 0]
+                    t484 ← u[(0) ↦ signed ⊥ 0]
+                    t487 ← u[(0) ↦ signed ⊥ 0]
                     t480 ← "and.b64 §, §, 0xffffffff;"(t484, t487)
                     t479 ← t480
                     fn_line__String(mut l_self, t479)
@@ -4402,8 +4402,8 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                     quotient ← []
 
                     for ∞ {
-                        mut int __it_cur_9 ← (0) ↦ int ⊥ 0
-                        let int __it_end_9 ← (4) ↦ int ⊥ 0
+                        mut signed __it_cur_9 ← (0) ↦ signed ⊥ 0
+                        let signed __it_end_9 ← (4) ↦ signed ⊥ 0
 
                         for ∞ {
                             if __it_cur_9 ≺ __it_end_9 {
@@ -4425,12 +4425,12 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                         t519 ← vn
                         t520 ← ((4) - (t519))
                         t518 ← t520
-                        mut int __it_rev_10 ← ((((t518) ↦ int ⊥ 0) + 1)) ↦ int ⊥ 0
-                        mut int __it_cur_11 ← ((((t518) ↦ int ⊥ 0) + 1)) ↦ int ⊥ 0
-                        let int __it_end_11 ← ((((t518) ↦ int ⊥ 0) + 1)) ↦ int ⊥ 0
+                        mut signed __it_rev_10 ← ((((t518) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
+                        mut signed __it_cur_11 ← ((((t518) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
+                        let signed __it_end_11 ← ((((t518) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
 
                         for ∞ {
-                            if __it_cur_11 ≻ (0) ↦ int ⊥ 0 {
+                            if __it_cur_11 ≻ (0) ↦ signed ⊥ 0 {
                                 __it_cur_11 ↓
                                 t522 ← __it_cur_11
                             } else {
@@ -4462,7 +4462,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                 t550 ← vn
                                                 t551 ← ((t549) + (t550))
                                                 t548 ← t551
-                                                t546 ← u[(t548) ↦ int ⊥ 0]
+                                                t546 ← u[(t548) ↦ signed ⊥ 0]
                                                 t542 ← "shl.b64 §, §, 32;"(num, t546)
                                                 t541 ← t542
                                                 fn_line__String(mut l_self, t541)
@@ -4472,21 +4472,21 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                 t572 ← t575
                                                 t576 ← ((t572) - (1))
                                                 t571 ← t576
-                                                t569 ← u[(t571) ↦ int ⊥ 0]
+                                                t569 ← u[(t571) ↦ signed ⊥ 0]
                                                 t565 ← "or.b64 §, §, §;"(num, num, t569)
                                                 t564 ← t565
                                                 fn_line__String(mut l_self, t564)
                                                 t597 ← vn
                                                 t598 ← ((t597) - (1))
                                                 t596 ← t598
-                                                t594 ← v[(t596) ↦ int ⊥ 0]
+                                                t594 ← v[(t596) ↦ signed ⊥ 0]
                                                 t590 ← "div.u64 §, §, §;"(qhat, num, t594)
                                                 t589 ← t590
                                                 fn_line__String(mut l_self, t589)
                                                 t622 ← vn
                                                 t623 ← ((t622) - (1))
                                                 t621 ← t623
-                                                t619 ← v[(t621) ↦ int ⊥ 0]
+                                                t619 ← v[(t621) ↦ signed ⊥ 0]
                                                 t615 ← "mul.lo.u64 §, §, §;"(t, qhat, t619)
                                                 t614 ← t615
                                                 fn_line__String(mut l_self, t614)
@@ -4496,8 +4496,8 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                 settled ← label(mut l_self)
 
                                                 for ∞ {
-                                                    mut int __it_cur_12 ← (0) ↦ int ⊥ 0
-                                                    let int __it_end_12 ← (3) ↦ int ⊥ 0
+                                                    mut signed __it_cur_12 ← (0) ↦ signed ⊥ 0
+                                                    let signed __it_end_12 ← (3) ↦ signed ⊥ 0
 
                                                     for ∞ {
                                                         if __it_cur_12 ≺ __it_end_12 {
@@ -4530,7 +4530,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                         t703 ← vn
                                                                         t704 ← ((t703) - (2))
                                                                         t702 ← t704
-                                                                        t700 ← v[(t702) ↦ int ⊥ 0]
+                                                                        t700 ← v[(t702) ↦ signed ⊥ 0]
                                                                         t696 ← "mul.lo.u64 §, §, §;"(l_product, qhat, t700)
                                                                         t695 ← t696
                                                                         fn_line__String(mut l_self, t695)
@@ -4543,7 +4543,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                         t745 ← t748
                                                                         t749 ← ((t745) - (2))
                                                                         t744 ← t749
-                                                                        t742 ← u[(t744) ↦ int ⊥ 0]
+                                                                        t742 ← u[(t744) ↦ signed ⊥ 0]
                                                                         t738 ← "or.b64 §, §, §;"(window, window, t742)
                                                                         t737 ← t738
                                                                         fn_line__String(mut l_self, t737)
@@ -4578,7 +4578,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                 t835 ← vn
                                                                                 t836 ← ((t835) - (1))
                                                                                 t834 ← t836
-                                                                                t832 ← v[(t834) ↦ int ⊥ 0]
+                                                                                t832 ← v[(t834) ↦ signed ⊥ 0]
                                                                                 t828 ← "add.u64 §, §, §;"(rhat, rhat, t832)
                                                                                 t827 ← t828
                                                                                 fn_line__String(mut l_self, t827)
@@ -4769,8 +4769,8 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
 
                                                         for ∞ {
                                                             t895 ← vn
-                                                            mut int __it_cur_13 ← (0) ↦ int ⊥ 0
-                                                            let int __it_end_13 ← (t895) ↦ int ⊥ 0
+                                                            mut signed __it_cur_13 ← (0) ↦ signed ⊥ 0
+                                                            let signed __it_end_13 ← (t895) ↦ signed ⊥ 0
 
                                                             for ∞ {
                                                                 if __it_cur_13 ≺ __it_end_13 {
@@ -4801,7 +4801,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                 diff ← t905.f2
                                                                                 down ← t905.f3
                                                                                 t923 ← i_3
-                                                                                t921 ← v[(t923) ↦ int ⊥ 0]
+                                                                                t921 ← v[(t923) ↦ signed ⊥ 0]
                                                                                 t917 ← "mul.lo.u64 §, §, §;"(l_product_2, qhat, t921)
                                                                                 t916 ← t917
                                                                                 fn_line__String(mut l_self, t916)
@@ -4821,7 +4821,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                 t1016 ← j
                                                                                 t1017 ← ((t1015) + (t1016))
                                                                                 t1014 ← t1017
-                                                                                t1012 ← u[(t1014) ↦ int ⊥ 0]
+                                                                                t1012 ← u[(t1014) ↦ signed ⊥ 0]
                                                                                 t1008 ← "sub.u64 §, §, §;"(diff, t1012, subtr)
                                                                                 t1007 ← t1008
                                                                                 fn_line__String(mut l_self, t1007)
@@ -4829,7 +4829,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                 t1042 ← j
                                                                                 t1043 ← ((t1041) + (t1042))
                                                                                 t1040 ← t1043
-                                                                                t1038 ← u[(t1040) ↦ int ⊥ 0]
+                                                                                t1038 ← u[(t1040) ↦ signed ⊥ 0]
                                                                                 t1034 ← "setp.lt.u64 §, §, §;"(down, t1038, subtr)
                                                                                 t1033 ← t1034
                                                                                 fn_line__String(mut l_self, t1033)
@@ -4837,7 +4837,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                 t1068 ← j
                                                                                 t1069 ← ((t1067) + (t1068))
                                                                                 t1066 ← t1069
-                                                                                t1064 ← u[(t1066) ↦ int ⊥ 0]
+                                                                                t1064 ← u[(t1066) ↦ signed ⊥ 0]
                                                                                 t1060 ← "and.b64 §, §, 0xffffffff;"(t1064, diff)
                                                                                 t1059 ← t1060
                                                                                 fn_line__String(mut l_self, t1059)
@@ -4986,7 +4986,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                         t1138 ← vn
                                                                         t1139 ← ((t1137) + (t1138))
                                                                         t1136 ← t1139
-                                                                        t1134 ← u[(t1136) ↦ int ⊥ 0]
+                                                                        t1134 ← u[(t1136) ↦ signed ⊥ 0]
                                                                         t1130 ← "sub.u64 §, §, §;"(diff_2, t1134, subtr_2)
                                                                         t1129 ← t1130
                                                                         fn_line__String(mut l_self, t1129)
@@ -4994,7 +4994,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                         t1164 ← vn
                                                                         t1165 ← ((t1163) + (t1164))
                                                                         t1162 ← t1165
-                                                                        t1160 ← u[(t1162) ↦ int ⊥ 0]
+                                                                        t1160 ← u[(t1162) ↦ signed ⊥ 0]
                                                                         t1156 ← "setp.lt.u64 §, §, §;"(down_2, t1160, subtr_2)
                                                                         t1155 ← t1156
                                                                         fn_line__String(mut l_self, t1155)
@@ -5002,7 +5002,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                         t1190 ← vn
                                                                         t1191 ← ((t1189) + (t1190))
                                                                         t1188 ← t1191
-                                                                        t1186 ← u[(t1188) ↦ int ⊥ 0]
+                                                                        t1186 ← u[(t1188) ↦ signed ⊥ 0]
                                                                         t1182 ← "and.b64 §, §, 0xffffffff;"(t1186, diff_2)
                                                                         t1181 ← t1182
                                                                         fn_line__String(mut l_self, t1181)
@@ -5028,8 +5028,8 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
 
                                                                                 for ∞ {
                                                                                     t1275 ← vn
-                                                                                    mut int __it_cur_14 ← (0) ↦ int ⊥ 0
-                                                                                    let int __it_end_14 ← (t1275) ↦ int ⊥ 0
+                                                                                    mut signed __it_cur_14 ← (0) ↦ signed ⊥ 0
+                                                                                    let signed __it_end_14 ← (t1275) ↦ signed ⊥ 0
 
                                                                                     for ∞ {
                                                                                         if __it_cur_14 ≺ __it_end_14 {
@@ -5055,9 +5055,9 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                             t1299 ← j
                                                                                             t1300 ← ((t1298) + (t1299))
                                                                                             t1297 ← t1300
-                                                                                            t1295 ← u[(t1297) ↦ int ⊥ 0]
+                                                                                            t1295 ← u[(t1297) ↦ signed ⊥ 0]
                                                                                             t1304 ← i_4
-                                                                                            t1302 ← v[(t1304) ↦ int ⊥ 0]
+                                                                                            t1302 ← v[(t1304) ↦ signed ⊥ 0]
                                                                                             t1291 ← "add.u64 §, §, §;"(l_sum, t1295, t1302)
                                                                                             t1290 ← t1291
                                                                                             fn_line__String(mut l_self, t1290)
@@ -5068,7 +5068,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                             t1345 ← j
                                                                                             t1346 ← ((t1344) + (t1345))
                                                                                             t1343 ← t1346
-                                                                                            t1341 ← u[(t1343) ↦ int ⊥ 0]
+                                                                                            t1341 ← u[(t1343) ↦ signed ⊥ 0]
                                                                                             t1337 ← "and.b64 §, §, 0xffffffff;"(t1341, l_sum)
                                                                                             t1336 ← t1337
                                                                                             fn_line__String(mut l_self, t1336)
@@ -5135,7 +5135,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                     t1404 ← vn
                                                                                     t1405 ← ((t1403) + (t1404))
                                                                                     t1402 ← t1405
-                                                                                    t1400 ← u[(t1402) ↦ int ⊥ 0]
+                                                                                    t1400 ← u[(t1402) ↦ signed ⊥ 0]
                                                                                     t1396 ← "add.u64 §, §, §;"(l_sum_2, t1400, back_carry)
                                                                                     t1395 ← t1396
                                                                                     fn_line__String(mut l_self, t1395)
@@ -5143,14 +5143,14 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                     t1430 ← vn
                                                                                     t1431 ← ((t1429) + (t1430))
                                                                                     t1428 ← t1431
-                                                                                    t1426 ← u[(t1428) ↦ int ⊥ 0]
+                                                                                    t1426 ← u[(t1428) ↦ signed ⊥ 0]
                                                                                     t1422 ← "and.b64 §, §, 0xffffffff;"(t1426, l_sum_2)
                                                                                     t1421 ← t1422
                                                                                     fn_line__String(mut l_self, t1421)
                                                                                     t1445 ← kept
                                                                                     place(mut l_self, t1445)
                                                                                     t1457 ← j
-                                                                                    t1455 ← quotient[(t1457) ↦ int ⊥ 0]
+                                                                                    t1455 ← quotient[(t1457) ↦ signed ⊥ 0]
                                                                                     t1451 ← "and.b64 §, §, 0xffffffff;"(t1455, qhat)
                                                                                     t1450 ← t1451
                                                                                     fn_line__String(mut l_self, t1450)
@@ -5510,8 +5510,8 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                         }
 
                         l_rest ← []
-                        mut int __it_cur_15 ← (0) ↦ int ⊥ 0
-                        let int __it_end_15 ← (4) ↦ int ⊥ 0
+                        mut signed __it_cur_15 ← (0) ↦ signed ⊥ 0
+                        let signed __it_end_15 ← (4) ↦ signed ⊥ 0
 
                         for ∞ {
                             if __it_cur_15 ≺ __it_end_15 {
@@ -5530,9 +5530,9 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             continue
                         }
 
-                        mut int __it_idx_16 ← 0
+                        mut signed __it_idx_16 ← 0
                         t1485 ← vn
-                        __it_idx_16 ← __it_idx_16 + ((t1485) ↦ int ⊥ 0)
+                        __it_idx_16 ← __it_idx_16 + ((t1485) ↦ signed ⊥ 0)
 
                         for ∞ {
                             if __it_idx_16 ≺ (l_rest).length() {
@@ -5564,8 +5564,8 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             t1528 ← t1529
                             fn_line__String(mut l_self, t1528)
                             t1545 ← vn
-                            mut int __it_cur_18 ← (0) ↦ int ⊥ 0
-                            let int __it_end_18 ← (t1545) ↦ int ⊥ 0
+                            mut signed __it_cur_18 ← (0) ↦ signed ⊥ 0
+                            let signed __it_end_18 ← (t1545) ↦ signed ⊥ 0
 
                             for ∞ {
                                 if __it_cur_18 ≺ __it_end_18 {
@@ -5584,7 +5584,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
 
                                 for ∞ {
                                     t1562 ← i_5
-                                    t1560 ← u[(t1562) ↦ int ⊥ 0]
+                                    t1560 ← u[(t1562) ↦ signed ⊥ 0]
                                     t1556 ← "shr.u64 §, §, §;"(shifted, t1560, shift)
                                     t1555 ← t1556
                                     fn_line__String(mut l_self, t1555)
@@ -5603,7 +5603,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                             t1593 ← i_5
                                             t1594 ← ((t1593) + (1))
                                             t1592 ← t1594
-                                            t1590 ← u[(t1592) ↦ int ⊥ 0]
+                                            t1590 ← u[(t1592) ↦ signed ⊥ 0]
                                             t1589 ← t1590
                                             t1595 ← high_3
                                             t1596 ← back
@@ -5647,7 +5647,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                     }
 
                                     t1634 ← i_5
-                                    t1632 ← l_rest[(t1634) ↦ int ⊥ 0]
+                                    t1632 ← l_rest[(t1634) ↦ signed ⊥ 0]
                                     t1628 ← "and.b64 §, §, 0xffffffff;"(t1632, shifted)
                                     t1627 ← t1628
                                     fn_line__String(mut l_self, t1627)
@@ -5710,8 +5710,8 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             t1664 ← plain
                             place(mut l_self, t1664)
                             t1669 ← vn
-                            mut int __it_cur_19 ← (0) ↦ int ⊥ 0
-                            let int __it_end_19 ← (t1669) ↦ int ⊥ 0
+                            mut signed __it_cur_19 ← (0) ↦ signed ⊥ 0
+                            let signed __it_end_19 ← (t1669) ↦ signed ⊥ 0
 
                             for ∞ {
                                 if __it_cur_19 ≺ __it_end_19 {
@@ -5727,9 +5727,9 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
 
                                 i_6 ← t1671
                                 t1684 ← i_6
-                                t1682 ← l_rest[(t1684) ↦ int ⊥ 0]
+                                t1682 ← l_rest[(t1684) ↦ signed ⊥ 0]
                                 t1688 ← i_6
-                                t1686 ← u[(t1688) ↦ int ⊥ 0]
+                                t1686 ← u[(t1688) ↦ signed ⊥ 0]
                                 t1678 ← "mov.u64 §, §;"(t1682, t1686)
                                 t1677 ← t1678
                                 fn_line__String(mut l_self, t1677)
@@ -5867,7 +5867,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
 fn udivmod(mut types.Asm l_self, types.W n, types.W d) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut types.Tuple2_W_W t0
     mut types.W quotient
     mut types.W remainder
@@ -5957,12 +5957,12 @@ fn udivmod(mut types.Asm l_self, types.W n, types.W d) → types.Tuple2_W_W {
 
     for ∞ {
         t270 ← true
-        mut int __it_rev_1 ← ((((4) ↦ int ⊥ 0) + 1)) ↦ int ⊥ 0
-        mut int __it_cur_2 ← ((((4) ↦ int ⊥ 0) + 1)) ↦ int ⊥ 0
-        let int __it_end_2 ← ((((4) ↦ int ⊥ 0) + 1)) ↦ int ⊥ 0
+        mut signed __it_rev_1 ← ((((4) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
+        mut signed __it_cur_2 ← ((((4) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
+        let signed __it_end_2 ← ((((4) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
 
         for ∞ {
-            if __it_cur_2 ≻ (2) ↦ int ⊥ 0 {
+            if __it_cur_2 ≻ (2) ↦ signed ⊥ 0 {
                 __it_cur_2 ↓
                 t78 ← __it_cur_2
             } else {
@@ -6078,7 +6078,7 @@ fn udivmod(mut types.Asm l_self, types.W n, types.W d) → types.Tuple2_W_W {
             fn_line__String(mut l_self, t200)
             t270 ← false
             t213 ← bodies
-            mut int __it_idx_3 ← 0
+            mut signed __it_idx_3 ← 0
 
             for ∞ {
                 for ∞ {
@@ -6917,7 +6917,7 @@ fn integer_sqrt() → string {
 fn isqrt_u256_rem(mut types.Asm l_self, types.W low, types.W high) → types.Tuple3_W_W_string {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut types.Tuple3_W_W_string t0
     mut types.W lo
     mut types.W hi
@@ -7047,7 +7047,7 @@ fn isqrt_u256_rem(mut types.Asm l_self, types.W low, types.W high) → types.Tup
         t32 ← t33
         fn_line__String(mut l_self, t32)
         t48 ← [types.Tuple2_string_string { f0 ← hi.hi, f1 ← hi.lo }, types.Tuple2_string_string { f0 ← hi.lo, f1 ← lo.hi }, types.Tuple2_string_string { f0 ← lo.hi, f1 ← lo.lo }]
-        mut int __it_idx_1 ← 0
+        mut signed __it_idx_1 ← 0
 
         for ∞ {
             if __it_idx_1 ≺ (t48).length() {
@@ -7332,7 +7332,7 @@ fn integer_sqrt_wide() → string {
 fn mul_128x128_to_256(mut types.Asm l_self, types.W a, types.W b) → list<string> {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut list<string> t0 ← []
     mut string w0 ← ""
     mut string w1 ← ""
@@ -7522,7 +7522,7 @@ fn mul_128x128_to_256(mut types.Asm l_self, types.W a, types.W b) → list<strin
 fn mul_256x128_to_254(mut types.Asm l_self, list<string> l_p, types.W f) → types.Tuple2_list_string__string {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut types.Tuple2_list_string__string t0
     mut string w0 ← ""
     mut string w1 ← ""
@@ -8239,7 +8239,7 @@ fn asm_r(mut types.Asm l_self) → string {
 fn emit_negate__Asm(mut types.Asm e, list<string> p2) → list<string> {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut list<string> t0 ← []
     mut string lo ← ""
     mut string hi ← ""
@@ -8977,7 +8977,7 @@ fn compare() → string {
 fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut types.Tuple2_W_W t0
     mut list<string> l_words ← []
     mut string divisor ← ""
@@ -9044,12 +9044,12 @@ fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple
     remainder ← imm64(mut l_self, 0)
 
     for ∞ {
-        mut int __it_rev_1 ← (4) ↦ int ⊥ 0
-        mut int __it_cur_2 ← (4) ↦ int ⊥ 0
-        let int __it_end_2 ← (4) ↦ int ⊥ 0
+        mut signed __it_rev_1 ← (4) ↦ signed ⊥ 0
+        mut signed __it_cur_2 ← (4) ↦ signed ⊥ 0
+        let signed __it_end_2 ← (4) ↦ signed ⊥ 0
 
         for ∞ {
-            if __it_cur_2 ≻ (0) ↦ int ⊥ 0 {
+            if __it_cur_2 ≻ (0) ↦ signed ⊥ 0 {
                 __it_cur_2 ↓
                 t24 ← __it_cur_2
             } else {
@@ -9271,8 +9271,8 @@ fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple
         }
 
         if true {
-            mut int __ri ← 0
-            mut int __rj ← quotient.length() - 1
+            mut signed __ri ← 0
+            mut signed __rj ← quotient.length() - 1
 
             for ∞ while __ri ≺ __rj {
                 let _ __sw ← quotient[__ri]
@@ -9300,7 +9300,7 @@ fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple
 fn udiv_pow10(mut types.Asm l_self, types.W n, string k) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut types.Tuple2_W_W t0
     mut types.W quotient
     mut types.W remainder
@@ -9382,8 +9382,8 @@ fn udiv_pow10(mut types.Asm l_self, types.W n, string k) → types.Tuple2_W_W {
 
     for ∞ {
         t231 ← true
-        mut int __it_cur_1 ← (1) ↦ int ⊥ 0
-        let int __it_end_1 ← ((((9) ↦ int ⊥ 0) + 1)) ↦ int ⊥ 0
+        mut signed __it_cur_1 ← (1) ↦ signed ⊥ 0
+        let signed __it_end_1 ← ((((9) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
 
         for ∞ {
             if __it_cur_1 ≺ __it_end_1 {
@@ -9493,7 +9493,7 @@ fn udiv_pow10(mut types.Asm l_self, types.W n, string k) → types.Tuple2_W_W {
             fn_line__String(mut l_self, t159)
             t231 ← false
             t172 ← l_small
-            mut int __it_idx_2 ← 0
+            mut signed __it_idx_2 ← 0
 
             for ∞ {
                 for ∞ {
@@ -9991,7 +9991,7 @@ fn store() → string {
 fn to_integer() → string {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut string t0 ← ""
     mut types.Asm f
     mut types.D a
@@ -10450,7 +10450,7 @@ fn to_integer() → string {
 fn decimal_asm_library() → string {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut string t0 ← ""
     mut string text ← ""
     mut list<string> t3 ← []
@@ -10503,7 +10503,7 @@ fn decimal_asm_library() → string {
                                             t14 ← store()
                                             t15 ← to_integer()
                                             t3 ← [t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15]
-                                            mut int __it_idx_1 ← 0
+                                            mut signed __it_idx_1 ← 0
 
                                             for ∞ {
                                                 for ∞ {

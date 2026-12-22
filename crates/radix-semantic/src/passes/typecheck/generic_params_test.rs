@@ -52,14 +52,14 @@ fn generic_method_type_param_shadows_class_param_name() {
     functio set<A>(A x) → A { redde x }
 }
 
-functio make() → Box<numerus> {
+functio make() → Box<signatus> {
     redde Box { hidden = 1 }
 }
 
 incipit {
-    sit Box<numerus> s ← make()
+    sit Box<signatus> s ← make()
     sit textus t ← s.set<textus>("x")
-    sit numerus n ← s.set<numerus>(5)
+    sit signatus n ← s.set<signatus>(5)
     nota t
     nota n
 }"#,

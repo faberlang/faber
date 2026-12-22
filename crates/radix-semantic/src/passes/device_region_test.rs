@@ -30,7 +30,7 @@ fn bump<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> t, i32 step) → void
     }
 }
 
-fn host_helper(int x) → int {
+fn host_helper(signed x) → signed {
     return x + 1
 }
 ";
@@ -192,7 +192,7 @@ fn break_crossing_out_of_a_region_is_refused() {
 #[test]
 fn return_out_of_a_region_is_refused() {
     let unit = analyze(&format!(
-        "{PREAMBLE}\nfn run() → int {{\n    let size N ← 4\n    mut tensor<f32, [N]> t ← tf32[N] {{}}\n    \
+        "{PREAMBLE}\nfn run() → signed {{\n    let size N ← 4\n    mut tensor<f32, [N]> t ← tf32[N] {{}}\n    \
          let tensor<f32, [N]> z ← tf32[N] {{}}\n    do device {{\n        bump(z, mut t, 1)\n        return 1\n    }}\n    return 0\n}}\n"
     ));
     assert!(
@@ -215,7 +215,7 @@ fn a_direct_lane_loop_is_refused() {
 #[test]
 fn a_carried_reduction_is_refused_by_name_in_a_region() {
     let unit = analyze(&region_program(
-        "    do device {\n        let int total ← reduce from [1, 2, 3] carry 0 as acc let v {\n            return acc + v\n        }\n    }",
+        "    do device {\n        let signed total ← reduce from [1, 2, 3] carry 0 as acc let v {\n            return acc + v\n        }\n    }",
     ));
     let diagnostic = unit.diagnostics.iter().find(|err| {
         err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelRegionLaneLoopNotBuilt)
@@ -270,7 +270,7 @@ fn other_device_reads_remain_refused_by_name_on_cpu() {
     let preamble = r#"
 @ kernel
 @ public
-fn write_scalar(mut int value) → void {
+fn write_scalar(mut signed value) → void {
     value ← 1
 }
 "#;
@@ -295,7 +295,7 @@ fn write_scalar(mut int value) → void {
 
     for (construct, body) in cases {
         let source = format!(
-            "{preamble}\nmain {{\n    mut int state ← 0\n    do device {{\n        {body}\n    }}\n}}\n"
+            "{preamble}\nmain {{\n    mut signed state ← 0\n    do device {{\n        {body}\n    }}\n}}\n"
         );
         let unit = analyze_for_target(&source, Target::MirStepper);
         let diagnostic = unit.diagnostics.iter().find(|err| {
@@ -317,13 +317,13 @@ fn a_while_condition_tainted_through_loop_carried_stores_is_refused() {
         r#"
 @ kernel
 @ public
-fn write_scalar(mut int value) → void {
+fn write_scalar(mut signed value) → void {
     value ← 1
 }
 main {
-    mut int state ← 0
-    mut int middle ← 0
-    mut int latest ← 0
+    mut signed state ← 0
+    mut signed middle ← 0
+    mut signed latest ← 0
     do device {
         for ∞ while state ≺ 1 {
             state ← middle
@@ -369,7 +369,7 @@ fn a_host_effect_in_a_region_is_refused() {
 #[test]
 fn a_host_function_call_in_a_region_is_refused() {
     assert_region_rejects(
-        "    do device {\n        let int q ← host_helper(3)\n        bump(z, mut t, 1)\n    }",
+        "    do device {\n        let signed q ← host_helper(3)\n        bump(z, mut t, 1)\n    }",
         DiagnosticId::KernelHostCall,
     );
 }
@@ -382,7 +382,7 @@ fn a_host_function_call_in_a_region_is_refused() {
 fn an_all_block_is_not_a_region() {
     // `do all` is the host-resident deferral and carries no device legality.
     let unit = analyze(&region_program(
-        "    do all {\n        let int q ← host_helper(3)\n        bump(z, mut t, 1)\n    }\n    catch e {\n        print \"x\"\n    }",
+        "    do all {\n        let signed q ← host_helper(3)\n        bump(z, mut t, 1)\n    }\n    catch e {\n        print \"x\"\n    }",
     ));
     assert!(
         !diagnostic_ids(&unit).contains(&DiagnosticId::KernelHostCall),

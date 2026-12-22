@@ -5,7 +5,7 @@ locale = "en"
 
 describe "suite" {
     test "loop" {
-        let list<int> item ← [1, 2]
+        let list<signed> item ← [1, 2]
 
         for from item let item {
             assert item ≻ 0

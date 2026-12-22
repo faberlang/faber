@@ -15,9 +15,9 @@ locale = "en"
 check_only = true
 
 +++ faber
-fn fold(list<int> xs) → int {
+fn fold(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
-        let (int) → int f ← fn (int v) → int {
+        let (signed) → signed f ← fn (signed v) → signed {
             stop
             return v
         }

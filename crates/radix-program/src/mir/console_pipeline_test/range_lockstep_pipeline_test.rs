@@ -145,8 +145,8 @@ fn aligned_versus_product_corpus_lowers_through_the_pipeline() {
         let dump = dump_program(validated.program());
         // Both aligned binders are derived from the same index before the
         // product's outer and inner cursor loops are entered.
-        assert!(dump.contains("%2 = _0 * const int 1"), "{dump}");
-        assert!(dump.contains("%4 = _0 * const int 1"), "{dump}");
+        assert!(dump.contains("%2 = _0 * const signed 1"), "{dump}");
+        assert!(dump.contains("%4 = _0 * const signed 1"), "{dump}");
         assert!(dump.contains("%9 = _3 < _4"), "{dump}");
         assert!(dump.contains("%16 = _6 < _7"), "{dump}");
         assert!(dump.contains("%15 = _6 > _7"), "{dump}");
@@ -484,9 +484,9 @@ fn mixed_comma_heads_evaluate_before_outer_admission() {
 #[test]
 fn invalid_lockstep_stride_does_not_suppress_dynamic_axis_in_pipeline() {
     let sources = [
-        "main { let int n ← 3
+        "main { let signed n ← 3
  for exclusive 0 step -2 with exclusive n let a with b { print a, b } }",
-        "main { let int n ← 3
+        "main { let signed n ← 3
  for exclusive 0 step -2 with exclusive 3 step n let a with b { print a, b } }",
     ];
     for source in sources {
@@ -506,7 +506,7 @@ fn decimal_comparison_integer_literal_uses_scaled_carrier() {
     let source = r"
 incipit {
     varia d64 a ← 1.0
-    varia numerus n ← 1
+    varia signatus n ← 1
     nota a ≅ 1
     nota 1 ≅ a
     nota a ≅ n
@@ -515,7 +515,7 @@ incipit {
 ";
     with_lowered_case(source, "la", |mir| {
         let dump = dump_program(mir.program());
-        assert_eq!(dump.matches("const int 100000000").count(), 4, "{dump}");
+        assert_eq!(dump.matches("const signed 100000000").count(), 4, "{dump}");
         assert!(dump.contains("_0 == _1"), "{dump}");
     });
 }
@@ -539,7 +539,7 @@ fn decimal_comparison_keeps_exact_value_for_float_and_integer_peers() {
     let dump = with_lowered_case(source, "la", |validated| dump_program(validated.program()));
     // The written 4.2 beside `d64` is already the scale-8 carrier 420000000: the variable's
     // store and both comparisons (the `≅ 4.2` and the `si`) read that one exact value.
-    assert_eq!(dump.matches("const int 420000000").count(), 3, "{dump}");
+    assert_eq!(dump.matches("const signed 420000000").count(), 3, "{dump}");
     // Integer literals are lowered directly as scale-8 decimal carriers.
     assert_eq!(dump.matches("runtime convert runtime").count(), 0, "{dump}");
     // Variable peers keep the exact cross-carrier comparison instead of a scaled join.
@@ -587,10 +587,10 @@ fn decimal_arithmetic_reference_lowering() {
         .0;
     with_lowered_case(source, "en", |mir| {
         let dump = dump_program(mir.program());
-        assert!(dump.contains("_7 = const int 500000000"), "{dump}");
-        assert!(dump.contains("_0 + const int 100000000"), "{dump}");
-        assert!(dump.contains("_0 * const int 200000000"), "{dump}");
-        assert!(dump.contains("const int 420000000"), "{dump}");
+        assert!(dump.contains("_7 = const signed 500000000"), "{dump}");
+        assert!(dump.contains("_0 + const signed 100000000"), "{dump}");
+        assert!(dump.contains("_0 * const signed 200000000"), "{dump}");
+        assert!(dump.contains("const signed 420000000"), "{dump}");
     });
 }
 
@@ -599,7 +599,7 @@ fn decimal_integer_literals_keep_sign_and_plain_integer_peers() {
     let source = r"
 main {
     let d64 a ← -5
-    let int n ← 5
+    let signed n ← 5
     print a ≅ -5
     print a ≅ n
     print a + 0
@@ -608,10 +608,10 @@ main {
 ";
     with_lowered_case(source, "en", |mir| {
         let dump = dump_program(mir.program());
-        assert_eq!(dump.matches("const int -500000000").count(), 2, "{dump}");
-        assert!(dump.contains("_1 = const int 5"), "{dump}");
+        assert_eq!(dump.matches("const signed -500000000").count(), 2, "{dump}");
+        assert!(dump.contains("_1 = const signed 5"), "{dump}");
         assert!(dump.contains("_0 == _1"), "{dump}");
-        assert!(dump.contains("_0 + const int 0"), "{dump}");
+        assert!(dump.contains("_0 + const signed 0"), "{dump}");
     });
 }
 
@@ -745,7 +745,7 @@ fn implied_range_reductions_and_explicit_descending_lower_through_pipeline() {
         let dump = dump_program(validated.program());
         // Entry validates the authored step before the ascending admission test.
         assert!(
-            dump.contains("%2 = _2 > const int 0: ty#3\n    branch %2 bb3 bb4"),
+            dump.contains("%2 = _2 > const signed 0: ty#3\n    branch %2 bb3 bb4"),
             "{dump}"
         );
         assert!(dump.contains("bb4:\n    runtime panic"), "{dump}");
@@ -754,7 +754,7 @@ fn implied_range_reductions_and_explicit_descending_lower_through_pipeline() {
             "{dump}"
         );
         // The inclusive product folds only on admission and starts at identity 1.
-        assert!(dump.contains("%47 = const int 1: ty#40"), "{dump}");
+        assert!(dump.contains("%47 = const signed 1: ty#40"), "{dump}");
         assert!(
             dump.contains("%52 = _29 <= _30: ty#3\n    branch %52 bb51 bb53"),
             "{dump}"
@@ -786,14 +786,14 @@ fn joined_dynamic_tensor_range_reductions_lower() {
     assert_eq!(result.assert_ok().join("\n"), expected);
     let descending = r#"
 import from "norma:console"
-fn fold_desc(tensor<int, [3]> a, int start, int end, int stride) → int {
+fn fold_desc(tensor<signed, [3]> a, signed start, signed end, signed stride) → signed {
     return reduce via sum from a with exclusive 3 with reverse start … end step stride let x with i with j { return x * j + i }
 }
-fn fold_asc(tensor<int, [3]> a, int start, int end, int stride) → int {
+fn fold_asc(tensor<signed, [3]> a, signed start, signed end, signed stride) → signed {
     return reduce via sum from a with exclusive 3 with start … end step stride let x with i with j { return x * j + i }
 }
 main {
-    let tensor<int, [3]> a ← [10, 11, 12] ↦ tensor<int, [3]>
+    let tensor<signed, [3]> a ← [10, 11, 12] ↦ tensor<signed, [3]>
     console.out ⇇ "§\n"(fold_desc(a, 1, 5, 2))
     console.out ⇇ "§\n"(fold_asc(a, 1, 5, 2))
 }
@@ -1340,10 +1340,13 @@ fn constant_lockstep_entries_preserve_arithmetic_evaluation() {
         with_lowered_case_allow_empty(source, "en", |validated| {
             let dump = dump_program(validated.program());
             assert!(
-                dump.contains("const int 9223372036854775807 + const int 1"),
+                dump.contains("const signed 9223372036854775807 + const signed 1"),
                 "{dump}"
             );
-            assert!(dump.contains(" - const int 9223372036854775807"), "{dump}");
+            assert!(
+                dump.contains(" - const signed 9223372036854775807"),
+                "{dump}"
+            );
             assert!(
                 dump.contains(" = %0: ty#1"),
                 "intermediate must be stored before subtraction: {dump}"
@@ -1561,12 +1564,15 @@ fn joined_reduction_evaluates_constant_companion_expressions() {
         with_lowered_case_allow_empty(source, "en", |validated| {
             let dump = dump_program(validated.program());
             assert_eq!(
-                dump.matches("const int 9223372036854775807 + const int 1")
+                dump.matches("const signed 9223372036854775807 + const signed 1")
                     .count(),
                 1,
                 "{dump}"
             );
-            assert!(dump.contains(" - const int 9223372036854775807"), "{dump}");
+            assert!(
+                dump.contains(" - const signed 9223372036854775807"),
+                "{dump}"
+            );
         });
     }
 }
@@ -1591,7 +1597,7 @@ fn joined_reduction_primary_precedes_tensor_capture() {
         with_lowered_case_mode(source, "en", true, true, |validated| {
             let dump = dump_program(validated.program());
             let overflow = dump
-                .find("const int 9223372036854775807 + const int 1")
+                .find("const signed 9223372036854775807 + const signed 1")
                 .unwrap();
             let tensor_call = dump[overflow..].find("call def#").expect(&dump) + overflow;
             assert!(overflow < tensor_call, "{dump}");
@@ -1615,7 +1621,7 @@ fn joined_reduction_tensor_precedes_later_range() {
         let dump = dump_program(validated.program());
         let call = dump.find("call def#").expect(&dump);
         let overflow = dump
-            .find("const int 9223372036854775807 + const int 1")
+            .find("const signed 9223372036854775807 + const signed 1")
             .expect(&dump);
         assert!(call < overflow, "{dump}");
         assert_eq!(dump.matches("call def#").count(), 1, "{dump}");
@@ -1793,9 +1799,9 @@ fn joined_empty_dynamic_steps_are_checked_in_source_order() {
 #[test]
 fn mixed_collection_range_lowers_through_pipeline() {
     let source = r#"
-fn bound(int n) → int { return n }
-fn probe(list<int> xs, int n, int step_size) → int {
-    mut int total ← 0
+fn bound(signed n) → signed { return n }
+fn probe(list<signed> xs, signed n, signed step_size) → signed {
+    mut signed total ← 0
     for from xs with exclusive bound(n) let x with i { total ← total + x + i }
     for inclusive bound(n) with xs with 3 … 1 let i with x with j { total ← total + i + x + j }
     for from xs with exclusive bound(n) step step_size let x with i { total ← total + x + i }

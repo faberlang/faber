@@ -341,7 +341,7 @@ fn write_dual_package(root: &Path, test_marker: &str) {
     fs::write(
         root.join("src/main.fab"),
         format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn double(int x) → int {{\n    return x * 2\n}}\n\nmain {{\n    let int y ← double(2)\n    assert y ≡ 4\n}}\n\n+++ faber test\ndescribe \"double\" {{\n    test \"{test_marker}\" {{\n        assert double(3) ≡ 6\n    }}\n}}\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn double(signed x) → signed {{\n    return x * 2\n}}\n\nmain {{\n    let signed y ← double(2)\n    assert y ≡ 4\n}}\n\n+++ faber test\ndescribe \"double\" {{\n    test \"{test_marker}\" {{\n        assert double(3) ≡ 6\n    }}\n}}\n"
         ),
     )
     .unwrap();
@@ -624,7 +624,7 @@ fn paired_single_file_negotiates_envelope_input_and_output_destination_separatel
     let file = work.path().join("math.fab");
     fs::write(
         &file,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn add(int a, int b) → int {\n    return a + b\n}\n\nmain {\n    let int y ← add(1, 2)\n    assert y ≡ 3\n}\n\n+++ faber test\ndescribe \"add\" {\n    test \"sums\" {\n        assert add(2, 3) ≡ 5\n    }\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn add(signed a, signed b) → signed {\n    return a + b\n}\n\nmain {\n    let signed y ← add(1, 2)\n    assert y ≡ 3\n}\n\n+++ faber test\ndescribe \"add\" {\n    test \"sums\" {\n        assert add(2, 3) ≡ 5\n    }\n}\n",
     )
     .unwrap();
 

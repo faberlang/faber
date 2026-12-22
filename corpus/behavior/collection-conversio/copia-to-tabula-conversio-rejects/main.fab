@@ -5,6 +5,6 @@ diagnostics = ["E1363"]
 
 +++ faber
 incipit {
-  varia copia<numerus> s ← vacua
-  sit _ m ← s ↦ tabula<textus, numerus>
+  varia copia<signatus> s ← vacua
+  sit _ m ← s ↦ tabula<textus, signatus>
 }

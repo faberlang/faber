@@ -11,8 +11,8 @@ importa ex "norma:console"
 # The fold rewrites its accumulator every step; the initial value is a
 # caller binding and must read the same after the call.
 functio main2() → vacuum {
-    sit lista<numerus> base ← [1]
-    sit lista<numerus> folded ← [3, 4].reducta(functio (lista<numerus> acc, numerus x) ∴ acc.addita(x), base)
+    sit lista<signatus> base ← [1]
+    sit lista<signatus> folded ← [3, 4].reducta(functio (lista<signatus> acc, signatus x) ∴ acc.addita(x), base)
     console.out ⇇ "§\n"(folded.longitudo())
     console.out ⇇ "§\n"(base.longitudo())
 }

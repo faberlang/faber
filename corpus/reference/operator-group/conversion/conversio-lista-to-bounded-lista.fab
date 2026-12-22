@@ -29,9 +29,9 @@ import from "norma:console"
 #   • assigning between capacities with a bare `←`.
 
 main {
-    let list<int> base ← [1, 2]
-    let list<int, [8]> raw ← base ↦ list<int, [8]>
-    let list<int, [4]> out ← raw ↦ list<int, [4]>
+    let list<signed> base ← [1, 2]
+    let list<signed, [8]> raw ← base ↦ list<signed, [8]>
+    let list<signed, [4]> out ← raw ↦ list<signed, [4]>
     console.out ⇇ "§\n"(out)
 }
 

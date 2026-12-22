@@ -3,12 +3,12 @@ locale = "en"
 
 +++ faber
 class Point {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
     mut string tag
 }
 
-fn make(int x) → Point {
+fn make(signed x) → Point {
     return Point { x = x, y = 2, tag = "t" }
 }
 

@@ -11,7 +11,7 @@ use radix::program::emit::{compile_package_clif, compile_package_clif_with_argum
 const CLI_OPERAND_PROGRAM: &str = r#"@ cli { name = "octeti-device" }
 @ operand { type = int, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     print n
 }
 "#;
@@ -185,7 +185,7 @@ main {
 main {
     let string text ← "abc"
     console.out ⇇ "§\n"("before")
-    let int n ← text ↦ int
+    let signed n ← text ↦ signed
     console.out ⇇ "§\n"(n)
 }
 "#;

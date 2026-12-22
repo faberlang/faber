@@ -37,7 +37,7 @@ import from "norma:console"
 
 # This exemplum intentionally fails to compile: the spec is a variable, not a literal.
 main {
-    let int n ← 42
+    let signed n ← 42
     let string spec ← ".2"
     console.out ⇇ "§\n"(n ¶ spec)
 }

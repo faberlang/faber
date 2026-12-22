@@ -67,17 +67,17 @@ fn cases() -> Vec<(&'static str, &'static str, i32)> {
         ("hello", "main {\n    print \"hello\"\n}\n", 0),
         (
             "arithmetic",
-            "main {\n    let int a ← 7\n    let int b ← 5\n    let int c ← (a + b) / 2\n    print a * b + 3\n    print c\n    print 1.5 + 2.25\n}\n",
+            "main {\n    let signed a ← 7\n    let signed b ← 5\n    let signed c ← (a + b) / 2\n    print a * b + 3\n    print c\n    print 1.5 + 2.25\n}\n",
             0,
         ),
         (
             "list_loop",
-            "main {\n    mut int total ← 0\n    let list<int> xs ← [1, 2, 3, 4]\n    for from xs let x {\n        total ← total + x\n    }\n    print total\n    print xs\n}\n",
+            "main {\n    mut signed total ← 0\n    let list<signed> xs ← [1, 2, 3, 4]\n    for from xs let x {\n        total ← total + x\n    }\n    print total\n    print xs\n}\n",
             0,
         ),
         (
             "class_instance",
-            "class Point {\n    let int x = 0\n    let int y = 0\n}\n\nmain {\n    let Point p ← Point { x = 3, y = 4 }\n    print p.x + p.y\n    print p\n}\n",
+            "class Point {\n    let signed x = 0\n    let signed y = 0\n}\n\nmain {\n    let Point p ← Point { x = 3, y = 4 }\n    print p.x + p.y\n    print p\n}\n",
             0,
         ),
         (
@@ -88,7 +88,7 @@ fn cases() -> Vec<(&'static str, &'static str, i32)> {
         ("exit_status", "main exit 3 {\n    print \"before\"\n}\n", 3),
         (
             "trap_index",
-            "main {\n    let list<int> xs ← [10, 20, 30]\n    mut int n ← 9\n    print \"before\"\n    print xs[n]\n}\n",
+            "main {\n    let list<signed> xs ← [10, 20, 30]\n    mut signed n ← 9\n    print \"before\"\n    print xs[n]\n}\n",
             70,
         ),
         (
@@ -436,7 +436,7 @@ fn clif_jit_refuses_what_clif_refuses_with_the_same_diagnostics() {
     let declined = write(
         dir.path(),
         "eager_failable_cursor",
-        r#"fn gen(int n) generator → int ⇥ string {
+        r#"fn gen(signed n) generator → signed ⇥ string {
     for exclusive n let i {
         if i ≡ 2 {
             throw "two"
@@ -643,13 +643,13 @@ fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
     m.put("n", 7 ↦ value)
     m.put("t", "s" ↦ value)
     let value n ← m.get("n")
-    print n ⊨ int
+    print n ⊨ signed
     print n
     let value t ← m.get("t")
     print t ⊨ string
     print t
     let value missing ← m.get("q")
-    print missing ⊨ int
+    print missing ⊨ signed
     mut list<value> xs ← empty
     xs.append(7 ↦ value)
     let value x ← xs[0]
@@ -704,7 +704,7 @@ fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
     let list<value> again ← doc ↦ list<value> ⊥ empty
     print again.length()
     let value first ← again[0]
-    print first ⊨ int
+    print first ⊨ signed
     let value scalar ← 5 ↦ value
     let list<value> missing ← scalar ↦ list<value> ⊥ empty
     print missing.length()
@@ -760,7 +760,7 @@ class Inner {
 
 @ json
 class Outer {
-    mut int n
+    mut signed n
     mut float f
     mut bool ok
     mut string name
@@ -777,8 +777,8 @@ fn show(json doc) → void {
     let map<string, value> fields ← as_value ↦ map<string, value> ⊥ empty
     print fields.length()
     let value n ← fields.get("n")
-    print n ⊨ int
-    print n ↦ int ⊥ -1
+    print n ⊨ signed
+    print n ↦ signed ⊥ -1
     let value f ← fields.get("f")
     print f ↦ float ⊥ -1.0
     let value ok ← fields.get("ok")
@@ -812,9 +812,9 @@ main {
         ),
         (
             "conversion_into_an_optional_slot",
-            r#"fn parse_int(string raw) → int ∪ none {
+            r#"fn parse_int(string raw) → signed ∪ none {
     do {
-        return raw ↦ int
+        return raw ↦ signed
     }
     catch err {
         return null
@@ -828,7 +828,7 @@ fn parse_float(string raw) → float ∪ none {
 main {
     print parse_int("40") coalesce -1
     print parse_int("zz") coalesce -1
-    let int ∪ none maybe ← parse_int("7")
+    let signed ∪ none maybe ← parse_int("7")
     print maybe coalesce -1
     print parse_float("2.25") coalesce -1.0
     print parse_float("x") coalesce -1.0
@@ -842,10 +842,10 @@ main {
     Oops
 }
 
-fn read(list<u8> bytes, int offset) → int ⇥ Bad {
+fn read(list<u8> bytes, signed offset) → signed ⇥ Bad {
     reject offset ≺ 0 throw Bad.Oops
     let list<b8> window ← bytes[offset‥offset + 3] ↦ list<b8>
-    return window ↦ u64 via le ↦ int ⊥ 0
+    return window ↦ u64 via le ↦ signed ⊥ 0
 }
 
 main {
@@ -944,7 +944,7 @@ main {
         ),
         (
             "bounded_literal_as_bytes",
-            r#"fn control(int code) → string {
+            r#"fn control(signed code) → string {
     let list<b8> units ← [code] ↦ list<b8>
     return units ↦ string ⊥ ""
 }
@@ -966,8 +966,8 @@ main {
         ),
         (
             "byte_list_as_u64_stays_exact",
-            r#"fn count(list<b8> window) → int {
-    return window ↦ u64 via le ↦ int ⊥ 0
+            r#"fn count(list<b8> window) → signed {
+    return window ↦ u64 via le ↦ signed ⊥ 0
 }
 
 fn top_bit(list<b8> window) → bool {
@@ -992,7 +992,7 @@ main {
     print top_bit(big)
     print top_bit(sign)
     let list<b8> ordered ← [1, 2, 3, 4, 5, 6, 7, 8] ↦ list<b8>
-    let int network ← ordered ↦ u64 via be ↦ int ⊥ 0
+    let signed network ← ordered ↦ u64 via be ↦ signed ⊥ 0
     print network
     let list<b8> short ← [1, 2] ↦ list<b8>
     print "before"
@@ -1009,8 +1009,8 @@ main {
     bytes.append(7)
     bytes.append(200)
     bytes.append(255)
-    let list<int> wide ← bytes ↦ list<int>
-    mut int total ← 0
+    let list<signed> wide ← bytes ↦ list<signed>
+    mut signed total ← 0
     for from wide let x {
         total ← total + x
     }
@@ -1019,14 +1019,14 @@ main {
     mut list<i8> small ← empty
     small.append(-3)
     small.append(100)
-    let list<int> signed ← small ↦ list<int>
+    let list<signed> signed ← small ↦ list<signed>
     print signed[0]
     print signed[1]
     mut list<i32> mids ← empty
     mids.append(-70000)
-    let list<int> back ← mids ↦ list<int>
+    let list<signed> back ← mids ↦ list<signed>
     print back[0]
-    mut list<int> grown ← bytes ↦ list<int>
+    mut list<signed> grown ← bytes ↦ list<signed>
     grown.append(1000)
     print grown.length()
     print bytes.length()
@@ -1052,17 +1052,17 @@ fn mix(wrapping<u64> z0) → wrapping<u64> {
     return z ⊻ z ⇒ 31
 }
 
-fn wmod(wrapping<u64> h, int m) → int {
+fn wmod(wrapping<u64> h, signed m) → signed {
     let inf r ← (h ↦ inf) % (m ↦ inf)
-    return r ↦ int ⊥ 0
+    return r ↦ signed ⊥ 0
 }
 
-fn low_byte(wrapping<u64> h) → int {
-    return (h ↦ wrapping<u8>) ↦ int
+fn low_byte(wrapping<u64> h) → signed {
+    return (h ↦ wrapping<u8>) ↦ signed
 }
 
-fn as_int(wrapping<u64> h) → int {
-    return h ↦ int ⊥ -1
+fn as_int(wrapping<u64> h) → signed {
+    return h ↦ signed ⊥ -1
 }
 
 main {
@@ -1076,7 +1076,7 @@ main {
     print h ≽ h
     print MULT1 ≻ GAMMA
     print GAMMA ≢ MULT1
-    let int back ← 0 - 7
+    let signed back ← 0 - 7
     let wrapping<u64> neg ← back ↦ wrapping<u64>
     print neg
     print neg ↦ inf
@@ -1114,9 +1114,9 @@ main {
     let wrapping<u64> widest ← GAMMA ↦ wrapping<u64>
     print widest ↦ inf
     let wrapping<u64> narrowed ← 70000 ↦ wrapping<u64>
-    let int small ← (narrowed ↦ wrapping<u8>) ↦ int
+    let signed small ← (narrowed ↦ wrapping<u8>) ↦ signed
     print small
-    let int whole ← narrowed ↦ int
+    let signed whole ← narrowed ↦ signed
     print whole
     mut list<wrapping<u64>> words ← empty
     words.append(GAMMA)
@@ -1141,9 +1141,9 @@ main {
     BadWire
 }
 
-fn decode_u64(list<b8> window) → int ⇥ Bad {
+fn decode_u64(list<b8> window) → signed ⇥ Bad {
     do {
-        return window ↦ u64 via le ↦ int
+        return window ↦ u64 via le ↦ signed
     }
     catch err {
         throw variant BadBounds { message = "exceeds" }
@@ -1152,7 +1152,7 @@ fn decode_u64(list<b8> window) → int ⇥ Bad {
 
 fn show(list<b8> window) → void {
     do {
-        let int value ← decode_u64(window)
+        let signed value ← decode_u64(window)
         print value
     }
     catch err {
@@ -1182,18 +1182,18 @@ main {
     BadWire
 }
 
-fn decode_u64(list<b8> window) → int ⇥ Bad {
+fn decode_u64(list<b8> window) → signed ⇥ Bad {
     do {
-        return window ↦ u64 via le ↦ int
+        return window ↦ u64 via le ↦ signed
     }
     catch err {
         throw variant BadBounds { message = err }
     }
 }
 
-fn decode_big(list<b8> window) → int ⇥ Bad {
+fn decode_big(list<b8> window) → signed ⇥ Bad {
     do {
-        let int value ← window ↦ u64 via be ↦ int
+        let signed value ← window ↦ u64 via be ↦ signed
         return value
     }
     catch err {
@@ -1203,9 +1203,9 @@ fn decode_big(list<b8> window) → int ⇥ Bad {
 
 fn show(list<b8> window) → void {
     do {
-        let int value ← decode_u64(window)
+        let signed value ← decode_u64(window)
         print value
-        let int other ← decode_big(window)
+        let signed other ← decode_big(window)
         print other
     }
     catch err {
@@ -1229,12 +1229,12 @@ main {
         // channel) carries its text there, for a text parse and for the `u64` read alike.
         (
             "conversion_failure_in_an_unknown_channel",
-            r#"fn to_number(string token) → int ⇥ unknown {
-    return token ↦ int
+            r#"fn to_number(string token) → signed ⇥ unknown {
+    return token ↦ signed
 }
 
-fn lookup(list<b8> window) → int ⇥ unknown {
-    return window ↦ u64 via le ↦ int
+fn lookup(list<b8> window) → signed ⇥ unknown {
+    return window ↦ u64 via le ↦ signed
 }
 
 main {
@@ -1356,53 +1356,53 @@ fn failable_scalar_arithmetic_methods_report_on_error_channel_while_operators_di
         r#"+++
 locale = "en"
 +++
-fn prop_div(int a, int b) → int ⇥ string {
+fn prop_div(signed a, signed b) → signed ⇥ string {
     return a.divided(b)
 }
-fn prop_mod(int a, int b) → int ⇥ string {
+fn prop_mod(signed a, signed b) → signed ⇥ string {
     return a.modulo(b)
 }
-fn prop_pow(int a, int b) → int ⇥ string {
+fn prop_pow(signed a, signed b) → signed ⇥ string {
     return a.power(b)
 }
-fn prop_shl(int a, int b) → int ⇥ string {
+fn prop_shl(signed a, signed b) → signed ⇥ string {
     return a.shifted_left(b)
 }
-fn prop_shr(int a, int b) → int ⇥ string {
+fn prop_shr(signed a, signed b) → signed ⇥ string {
     return a.shifted_right(b)
 }
 main {
-    do { let int ? ← prop_div(10, 0) } catch e { print "div_prop" }
-    do { let int ? ← prop_mod(10, 0) } catch e { print "mod_prop" }
+    do { let signed ? ← prop_div(10, 0) } catch e { print "div_prop" }
+    do { let signed ? ← prop_mod(10, 0) } catch e { print "mod_prop" }
     do {
-        let int n ← -1
-        let int ? ← prop_pow(2, n)
+        let signed n ← -1
+        let signed ? ← prop_pow(2, n)
     } catch e { print "pow_neg_prop" }
-    do { let int ? ← prop_pow(2, 63) } catch e { print "pow_over_prop" }
+    do { let signed ? ← prop_pow(2, 63) } catch e { print "pow_over_prop" }
     do {
-        let int n ← -1
-        let int ? ← prop_shl(1, n)
+        let signed n ← -1
+        let signed ? ← prop_shl(1, n)
     } catch e { print "shl_neg_prop" }
-    do { let int ? ← prop_shl(1, 63) } catch e { print "shl_over_prop" }
+    do { let signed ? ← prop_shl(1, 63) } catch e { print "shl_over_prop" }
     do {
-        let int n ← -1
-        let int ? ← prop_shr(8, n)
+        let signed n ← -1
+        let signed ? ← prop_shr(8, n)
     } catch e { print "shr_neg_prop" }
 
-    mut int x ← 10
+    mut signed x ← 10
     do { x.divide(0) } catch e { print "div_mut" }
     print x
     do { x.modulo_assign(0) } catch e { print "mod_mut" }
     print x
     do {
-        let int n ← -1
+        let signed n ← -1
         x.shift_left(n)
     } catch e { print "shl_neg_mut" }
     print x
     do { x.shift_left(63) } catch e { print "shl_over_mut" }
     print x
     do {
-        let int n ← -1
+        let signed n ← -1
         x.shift_right(n)
     } catch e { print "shr_neg_mut" }
     print x
@@ -1472,7 +1472,7 @@ shr_neg_mut
     let operator_shl = write(
         dir.path(),
         "operator_shl_dies",
-        "+++\nlocale = \"en\"\n+++\nmain {\n    let int n ← -1\n    do { print (1 ⇐ n) } catch e { print \"caught\" }\n}\n",
+        "+++\nlocale = \"en\"\n+++\nmain {\n    let signed n ← -1\n    do { print (1 ⇐ n) } catch e { print \"caught\" }\n}\n",
     );
     let op_shl_jit = outcome(
         faber()
@@ -1521,11 +1521,11 @@ locale = "en"
 locale = "en"
 +++
 @ public { }
-fn sum_ints<T>(T value) → int {
-    mut int total ← 0
+fn sum_ints<T>(T value) → signed {
+    mut signed total ← 0
     for from value at [k] let v {
         match v {
-            case int as n {
+            case signed as n {
                 total ← total + n
             }
             default { }
@@ -1567,8 +1567,8 @@ locale = "en"
 import from "campi:walk" walk
 
 main {
-    let record<a: int, b: int> r1 ← record<a: int, b: int> { a = 10, b = 20 }
-    let record<x: int, label: string, y: int> r2 ← record<x: int, label: string, y: int> { x = 5, label = "ok", y = 7 }
+    let record<a: signed, b: int> r1 ← record<a: signed, b: int> { a = 10, b = 20 }
+    let record<x: signed, label: string, y: int> r2 ← record<x: signed, label: string, y: int> { x = 5, label = "ok", y = 7 }
     print walk.sum_ints(r1)
     print walk.sum_ints(r2)
 }
@@ -1619,12 +1619,12 @@ locale = "en"
 +++ faber
 @ public
 class SessionState<size C, size W, size KVD> {
-    mut int step_count
+    mut signed step_count
 }
 
 @ public
 class SessionBranch<size C, size W, size KVD> {
-    let int snap
+    let signed snap
 }
 
 @ public
@@ -1638,7 +1638,7 @@ fn branch<size C, size W, size KVD>(SessionState<size C, size W, size KVD> base)
 }
 
 @ public
-fn commit_prefix<size C, size W, size KVD>(mut SessionState<size C, size W, size KVD> base, SessionBranch<size C, size W, size KVD> br) → int {
+fn commit_prefix<size C, size W, size KVD>(mut SessionState<size C, size W, size KVD> base, SessionBranch<size C, size W, size KVD> br) → signed {
     base.step_count ← br.snap + 1
     return base.step_count
 }
@@ -1666,7 +1666,7 @@ import from "./state" let { SessionBranch, SessionState, branch, commit_prefix, 
 test "member imported generic class inferred return" {
     mut _ sess ← from_schedule<size 4, size 8, size 4>()
     let _ br ← branch(sess)
-    let int got ← commit_prefix(mut sess, br)
+    let signed got ← commit_prefix(mut sess, br)
     assert got ≡ 17
 }
 "#,

@@ -8,6 +8,6 @@ check_only = true
 +++ faber
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-    let list<int> shape ← [2, 2]
+    let list<signed> shape ← [2, 2]
     let tf32[2, 2] data ← flat ↦ tensor<f32, [2, 2]>
 }

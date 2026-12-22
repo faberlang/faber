@@ -6,6 +6,6 @@ importer de "norma:console"
 
 # Fault: text literal bound to a number-typed binding (SEM010).
 principal {
-  soit entier mauvais_type ← "valeur_texte"
+  soit signé mauvais_type ← "valeur_texte"
   console.out ⇇ "§\n"( mauvais_type)
 }

@@ -50,7 +50,7 @@ fn assert_list_to_tensor_conversion_rust_emit(source: &str, must_contain: &[&str
 #[cfg(feature = "hir-faber")]
 fn conversion_glyph_form_roundtrips_through_faber_codegen() {
     let source = r#"incipit {
-  sit _ n ← "22" ↦ numerus
+  sit _ n ← "22" ↦ signatus
   nota n
 }"#;
     let result = super::faber_emit("test.fab", source);
@@ -59,14 +59,14 @@ fn conversion_glyph_form_roundtrips_through_faber_codegen() {
     let Some(output) = result.output else {
         panic!("expected faber output");
     };
-    assert!(output.code.contains("↦ numerus"));
+    assert!(output.code.contains("↦ signatus"));
 }
 
 #[test]
 #[cfg(feature = "hir-faber")]
 fn conversion_with_recovery_roundtrips_through_faber_codegen() {
     let source = r#"incipit {
-  sit _ n ← "bad" ↦ numerus ⊥ 0
+  sit _ n ← "bad" ↦ signatus ⊥ 0
   nota n
 }"#;
     let result = super::faber_emit("test.fab", source);
@@ -75,5 +75,5 @@ fn conversion_with_recovery_roundtrips_through_faber_codegen() {
     let Some(output) = result.output else {
         panic!("expected faber output");
     };
-    assert!(output.code.contains("↦ numerus ⊥ 0"));
+    assert!(output.code.contains("↦ signatus ⊥ 0"));
 }

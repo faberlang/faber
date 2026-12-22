@@ -18,7 +18,7 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-const CELL: &str = "class Cell {\n    mut int value\n}\n";
+const CELL: &str = "class Cell {\n    mut signed value\n}\n";
 
 fn error_ids(source: &str) -> Vec<Option<DiagnosticId>> {
     analyze_en(source)
@@ -32,7 +32,7 @@ fn error_ids(source: &str) -> Vec<Option<DiagnosticId>> {
 #[test]
 fn ref_local_accepts_repointing() {
     let errors = error_ids(&format!(
-        "{CELL}fn f(ref Cell a, ref Cell b) → int {{\n    ref Cell cur ← a\n    cur ← b\n    return cur.value\n}}\nmain {{}}\n"
+        "{CELL}fn f(ref Cell a, ref Cell b) → signed {{\n    ref Cell cur ← a\n    cur ← b\n    return cur.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -48,7 +48,7 @@ fn write_through_a_ref_local_is_one_diagnostic() {
 #[test]
 fn bare_parameter_may_be_repointed() {
     let errors = error_ids(&format!(
-        "{CELL}fn f(Cell a, Cell b) → int {{\n    a ← b\n    return a.value\n}}\nmain {{}}\n"
+        "{CELL}fn f(Cell a, Cell b) → signed {{\n    a ← b\n    return a.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -82,12 +82,12 @@ fn a_ref_local_that_is_never_repointed_is_not_an_unneeded_mut() {
 
 // --- Option A (operator ruling 2026-10-15): optional ref cursors ---
 
-const NODE: &str = "class Node {\n    mut int value\n    mut Node next optional\n}\n";
+const NODE: &str = "class Node {\n    mut signed value\n    mut Node next optional\n}\n";
 
 #[test]
 fn ref_over_an_optional_reference_type_is_legal() {
     let errors = error_ids(&format!(
-        "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    cur ← head.next\n    return head.value\n}}\nmain {{}}\n"
+        "{NODE}fn last(Node head) → signed {{\n    ref Node ∪ none cur ← head\n    cur ← head.next\n    return head.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -105,7 +105,7 @@ fn a_while_test_narrows_an_optional_ref_cursor_to_its_core() {
     // The motivating walk: reads inside the narrowed body need no `?.`, and
     // the re-point after them stays legal.
     let errors = error_ids(&format!(
-        "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur ⊨ none {{\n        if cur.next ⊨ none {{\n            return cur.value\n        }}\n        cur ← cur.next\n    }}\n    return head.value\n}}\nmain {{}}\n"
+        "{NODE}fn last(Node head) → signed {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur ⊨ none {{\n        if cur.next ⊨ none {{\n            return cur.value\n        }}\n        cur ← cur.next\n    }}\n    return head.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -116,7 +116,7 @@ fn a_read_after_the_repoint_leaves_the_narrowed_state() {
     // read without a new test needs the chain (SEM004), exactly like the
     // pre-Option-A loop-entry policy.
     let errors = error_ids(&format!(
-        "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur ⊨ none {{\n        cur ← cur.next\n        if cur ⊨ none {{\n            return 0\n        }}\n        return cur.value\n    }}\n    return head.value\n}}\nmain {{}}\n"
+        "{NODE}fn last(Node head) → signed {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur ⊨ none {{\n        cur ← cur.next\n        if cur ⊨ none {{\n            return 0\n        }}\n        return cur.value\n    }}\n    return head.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -124,7 +124,7 @@ fn a_read_after_the_repoint_leaves_the_narrowed_state() {
 #[test]
 fn an_unnarrowed_optional_cursor_read_requires_the_chain() {
     let errors = error_ids(&format!(
-        "{NODE}fn f(Node head) → int {{\n    ref Node ∪ none cur ← head.next\n    return cur.value\n}}\nmain {{}}\n"
+        "{NODE}fn f(Node head) → signed {{\n    ref Node ∪ none cur ← head.next\n    return cur.value\n}}\nmain {{}}\n"
     ));
     assert!(
         errors

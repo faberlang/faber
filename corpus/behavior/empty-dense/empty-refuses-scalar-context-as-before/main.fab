@@ -5,5 +5,5 @@ diagnostics = ["E1301"]
 
 +++ faber
 fn main() {
-    let int a ← empty
+    let signed a ← empty
 }

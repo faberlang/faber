@@ -7,8 +7,8 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn tag<via V ∈ [upper, custom]>(int x) → int { return x }
-fn forward<via W ∈ [upper, custom]>(int x) → int { return tag<via W>(x) }
+fn tag<via V ∈ [upper, custom]>(signed x) → signed { return x }
+fn forward<via W ∈ [upper, custom]>(signed x) → signed { return tag<via W>(x) }
 
 main {
     console.out ⇇ "§\n"(tag<via custom>(1))

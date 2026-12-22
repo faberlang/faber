@@ -94,7 +94,7 @@ fn parses_width_hole_and_tensor_figure_patterns() {
         r"
 incipit {
     discerne value {
-        casu lista<numerus, magnitudo _> ergo tacet
+        casu lista<signatus, magnitudo _> ergo tacet
         casu tensor<f32, [2, 4]> ergo tacet
     }
 }
@@ -141,7 +141,7 @@ fn derived_width_pattern_bounds_parse_for_semantic_rejection() {
     // the parser carries `N+1` as a size term; width patterns are rejected over
     // a closed set by `discerne_pattern_not_in_closed_set` (radix-semantic
     // `derived_width_list_pattern_is_rejected`).
-    let result = parse_ok_la("incipit { discerne value { casu lista<numerus, N+1> ergo tacet } }");
+    let result = parse_ok_la("incipit { discerne value { casu lista<signatus, N+1> ergo tacet } }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Entry(stmt) = &program.statements[0].kind else {
         panic!("expected incipit");

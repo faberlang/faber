@@ -6,6 +6,6 @@ diagnostics = ["E0820"]
 import from "norma:console"
 
 main {
-    let list<int> numbers ← [1, 2, 3]
+    let list<signed> numbers ← [1, 2, 3]
     console.out ⇇ "§\n"(numbers.join(", "))
 }

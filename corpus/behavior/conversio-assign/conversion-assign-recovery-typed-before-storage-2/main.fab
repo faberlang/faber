@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 incipit {
-    varia numerus count ← 0
+    varia signatus count ← 0
     count ↤ "x" ⊥ 0
 }

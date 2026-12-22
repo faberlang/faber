@@ -23,6 +23,6 @@ import from "norma:console"
 # This exemplum is refused during semantic checking.
 #
 main {
-    let map<int, int> bad ← { "a": 1 }
+    let map<signed, signed> bad ← { "a": 1 }
     console.out ⇇ "§\n"( bad)
 }

@@ -10,9 +10,9 @@ import from "norma:console"
 
 main {
     mut d64 a ← 0.5
-    mut tuple<d64, int> t ← tuple<d64, int> [a, 1]
+    mut tuple<d64, signed> t ← tuple<d64, signed> [a, 1]
     mut f64 f ← 1.0
-    mut int i ← 1
+    mut signed i ← 1
     console.out ⇇ "§\n"(t[0] ≺ 1.0)
     console.out ⇇ "§\n"(t[0] ≺ 1)
     console.out ⇇ "§\n"(t[0] ≻ 0)

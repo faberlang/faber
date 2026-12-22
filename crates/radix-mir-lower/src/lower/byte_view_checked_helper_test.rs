@@ -225,7 +225,7 @@ fn forwarded_size_instantiations_each_materialize_their_own_checked_bounds() {
 locale = "en"
 
 +++ faber
-fn readFirst<size N>(ref list<b8> raw, int off) → u8 ⇥ string {
+fn readFirst<size N>(ref list<b8> raw, signed off) → u8 ⇥ string {
     let ref list<b8, [N]> view ← raw.slice<size N>(off)
     return view[0] ↦ u8
 }

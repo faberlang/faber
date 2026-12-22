@@ -44,13 +44,13 @@ fn usage_text(string binary_name) → string {
 # =============================================================================
 # ARGUMENT PARSING
 # =============================================================================
-fn require_value(list<string> args, int idx, string flag) → string ⇥ string {
+fn require_value(list<string> args, signed idx, string flag) → string ⇥ string {
     if idx + 1 ≽ args.length() then throw "`§` requires a value"(flag)
 
     return args[idx + 1]
 }
 
-fn require_non_empty_suffix(string arg, int prefix_len, string flag) → string ⇥ string {
+fn require_non_empty_suffix(string arg, signed prefix_len, string flag) → string ⇥ string {
     let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
 
     if val ≡ "" then throw "`§` requires a non-empty value"(flag)
@@ -69,7 +69,7 @@ fn parse_flag_value(mut CliOptions opts, string flag, string val) → void {
     }
 }
 
-fn parse_option(mut CliOptions opts, list<string> args, int idx) → int ⇥ string {
+fn parse_option(mut CliOptions opts, list<string> args, signed idx) → signed ⇥ string {
     let string arg ← args[idx]
 
     if arg ≡ "-o" or arg ≡ "--output" or arg ≡ "--opt" or arg ≡ "--kir-target" or arg ≡ "--arch" {
@@ -186,7 +186,7 @@ fn parse_args(list<string> args) → CliOptions ⇥ string {
 
     mut CliOptions opts ← CliOptions { command ← cmd }
     mut bool positional_only ← false
-    mut int i ← 1
+    mut signed i ← 1
 
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]

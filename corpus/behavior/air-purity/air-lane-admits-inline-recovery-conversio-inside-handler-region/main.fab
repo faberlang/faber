@@ -7,13 +7,13 @@ check_only = true
 
 +++ faber
 @ radix { lane = "air" }
-functio in_region(textus s, bivalens bad) → numerus {
+functio in_region(textus s, bivalens bad) → signatus {
     fac {
         si bad {
             iace "x"
         }
 
-        sit numerus v ← s ↦ numerus ⊥ 0
+        sit signatus v ← s ↦ signatus ⊥ 0
         redde v
     }
     cape err {

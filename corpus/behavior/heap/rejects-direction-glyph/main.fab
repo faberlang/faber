@@ -6,4 +6,4 @@ diagnostics = ["E1875"]
 check_only = true
 
 +++ faber
-type Bad = heap<int, via ∑>
+type Bad = heap<signed, via ∑>

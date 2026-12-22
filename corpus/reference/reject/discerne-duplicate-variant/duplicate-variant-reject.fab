@@ -28,9 +28,9 @@ import from "norma:console"
 # DELIBERATE: the discerne below is the rejected form, kept on purpose to pin
 # the diagnostic. The accepted spelling merges the two Circle arms into one.
 
-union Shape { Circle { int r }, Dot }
+union Shape { Circle { signed r }, Dot }
 
-fn f(Shape s) → int {
+fn f(Shape s) → signed {
     match s {
         case Circle let r { return r }
         case Circle let r { return r + 1 }

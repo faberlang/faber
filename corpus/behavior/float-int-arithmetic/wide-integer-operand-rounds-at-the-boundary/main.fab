@@ -12,12 +12,12 @@ import from "norma:console"
 # the float 2^62 when it meets the float, so doubling it and halving the product
 # gives back exactly 2^62.
 main {
-    let int big ← 4611686018427387905
+    let signed big ← 4611686018427387905
     let float two ← 2.0
     let float wide ← big ↦ float
     let float product ← wide * two
     let float half ← product / two
-    let int back ← half ↦ int via trunc
+    let signed back ← half ↦ signed via trunc
     console.out ⇇ "§\n"(back)
 }
 

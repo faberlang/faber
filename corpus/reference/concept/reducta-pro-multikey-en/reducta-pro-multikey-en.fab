@@ -50,13 +50,13 @@ fn per_cell(tf32[2, 2, 3] cube) → tf32[2, 2] {
     }
 }
 
-fn big_per_cell(tf32[2, 2, 3] cube) → tensor<int, [2, 2]> {
+fn big_per_cell(tf32[2, 2, 3] cube) → tensor<signed, [2, 2]> {
     return reduce via count from cube at [i, j, k] per [i, j] let s {
         return s ≻ 5.0
     }
 }
 
-fn per_bucket(tf32[6] weights, tensor<int, [6]> rows, tensor<int, [6]> cols) → tf32[2, 3] {
+fn per_bucket(tf32[6] weights, tensor<signed, [6]> rows, tensor<signed, [6]> cols) → tf32[2, 3] {
     return reduce via sum from weights at [i] per [rows[i], cols[i]] let s {
         return s
     }
@@ -67,8 +67,8 @@ main {
     let tf32[2, 2, 3] cube ← flat ↦ tensor<f32, [2, 2, 3]>
     let list<f32> loose ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[6] weights ← loose ↦ tensor<f32, [6]>
-    let tensor<int, [6]> rows ← [0, 0, 1, 1, 0, 1] ↦ tensor<int, [6]>
-    let tensor<int, [6]> cols ← [0, 2, 1, 1, 0, 2] ↦ tensor<int, [6]>
+    let tensor<signed, [6]> rows ← [0, 0, 1, 1, 0, 1] ↦ tensor<signed, [6]>
+    let tensor<signed, [6]> cols ← [0, 2, 1, 1, 0, 2] ↦ tensor<signed, [6]>
     console.out ⇇ "§\n"(per_cell(cube))
     console.out ⇇ "§\n"(big_per_cell(cube))
     console.out ⇇ "§\n"(per_bucket(weights, rows, cols))

@@ -222,15 +222,15 @@ fn queue_and_stack_alias_uses_solve_independently() {
     // queue or stack; `exemplum` keeps each parameter's own capacity for the
     // per-use alias hole to solve.
     for source in [
-        r"typus Q = queue<numerus, magnitudo _>
+        r"typus Q = queue<signatus, magnitudo _>
 
-functio f(queue<numerus, magnitudo 4> a, queue<numerus, magnitudo 2> b) → vacuum {
+functio f(queue<signatus, magnitudo 4> a, queue<signatus, magnitudo 2> b) → vacuum {
     sit Q x ← exemplum a
     sit Q y ← exemplum b
 }",
-        r"typus S = stack<numerus, magnitudo _>
+        r"typus S = stack<signatus, magnitudo _>
 
-functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 2> b) → vacuum {
+functio f(stack<signatus, magnitudo 4> a, stack<signatus, magnitudo 2> b) → vacuum {
     sit S x ← exemplum a
     sit S y ← exemplum b
 }",

@@ -7,10 +7,10 @@ check_only = true
 +++ faber
 @ annotatio
 genus Meta {
-    sit numerus binding
-    sit numerus target
-    sit numerus short
-    sit numerus brevis
+    sit signatus binding
+    sit signatus target
+    sit signatus short
+    sit signatus brevis
 }
 
 @ Meta { binding = 4, target = 5, short = 1, brevis = 2 }

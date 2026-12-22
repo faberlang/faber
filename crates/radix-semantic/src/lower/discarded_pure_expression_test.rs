@@ -54,7 +54,7 @@ fn calls_sinks_tails_and_bare_names_do_not_warn() {
         "console.out ⇇ \"a\\n\"\n console.print(\"b\")",
         "console.out",
         "\"tail\"",
-        "sit numerus x ← 1\n x\n console.print(\"b\")",
+        "sit signatus x ← 1\n x\n console.print(\"b\")",
     ] {
         let source = format!("importa ex \"norma:console\"\nincipit {{ {body} }}");
         assert!(discarded_warnings(&source).is_empty(), "{source}");

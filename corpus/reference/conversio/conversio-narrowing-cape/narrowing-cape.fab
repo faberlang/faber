@@ -29,16 +29,16 @@ import from "norma:console"
 # See also: ↦, ⊥, ⇥, fac, cape
 # =============================================================================
 
-fn narrow(int n) → u8 ⇥ string {
+fn narrow(signed n) → u8 ⇥ string {
     return n ↦ u8
 }
 
-fn truncate(float x) → int ⇥ string {
-    return x ↦ int via trunc
+fn truncate(float x) → signed ⇥ string {
+    return x ↦ signed via trunc
 }
 
 main {
-    let int big ← 300
+    let signed big ← 300
     let float huge ← 1e300
     let float zero ← 0.0
     let float nan ← zero / zero
@@ -60,7 +60,7 @@ main {
     }
 
     do {
-        let int c ← huge ↦ int via trunc
+        let signed c ← huge ↦ signed via trunc
         console.out ⇇ "§\n"(c)
     }
     catch err {
@@ -68,7 +68,7 @@ main {
     }
 
     do {
-        let int d ← truncate(nan)
+        let signed d ← truncate(nan)
         console.out ⇇ "§\n"(d)
     }
     catch err {
@@ -76,7 +76,7 @@ main {
     }
 
     do {
-        let int e ← truncate(2.5)
+        let signed e ← truncate(2.5)
         console.out ⇇ "§\n"(e)
     }
     catch err {

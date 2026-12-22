@@ -81,7 +81,7 @@ probandum "fuzzy equality against a float converts the inf side" {
         sit fractus f ← 1.8446744073709552e19
         adfirma x ≈ f
         adfirma f ≈ x
-        sit numerus a ← 9007199254740993
+        sit signatus a ← 9007199254740993
         adfirma ¬ (a ≈ f)
     }
 }

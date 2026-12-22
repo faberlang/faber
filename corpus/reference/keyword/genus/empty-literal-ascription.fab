@@ -27,9 +27,9 @@ import from "norma:console"
 # =============================================================================
 
 class Calc {
-    mut int value = 0
+    mut signed value = 0
 
-    fn set(int n) → void {
+    fn set(signed n) → void {
         self.value ← n
     }
 }

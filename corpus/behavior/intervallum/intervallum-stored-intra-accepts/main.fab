@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit intervallum<numerus> fines ← 0 ‥ 10
+    sit intervallum<signatus> fines ← 0 ‥ 10
 
     si 5 ∈ fines {
         console.out ⇇ "§\n"("ok")

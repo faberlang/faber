@@ -8,24 +8,24 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Boxed {
-    let int value
+    let signed value
 
-    fn unshadowed() → int {
+    fn unshadowed() → signed {
         return self.value
     }
 
-    fn scoped_shadow() → int {
-        mut int acc ← self.value
+    fn scoped_shadow() → signed {
+        mut signed acc ← self.value
 
         if true {
-            let int self ← 10
+            let signed self ← 10
             acc ← acc + self
         }
 
         return acc + self.value
     }
 
-    fn param_shadow(int self) → int {
+    fn param_shadow(signed self) → signed {
         return self + 1
     }
 }

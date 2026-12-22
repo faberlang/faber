@@ -93,7 +93,7 @@ fn a_tensor_family_element_cannot_be_inf() {
         ("sparsa<inf, [2]>", "sparsa"),
     ] {
         let err = expect_diagnostic(
-            &format!("functio f({ty} t) → numerus {{ redde 0 }}\n"),
+            &format!("functio f({ty} t) → signatus {{ redde 0 }}\n"),
             SemanticErrorKind::LoweringError,
             DiagnosticId::TensorElementUnbounded,
         );
@@ -183,7 +183,7 @@ fn a_tensor_family_element_cannot_be_never() {
         "tensor<Inane, [2]>",
     ] {
         expect_diagnostic(
-            &format!("typus Inane = numquam\nfunctio f({ty} t) → numerus {{ redde 0 }}\n"),
+            &format!("typus Inane = numquam\nfunctio f({ty} t) → signatus {{ redde 0 }}\n"),
             SemanticErrorKind::LoweringError,
             DiagnosticId::TensorElementNever,
         );

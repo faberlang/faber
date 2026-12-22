@@ -3,13 +3,13 @@ locale = "en"
 
 +++ faber
 class Counter {
-    mut int count
+    mut signed count
     mut bool armed
     let u8 limit
 }
 
 # The parameter is a duplicate: the callee's own copy of it is a third value.
-fn peek(copy Counter c) → int {
+fn peek(copy Counter c) → signed {
     mut Counter d ← copy c
     d.count ← d.count + 100
     return c.count + d.count

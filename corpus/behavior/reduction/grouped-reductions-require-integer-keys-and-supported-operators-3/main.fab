@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1010"]
 
 +++ faber
-functio grouped_first(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+functio grouped_first(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) → tensor<signatus, [2]> {
     redde reducta via prima ex xs apud [i] pro [keys[i]] sit x {
         redde verum
     }

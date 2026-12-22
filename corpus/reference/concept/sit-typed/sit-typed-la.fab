@@ -18,16 +18,16 @@ importa ex "norma:console"
 # infers it, `sit T x ← e` states it. `fixum` is only for compile-time facts
 # and goes with `=`.
 
-fixum numerus LIMES = 10
+fixum signatus LIMES = 10
 
-functio scala(numerus basis) → numerus {
-    sit numerus factor ← 3
+functio scala(signatus basis) → signatus {
+    sit signatus factor ← 3
     sit _ duplum ← basis * 2
     redde duplum * factor
 }
 
-functio elige(bivalens lata) → numerus {
-    sit numerus electum
+functio elige(bivalens lata) → signatus {
+    sit signatus electum
 
     si lata {
         electum ← LIMES

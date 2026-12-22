@@ -11,22 +11,22 @@ import from "norma:console"
 # Names a program chooses never shadow runtime primitives: functions, parameters
 # and locals named like Racket primitives call and run as written, including a
 # function that calls another primitive-named function.
-fn truncate(int length) → int {
-    mut int max ← length
+fn truncate(signed length) → signed {
+    mut signed max ← length
     return max
 }
 
-fn car(int cdr) → int {
-    let int list ← cdr + 1
+fn car(signed cdr) → signed {
+    let signed list ← cdr + 1
     return list
 }
 
-fn vector(int display) → int {
+fn vector(signed display) → signed {
     return car(display) + truncate(display)
 }
 
-fn append(int apply, int map) → int {
-    mut int filter ← apply
+fn append(signed apply, signed map) → signed {
+    mut signed filter ← apply
     filter ← filter + map
     return filter
 }
@@ -36,8 +36,8 @@ main {
     console.out ⇇ "§\n"(car(1))
     console.out ⇇ "§\n"(vector(10))
     console.out ⇇ "§\n"(append(3, 4))
-    let int length ← 5
-    let int max ← length + 1
+    let signed length ← 5
+    let signed max ← length + 1
     console.out ⇇ "§\n"(max)
 }
 

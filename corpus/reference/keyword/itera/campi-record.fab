@@ -20,9 +20,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let record<apples: int, pears: int, plums: int> harvest ← record<apples: int, pears: int, plums: int> { apples = 12, pears = 19, plums = 29 }
-    mut int total ← 0
-    mut int count ← 0
+    let record<apples: signed, pears: signed, plums: signed> harvest ← record<apples: signed, pears: signed, plums: signed> { apples = 12, pears = 19, plums = 29 }
+    mut signed total ← 0
+    mut signed count ← 0
 
     for from harvest at [name] let value {
         total ← total + value

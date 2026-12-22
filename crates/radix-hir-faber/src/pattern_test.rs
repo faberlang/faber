@@ -49,7 +49,7 @@ fn format(source: &str, locale: &str) -> String {
 fn preserves_hex_binary_and_negated_pattern_integer_spellings() {
     // `switch` (`elige`) admits literal case values; `match` (`discerne`) does not.
     let source = "\
-fn classify(int n) → int {
+fn classify(signed n) → signed {
     switch n {
         case 0xFF {
             return 1

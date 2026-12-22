@@ -7,8 +7,8 @@ check_only = true
 
 +++ faber
 incipit {
-    sit lista<numerus> xs ← [1, 2, 3]
-    varia lista<numerus> ys ← []
+    sit lista<signatus> xs ← [1, 2, 3]
+    varia lista<signatus> ys ← []
 
     itera ex xs sit x {
         ys.appende(x)

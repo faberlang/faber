@@ -61,7 +61,7 @@ fn clif_list_header_alias_mutation_survives_repeated_growth() {
 locale = "en"
 
 +++ faber
-fn mutate_through_alias(mut list<int> alias, int count) → int {
+fn mutate_through_alias(mut list<signed> alias, signed count) → signed {
     for exclusive count let i {
         alias.append(i * 3)
         if i ≡ 5 {
@@ -74,10 +74,10 @@ fn mutate_through_alias(mut list<int> alias, int count) → int {
     return alias.length()
 }
 
-fn probe() → int {
-    mut list<int> xs ← []
-    let list<int> other ← xs
-    let int len ← mutate_through_alias(mut xs, 40)
+fn probe() → signed {
+    mut list<signed> xs ← []
+    let list<signed> other ← xs
+    let signed len ← mutate_through_alias(mut xs, 40)
     if len ≢ 40 {
         return -1
     }
@@ -93,7 +93,7 @@ fn probe() → int {
     if other[39] ≢ 39 * 3 {
         return -5
     }
-    mut int sum ← 0
+    mut signed sum ← 0
     for exclusive 40 let i {
         sum ← sum + other[i]
     }
@@ -114,17 +114,17 @@ fn clif_list_self_extend_overlapping_read_across_growth() {
 locale = "en"
 
 +++ faber
-fn probe() → int {
-    mut list<int> xs ← [1, 2, 3, 4, 5]
+fn probe() → signed {
+    mut list<signed> xs ← [1, 2, 3, 4, 5]
     xs.extend(xs)
     xs.extend(xs)
     xs.extend(xs)
     if xs.length() ≢ 40 {
         return -1
     }
-    mut int sum ← 0
+    mut signed sum ← 0
     for exclusive 40 let i {
-        let int expected ← (i % 5) + 1
+        let signed expected ← (i % 5) + 1
         if xs[i] ≢ expected {
             return -(i + 10)
         }
@@ -143,16 +143,16 @@ fn clif_list_read_and_write_interleaved_with_append_growth() {
 locale = "en"
 
 +++ faber
-fn probe() → int {
-    mut list<int> xs ← [10]
-    let list<int> view_alias ← xs
+fn probe() → signed {
+    mut list<signed> xs ← [10]
+    let list<signed> view_alias ← xs
     for exclusive 50 let i {
-        let int prev ← view_alias[i]
+        let signed prev ← view_alias[i]
         xs.append(prev + i + 1)
         if i ≡ 8 {
             xs[0] ← 100
         }
-        mut int expected ← 10
+        mut signed expected ← 10
         if i ≽ 8 {
             expected ← 100
         }
@@ -179,9 +179,9 @@ fn clif_list_filter_callback_growing_source_reloads_header() {
 locale = "en"
 
 +++ faber
-fn probe() → int {
-    mut list<int> xs ← [1, 2, 3, 4]
-    let list<int> kept ← xs.filter(fn (int x) capture → bool {
+fn probe() → signed {
+    mut list<signed> xs ← [1, 2, 3, 4]
+    let list<signed> kept ← xs.filter(fn (signed x) capture → bool {
         xs.append(x * 10)
         return x % 2 ≡ 0
     })

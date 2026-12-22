@@ -158,7 +158,7 @@ fn const_int(program: &AnalyzedProgram, dir: &Path, rel: &str, name: &str) -> u6
         .unwrap_or_else(|| panic!("missing const `{name}` in `{rel}`"));
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => *value,
-        other => panic!("expected folded int literal for `{name}`, got {other:?}"),
+        other => panic!("expected folded signed literal for `{name}`, got {other:?}"),
     }
 }
 
@@ -494,20 +494,20 @@ fn combined_g1_g2_g3_g4_preserved_target_sequence_has_zero_false_hits() {
     let pkg = pkg_id("g5_combined");
     let mut counters = SequenceCounters::default();
 
-    let helper_v1 = "@ public\nfn leaf() → int { return 5 }\n\n\
-                     @ public\nfn unrelated() → int { return 100 }\n";
+    let helper_v1 = "@ public\nfn leaf() → signed { return 5 }\n\n\
+                     @ public\nfn unrelated() → signed { return 100 }\n";
     let fold_src = "import from \"./helper\" h\n\n\
-                    @ public\nconst int ANSWER = comptime {\n    return h.leaf() + 10\n}\n";
-    let tmpl_v1 = "class Config {\n    mut int retries = 3\n}\n\n\
-                   @ public\nfn scale<T>(T x, int factor coalesce 2) → int { return factor }\n\n\
-                   @ public\nfn ordinary() → int { return 7 }\n";
+                    @ public\nconst signed ANSWER = comptime {\n    return h.leaf() + 10\n}\n";
+    let tmpl_v1 = "class Config {\n    mut signed retries = 3\n}\n\n\
+                   @ public\nfn scale<T>(T x, signed factor coalesce 2) → signed { return factor }\n\n\
+                   @ public\nfn ordinary() → signed { return 7 }\n";
     let dev_helper_src = "@ public\nfn shared(f32 hi) → f32 ∴ (hi * hi) / hi\n";
     let main_v1 = "import from \"./fold\" f\n\
                    import from \"./tmpl\" t\n\
                    import from \"./dev\" d\n\n\
-                   const int TOP = f.ANSWER\n\n\
+                   const signed TOP = f.ANSWER\n\n\
                    main {\n\
-                       let int unused_local ← 42\n\
+                       let signed unused_local ← 42\n\
                        let f32 hi ← 1.0e20\n\
                        let f32 ? ← d.shared(hi)\n\
                        print TOP + t.ordinary()\n\
@@ -647,8 +647,8 @@ fn combined_g1_g2_g3_g4_preserved_target_sequence_has_zero_false_hits() {
     counters.record(&d3, false);
 
     // Step 4: G1 edit unrelated helper function => fold stays Unchanged!
-    let helper_unrelated = "@ public\nfn leaf() → int { return 5 }\n\n\
-                            @ public\nfn unrelated() → int { return 999 }\n";
+    let helper_unrelated = "@ public\nfn leaf() → signed { return 5 }\n\n\
+                            @ public\nfn unrelated() → signed { return 999 }\n";
     write_file(dir, "helper.fab", helper_unrelated);
     let (u_prog, u_reads) = capture_comptime(&cfg_en, dir, &pkg);
     assert_eq!(const_int(&u_prog, dir, "main.fab", "TOP"), 15);
@@ -663,8 +663,8 @@ fn combined_g1_g2_g3_g4_preserved_target_sequence_has_zero_false_hits() {
     counters.record(&d4, true);
 
     // Step 5: G1 edit transitive helper body `leaf` 5 -> 9 => MUST invalidate (oracle TOP=19).
-    let helper_v2 = "@ public\nfn leaf() → int { return 9 }\n\n\
-                     @ public\nfn unrelated() → int { return 999 }\n";
+    let helper_v2 = "@ public\nfn leaf() → signed { return 9 }\n\n\
+                     @ public\nfn unrelated() → signed { return 999 }\n";
     write_file(dir, "helper.fab", helper_v2);
     let (ct_prog, ct_reads) = capture_comptime(&cfg_en, dir, &pkg);
     let clean_ct = forced_clean(&cfg_en, dir).expect("clean after helper edit");
@@ -690,9 +690,9 @@ fn combined_g1_g2_g3_g4_preserved_target_sequence_has_zero_false_hits() {
     counters.record(&d5, false);
 
     // Step 6: G2 edit struct default + param default while keeping ordinary() unchanged.
-    let tmpl_v2 = "class Config {\n    mut int retries = 9\n}\n\n\
-                   @ public\nfn scale<T>(T x, int factor coalesce 5) → int { return factor }\n\n\
-                   @ public\nfn ordinary() → int { return 7 }\n";
+    let tmpl_v2 = "class Config {\n    mut signed retries = 9\n}\n\n\
+                   @ public\nfn scale<T>(T x, signed factor coalesce 5) → signed { return factor }\n\n\
+                   @ public\nfn ordinary() → signed { return 7 }\n";
     write_file(dir, "tmpl.fab", tmpl_v2);
     let tmpl_v2_prog = forced_clean(&cfg_fhir, dir).expect("tmpl v2 clean");
     let tmpl_v2_deps = capture_template_deps_from_analyzed_program(
@@ -717,9 +717,9 @@ fn combined_g1_g2_g3_g4_preserved_target_sequence_has_zero_false_hits() {
     let main_dev = "import from \"./fold\" f\n\
                     import from \"./tmpl\" t\n\
                     import from \"./dev\" d\n\n\
-                    const int TOP = f.ANSWER\n\n\
+                    const signed TOP = f.ANSWER\n\n\
                     main {\n\
-                        let int unused_local ← 42\n\
+                        let signed unused_local ← 42\n\
                         let f32 hi ← 1.0e20\n\
                         let f32 ? ← d.shared(hi)\n\
                         do eligible {\n\
@@ -771,7 +771,7 @@ fn combined_g1_g2_g3_g4_preserved_target_sequence_has_zero_false_hits() {
     counters.record(&d8, false);
 
     // Step 9: Invalid intermediate revision — syntax error!
-    write_file(dir, "helper.fab", "@ public\nfn leaf( → int { return\n");
+    write_file(dir, "helper.fab", "@ public\nfn leaf( → signed { return\n");
     assert!(
         forced_clean(&cfg_en, dir).is_err(),
         "syntax error must fail clean build"
@@ -787,7 +787,7 @@ fn combined_g1_g2_g3_g4_preserved_target_sequence_has_zero_false_hits() {
     write_file(
         dir,
         "helper.fab",
-        "@ public\nfn leaf() → int { return \"oops\" }\n",
+        "@ public\nfn leaf() → signed { return \"oops\" }\n",
     );
     assert!(
         forced_clean(&cfg_en, dir).is_err(),
@@ -872,36 +872,36 @@ fn g2_template_field_walk_and_defaults_compose_with_revert_delete_and_repair() {
     let mut counters = SequenceCounters::default();
 
     let prov_v1 = r#"@ public
-fn leaf_bias(int n) → int {
+fn leaf_bias(signed n) → signed {
     return n + 1
 }
 
 @ public
-fn scale_impl<T>(T x, int factor) → int {
+fn scale_impl<T>(T x, signed factor) → signed {
     return factor + leaf_bias(1)
 }
 
 @ public
-fn apply_template<T>(T x, int factor coalesce 2) → int {
+fn apply_template<T>(T x, signed factor coalesce 2) → signed {
     return scale_impl(x, factor)
 }
 
 @ public
-fn ordinary_add(int a, int b) → int {
+fn ordinary_add(signed a, signed b) → signed {
     return a + b
 }
 "#;
     let tc_src = r#"import from "./provider" prov
 
 @ public
-fn run_template() → int {
+fn run_template() → signed {
     return prov.apply_template(42, 3)
 }
 "#;
     let oc_src = r#"import from "./provider" prov
 
 @ public
-fn run_ordinary() → int {
+fn run_ordinary() → signed {
     return prov.ordinary_add(2, 5)
 }
 "#;
@@ -1003,7 +1003,7 @@ fn g4_diagnostic_replay_catches_coordinate_shift_and_incomplete_suppressed_facts
     let dir = dir.as_ref();
     let cfg = clif_config(en_pack());
 
-    let src_v1 = "@ public\nfn demo() → int {\n    let int unused_local ← 42\n    return 7\n}\nmain {\n    print demo()\n}\n";
+    let src_v1 = "@ public\nfn demo() → signed {\n    let signed unused_local ← 42\n    return 7\n}\nmain {\n    print demo()\n}\n";
     let src_shifted = format!("\n\n# blank lines shifted coordinates\n{src_v1}");
 
     write_file(dir, "main.fab", src_v1);

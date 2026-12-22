@@ -55,10 +55,10 @@ main {
 
     # A char parses as its digit.
     let ascii[1] d ← '7'
-    let int n ← d ↦ int ⊥ (-1)
+    let signed n ← d ↦ signed ⊥ (-1)
     console.out ⇇ "§\n"(n)
     let ascii[1] x ← 'x'
-    let int bad ← x ↦ int ⊥ (-1)
+    let signed bad ← x ↦ signed ⊥ (-1)
     console.out ⇇ "§\n"(bad)
 
     # A char is a one-letter string.

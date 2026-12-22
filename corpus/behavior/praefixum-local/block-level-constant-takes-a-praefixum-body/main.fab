@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    fixum numerus n = praefixum {
+    fixum signatus n = praefixum {
         redde 7
     }
     console.out ⇇ "§\n"( n)

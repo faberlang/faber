@@ -711,7 +711,7 @@ locale = "en"
 
 +++ faber
 class C {
-    mut int n = 1
+    mut signed n = 1
     fn set_five() → void { self.n ← 5 }
 }
 fn ordinary(own C c) → void { c.n ← 8 }
@@ -753,7 +753,7 @@ main { mut C c ← C {} c.set_five() ordinary(own C {}) }
 #[test]
 fn mir_document_guards_default_integer_range_edges() {
     let source =
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { mut int s ← 0\nfor range 0 … 4 let i { s ← s + i } }\n";
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { mut signed s ← 0\nfor range 0 … 4 let i { s ← s + i } }\n";
     let output = mir_output_for_source("main.fab", source).expect("MIR output");
     let split = crate::driver::split_frontmatter(&output).unwrap();
     let program = radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content).unwrap();
@@ -866,7 +866,7 @@ fn mir_output_reports_unknown_library_module_for_unresolved_norma_import() {
 fn mir_output_for_control_flow_source_returns_deterministic_text() {
     let output = mir_output_for_source(
         "main.fab",
-        &la("functio signum(numerus n) → numerus { si n ≻ 0 ergo redde n redde 0 }"),
+        &la("functio signum(signatus n) → signatus { si n ≻ 0 ergo redde n redde 0 }"),
     )
     .expect("MIR output");
 
@@ -886,12 +886,12 @@ function f0 -> ty#1 {
     %0: ty#3
     %1: ty#1
   bb0:
-    %0 = _0 > const int 0: ty#3
+    %0 = _0 > const signed 0: ty#3
     branch %0 bb1 bb2
   bb1:
     return _0
   bb2:
-    %1 = const int 0: ty#1
+    %1 = const signed 0: ty#1
     return %1
 }
 "
@@ -1305,7 +1305,7 @@ fn check_with_installed_pack(locale: &str, source: &str) -> crate::services::Che
 
 #[test]
 fn check_valid_identifier_near_keyword_draws_no_locale002() {
-    let result = check_with_installed_pack("en", "main {\n  let int clamp ← 1\n  print clamp\n}\n");
+    let result = check_with_installed_pack("en", "main {\n  let signed clamp ← 1\n  print clamp\n}\n");
 
     assert!(result.success, "diagnostics: {:?}", result.diagnostics);
     assert!(
@@ -1319,7 +1319,7 @@ fn check_valid_identifier_near_keyword_draws_no_locale002() {
 fn check_misspelled_name_at_resolve_error_draws_no_locale002() {
     // `clas` is one edit from the English `class` and rejected by the resolver
     // at its own span; the unknown-name error is the whole report.
-    let result = check_with_installed_pack("en", "main {\n  let int clamp ← 1\n  let int other ← clas\n}\n");
+    let result = check_with_installed_pack("en", "main {\n  let signed clamp ← 1\n  let signed other ← clas\n}\n");
 
     assert!(!result.success);
     assert!(
@@ -1334,7 +1334,7 @@ fn check_ordinary_english_names_draw_no_locale002() {
     // Each name is undeclared, so an unknown-identifier error sits at its span;
     // short names one edit from short keywords still draw no keyword guess.
     for name in ["status", "suite", "id", "sub", "out", "req", "res", "len", "db", "io"] {
-        let source = format!("main {{\n  let int value ← {name}\n}}\n");
+        let source = format!("main {{\n  let signed value ← {name}\n}}\n");
         let result = check_with_installed_pack("en", &source);
 
         assert!(!result.success);
@@ -1358,7 +1358,7 @@ fn check_ordinary_english_names_draw_no_locale002() {
 fn check_retired_declaration_word_draws_no_locale002() {
     // `statik` is one edit from the English `static`, whose declaration shape is
     // refused.
-    let result = check_with_installed_pack("en", "main {\n  let int value ← statik\n}\n");
+    let result = check_with_installed_pack("en", "main {\n  let signed value ← statik\n}\n");
 
     assert!(!result.success);
     assert!(
@@ -1839,7 +1839,7 @@ fn header_comment_warnings_skip_colocated_and_standalone_test_sections() {
 
     // Co-located dual-section document: main section warns, test section stays clean.
     let colocated = format!(
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n{long_header}\n@ public\nfn f() → int {{ return 1 }}\n\n+++ faber test\n# SPDX-License-Identifier: MIT\n{long_header}\ntest \"f\" {{ assert f() ≡ 1 }}\n"
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n{long_header}\n@ public\nfn f() → signed {{ return 1 }}\n\n+++ faber test\n# SPDX-License-Identifier: MIT\n{long_header}\ntest \"f\" {{ assert f() ≡ 1 }}\n"
     );
     let inspected = super::inspect_diagnostics_for_source_with_config(
         "dual.fab",

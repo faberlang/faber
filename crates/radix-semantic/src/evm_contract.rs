@@ -324,7 +324,7 @@ impl HirVisitor for Constructions<'_> {
 /// and acyclic; this predicate does not detect cycles or establish an ABI representation.
 fn scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Int | Primitive::Bool) => true,
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Bool) => true,
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width) => matches!(

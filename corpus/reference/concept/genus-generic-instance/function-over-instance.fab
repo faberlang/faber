@@ -27,9 +27,9 @@ fn valor<T>(Box<T> b) → T {
 }
 
 main {
-    let Box<int> number ← Box<int> { value = 7 }
+    let Box<signed> number ← Box<signed> { value = 7 }
     let Box<string> word ← Box<string> { value = "seven" }
-    console.out ⇇ "§\n"(valor<int>(number))
+    console.out ⇇ "§\n"(valor<signed>(number))
     console.out ⇇ "§\n"(valor<string>(word))
 }
 

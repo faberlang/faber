@@ -1037,22 +1037,22 @@ locale = "la"
 locale = "la"
 +++
 @ publica
-functio later() fiet → numerus {
+functio later() fiet → signatus {
     redde 1
 }
 
 @ publica
-functio stream() fiunt → numerus {
+functio stream() fiunt → signatus {
     cede 1
 }
 
 @ publica
-functio annotated_later() fiet → numerus {
+functio annotated_later() fiet → signatus {
     redde 2
 }
 
 @ publica
-functio annotated_stream() fiunt → numerus {
+functio annotated_stream() fiunt → signatus {
     cede 2
 }
 "#,
@@ -1550,12 +1550,12 @@ locale = "en"
     fs::write(
         provider.join("src/probe.fab"),
         r#"@ public
-fn pid() → int {
+fn pid() → signed {
     return 0
 }
 
 @ public
-fn exit_process(int code) → never {
+fn exit_process(signed code) → never {
     panic "process exit returned unexpectedly"
 }
 "#,
@@ -1571,7 +1571,7 @@ locale = "en"
 import from "probe:probe"
 
 main {
-    let int ? ← probe.pid()
+    let signed ? ← probe.pid()
 }
 "#,
     )
@@ -3328,11 +3328,11 @@ ordo Strategy {
 }
 
 @ publica
-functio named<via V ∈ Strategy>(numerus x) → numerus { redde x }
+functio named<via V ∈ Strategy>(signatus x) → signatus { redde x }
 @ publica
-functio listed<via V ∈ [par, impar] = par>(numerus x) → numerus { redde x }
+functio listed<via V ∈ [par, impar] = par>(signatus x) → signatus { redde x }
 @ publica
-functio unrestricted<via V = par>(numerus x) → numerus { redde x }
+functio unrestricted<via V = par>(signatus x) → signatus { redde x }
 "#,
         Some(&la_locale_pack()),
     )
@@ -3430,7 +3430,7 @@ locale = "la"
 +++
 @ publica
 discretio Eventum {
-    Ictus { numerus vis },
+    Ictus { signatus vis },
     Sonitus
 }
 
@@ -3501,8 +3501,8 @@ locale = "la"
 sit textus schema_versio ← "2.0.0"
 
 @ publica
-functio limes() → iuncta<numerus, numerus> {
-    redde iuncta<numerus, numerus> [1, 2]
+functio limes() → iuncta<signatus, numerus> {
+    redde iuncta<signatus, numerus> [1, 2]
 }
 "#,
         Some(&la_locale_pack()),
@@ -3547,13 +3547,13 @@ fn interface_snapshot_preserves_callable_and_storage_types() {
 locale = "la"
 +++
 @ publica
-functio callback((numerus) → fractus handler) → numerus { redde 1 }
+functio callback((signatus) → fractus handler) → signatus { redde 1 }
 
 @ publica
 functio pending(fiet<numerus ⇥ textus> value) → fiet<numerus ⇥ textus> { redde value }
 
 @ publica
-functio cells(atomic<numerus> cell, sparsa<fractus, [2, 3]> values) → fractus { redde 0.0 }
+functio cells(atomic<signatus> cell, sparsa<fractus, [2, 3]> values) → fractus { redde 0.0 }
 "#,
         Some(&la_locale_pack()),
     )
@@ -3648,7 +3648,7 @@ locale = "la"
 +++
 @ publica
 discretio Eventum {
-    Ictus { numerus vis },
+    Ictus { signatus vis },
     Sonitus
 }
 "#,
@@ -4221,8 +4221,8 @@ locale = "la"
 +++
 @ publica
 genus Tab {
-    fixum numerus LIMES = 7
-    varia numerus w = 1
+    fixum signatus LIMES = 7
+    varia signatus w = 1
 }
 "#,
     )
@@ -4331,7 +4331,7 @@ locale = "la"
 +++
 @ publica
 genus Nexus {
-    varia numerus id
+    varia signatus id
 
     @ nondum "pending host dispatch"
     functio claude() → vacuum
@@ -4341,7 +4341,7 @@ genus Nexus {
         tacet
     }
 
-    functio lege() → numerus {
+    functio lege() → signatus {
         redde ego.id
     }
 }
@@ -4865,7 +4865,7 @@ fn prepare_program_module_loads_advisory_stage_bindings_for_default_config_and_s
 
     let app_path = home.join("app.fab");
     let app_source = "+++\nlocale = \"en\"\n+++\n\nimport from \"triga:shader\"\n\n\
-                      @ Vertex\nfn unlit_vertex(int x) → int {\n    return x\n}\n";
+                      @ Vertex\nfn unlit_vertex(signed x) → signed {\n    return x\n}\n";
     fs::write(&app_path, app_source).expect("write app");
 
     struct LibraryHomeGuard(Option<PathBuf>);
@@ -4980,7 +4980,7 @@ fn prepare_program_module_loads_advisory_stage_bindings_for_default_config_and_s
 fn syntax_only_methods_keep_receiver_writes_unknown() {
     let (program, interner) = super::parse_program_for_namespace_exports(
         "provider.fab",
-        "@ publica\ngenus Capsa { varia numerus valor functio grow() purus → vacuum { ego.valor ↑ } functio read() purus → numerus { redde ego.valor } }\n@ publica\nimplendum Legibilis { functio read() purus → numerus }",
+        "@ publica\ngenus Capsa { varia signatus valor functio grow() purus → vacuum { ego.valor ↑ } functio read() purus → signatus { redde ego.valor } }\n@ publica\nimplendum Legibilis { functio read() purus → signatus }",
         Some(&la_locale_pack()),
     )
     .expect("parse provider");
@@ -5001,7 +5001,7 @@ fn syntax_only_methods_keep_receiver_writes_unknown() {
             r#"importa ex "model:types" model
 incipit {{
     varia model.Capsa box ← model.Capsa {{ valor = 1 }}
-    sit () purus → numerus f ← functio () purus → numerus {{
+    sit () purus → signatus f ← functio () purus → signatus {{
         box.{method}()
         redde box.valor
     }}
@@ -5129,7 +5129,7 @@ fn imported_english_policy_reduction_domain_resolves_in_arabic_reader() {
 locale = "en"
 +++
 @ public
-fn wrapper<via V ∈ [sum, max] = sum>(int x) → int {
+fn wrapper<via V ∈ [sum, max] = sum>(signed x) → signed {
     return x
 }
 "#,
@@ -5215,23 +5215,23 @@ fn imported_english_policy_snapshot_preserves_named_and_listed_slots() {
         r#"
 enum Strategy { sum, custom, asc }
 @ public
-class Named<via V ∈ Strategy = sum> { mut int value }
+class Named<via V ∈ Strategy = sum> { mut signed value }
 @ public
-class Direction<via V ∈ Strategy = asc> { mut int value }
+class Direction<via V ∈ Strategy = asc> { mut signed value }
 @ public
-class Listed<via V ∈ [sum] = sum> { mut int value }
+class Listed<via V ∈ [sum] = sum> { mut signed value }
 @ public
 class Pair<T, via V ∈ [sum]> { mut T value }
 @ public
-fn forwarded<via V ∈ [sum]>(Listed<via V> x) → int { return 0 }
+fn forwarded<via V ∈ [sum]>(Listed<via V> x) → signed { return 0 }
 @ public
-fn direction(Direction<via asc> x) → int { return 0 }
+fn direction(Direction<via asc> x) → signed { return 0 }
 @ public
-fn positioned(Pair<int, via sum> x) → int { return 0 }
+fn positioned(Pair<signed, via sum> x) → signed { return 0 }
 @ public
-fn named<via V ∈ Strategy = sum>(Named<via sum> x) → int { return 0 }
+fn named<via V ∈ Strategy = sum>(Named<via sum> x) → signed { return 0 }
 @ public
-fn listed<via V ∈ [sum] = sum>(Listed<via sum> x) → int { return 0 }
+fn listed<via V ∈ [sum] = sum>(Listed<via sum> x) → signed { return 0 }
 "#,
         Some(&pack),
     )

@@ -6,7 +6,7 @@ diagnostics = ["E0547"]
 +++ faber
 importa ex "norma:console"
 
-functio f(trapped<numerus, textus> t) → vacuum {
+functio f(trapped<signatus, textus> t) → vacuum {
     discerne t {
         casu returned sit value { console.out ⇇ "§\n"( value.longitudo()) }
         casu thrown sit error { console.out ⇇ "§\n"( error) }

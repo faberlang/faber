@@ -638,11 +638,11 @@ fn user_concat_on_value_named_tensor_remains_a_method_call() {
     let (program, _) = lower_case(
         r#"+++ faber
 class Joiner {
-    fn concat(int axis, list<int> peers) → int {
+    fn concat(signed axis, list<signed> peers) → signed {
         return axis + peers.length()
     }
 }
-fn user(Joiner tensor) → int {
+fn user(Joiner tensor) → signed {
     return tensor.concat(0, [1, 2])
 }
 main {}
@@ -672,12 +672,12 @@ fn user_defined_concat_method_is_not_hijacked_as_tensor_join() {
     let (program, _, interner, _) = lower_device_case(
         r#"+++ faber
 class Joiner {
-    fn concat(int axis, list<int> peers) → int {
+    fn concat(signed axis, list<signed> peers) → signed {
         return axis + peers.length()
     }
 }
 
-fn user(Joiner j) → int {
+fn user(Joiner j) → signed {
     return j.concat(0, [1, 2])
 }
 
@@ -720,11 +720,11 @@ fn tensor_concat_constant_axis_clif_corpus_lowers_with_resolved_axes() {
         r#"+++ faber
 import from "norma:tensor" let tensor
 
-const int AXIS_ZERO = 0
-const int AXIS_ONE = 1
+const signed AXIS_ZERO = 0
+const signed AXIS_ONE = 1
 
-fn joined(tf32[2] a, tf32[2] b, tf32[2, 2] x, tf32[2, 2] y) → int {
-    let int local_one ← 1
+fn joined(tf32[2] a, tf32[2] b, tf32[2, 2] x, tf32[2, 2] y) → signed {
+    let signed local_one ← 1
     let tf32[4] lit0 ← tensor.concat(axis 0, [a, b])
     let tf32[4] named0 ← tensor.concat(axis AXIS_ZERO, [a, b])
     let tf32[4] arith0 ← tensor.concat(axis 1 - 1, [a, b])
@@ -749,7 +749,7 @@ main {}
             {
                 match call.args.first() {
                     Some(MirOperand::Constant(MirConstant::Int(axis))) => Some(*axis),
-                    other => panic!("expected constant int axis for TensorConcat, got {other:?}"),
+                    other => panic!("expected constant signed axis for TensorConcat, got {other:?}"),
                 }
             }
             _ => None,

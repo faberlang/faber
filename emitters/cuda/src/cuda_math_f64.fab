@@ -9,10 +9,10 @@ locale = "en"
 
 @ public {}
 class F64ExpansionTemplate {
-    let int n_labels
+    let signed n_labels
     let string alloc_classes
-    let int out0
-    let int out1
+    let signed out0
+    let signed out1
     let string body
 }
 

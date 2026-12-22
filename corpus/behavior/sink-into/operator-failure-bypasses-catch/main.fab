@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int, [1]> xs ← [1]
+    mut list<signed, [1]> xs ← [1]
 
     do {
         xs ⇇ 2

@@ -28,7 +28,7 @@ impl KeywordPack for EnPack {
         match text {
             "fn" => Some("functio"),
             "optional" => Some("sponte"),
-            "number" => Some("numerus"),
+            "number" => Some("signatus"),
             "string" => Some("textus"),
             "return" => Some("redde"),
             "coalesce" => Some("vel"),
@@ -42,7 +42,7 @@ impl KeywordPack for EnPack {
         match latin_key {
             "functio" => Some("fn"),
             "sponte" => Some("optional"),
-            "numerus" => Some("number"),
+            "signatus" => Some("number"),
             "textus" => Some("string"),
             "redde" => Some("return"),
             "vel" => Some("coalesce"),
@@ -83,7 +83,7 @@ fn arg<'a>(err: &'a crate::ParseError, name: &str) -> &'a str {
 #[test]
 fn latin_sponte_parameter_is_retired() {
     let result = crate::test_support::parse_program_la(
-        "functio describe(numerus x sponte) → textus { redde \"nihil\" }",
+        "functio describe(signatus x sponte) → textus { redde \"nihil\" }",
     );
     let err = retired(&result);
     assert_eq!(arg(err, "keyword"), "sponte");
@@ -131,7 +131,7 @@ fn nullable_type_with_coalesce_default_is_the_replacement() {
 #[test]
 fn genus_field_sponte_is_not_a_parameter() {
     let result = crate::test_support::parse_program_la(
-        "genus Punctum {\n    varia numerus x sponte\n    sit textus nomen = \"a\"\n}\n",
+        "genus Punctum {\n    varia signatus x sponte\n    sit textus nomen = \"a\"\n}\n",
     );
     assert!(result.errors.is_empty(), "{:?}", result.errors);
 }

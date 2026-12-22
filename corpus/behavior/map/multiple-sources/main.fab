@@ -3,6 +3,6 @@ locale = "la"
 diagnostics = ["E1843"]
 
 +++ faber
-functio f(ratio<n: numerus> a, ratio<n: numerus> b) → numerus {
+functio f(ratio<n: signatus> a, ratio<n: signatus> b) → signatus {
     redde mapa ex a et b sit x { redde x }
 }

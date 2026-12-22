@@ -46,7 +46,7 @@ kernel pin<size N>(tensor<f32, [N]> u, mut tensor<i8, [N]> p) → void {
 }
 
 main {
-    const int N = 2048
+    const signed N = 2048
     let size M ← N
     let tensor<i8, [size M]> seed ← ti8[size M] {}
     mut tensor<f32, [size M]> u ← tf32[size M] {}
@@ -55,7 +55,7 @@ main {
     smooth(u, mut v)
     mut tensor<i8, [size M]> p ← ti8[size M] {}
     pin(u, mut p)
-    mut int bad ← 0
+    mut signed bad ← 0
 
     for exclusive N let i {
         mut f32 total ← 0.0

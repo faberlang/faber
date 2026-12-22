@@ -58,8 +58,8 @@ import from "norma:console"
 #   destructuring.expected — sums and elements from every pattern form.
 
 class Punctum {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 main {
@@ -73,7 +73,7 @@ main {
 
     # --- Labeled tuples: object_pattern binds by label ---
 
-    let list<tuple<gx: int, int>> paria ← [tuple<int, int> [50, 60], tuple<int, int> [70, 80]]
+    let list<tuple<gx: signed, signed>> paria ← [tuple<signed, signed> [50, 60], tuple<signed, signed> [70, 80]]
 
     for from paria let {gx} {
         console.out ⇇ "§\n"(gx)
@@ -81,7 +81,7 @@ main {
 
     # --- Positional tuples: array_pattern over fixed-width rows ---
 
-    let list<tuple<int, int>> ordines ← [tuple<int, int> [10, 20], tuple<int, int> [30, 40]]
+    let list<tuple<signed, signed>> ordines ← [tuple<signed, signed> [10, 20], tuple<signed, signed> [30, 40]]
 
     for from ordines let [a, b] {
         console.out ⇇ "§\n"(a + b)

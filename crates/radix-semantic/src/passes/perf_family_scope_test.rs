@@ -15,7 +15,7 @@ fn performance_warning_family_is_silent_outside_kernels_and_regions() {
     );
     let fixture = analyze_source_with_config(
         r"
-fn host(tensor<i32, [8]> src, int index, i32 value) → void {
+fn host(tensor<i32, [8]> src, signed index, i32 value) → void {
     let i32 unproven ← src[index]
     let u8 guarded ← value ∧ 511
 }

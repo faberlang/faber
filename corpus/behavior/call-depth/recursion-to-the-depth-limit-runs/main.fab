@@ -10,7 +10,7 @@ import from "norma:console"
 
 # Recursion to two below the runner's call depth limit runs and returns the
 # counted depth: the runner grows native stack on demand for admitted calls.
-fn down(int n) → int {
+fn down(signed n) → signed {
     if n ≼ 0 then return 0
 
     return 1 + down(n - 1)

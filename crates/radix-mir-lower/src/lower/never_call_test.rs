@@ -170,12 +170,12 @@ fn bottom_try_call_keeps_region_cleanup_on_its_error_edge_only() {
 fn eager_bottom_operand_lowers_its_call_once_without_a_binary_operation() {
     let case = lower_case(
         "+++ faber\n\
-         fn fail(int value) → never ⇥ string { throw \"refused\" }\n\
-         fn eager(bool refused) → int ⇥ string {\n\
+         fn fail(signed value) → never ⇥ string { throw \"refused\" }\n\
+         fn eager(bool refused) → signed ⇥ string {\n\
              if refused then return 2 * fail(2)\n\
              return 7\n\
          }\n\
-         fn caught() → int { return eager(true) ⊥ 0 }\n",
+         fn caught() → signed { return eager(true) ⊥ 0 }\n",
     );
     let function = function_named(&case, "eager");
     let calls: Vec<_> = function
@@ -229,12 +229,12 @@ fn eager_bottom_operand_lowers_its_call_once_without_a_binary_operation() {
 fn generic_never_channel_is_infallible_after_specialization() {
     let case = lower_case(
         "+++ faber\n\
-         fn get<E>(list<E> items) → int ⇥ E { return 3 }\n\
-         fn direct(list<never> items) → int { return get(items) }\n\
-         fn explicit(list<never> items) → int { return get<never>(items) }\n\
-         fn inhabited(list<string> items) → int ⇥ string { return get(items) }\n\
-         fn generic_default<E>(list<E> items) → int { return get(items) ⊥ 2 }\n\
-         fn empty_default(list<never> items) → int { return generic_default(items) }\n",
+         fn get<E>(list<E> items) → signed ⇥ E { return 3 }\n\
+         fn direct(list<never> items) → signed { return get(items) }\n\
+         fn explicit(list<never> items) → signed { return get<never>(items) }\n\
+         fn inhabited(list<string> items) → signed ⇥ string { return get(items) }\n\
+         fn generic_default<E>(list<E> items) → signed { return get(items) ⊥ 2 }\n\
+         fn empty_default(list<never> items) → signed { return generic_default(items) }\n",
     );
     for name in ["direct", "explicit", "generic_default", "empty_default"] {
         let function = function_named(&case, name);
@@ -269,19 +269,19 @@ fn diverging_switch_and_type_test_discerne_lower_all_arms_without_refusal() {
     let case = lower_case(
         "+++ faber\n\
          union Color { Red, Blue }\n\
-         fn switch_lit(int x) → int {\n\
+         fn switch_lit(signed x) → signed {\n\
              switch x {\n\
                  case 1 { return 10 }\n\
                  default { return 20 }\n\
              }\n\
          }\n\
-         fn switch_union(Color c) → int {\n\
+         fn switch_union(Color c) → signed {\n\
              match c {\n\
                  case Red { return 1 }\n\
                  case Blue { return 2 }\n\
              }\n\
          }\n\
-         fn switch_multi(Color a, Color b) → int {\n\
+         fn switch_multi(Color a, Color b) → signed {\n\
              match a with b {\n\
                  case Red with Red { return 1 }\n\
                  case Red with Blue { return 2 }\n\
@@ -289,15 +289,15 @@ fn diverging_switch_and_type_test_discerne_lower_all_arms_without_refusal() {
                  case Blue with Blue { return 4 }\n\
              }\n\
          }\n\
-         fn type_test_opt(string ∪ none v) → int {\n\
+         fn type_test_opt(string ∪ none v) → signed {\n\
              match v {\n\
                  case none { return 0 }\n\
                  case _ { return 1 }\n\
              }\n\
          }\n\
-         fn type_test_union(int ∪ string v) → int {\n\
+         fn type_test_union(signed ∪ string v) → signed {\n\
              match v {\n\
-                 case int let n { return n }\n\
+                 case signed let n { return n }\n\
                  case string let s { return 1 }\n\
              }\n\
          }\n",
@@ -392,10 +392,10 @@ fn value_producing_switch_discerne_remains_refused() {
     };
     use radix_target::Target;
 
-    let source = "fn bad(int x) → void {\n\
+    let source = "fn bad(signed x) → void {\n\
                       switch x {\n\
-                          case 1 { let int a ← 1 }\n\
-                          default { let int b ← 2 }\n\
+                          case 1 { let signed a ← 1 }\n\
+                          default { let signed b ← 2 }\n\
                       }\n\
                   }\n";
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load English locale pack");

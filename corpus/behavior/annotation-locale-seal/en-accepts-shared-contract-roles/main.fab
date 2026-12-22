@@ -7,7 +7,7 @@ check_only = true
 +++ faber
 @ faber contract "ordering"
 interface Orderable<T> {
-    fn compare(T other) → int
+    fn compare(T other) → signed
 }
 
 @ faber contract "closing"

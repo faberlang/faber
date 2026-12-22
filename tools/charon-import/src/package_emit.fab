@@ -108,15 +108,15 @@ class SourceIdentity {
     let string charon_version
     let string ∪ none schema_version
     let string target
-    let int pointer_width
+    let signed pointer_width
     let bool overflow_checks
     let string llbc_sha256
     let bool digest_verified
-    let int llbc_byte_length
-    let int max_depth_seen
-    let int fun_decl_count
-    let int type_decl_count
-    let int global_decl_count
+    let signed llbc_byte_length
+    let signed max_depth_seen
+    let signed fun_decl_count
+    let signed type_decl_count
+    let signed global_decl_count
     let string ∪ none crate_name
     let string ∪ none source_id
     let string ∪ none crate_manifest_sha256
@@ -131,8 +131,8 @@ class ToolSettings {
     let string tool_name
     let string tool_version
     let string locale
-    let int max_bytes
-    let int max_depth
+    let signed max_bytes
+    let signed max_depth
     let string admission_policy
     let list<string> faber_targets
 }
@@ -171,7 +171,7 @@ class EmitRequest {
 @ public
 class GeneratedFileDigest {
     let string path
-    let int byte_length
+    let signed byte_length
     let string sha256
 }
 
@@ -186,7 +186,7 @@ class EmitResult {
     let string report_sha256
     let string report_json
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class CheckOutcome {
@@ -206,7 +206,7 @@ fn default_targets() → list<string> {
 }
 
 @ public
-fn default_tool_settings(string locale, int max_bytes, int max_depth, string admission_policy) → ToolSettings {
+fn default_tool_settings(string locale, signed max_bytes, signed max_depth, string admission_policy) → ToolSettings {
     return ToolSettings { tool_name ← TOOL_NAME, tool_version ← TOOL_VERSION, locale ← locale, max_bytes ← max_bytes, max_depth ← max_depth, admission_policy ← admission_policy, faber_targets ← default_targets() }
 }
 
@@ -252,26 +252,26 @@ fn sha256_hex_text(string text) → string {
     }
 }
 
-fn utf8_byte_length(string text) → int {
+fn utf8_byte_length(string text) → signed {
     ref list<b8> raw ← text.bytes()
     return raw.length()
 }
 
-fn ascii_lower_byte(int b) → int {
+fn ascii_lower_byte(signed b) → signed {
     if b ≽ 65 and b ≼ 90 then return b + 32
 
     return b
 }
 
-fn is_lower_alpha(int b) → bool {
+fn is_lower_alpha(signed b) → bool {
     return b ≽ 97 and b ≼ 122
 }
 
-fn is_digit_byte(int b) → bool {
+fn is_digit_byte(signed b) → bool {
     return b ≽ 48 and b ≼ 57
 }
 
-fn is_pkg_char_byte(int b) → bool {
+fn is_pkg_char_byte(signed b) → bool {
     return is_lower_alpha(b) or is_digit_byte(b) or b ≡ 45
 }
 
@@ -281,18 +281,18 @@ fn is_valid_package_name(string name) → bool {
 
     if raw.length() ≡ 0 or raw.length() ≻ 64 then return false
 
-    let int first ← (raw[0] ↦ u8) ↦ int
+    let signed first ← (raw[0] ↦ u8) ↦ signed
 
     if ¬ is_lower_alpha(first) then return false
 
-    let int last ← (raw[raw.length() - 1] ↦ u8) ↦ int
+    let signed last ← (raw[raw.length() - 1] ↦ u8) ↦ signed
 
     if last ≡ 45 then return false
 
     mut bool prev_dash ← false
 
     for from raw let raw_b {
-        let int b ← (raw_b ↦ u8) ↦ int
+        let signed b ← (raw_b ↦ u8) ↦ signed
 
         if ¬ is_pkg_char_byte(b) then return false
 
@@ -309,15 +309,15 @@ fn is_valid_package_name(string name) → bool {
     return true
 }
 
-fn to_byte(int b) → b8 {
+fn to_byte(signed b) → b8 {
     let u8 raw ↤ b ⊥ 0
     return raw ↦ b8
 }
 
 fn trim_trailing_dashes(list<b8> bytes) → list<b8> {
-    mut int end ← bytes.length()
+    mut signed end ← bytes.length()
 
-    for ∞ while end ≻ 0 and (bytes[end - 1] ↦ u8) ↦ int ≡ 45 {
+    for ∞ while end ≻ 0 and (bytes[end - 1] ↦ u8) ↦ signed ≡ 45 {
         end ← end - 1
     }
 
@@ -335,7 +335,7 @@ fn collect_sanitized_bytes(list<b8> bytes) → list<b8> {
     mut bool prev_dash ← true
 
     for from bytes let raw_b {
-        let int b ← ascii_lower_byte((raw_b ↦ u8) ↦ int)
+        let signed b ← ascii_lower_byte((raw_b ↦ u8) ↦ signed)
 
         if is_lower_alpha(b) or is_digit_byte(b) {
             out.append(to_byte(b))
@@ -351,7 +351,7 @@ fn collect_sanitized_bytes(list<b8> bytes) → list<b8> {
 }
 
 fn ensure_alpha_prefix(list<b8> bytes) → list<b8> {
-    if is_lower_alpha((bytes[0] ↦ u8) ↦ int) then return bytes
+    if is_lower_alpha((bytes[0] ↦ u8) ↦ signed) then return bytes
 
     mut list<b8> prefixed ← [to_byte(112), to_byte(107), to_byte(103), to_byte(45)]
 
@@ -422,7 +422,7 @@ fn derive_package_name(string ∪ none requested, string ∪ none crate_name, li
     return "imported-lib"
 }
 
-fn read_bounded_record_bytes(string record_path, int max_bytes) → list<b8> ⇥ string {
+fn read_bounded_record_bytes(string record_path, signed max_bytes) → list<b8> ⇥ string {
     if ¬ fs.exists(record_path) {
         throw "provenance record file does not exist: §"(record_path)
     }
@@ -436,7 +436,7 @@ fn read_bounded_record_bytes(string record_path, int max_bytes) → list<b8> ⇥
     }
 
     do {
-        let int disk_bytes ← fs.byte_length(record_path)
+        let signed disk_bytes ← fs.byte_length(record_path)
 
         if disk_bytes ≻ max_bytes {
             throw "provenance record size § bytes exceeds limit § bytes: §"(disk_bytes, max_bytes, record_path)
@@ -463,7 +463,7 @@ fn read_bounded_record_bytes(string record_path, int max_bytes) → list<b8> ⇥
 }
 
 @ public
-fn load_record_metadata(string ∪ none record_path, int max_bytes coalesce 67108864, int max_depth coalesce 256) → value ∪ none ⇥ string {
+fn load_record_metadata(string ∪ none record_path, signed max_bytes coalesce 67108864, signed max_depth coalesce 256) → value ∪ none ⇥ string {
     if record_path ≡ null then return null
 
     let list<b8> raw_bytes ← read_bounded_record_bytes(record_path, max_bytes)
@@ -498,7 +498,7 @@ fn load_record_metadata(string ∪ none record_path, int max_bytes coalesce 6710
 }
 
 @ public
-fn source_identity_from_summary(validate.ValidatedInput summary, int global_decl_count, value ∪ none record_tree) → SourceIdentity {
+fn source_identity_from_summary(validate.ValidatedInput summary, signed global_decl_count, value ∪ none record_tree) → SourceIdentity {
     let value src_obj ← when record_tree ≢ null then value.get(record_tree, "source") else null
     let value notice_obj ← when record_tree ≢ null then value.get(record_tree, "upstream_notice") else null
     return SourceIdentity { input_kind ← summary.input_kind, charon_version ← summary.charon_version, schema_version ← summary.schema_version, target ← summary.target, pointer_width ← summary.pointer_width, overflow_checks ← summary.overflow_checks, llbc_sha256 ← summary.sha256, digest_verified ← summary.digest_verified, llbc_byte_length ← summary.byte_length, max_depth_seen ← summary.max_depth_seen, fun_decl_count ← summary.fun_decl_count, type_decl_count ← summary.type_decl_count, global_decl_count ← global_decl_count, crate_name ← opt_string_from_map(src_obj, "crate_name"), source_id ← opt_string_from_map(src_obj, "source_id"), crate_manifest_sha256 ← opt_string_from_map(src_obj, "crate_manifest_sha256"), crate_source_sha256 ← opt_string_from_map(src_obj, "crate_source_sha256"), notice_origin ← opt_string_from_map(notice_obj, "origin"), notice_file ← opt_string_from_map(notice_obj, "notice_file"), notice_sha256 ← opt_string_from_map(notice_obj, "notice_sha256") }
@@ -762,24 +762,24 @@ fn build_import_report_value(EmitRequest req, list<GeneratedFileDigest> file_dig
     return report ↦ value
 }
 
-fn json_hex_byte(int n) → b8 {
+fn json_hex_byte(signed n) → b8 {
     if n ≺ 10 then return ((48 + n) ↦ u8 ⊥ 0) ↦ b8
 
     return ((87 + n) ↦ u8 ⊥ 0) ↦ b8
 }
 
-fn to_b8(int n) → b8 {
+fn to_b8(signed n) → b8 {
     return (n ↦ u8 ⊥ 0) ↦ b8
 }
 
 fn append_json_string(mut list<string> out, string s) → void {
     ref list<b8> bv ← s.bytes()
-    let int n ← bv.length()
+    let signed n ← bv.length()
     mut bool needs_esc ← false
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
-        let int b ← (bv[i] ↦ u8) ↦ int
+        let signed b ← (bv[i] ↦ u8) ↦ signed
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 {
             needs_esc ← true
@@ -798,10 +798,10 @@ fn append_json_string(mut list<string> out, string s) → void {
 
     out.append("\"")
     mut list<b8> buf ← []
-    mut int j ← 0
+    mut signed j ← 0
 
     for ∞ while j ≺ n {
-        let int b ← (bv[j] ↦ u8) ↦ int
+        let signed b ← (bv[j] ↦ u8) ↦ signed
 
         if b ≡ 34 {
             buf.append(to_b8(92))
@@ -861,8 +861,8 @@ fn append_json_value(mut list<string> out, value v) → void {
         return
     }
 
-    if v ⊨ int {
-        out.append("§"(v ↦ int ⊥ 0))
+    if v ⊨ signed {
+        out.append("§"(v ↦ signed ⊥ 0))
         return
     }
 
@@ -879,7 +879,7 @@ fn append_json_value(mut list<string> out, value v) → void {
     if v ⊨ list<value> {
         let list<value> items ← v ↦ list<value> ⊥ []
         out.append("[")
-        mut int i ← 0
+        mut signed i ← 0
 
         for from items let item {
             if i ≻ 0 {
@@ -904,7 +904,7 @@ fn append_json_value(mut list<string> out, value v) → void {
 
         let list<string> sorted ← sort_strings(ks)
         out.append("{")
-        mut int i ← 0
+        mut signed i ← 0
 
         for from sorted let k {
             if i ≻ 0 {
@@ -995,7 +995,7 @@ fn build_inventory_json(EmitRequest req, list<GeneratedFileDigest> file_digests)
     return stringify_value_fast(build_inventory_value(req, file_digests))
 }
 
-fn emit_failure(string package_name, string dest, string stage, string reason, string message, int exit_code) → EmitResult {
+fn emit_failure(string package_name, string dest, string stage, string reason, string message, signed exit_code) → EmitResult {
     let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, package_name, null, message)
     return EmitResult { ok ← false, package_name ← package_name, dest ← dest, report_path ← "", generated_files ← [], exported_names ← [], report_sha256 ← "", report_json ← "", error ← diag, exit_code ← exit_code }
 }
@@ -1015,8 +1015,8 @@ fn dest_is_occupied(string dest) → bool {
 }
 
 fn unique_stage_path(string base_dir, string prefix) → string {
-    let int pid ← process.pid()
-    mut int attempt ← 1
+    let signed pid ← process.pid()
+    mut signed attempt ← 1
 
     for ∞ {
         let string candidate ← fs.join([base_dir, "§§-§"(prefix, pid, attempt)])
@@ -1078,7 +1078,7 @@ fn write_staged_files(string stage_dir, string manifest, string generated_src, s
     }
 }
 
-fn summarize_check_output(string stderr_text, string stdout_text, int status) → string {
+fn summarize_check_output(string stderr_text, string stdout_text, signed status) → string {
     let string err_trim ← stderr_text.trim()
 
     if err_trim.length() ≻ 0 {
@@ -1115,7 +1115,7 @@ fn run_faber_check(string faber_bin, string stage_dir, string ∪ none library_h
 
     do {
         let value res ← process.capture(argv)
-        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let signed status ← value.get(res, "status") ↦ signed ⊥ -1
         let string out ← value.get(res, "stdout") ↦ string ⊥ ""
         let string err ← value.get(res, "stderr") ↦ string ⊥ ""
 

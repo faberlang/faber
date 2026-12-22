@@ -81,7 +81,7 @@ fn selectively_imported_class_arm_lowers_as_type_pattern() {
     assert_consumer_accepts(
         r#"importa ex "./geo" fixum Circle
 
-functio area(Circle ∪ nihil u) → numerus {
+functio area(Circle ∪ nihil u) → signatus {
     discerne u {
         casu Circle sit c { redde c.radius }
         casu nihil { redde 0 }
@@ -95,7 +95,7 @@ fn qualified_imported_class_arm_lowers_as_type_pattern() {
     assert_consumer_accepts(
         r#"importa ex "./geo" geo
 
-functio area(geo.Circle ∪ nihil u) → numerus {
+functio area(geo.Circle ∪ nihil u) → signatus {
     discerne u {
         casu geo.Circle sit c { redde c.radius }
         casu nihil { redde 0 }
@@ -111,7 +111,7 @@ fn unknown_namespace_member_still_fails_closed() {
     let diagnostics = analyze_geo_consumer(
         r#"importa ex "./geo" geo
 
-functio area(geo.Circle ∪ nihil u) → numerus {
+functio area(geo.Circle ∪ nihil u) → signatus {
     discerne u {
         casu geo.Missing sit c { redde c.radius }
         casu nihil { redde 0 }

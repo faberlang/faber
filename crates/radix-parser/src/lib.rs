@@ -46,7 +46,7 @@ pub use deprecation::{SyntaxLifecycleOutcome, evaluate_deprecation_spec};
 /// Diagnostic data defined in `error`; error categories are owned by `radix_diagnostics`.
 pub use error::{ParseError, ParseErrorKind};
 
-use radix_diagnostics::{DiagnosticId, PhaseErrorKind};
+use radix_diagnostics::{DiagnosticFix, DiagnosticId, FixApplicability, PhaseErrorKind};
 use radix_lexer::{
     DeprecatedSpellingEntry, DeprecatedSpellingUse, DeprecatedSpellingUseKind, Interner, KeywordId,
     KeywordOwner, KeywordScope, KeywordSurfaceMode, LexResult, Span, Symbol, Token, TokenKind,
@@ -1917,6 +1917,11 @@ impl Parser {
         if radix_types::numeric_width::is_numeric_width_type_sugar(source) {
             return true;
         }
+        // Retired integer type words also reach type parsing so `case int` reports the
+        // retirement instead of silently becoming an ordinary name pattern.
+        if radix_lexer::retired_int_type_word(source) {
+            return true;
+        }
         self.is_latin_type_word(source)
     }
 
@@ -1998,6 +2003,28 @@ impl Parser {
             return (self.keyword_ident(&latin_key, ident.span), None);
         }
         let source_owned = source.to_owned();
+        if !self.declared_type_names.contains(&source_owned)
+            && !self.imported_type_names.contains(&source_owned)
+            && radix_lexer::retired_int_type_word(&source_owned)
+        {
+            let replacement = self
+                .expected_type_surface_for_hint("signatus")
+                .unwrap_or_else(|| "signatus".to_owned());
+            self.errors.push(
+                ParseError::from_id(
+                    DiagnosticId::IntTypeSpellingRetired,
+                    ParseErrorKind::TypeInvalid,
+                    ident.span,
+                )
+                .with_arg("spelling", &source_owned)
+                .with_fix(DiagnosticFix::single(
+                    FixApplicability::MachineApplicable,
+                    ident.span,
+                    replacement,
+                )),
+            );
+            return (ident, Some(radix_types::BuiltinTypeHead::Signed));
+        }
         self.reject_foreign_type_word(&source_owned, ident.span);
         if self.keyword_surface == KeywordSurfaceMode::PackAuthoritative
             && !self.has_latin_fallback
@@ -2254,7 +2281,10 @@ impl Parser {
     /// width-policy, relational and conversation rows), and the keyword-registry
     /// words that fill type slots (`nihil`, `modulus`, `iuncta`).
     fn is_latin_type_word(&self, source: &str) -> bool {
-        radix_types::lookup_primitive_type_spec(source).is_some()
+        // Parameterized numeric heads have no row in `primitive_type_specs` but
+        // remain canonical Latin type words for parser claims and locale sealing.
+        matches!(source, "signatus" | "insignatus" | "bits" | "decimalis")
+            || radix_types::lookup_primitive_type_spec(source).is_some()
             || radix_types::lookup_collection_type_spec(source).is_some()
             || radix_types::lookup_tensor_family_type_spec(source).is_some()
             || self.reader_type_surfaces.contains_key(source)

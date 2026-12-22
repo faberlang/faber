@@ -16,6 +16,6 @@ check_only = true
 
 +++ faber
 @ cursor
-fn stream() generator → int {
+fn stream() generator → signed {
     yield 1
 }

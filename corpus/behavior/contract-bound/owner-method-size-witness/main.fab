@@ -13,10 +13,10 @@ interface Measured {
 }
 
 class Holder<size D> implements Measured {
-    let int id
+    let signed id
     const size N = D
 
-    fn read<size E>(tensor<f32, [D]> owner_shape, tensor<f32, [E]> method_shape) → int {
+    fn read<size E>(tensor<f32, [D]> owner_shape, tensor<f32, [E]> method_shape) → signed {
         return Holder.N + E
     }
 }

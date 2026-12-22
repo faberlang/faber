@@ -41,8 +41,8 @@ import from "norma:console"
 #   valor-composita-deep.expected — one line per print.
 
 class Punctum {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 class Linea {
@@ -52,7 +52,7 @@ class Linea {
 
 class Figura {
     mut Linea basis
-    mut list<int> notae
+    mut list<signed> notae
 }
 
 main {
@@ -76,7 +76,7 @@ main {
     console.out ⇇ "§\n"(backOrdo.length())
 
     # 2. Integer elements widen to float; the wrong shape takes the recovery.
-    let list<int> numeri ← [1, 2]
+    let list<signed> numeri ← [1, 2]
     let value boxedNumeri ← numeri ↦ value
     let list<float> widened ← boxedNumeri ↦ list<float>
     console.out ⇇ "§\n"(widened)

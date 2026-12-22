@@ -10,11 +10,11 @@ enum Kind {
 }
 
 class Tally {
-    mut int fizzes
-    mut int buzzes
+    mut signed fizzes
+    mut signed buzzes
 }
 
-fn kind_of(int n) → Kind {
+fn kind_of(signed n) → Kind {
     if n % 15 ≡ 0 then return both
 
     if n % 3 ≡ 0 then return fizz
@@ -41,7 +41,7 @@ fn note(mut Tally t, Kind k) → void {
     }
 }
 
-fn word(int n) → string {
+fn word(signed n) → string {
     switch kind_of(n) {
         case fizz {
             return "Fizz"

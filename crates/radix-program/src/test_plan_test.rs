@@ -284,7 +284,7 @@ fn zero_test_roots_and_explicit_focus_succeed_cleanly() {
     .expect("write manifest");
     std::fs::write(
         dir.path().join("src/math.fab"),
-        "@ public\nfn add(int a, int b) → int { return a + b }\n",
+        "@ public\nfn add(signed a, signed b) → signed { return a + b }\n",
     )
     .expect("write math.fab");
 
@@ -322,12 +322,12 @@ fn test_section_source_disambiguates_against_existing_dunder_test_file() {
     .expect("write manifest");
     std::fs::write(
         dir.path().join("src/foo.fab"),
-        "@ public\nfn one() → int { return 1 }\n\n+++ faber test\ndescribe \"foo\" {\n    test \"one\" { assert one() ≡ 1 }\n}\n",
+        "@ public\nfn one() → signed { return 1 }\n\n+++ faber test\ndescribe \"foo\" {\n    test \"one\" { assert one() ≡ 1 }\n}\n",
     )
     .expect("write foo.fab");
     std::fs::write(
         dir.path().join("src/foo.__test__.fab"),
-        "@ public\nfn two() → int { return 2 }\n",
+        "@ public\nfn two() → signed { return 2 }\n",
     )
     .expect("write colliding foo.__test__.fab");
 

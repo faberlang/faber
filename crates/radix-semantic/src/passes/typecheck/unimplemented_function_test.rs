@@ -216,7 +216,7 @@ fn an_unreferenced_unimplemented_declaration_compiles() {
     for source in [
         "@ nondum \"later\"\nfunctio later(textus s) → textus\n\nincipit { tacet }\n",
         "@ nondum \"later\"\nfunctio later(textus s) → textus { redde s }\n\nincipit { tacet }\n",
-        "@ nondum\nfunctio later() → numerus\n",
+        "@ nondum\nfunctio later() → signatus\n",
     ] {
         let result = test_support::analyze_source_la(source);
         assert!(result.is_ok(), "{source}: {:?}", result.diagnostics);
@@ -674,8 +674,8 @@ fn an_imported_method_without_gates_changes_nothing() {
 #[test]
 fn braced_unimplemented_target_validation_at_declaration() {
     for source in [
-        "@ nondum { target = bogus, ratio = \"later\" }\nfunctio later() → numerus\n",
-        "genus Animal {\n @ nondum { target = bogus, ratio = \"later\" }\n functio later() → numerus\n}\n",
+        "@ nondum { target = bogus, ratio = \"later\" }\nfunctio later() → signatus\n",
+        "genus Animal {\n @ nondum { target = bogus, ratio = \"later\" }\n functio later() → signatus\n}\n",
     ] {
         for target in [Target::HirRust, Target::MirClif] {
             let result = test_support::analyze_source_for_target_la(source, target);
@@ -701,14 +701,14 @@ fn braced_unimplemented_target_validation_at_declaration() {
             continue;
         }
         let source = format!(
-            "@ nondum {{ target = {word}, ratio = \"later\" }}\nfunctio later() → numerus\n"
+            "@ nondum {{ target = {word}, ratio = \"later\" }}\nfunctio later() → signatus\n"
         );
         let result = test_support::analyze_source_la(&source);
         assert!(result.is_ok(), "{word}: {:?}", result.diagnostics);
     }
     for source in [
-        "@ nondum\nfunctio later() → numerus\n",
-        "@ nondum { ratio = \"later\" }\nfunctio later() → numerus\n",
+        "@ nondum\nfunctio later() → signatus\n",
+        "@ nondum { ratio = \"later\" }\nfunctio later() → signatus\n",
     ] {
         let result = test_support::analyze_source_la(source);
         assert!(result.is_ok(), "{:?}", result.diagnostics);

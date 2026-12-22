@@ -13,10 +13,10 @@ check_only = true
 +++ faber test
 probandum "map apud binds key and value" {
     proba "the key fetches the value at every row" {
-        varia tabula<textus, numerus> m ← vacua
+        varia tabula<textus, signatus> m ← vacua
         m["alpha"] ← 1
         m["beta"] ← 2
-        varia numerus total ← 0
+        varia signatus total ← 0
         itera ex m apud [k] sit v {
             adfirma m[k] ≡ v
             total ← total + v

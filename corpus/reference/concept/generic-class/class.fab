@@ -81,22 +81,22 @@ fn mk<T>(T x) → Box<T> {
 }
 
 main {
-    mut Box<int> b ← Box<int> { v = 3 }
+    mut Box<signed> b ← Box<signed> { v = 3 }
     b.set(b.get() + 1)
     console.out ⇇ "§\n"(b.get())
     let Box<string> s ← Box<string> { v = "x" }
     console.out ⇇ "§\n"(s.get())
-    let Pair<int, string> p ← Pair<int, string> { a = 1, b = "z" }
-    let Pair<string, int> q ← p.swap()
+    let Pair<signed, string> p ← Pair<signed, string> { a = 1, b = "z" }
+    let Pair<string, signed> q ← p.swap()
     console.out ⇇ "§\n"(q.a)
     console.out ⇇ "§\n"(q.b)
-    let Box<Box<int>> n ← wrap(3)
+    let Box<Box<signed>> n ← wrap(3)
     console.out ⇇ "§\n"(n.v.v)
-    let Box<int> m ← mk(4)
+    let Box<signed> m ← mk(4)
     console.out ⇇ "§\n"(m.v)
     let Box<string> u ← mk<string>("q")
     console.out ⇇ "§\n"(u.v)
-    let Box<int> c ← Box { v = 6 }
+    let Box<signed> c ← Box { v = 6 }
     console.out ⇇ "§\n"(c.v)
 }
 

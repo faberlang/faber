@@ -63,8 +63,8 @@ element of a tensor, vector or matrix and keeps the shape, with the same
 import from "norma:console"
 
 main {
-    let _ n1 ← "42" ↦ int
-    let _ n2 ← "invalid" ↦ int ⊥ 0
+    let _ n1 ← "42" ↦ signed
+    let _ n2 ← "invalid" ↦ signed ⊥ 0
     let _ n3 ← "255" ↦ i32
     let _ f1 ← "3.14159" ↦ float
     let _ f2 ← "invalid" ↦ float ⊥ 0.0
@@ -72,7 +72,7 @@ main {
     let _ s2 ← 3.14 ↦ string
     let _ s3 ← true ↦ string
 
-    let _ roundtrip ← ("42" ↦ int) ↦ string
+    let _ roundtrip ← ("42" ↦ signed) ↦ string
     console.out ⇇ "§\n"(n1)
     console.out ⇇ "§\n"(n2)
     console.out ⇇ "§\n"(n3)

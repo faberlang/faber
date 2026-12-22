@@ -58,7 +58,7 @@ main {
     let bool b4 ← "true" ↦ bool
     console.out ⇇ "§\n"(b3)
     console.out ⇇ "§\n"(b4)
-    let bool habet ← ("123" ↦ int ⊥ 0) ↦ bool
+    let bool habet ← ("123" ↦ signed ⊥ 0) ↦ bool
     console.out ⇇ "§\n"(habet)
 }
 

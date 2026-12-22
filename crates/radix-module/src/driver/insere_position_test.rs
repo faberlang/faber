@@ -144,7 +144,7 @@ fn comptime_default_of_an_instance_field_evaluates_like_a_module_constant() {
     let main = dir.path().join("main.fab");
     write(
         &main,
-        b"genus G {\n    varia textus v = praefixum {\n        redde insere \"x.txt\"\n    }\n    sit numerus n = praefixum {\n        redde 3 + 4\n    }\n}\nincipit {\n    nota \"ok\"\n}\n",
+        b"genus G {\n    varia textus v = praefixum {\n        redde insere \"x.txt\"\n    }\n    sit signatus n = praefixum {\n        redde 3 + 4\n    }\n}\nincipit {\n    nota \"ok\"\n}\n",
     );
     let unit = analyze_file(&main).unwrap_or_else(|d| panic!("analysis failed: {d:?}"));
     let HirItemKind::Struct(genus) = &unit.hir.items[0].kind else {

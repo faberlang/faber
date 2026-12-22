@@ -57,18 +57,18 @@ fn countdown_extrema_admission_controls_nullable_result() {
     for op in ["maxima", "minima"] {
         for head in ["retro 0 ‥ 0", "retro 0 ‥ -1", "retro 0 … -1", "retro 5 ‥ 2"] {
             assert_rejects_with_id_la(
-                &format!("incipit {{ sit numerus x ← reducta via {op} {head} }}"),
+                &format!("incipit {{ sit signatus x ← reducta via {op} {head} }}"),
                 radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
             );
         }
         for head in ["retro 0 ‥ 1", "retro 0 … 0", "retro 1 … 7"] {
             let _ = analyze_ok_la(&format!(
-                "incipit {{ sit numerus x ← reducta via {op} {head} }}"
+                "incipit {{ sit signatus x ← reducta via {op} {head} }}"
             ));
         }
         // An invalid step must not establish nonemptiness.
         assert_rejects_with_id_la(
-            &format!("incipit {{ sit numerus x ← reducta via {op} retro 0 ‥ 3 per 0 }}"),
+            &format!("incipit {{ sit signatus x ← reducta via {op} retro 0 ‥ 3 per 0 }}"),
             radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
         );
     }
@@ -108,7 +108,7 @@ fn implied_range_direct_step_validation_is_deferred() {
         radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011,
     );
     assert_rejects_with_id_la(
-        "incipit { sit intervallum<numerus> x ← 0 ‥ 3 per 0 }",
+        "incipit { sit intervallum<signatus> x ← 0 ‥ 3 per 0 }",
         radix_diagnostics::DiagnosticId::RangeStepNotPositive,
     );
 }
@@ -723,7 +723,7 @@ fn range_lockstep_reduction_compares_full_width_lengths() {
         "ante 1 cum -9223372036854775808 … 9223372036854775807",
     ] {
         let source = format!(
-            "functio t() → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
+            "functio t() → signatus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
         let result = analyze_source_la(&source);
         assert!(
@@ -751,7 +751,7 @@ fn range_lockstep_reduction_compares_full_width_lengths() {
         };
         assert_eq!(values, expected);
     }
-    let source = "functio t() → numerus { redde reducta via summa ex -9223372036854775808 … 9223372036854775807 cum -9223372036854775808 … 9223372036854775807 sit x cum y { redde x + y } }";
+    let source = "functio t() → signatus { redde reducta via summa ex -9223372036854775808 … 9223372036854775807 cum -9223372036854775808 … 9223372036854775807 sit x cum y { redde x + y } }";
     let result = analyze_source_la(source);
     assert!(result.success(), "{:?}", result.diagnostics);
 }
@@ -761,17 +761,17 @@ fn mixed_range_tensor_lockstep_checks_lengths_and_sources() {
     use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
     for head in ["ante 4 cum a", "ex a cum ante 4"] {
         let source = format!(
-            "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
+            "functio t(tensor<signatus, [4]> a) → signatus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
         let _ = analyze_ok_la(&source);
         let maximum = format!(
-            "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via maxima {head} sit x cum y {{ redde x + y }} }}"
+            "functio t(tensor<signatus, [4]> a) → signatus {{ redde reducta via maxima {head} sit x cum y {{ redde x + y }} }}"
         );
         let _ = analyze_ok_la(&maximum);
     }
     for head in ["ante 3 cum a", "ex a cum ante 3"] {
         let source = format!(
-            "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
+            "functio t(tensor<signatus, [4]> a) → signatus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
         assert_rejects_with_id_la(
             &source,
@@ -780,7 +780,7 @@ fn mixed_range_tensor_lockstep_checks_lengths_and_sources() {
     }
     for head in ["ante 4 cum a cum b", "ex a cum ante 4 cum b"] {
         let source = format!(
-            "functio t(tensor<numerus, [4]> a, tensor<numerus, [2, 2]> b) → numerus {{ redde reducta via summa {head} sit x cum y cum z {{ redde x + y + z }} }}"
+            "functio t(tensor<signatus, [4]> a, tensor<signatus, [2, 2]> b) → signatus {{ redde reducta via summa {head} sit x cum y cum z {{ redde x + y + z }} }}"
         );
         assert_rejects_with_id_la(
             &source,
@@ -789,7 +789,7 @@ fn mixed_range_tensor_lockstep_checks_lengths_and_sources() {
     }
     for head in ["ante 4 cum verum", "ex verum cum ante 4"] {
         let source = format!(
-            "functio t() → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
+            "functio t() → signatus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
         assert_rejects_with_id_la(
             &source,
@@ -851,7 +851,7 @@ fn range_lockstep_compares_wide_tensor_extent() {
         ),
     ] {
         let source = format!(
-            "functio t(tensor<numerus, [{shape}]> a) → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
+            "functio t(tensor<signatus, [{shape}]> a) → signatus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
         let result = analyze_source_la(&source);
         let error = result
@@ -876,7 +876,7 @@ fn range_lockstep_compares_wide_tensor_extent() {
 fn lockstep_reduction_compares_arbitrary_precision_lengths() {
     let bound = "(340282366920938463463374607431768211456 ↦ inf)";
     let source = format!(
-        "functio t() → numerus {{ redde reducta via summa ante {bound} cum ante 1 sit a cum b {{ redde 1 }} }}"
+        "functio t() → signatus {{ redde reducta via summa ante {bound} cum ante 1 sit a cum b {{ redde 1 }} }}"
     );
     let result = crate::test_support::analyze_source_la(&source);
     let error = result

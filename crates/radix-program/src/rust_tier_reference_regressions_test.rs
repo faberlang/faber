@@ -150,7 +150,7 @@ fn rust_warning_reference_cases_reject_genuine_errors() {
     let diagnostics = emit_portable_hir_document_with_host_float_widen(
         &rust_tier_config().without_locale_root(),
         "invalid.fab",
-        "main { let int x ← missing_name\n print x\n }\n",
+        "main { let signed x ← missing_name\n print x\n }\n",
         false,
     )
     .expect_err("an unresolved name must prevent HIR emission");

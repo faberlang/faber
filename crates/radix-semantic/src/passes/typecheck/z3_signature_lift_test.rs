@@ -38,7 +38,7 @@ fn diagnostic_args(result: &AnalyzedFixture, id: DiagnosticId, arg: &str) -> Vec
 
 #[test]
 fn signature_param_value_name_extent_is_refused_with_did_you_mean() {
-    let result = analyze("fn f(int n, tf32[n] x) → int { return 1 }\nmain {}\n");
+    let result = analyze("fn f(signed n, tf32[n] x) → signed { return 1 }\nmain {}\n");
     assert!(result.is_err(), "remote value binding must refuse");
     assert_eq!(
         diagnostic_args(&result, DiagnosticId::SignatureExtentBareValueName, "param"),
@@ -51,7 +51,8 @@ fn signature_param_value_name_extent_is_refused_with_did_you_mean() {
 #[test]
 fn signature_return_value_name_extents_are_refused_with_did_you_mean() {
     // g14 as originally written: the return figura names the int parameters.
-    let result = analyze("fn make(int h, int w) → tf32[h, w] { return tf32[2, 3] {} }\nmain {}\n");
+    let result =
+        analyze("fn make(signed h, signed w) → tf32[h, w] { return tf32[2, 3] {} }\nmain {}\n");
     assert!(result.is_err(), "remote return binding must refuse");
     let names = diagnostic_args(&result, DiagnosticId::SignatureExtentBareValueName, "param");
     assert!(
@@ -62,7 +63,7 @@ fn signature_return_value_name_extents_are_refused_with_did_you_mean() {
 
 #[test]
 fn value_param_name_in_param_and_return_is_reported_per_function() {
-    let result = analyze("fn f(int n, tf32[n] x) → tf32[n] { return x }\nmain {}\n");
+    let result = analyze("fn f(signed n, tf32[n] x) → tf32[n] { return x }\nmain {}\n");
     assert!(result.is_err());
     // One refusal per figura position (the parameter term and the return
     // term), each naming the value parameter.

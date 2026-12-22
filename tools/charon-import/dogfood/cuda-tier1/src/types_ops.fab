@@ -4,11 +4,11 @@ locale = "en"
 +++ faber
 import from "./types"
 
-fn ci_hex_u32_raw(int v) → string {
+fn ci_hex_u32_raw(signed v) → string {
     if v ≡ 0 then return "0"
 
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
-    mut int n ← v
+    mut signed n ← v
     mut list<string> digits_out ← []
 
     for ∞ while n ≻ 0 {
@@ -17,14 +17,14 @@ fn ci_hex_u32_raw(int v) → string {
     }
 
     mut list<string> rev ← []
-    let int cnt ← digits_out.length()
+    let signed cnt ← digits_out.length()
 
     for exclusive cnt let i { rev.append(digits_out[cnt - 1 - i]) }
 
     return rev.join("")
 }
 
-fn fmt_zero_pad(string text, int width) → string {
+fn fmt_zero_pad(string text, signed width) → string {
     if text.length() ≽ width then return text
 
     mut list<string> p ← []
@@ -35,25 +35,25 @@ fn fmt_zero_pad(string text, int width) → string {
     return p.join("")
 }
 
-fn ci_hex_i64(int v) → string {
+fn ci_hex_i64(signed v) → string {
     let i64 w ← v ↦ wrapping<i64>
-    let int vi ← w ↦ int
+    let signed vi ← w ↦ signed
 
     if vi ≽ 0 then return ci_hex_u32_raw(vi)
 
-    let int lo ← vi % 4294967296
-    let int hi ← ((vi - lo) / 4294967296) + 4294967296
+    let signed lo ← vi % 4294967296
+    let signed hi ← ((vi - lo) / 4294967296) + 4294967296
     return ci_hex_u32_raw(hi) + fmt_zero_pad(ci_hex_u32_raw(lo), 8)
 }
 
 fn ci_hex_u64(u64 v) → string {
     let i64 s ← v ↦ wrapping<i64>
-    return ci_hex_i64(s ↦ int)
+    return ci_hex_i64(s ↦ signed)
 }
 
-fn fmt_hex_lower(int v) → string { return ci_hex_i64(v) }
+fn fmt_hex_lower(signed v) → string { return ci_hex_i64(v) }
 
-fn fmt_hex_upper(int v) → string { return ci_hex_i64(v).uppercase() }
+fn fmt_hex_upper(signed v) → string { return ci_hex_i64(v).uppercase() }
 
 fn ci_char_to_string(u32 cp) → string {
     do {
@@ -71,10 +71,10 @@ fn fmt_char_display(u32 cp) → string { return ci_char_to_string(cp) }
 fn fmt_debug_str(string raw) → string {
     mut list<string> parts ← [«"»]
     let list<b8> bs ↤ raw
-    mut int start ← 0
+    mut signed start ← 0
 
     for from bs at [i] let elem {
-        let int b ↤ elem ↦ u8
+        let signed b ↤ elem ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≡ 127 {
             if i ≻ start { parts.append(bs[start ‥ i] ↦ string ⊥ "") }
@@ -92,7 +92,7 @@ fn fmt_debug_str(string raw) → string {
 }
 
 fn fmt_debug_char(u32 cp) → string {
-    let int v ↤ cp
+    let signed v ↤ cp
 
     if v ≡ 39 { return "'\\''" } elif v ≡ 92 { return "'\\\\'" } elif v ≡ 10 { return "'\\n'" } elif v ≡ 13 { return "'\\r'" } elif v ≡ 9 { return "'\\t'" }
 
@@ -113,7 +113,7 @@ fn ci_f64_to_bits(f64 x) → u64 {
     let b64 w ← x ↦ b64
     let list<b8> bs ← w ↦ list<b8> via le
     mut u64 bits ← 0
-    mut int i ← 7
+    mut signed i ← 7
 
     for ∞ while i ≽ 0 {
         let u64 byte_v ← (bs[i] ↦ u8) ↦ u64
@@ -195,7 +195,7 @@ fn float_literal(f32 l_value) → string {
     mut f32 t7 ← 0.0
     t7 ← l_value
     t6 ← ((t7) ↦ b32) ↦ u32
-    t2 ← "0f§"(fmt_zero_pad(fmt_hex_upper(t6 ↦ int), 8))
+    t2 ← "0f§"(fmt_zero_pad(fmt_hex_upper(t6 ↦ signed), 8))
     t0 ← t2
     return t0
 }

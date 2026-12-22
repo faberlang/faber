@@ -7,7 +7,7 @@ use crate::test_support;
 fn fractus_rounding_methods_require_no_handler_la() {
     for method in ["floor", "round", "ceiling", "truncate"] {
         test_support::assert_accepts_la(&format!(
-            "functio r(fractus x) → numerus {{ redde x.{method}() }}"
+            "functio r(fractus x) → signatus {{ redde x.{method}() }}"
         ));
     }
 }
@@ -16,10 +16,10 @@ fn fractus_rounding_methods_require_no_handler_la() {
 fn fractus_rounding_methods_accept_handler_and_error_channel_la() {
     for method in ["floor", "round", "ceiling", "truncate"] {
         test_support::assert_accepts_la(&format!(
-            "functio prop(fractus x) → numerus ⇥ textus {{ redde x.{method}() }}"
+            "functio prop(fractus x) → signatus ⇥ textus {{ redde x.{method}() }}"
         ));
         test_support::assert_accepts_la(&format!(
-            "functio cap(fractus x) → numerus {{ fac {{ redde x.{method}() }} cape err {{ redde 0 }} }}"
+            "functio cap(fractus x) → signatus {{ fac {{ redde x.{method}() }} cape err {{ redde 0 }} }}"
         ));
     }
 }
@@ -28,7 +28,7 @@ fn fractus_rounding_methods_accept_handler_and_error_channel_la() {
 fn fractus_rounding_glyphs_require_no_handler() {
     for expr in ["⌊x⌋", "⌈x⌉", "⌊x⌉"] {
         test_support::assert_accepts_la(&format!(
-            "functio r(fractus x) → numerus {{ redde {expr} }}"
+            "functio r(fractus x) → signatus {{ redde {expr} }}"
         ));
     }
 }

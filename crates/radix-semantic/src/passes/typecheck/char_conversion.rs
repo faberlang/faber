@@ -59,7 +59,7 @@ pub(crate) fn code_point_conversion_row(
         return Some(LitteraRow::Infallible);
     }
     let integer_source = match types.get(source) {
-        Type::Primitive(Primitive::Int) => true,
+        Type::Primitive(Primitive::Int | Primitive::Signed) => true,
         Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
         _ => false,
     };
@@ -150,7 +150,7 @@ impl TypeChecker<'_> {
     /// policy words, ranged integers, and access wrappers are not matched here.
     fn is_integer_number(&self, ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(ty)) {
-            Type::Primitive(Primitive::Int) => true,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => true,
             Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
             _ => false,
         }

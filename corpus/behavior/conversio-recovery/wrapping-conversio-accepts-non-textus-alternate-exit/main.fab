@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio wrap(numerus n) → modulus<u8> ⇥ numerus {
+functio wrap(signatus n) → modulus<u8> ⇥ signatus {
     redde n ↦ modulus<u8>
 }

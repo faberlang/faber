@@ -7,7 +7,7 @@ check_only = true
 +++ faber
 const unsigned BASE = 4
 const size FIRST = BASE
-const int SIGNED = 4
+const signed SIGNED = 4
 const size CONVERTED = SIGNED ↦ unsigned
 const size WIDTH = u32(4)
 

@@ -191,8 +191,8 @@ main {
     print r[[0]]
     print r[[1]]
     print r[[2]]
-    let int e_scaled ← e[[3]] * 1000.0 ↦ int via floor
-    let int l_scaled ← l[[3]] * 1000.0 ↦ int via floor
+    let signed e_scaled ← e[[3]] * 1000.0 ↦ signed via floor
+    let signed l_scaled ← l[[3]] * 1000.0 ↦ signed via floor
     print e_scaled
     print l_scaled
 }

@@ -17,7 +17,7 @@ main {
     console.out ⇇ "§\n"(grid.sum())
     console.out ⇇ "§\n"(grid.mean())
     console.out ⇇ "§\n"(grid.transpose().flatten())
-    mut int r ← 1
+    mut signed r ← 1
     console.out ⇇ "§\n"(grid.get([r, 0]) ⊥ (-1.0))
     r ← r + 1
     console.out ⇇ "§\n"(grid.get([r, 0]) ⊥ (-1.0))

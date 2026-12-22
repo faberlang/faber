@@ -117,7 +117,7 @@ main {
 
     # Run lowering driver
     let value drv_res ← run_capture(["fsh", driver_path, llbc_path, gen_fab], repo_root)
-    let int drv_status ← value.get(drv_res, "status") ↦ int ⊥ -1
+    let signed drv_status ← value.get(drv_res, "status") ↦ signed ⊥ -1
     let string drv_out ← value.get(drv_res, "stdout") ↦ string ⊥ ""
     let string drv_err ← value.get(drv_res, "stderr") ↦ string ⊥ ""
 
@@ -135,7 +135,7 @@ main {
 
     # Verify generated.fab with faber check --lower and faber format --check
     let value chk_res ← run_capture(["faber", "check", "--lower", gen_fab], repo_root)
-    let int chk_status ← value.get(chk_res, "status") ↦ int ⊥ -1
+    let signed chk_status ← value.get(chk_res, "status") ↦ signed ⊥ -1
 
     if chk_status ≢ 0 {
         let string cerr ← value.get(chk_res, "stderr") ↦ string ⊥ ""
@@ -144,7 +144,7 @@ main {
     }
 
     let value fmt_res ← run_capture(["faber", "format", "--check", gen_fab], repo_root)
-    let int fmt_status ← value.get(fmt_res, "status") ↦ int ⊥ -1
+    let signed fmt_status ← value.get(fmt_res, "status") ↦ signed ⊥ -1
 
     if fmt_status ≢ 0 {
         let string ferr ← value.get(fmt_res, "stderr") ↦ string ⊥ ""
@@ -168,7 +168,7 @@ main {
 
     let value fbuild ← run_capture(["faber", "build", "--target", "clif", "--out-dir", faber_out_dir, consumer_fab], gen_dir)
 
-    if value.get(fbuild, "status") ↦ int ⊥ -1 ≢ 0 {
+    if value.get(fbuild, "status") ↦ signed ⊥ -1 ≢ 0 {
         let string berr ← value.get(fbuild, "stderr") ↦ string ⊥ ""
         cleanup_dir(work_dir)
         die("faber build --target clif failed:\n§"(berr))
@@ -190,7 +190,7 @@ main {
 
     let value rbuild ← run_capture(["rustc", "--edition", "2021", "-C", "overflow-checks=yes", rust_main, "-o", rust_bin], work_dir)
 
-    if value.get(rbuild, "status") ↦ int ⊥ -1 ≢ 0 {
+    if value.get(rbuild, "status") ↦ signed ⊥ -1 ≢ 0 {
         let string rerr ← value.get(rbuild, "stderr") ↦ string ⊥ ""
         cleanup_dir(work_dir)
         die("rustc oracle build failed:\n§"(rerr))
@@ -202,7 +202,7 @@ main {
     let string fout ← value.get(frun, "stdout") ↦ string ⊥ ""
     let string rout ← value.get(rrun, "stdout") ↦ string ⊥ ""
 
-    if value.get(frun, "status") ↦ int ⊥ -1 ≢ 0 or value.get(rrun, "status") ↦ int ⊥ -1 ≢ 0 {
+    if value.get(frun, "status") ↦ signed ⊥ -1 ≢ 0 or value.get(rrun, "status") ↦ signed ⊥ -1 ≢ 0 {
         cleanup_dir(work_dir)
         die("consumer/oracle exited non-zero on positive run")
     }
@@ -216,7 +216,7 @@ main {
     let value foob_w ← run_capture([faber_bin_out, "oob_width"], work_dir)
     let value roob_w ← run_capture([rust_bin, "oob_width"], work_dir)
 
-    if value.get(foob_w, "status") ↦ int ⊥ 0 ≡ 0 or value.get(roob_w, "status") ↦ int ⊥ 0 ≡ 0 {
+    if value.get(foob_w, "status") ↦ signed ⊥ 0 ≡ 0 or value.get(roob_w, "status") ↦ signed ⊥ 0 ≡ 0 {
         cleanup_dir(work_dir)
         die("expected non-zero trap on opcode_width(6) out-of-bounds lookup")
     }
@@ -224,7 +224,7 @@ main {
     let value foob_o ← run_capture([faber_bin_out, "oob_op"], work_dir)
     let value roob_o ← run_capture([rust_bin, "oob_op"], work_dir)
 
-    if value.get(foob_o, "status") ↦ int ⊥ 0 ≡ 0 or value.get(roob_o, "status") ↦ int ⊥ 0 ≡ 0 {
+    if value.get(foob_o, "status") ↦ signed ⊥ 0 ≡ 0 or value.get(roob_o, "status") ↦ signed ⊥ 0 ≡ 0 {
         cleanup_dir(work_dir)
         die("expected non-zero trap on op_code_at(3) out-of-bounds lookup")
     }

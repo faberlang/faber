@@ -11,6 +11,6 @@ diagnostics = ["E1066"]
 check_only = true
 
 +++ faber
-fn ordered(list<int> xs) → list<int> {
+fn ordered(list<signed> xs) → list<signed> {
     return sort via unknown from xs
 }

@@ -39,9 +39,9 @@ import from "norma:console"
 # See also: ex, itera, requirit, reice
 # =============================================================================
 
-fn mutable_bindings(list<int> xs, list<int> ys) → void ⇥ string {
-    mut list<int> a ← copy xs
-    mut list<int> b ← copy ys
+fn mutable_bindings(list<signed> xs, list<signed> ys) → void ⇥ string {
+    mut list<signed> a ← copy xs
+    mut list<signed> b ← copy ys
     require a.length() ≡ b.length() throw "lengths differ"
 
     for from a with b let x with y {
@@ -49,7 +49,7 @@ fn mutable_bindings(list<int> xs, list<int> ys) → void ⇥ string {
     }
 }
 
-fn guarded_branch(list<int> xs, list<int> ys, bool gate) → void ⇥ string {
+fn guarded_branch(list<signed> xs, list<signed> ys, bool gate) → void ⇥ string {
     if gate {
         require xs.length() ≡ ys.length() throw "lengths differ"
     }

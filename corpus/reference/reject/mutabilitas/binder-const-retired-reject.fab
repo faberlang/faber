@@ -25,7 +25,7 @@ import from "norma:console"
 # with `=`.
 
 main {
-    let list<int> xs ← [1, 2, 3]
+    let list<signed> xs ← [1, 2, 3]
 
     for from xs const x {
         console.out ⇇ "§\n"(x)

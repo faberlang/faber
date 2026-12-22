@@ -20,10 +20,10 @@ locale = "en"
 import from "./util" * as utilModule
 
 class ZeroGhost {
-    fn remap(vector<int, size 1> coord) → vector<int, size 1> {
-        return [0] ↦ vector<int, size 1>
+    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {
+        return [0] ↦ vector<signed, size 1>
     }
-    fn transform(vector<int, size 1> coord, f32 value) → f32 {
+    fn transform(vector<signed, size 1> coord, f32 value) → f32 {
         return -value
     }
 }
@@ -148,18 +148,18 @@ fn imported_generic_limes_dispatch_runs_for_builtin_and_custom_policy() {
 // A symbolic call from a method keeps mixed_order live through host template
 // pruning without specializing its direction before MIR export.
 const POLICY_METHODS: &str = r#"
-fn mixed_order<T, size N, via Dir ∈ [asc, desc]>(tensor<T, [N]> keys, list<int> xs) → list<int> {
+fn mixed_order<T, size N, via Dir ∈ [asc, desc]>(tensor<T, [N]> keys, list<signed> xs) → list<signed> {
     return xs.sorted<via Dir>()
 }
 class Ordering<T, via Dir ∈ [asc, desc], via Other ∈ [asc, desc]> {
-    fn forward_order(tensor<int, [3]> keys, list<int> xs) → list<int> {
+    fn forward_order(tensor<signed, [3]> keys, list<signed> xs) → list<signed> {
         return mixed_order<via Other>(keys, xs)
     }
-    fn inherited(list<int> xs) → list<int> { return xs.sorted<via Dir>() }
-    fn local_order<via Local ∈ [asc, desc]>(list<int> xs) → list<int> {
+    fn inherited(list<signed> xs) → list<signed> { return xs.sorted<via Dir>() }
+    fn local_order<via Local ∈ [asc, desc]>(list<signed> xs) → list<signed> {
         return xs.sorted<via Local>()
     }
-    fn shadowed<via Dir ∈ [asc, desc]>(list<int> xs) → list<int> {
+    fn shadowed<via Dir ∈ [asc, desc]>(list<signed> xs) → list<signed> {
         return xs.sorted<via Dir>()
     }
 }
@@ -210,7 +210,7 @@ fn relay<via Q>(tf32[3] source) → list<f32> {{
 @ public
 fn read_value<T>(record<value: T> r) → T {{ return r.value }}
 @ public
-fn inspect_row<Whole, T>(Whole ∩ record<value: T> r) → int {{ return 1 }}
+fn inspect_row<Whole, T>(Whole ∩ record<value: T> r) → signed {{ return 1 }}
 "#
     );
     fs::write(dir.join("src/util.fab"), util).unwrap();
@@ -218,7 +218,7 @@ fn inspect_row<Whole, T>(Whole ∩ record<value: T> r) → int {{ return 1 }}
     let main = format!(
         r#"{header}{POLICY_METHODS}
 class PlainGhost {{
-    fn remap(vector<int, size 1> coord) → vector<int, size 1> {{ return coord }}
+    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {{ return coord }}
 }}
 main {{
     let tf32[3] source ← [1.0, 2.0, 3.0] ↦ tf32[3]
@@ -226,8 +226,8 @@ main {{
     let list<f32> plain ← utilModule.relay<via PlainGhost>(source)
     let list<f32> custom ← utilModule.relay<via ZeroGhost>(source)
     let record<value: int> row ← record<value: int> {{ value ← 7 }}
-    let int witness ← utilModule.read_value(row)
-    let int count ← utilModule.inspect_row(row)
+    let signed witness ← utilModule.read_value(row)
+    let signed count ← utilModule.inspect_row(row)
     print witness
     print count
     print wrapped

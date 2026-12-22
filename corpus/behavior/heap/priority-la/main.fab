@@ -8,7 +8,7 @@ target = "rust"
 importa ex "norma:console"
 
 incipit {
-    varia heap<numerus, magnitudo 2, via ascendens> h ← vacua
+    varia heap<signatus, magnitudo 2, via ascendens> h ← vacua
     h.inice(3)
     h ⇇ 1
     console.out ⇇ "§\n"(h.inspice() vel 0)

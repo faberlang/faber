@@ -40,6 +40,6 @@ import from "norma:console"
 # This exemplum intentionally fails to compile.
 
 main {
-    let list<int> xs ← [1]
+    let list<signed> xs ← [1]
     console.out ⇇ "§\n"(xs.frobnicate())
 }

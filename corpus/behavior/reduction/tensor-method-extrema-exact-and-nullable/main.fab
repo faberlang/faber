@@ -7,17 +7,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn high<size N>(tensor<int, [N]> xs) → int {
+fn high<size N>(tensor<signed, [N]> xs) → signed {
     return xs.max() coalesce -7
 }
-fn low<size N>(tensor<int, [N]> xs) → int {
+fn low<size N>(tensor<signed, [N]> xs) → signed {
     return xs.min() coalesce 9
 }
-fn increment(int x) → int { return x + 1 }
-fn fixed(tensor<int, [2]> xs) → int { return xs.max() }
+fn increment(signed x) → signed { return x + 1 }
+fn fixed(tensor<signed, [2]> xs) → signed { return xs.max() }
 main {
-    let tensor<int, [2]> xs ← [9007199254740992, 9007199254740993] ↦ tensor<int, [2]>
-    let tensor<int, [0]> empty_values ← empty
+    let tensor<signed, [2]> xs ← [9007199254740992, 9007199254740993] ↦ tensor<signed, [2]>
+    let tensor<signed, [0]> empty_values ← empty
     console.out ⇇ "§\n"(increment(fixed(xs)))
     console.out ⇇ "§\n"(high(xs))
     console.out ⇇ "§\n"(low(xs))

@@ -41,7 +41,7 @@ impl KeywordPack for InclusionLocale {
             return None;
         }
         match text {
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             "bool" => Some("bivalens"),
             "set" => Some("copia"),
             "range" => Some("intervallum"),
@@ -101,9 +101,9 @@ impl KeywordSurface for InclusionLocale {
         match kind {
             TypeBindingKind::Primitive(Primitive::Int) => {
                 if self.english {
-                    "int"
+                    "signed"
                 } else {
-                    "numerus"
+                    "signatus"
                 }
             }
             TypeBindingKind::Primitive(Primitive::Bool) => {
@@ -166,7 +166,7 @@ fn roundtrip(source: &str, english: bool) -> String {
 
 #[test]
 fn roundtrips_set_inclusion_glyphs_and_methods_in_english() {
-    let source = r"fn check(set<int> a, set<int> b) → bool {
+    let source = r"fn check(set<signed> a, set<signed> b) → bool {
     let bool g1 ← a ⊂ b
     let bool g2 ← a ⊆ b
     let bool g3 ← a ⊃ b
@@ -203,7 +203,7 @@ fn roundtrips_set_inclusion_glyphs_and_methods_in_english() {
 
 #[test]
 fn roundtrips_set_inclusion_glyphs_in_latin() {
-    let source = r"functio proba(copia<numerus> a, copia<numerus> b) → bivalens {
+    let source = r"functio proba(copia<signatus> a, copia<signatus> b) → bivalens {
     sit bivalens g1 ← a ⊂ b
     sit bivalens g2 ← a ⊆ b
     sit bivalens g3 ← a ⊃ b
@@ -228,7 +228,7 @@ fn roundtrips_set_inclusion_glyphs_in_latin() {
 
 #[test]
 fn roundtrips_range_inclusion_glyphs_and_methods_in_english() {
-    let source = r"fn check(range<int> a, range<int> b) → bool {
+    let source = r"fn check(range<signed> a, range<signed> b) → bool {
     let bool g1 ← a ⊂ b
     let bool g2 ← a ⊆ b
     let bool g3 ← a ⊃ b
@@ -273,7 +273,7 @@ fn construction_field_equals_survives_implicit_store_and_arrow_stays_arrow() {
     sit u8 b
 }
 incipit {
-    sit numerus n ← 200
+    sit signatus n ← 200
     sit Arca v ← Arca { a = n, b ← n }
 }
 ";
@@ -292,7 +292,7 @@ fn variant_field_equals_survives_implicit_store() {
     }
 }
 incipit {
-    sit numerus n ← 200
+    sit signatus n ← 200
     sit Forma v ← finge Plena { res = n, alia ← n }
 }
 ";
@@ -305,11 +305,11 @@ incipit {
 #[test]
 fn construction_field_equals_without_implicit_store_stays_equals() {
     let source = r"genus Arca {
-    sit numerus a
-    sit numerus b
+    sit signatus a
+    sit signatus b
 }
 incipit {
-    sit numerus n ← 2
+    sit signatus n ← 2
     sit Arca v ← Arca { a = n, b ← n }
 }
 ";

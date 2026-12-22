@@ -10,8 +10,8 @@ import from "norma:console"
 # The source of a shared bind is never read again, so the sharing is not
 # observable and every target emits the program.
 main {
-    mut list<int> a ← [1, 2]
-    mut list<int> b ← a
+    mut list<signed> a ← [1, 2]
+    mut list<signed> b ← a
     b.append(3)
     console.out ⇇ "§\n"( b.length())
     console.out ⇇ "§\n"( b[2])

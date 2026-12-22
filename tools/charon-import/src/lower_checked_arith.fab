@@ -84,7 +84,7 @@ class CheckedStmt {
 
 @ public
 class CheckedLocal {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string role
     let lower_scalar.ScalarType ty
@@ -116,7 +116,7 @@ class CheckedLowerResult {
 }
 
 class SlotState {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string role
     let string slot_kind
@@ -128,7 +128,7 @@ class SlotState {
 }
 
 class PendingOvfCall {
-    let int tuple_slot_id
+    let signed tuple_slot_id
     let string op_kind
     let string operator
     let lower_scalar.ScalarType ty
@@ -138,8 +138,8 @@ class PendingOvfCall {
 }
 
 class PendingZeroCheck {
-    let int flag_slot_id
-    let int rhs_local_id
+    let signed flag_slot_id
+    let signed rhs_local_id
     let lower_scalar.ScalarType ty
 }
 
@@ -150,20 +150,20 @@ class VerifiedTupleResult {
 
 class CheckedContext {
     let string typed_id
-    let int arg_count
+    let signed arg_count
     let lower_scalar.ScalarType return_ty
     let naming.BodyNameTable body_names
     let map<string, string> files
     let map<string, string> intrinsics
     let diagnostic.SourceLocation ∪ none fn_source
     mut map<string, SlotState> states
-    mut list<int> local_order
+    mut list<signed> local_order
     mut map<string, bool> used_names
     mut map<string, PendingOvfCall> pending_ovf
     mut map<string, VerifiedTupleResult> verified_tuples
     mut map<string, PendingZeroCheck> pending_zero
     mut map<string, bool> zero_guarded
-    mut int temp_counter
+    mut signed temp_counter
     mut list<CheckedStmt> stmts
     mut list<CheckedOpRecord> checked_ops
     mut bool returned
@@ -177,7 +177,7 @@ class SlotTypeDecode {
 
 class OperandDecode {
     let CheckedOperand ∪ none op
-    let int ∪ none source_local_id
+    let signed ∪ none source_local_id
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -194,8 +194,8 @@ class BinOpDecode {
 }
 
 class ProjPlace {
-    let int local_id
-    let int ∪ none field_index
+    let signed local_id
+    let signed ∪ none field_index
     let lower_scalar.ScalarType ∪ none ty
 }
 
@@ -294,12 +294,12 @@ fn build_file_map(value translated) → map<string, string> {
     if files_val ⊭ list<value> then return files
 
     let list<value> items ↤ files_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -328,11 +328,11 @@ fn build_intrinsic_map(value translated) → map<string, string> {
             let value id_val ← value.get(ok_val, "def_id")
             let value intr_val ← value.get(value.get(ok_val, "body"), "Intrinsic")
 
-            if id_val ⊨ int and intr_val ⊨ map<string, value> {
+            if id_val ⊨ signed and intr_val ⊨ map<string, value> {
                 let value name_val ← value.get(intr_val, "name")
 
                 if name_val ⊨ string {
-                    intrinsics["§"(id_val ↦ int ⊥ -1)] ← name_val ↦ string ⊥ ""
+                    intrinsics["§"(id_val ↦ signed ⊥ -1)] ← name_val ↦ string ⊥ ""
                 }
             }
         }
@@ -360,7 +360,7 @@ fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none 
 
     let value def_id_val ← value.get(ok_val, "def_id")
 
-    if def_id_val ⊨ int and def_id_val ↦ int ⊥ -1 ≢ entry.id then return null
+    if def_id_val ⊨ signed and def_id_val ↦ signed ⊥ -1 ≢ entry.id then return null
 
     return ok_val
 }
@@ -413,7 +413,7 @@ fn decode_ovf_tuple_type(value ty_val, string typed_id, diagnostic.SourceLocatio
     return SlotTypeDecode { slot_kind ← SLOT_SCALAR, ty ← dec.ty, error ← null }
 }
 
-fn pad_sort_id(int n) → string {
+fn pad_sort_id(signed n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
     mut string zeros ← ""
 
@@ -424,7 +424,7 @@ fn pad_sort_id(int n) → string {
     return "§§"(zeros, digits)
 }
 
-fn local_role_for(int lid, int arg_count) → string {
+fn local_role_for(signed lid, signed arg_count) → string {
     if lid ≡ 0 then return naming.ROLE_RETURN
 
     if lid ≽ 1 and lid ≼ arg_count then return naming.ROLE_PARAM
@@ -432,7 +432,7 @@ fn local_role_for(int lid, int arg_count) → string {
     return naming.ROLE_LOCAL
 }
 
-fn check_sig_slot_type(int lid, string slot_kind, lower_scalar.ScalarType ty, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+fn check_sig_slot_type(signed lid, string slot_kind, lower_scalar.ScalarType ty, signed arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
     if lid ≡ 0 {
         if slot_kind ≢ SLOT_SCALAR or ty.name ≢ sig_output.name {
             return chk_diag("incompatible_type", typed_id, fn_source, "return slot 0 type `§` does not match signature output `§`"(ty.name, sig_output.name))
@@ -448,7 +448,7 @@ fn check_sig_slot_type(int lid, string slot_kind, lower_scalar.ScalarType ty, in
     return null
 }
 
-fn decode_slot_kind_and_type(int lid, value ty_val, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → SlotTypeDecode {
+fn decode_slot_kind_and_type(signed lid, value ty_val, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → SlotTypeDecode {
     if lid ≡ 0 {
         let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_return_type(ty_val, typed_id, fn_source)
 
@@ -460,7 +460,7 @@ fn decode_slot_kind_and_type(int lid, value ty_val, string typed_id, diagnostic.
     return decode_ovf_tuple_type(ty_val, typed_id, fn_source)
 }
 
-fn insert_slot_entry(int lid, string slot_kind, lower_scalar.ScalarType ty, int arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, SlotState> states, mut list<int> ids, mut map<string, bool> used_names) → diagnostic.Diagnostic ∪ none {
+fn insert_slot_entry(signed lid, string slot_kind, lower_scalar.ScalarType ty, signed arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, SlotState> states, mut list<signed> ids, mut map<string, bool> used_names) → diagnostic.Diagnostic ∪ none {
     let string ∪ none fname ← naming.lookup_local_name(body_names, lid)
 
     if fname ≡ null {
@@ -474,13 +474,13 @@ fn insert_slot_entry(int lid, string slot_kind, lower_scalar.ScalarType ty, int 
     return null
 }
 
-fn register_one_slot(value item, int pos, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, SlotState> states, mut list<int> ids, mut map<string, bool> used_names) → diagnostic.Diagnostic ∪ none {
+fn register_one_slot(value item, signed pos, signed arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, SlotState> states, mut list<signed> ids, mut map<string, bool> used_names) → diagnostic.Diagnostic ∪ none {
     if item ⊭ map<string, value> {
         return chk_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
     }
 
     let value idx_val ← value.get(item, "index")
-    let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+    let signed lid ← when idx_val ⊨ signed then idx_val ↦ signed ⊥ pos else pos
 
     if lid ≺ 0 or states.has("§"(lid)) {
         return chk_diag("bad_local_slot", typed_id, fn_source, "invalid or duplicate local slot id `§`"(lid))
@@ -527,12 +527,12 @@ fn decode_sig_inputs(value sig_val, string typed_id, diagnostic.SourceLocation �
     return out
 }
 
-fn verify_required_slots(map<string, SlotState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+fn verify_required_slots(map<string, SlotState> states, signed arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
     if ¬ states.has("0") {
         return chk_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0")
     }
 
-    mut int p ← 1
+    mut signed p ← 1
 
     for ∞ while p ≼ arg_count {
         if ¬ states.has("§"(p)) {
@@ -586,7 +586,7 @@ fn build_context_from_body(value ok_val, string typed_id, naming.ItemNameTable i
         return InitCheckedResult { ctx ← null, error ← chk_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
     }
 
-    let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
+    let signed arg_count ← value.get(locals_val, "arg_count") ↦ signed ⊥ -1
 
     if arg_count ≢ sig_inputs.length() {
         return InitCheckedResult { ctx ← null, error ← chk_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig_inputs.length())) }
@@ -601,9 +601,9 @@ fn build_context_from_body(value ok_val, string typed_id, naming.ItemNameTable i
     let list<value> raw_locals ↤ list_val ⊥ []
     let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, "en")
     mut map<string, SlotState> states ← empty
-    mut list<int> raw_ids ← []
+    mut list<signed> raw_ids ← []
     mut map<string, bool> used_names ← empty
-    mut int pos ← 0
+    mut signed pos ← 0
 
     for from raw_locals let item {
         let diagnostic.Diagnostic ∪ none err ← register_one_slot(item, pos, arg_count, sig_inputs, sig_output, body_names, typed_id, fn_source, mut states, mut raw_ids, mut used_names)
@@ -617,7 +617,7 @@ fn build_context_from_body(value ok_val, string typed_id, naming.ItemNameTable i
 
     if slot_err ≢ null then return InitCheckedResult { ctx ← null, error ← slot_err }
 
-    let list<int> sorted_ids ← sort via asc from raw_ids let id {
+    let list<signed> sorted_ids ← sort via asc from raw_ids let id {
         return pad_sort_id(id)
     }
     return InitCheckedResult { ctx ← CheckedContext { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig_output, body_names ← body_names, files ← files, intrinsics ← intrinsics, fn_source ← fn_source, states ← states, local_order ← sorted_ids, used_names ← used_names, pending_ovf ← empty, verified_tuples ← empty, pending_zero ← empty, zero_guarded ← empty, temp_counter ← 0, stmts ← [], checked_ops ← [], returned ← false }, error ← null }
@@ -626,7 +626,7 @@ fn build_context_from_body(value ok_val, string typed_id, naming.ItemNameTable i
 fn alloc_fresh_name(mut CheckedContext ctx, string prefix) → string {
     ctx.temp_counter ↑
     mut string cand ← "§_§"(prefix, ctx.temp_counter)
-    mut int extra ← 1
+    mut signed extra ← 1
 
     for ∞ while ctx.used_names.has(cand) or naming.is_reserved_name(cand, "en") {
         cand ← "§_§_§"(prefix, ctx.temp_counter, extra)
@@ -637,7 +637,7 @@ fn alloc_fresh_name(mut CheckedContext ctx, string prefix) → string {
     return cand
 }
 
-fn lookup_slot(CheckedContext ctx, int lid) → SlotState ∪ none {
+fn lookup_slot(CheckedContext ctx, signed lid) → SlotState ∪ none {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return null
@@ -645,7 +645,7 @@ fn lookup_slot(CheckedContext ctx, int lid) → SlotState ∪ none {
     return ctx.states[key]
 }
 
-fn update_slot(mut CheckedContext ctx, int lid, string life, bool assigned, bool read, bool zero_flag) → void {
+fn update_slot(mut CheckedContext ctx, signed lid, string life, bool assigned, bool read, bool zero_flag) → void {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return
@@ -654,7 +654,7 @@ fn update_slot(mut CheckedContext ctx, int lid, string life, bool assigned, bool
     ctx.states[key] ← SlotState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, slot_kind ← cur.slot_kind, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read, is_zero_flag ← zero_flag }
 }
 
-fn invalidate_slot_facts(mut CheckedContext ctx, int lid) → void {
+fn invalidate_slot_facts(mut CheckedContext ctx, signed lid) → void {
     let string key ← "§"(lid)
 
     if ctx.zero_guarded.has(key) {
@@ -754,8 +754,8 @@ fn decode_place_proj(value place_val, string typed_id, diagnostic.SourceLocation
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊨ int {
-        let int lid ← local_val ↦ int ⊥ -1
+    if local_val ⊨ signed {
+        let signed lid ← local_val ↦ signed ⊥ -1
         let value ty_val ← value.get(raw, "ty")
 
         if ty_val ⊭ none {
@@ -779,7 +779,7 @@ fn decode_place_proj(value place_val, string typed_id, diagnostic.SourceLocation
     return ProjPlaceDecode { place ← null, error ← chk_diag("unsupported_place", typed_id, source, "unsupported place kind `§`"(pkey ⁇ "unknown")) }
 }
 
-fn decode_proj_field_index(value elem_val, string typed_id, diagnostic.SourceLocation ∪ none source) → int ∪ diagnostic.Diagnostic {
+fn decode_proj_field_index(value elem_val, string typed_id, diagnostic.SourceLocation ∪ none source) → signed ∪ diagnostic.Diagnostic {
     let value field_val ← value.get(elem_val, "Field")
 
     if field_val ⊭ list<value> {
@@ -789,11 +789,11 @@ fn decode_proj_field_index(value elem_val, string typed_id, diagnostic.SourceLoc
 
     let list<value> fparts ↤ field_val ⊥ []
 
-    if fparts.length() ≢ 2 or fparts[1] ⊭ int {
+    if fparts.length() ≢ 2 or fparts[1] ⊭ signed {
         return chk_diag("unsupported_place", typed_id, source, "malformed Field projection payload")
     }
 
-    let int fidx ← fparts[1] ↦ int ⊥ -1
+    let signed fidx ← fparts[1] ↦ signed ⊥ -1
 
     if fidx ≢ 0 and fidx ≢ 1 {
         return chk_diag("unsupported_place", typed_id, source, "unsupported tuple field index `§`"(fidx))
@@ -812,18 +812,18 @@ fn decode_tuple_field_proj(value proj_val, value outer_ty_val, string typed_id, 
     let value base_raw ← unwrap_untagged(parts[0])
     let value base_local ← value.get(value.get(base_raw, "kind"), "Local")
 
-    if base_local ⊭ int {
+    if base_local ⊭ signed {
         return ProjPlaceDecode { place ← null, error ← chk_diag("unsupported_place", typed_id, source, "only direct local tuple field projections are supported") }
     }
 
-    let int ∪ diagnostic.Diagnostic fres ← decode_proj_field_index(parts[1], typed_id, source)
+    let signed ∪ diagnostic.Diagnostic fres ← decode_proj_field_index(parts[1], typed_id, source)
 
     if fres ⊨ diagnostic.Diagnostic {
         let diagnostic.Diagnostic ferr ↤ fres ⊥ chk_diag("unsupported_place", typed_id, source, "invalid field projection")
         return ProjPlaceDecode { place ← null, error ← ferr }
     }
 
-    let int fidx ↤ fres ⊥ -1
+    let signed fidx ↤ fres ⊥ -1
     mut lower_scalar.ScalarType ∪ none fty ← null
 
     if outer_ty_val ⊭ none {
@@ -834,7 +834,7 @@ fn decode_tuple_field_proj(value proj_val, value outer_ty_val, string typed_id, 
         fty ← dec.ty
     }
 
-    return ProjPlaceDecode { place ← ProjPlace { local_id ← base_local ↦ int ⊥ -1, field_index ← fidx, ty ← fty }, error ← null }
+    return ProjPlaceDecode { place ← ProjPlace { local_id ← base_local ↦ signed ⊥ -1, field_index ← fidx, ty ← fty }, error ← null }
 }
 
 fn unwrap_copy_place(value copy_val) → value ∪ none {
@@ -856,7 +856,7 @@ fn read_tuple_field_operand(mut CheckedContext ctx, SlotState st, ProjPlace pl, 
         return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("unsupported_place", ctx.typed_id, source, "field projection on non-tuple local slot `§`"(pl.local_id)) }
     }
 
-    let int fidx ← pl.field_index ⁇ (-1)
+    let signed fidx ← pl.field_index ⁇ (-1)
 
     if fidx ≢ 0 {
         return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("unsupported_place", ctx.typed_id, source, "overflow flag field 1 may only be read by its matching Assert") }
@@ -1040,7 +1040,7 @@ fn check_same_arith_types(lower_scalar.ScalarType lhs_ty, lower_scalar.ScalarTyp
     return null
 }
 
-fn find_zero_check_local(OperandDecode ldec, OperandDecode rdec) → int ∪ none {
+fn find_zero_check_local(OperandDecode ldec, OperandDecode rdec) → signed ∪ none {
     let CheckedOperand ∪ none lop ← ldec.op
     let CheckedOperand ∪ none rop ← rdec.op
 
@@ -1073,7 +1073,7 @@ fn record_zero_eq_flag(mut CheckedContext ctx, SlotState lhs_st, OperandDecode l
         return chk_diag("unsupported_binary_op", ctx.typed_id, source, "only unsigned integer Eq(x, 0) remainder guards are supported")
     }
 
-    let int ∪ none checked_lid ← find_zero_check_local(ldec, rdec)
+    let signed ∪ none checked_lid ← find_zero_check_local(ldec, rdec)
 
     if checked_lid ≡ null {
         return chk_diag("unsupported_binary_op", ctx.typed_id, source, "only Eq(divisor, 0) remainder guards are supported")
@@ -1152,7 +1152,7 @@ fn finish_checked_add_sub_assign(mut CheckedContext ctx, SlotState lhs_st, Check
     return null
 }
 
-fn is_rem_divisor_guarded(CheckedContext ctx, CheckedOperand rop, int ∪ none rhs_local_id) → bool {
+fn is_rem_divisor_guarded(CheckedContext ctx, CheckedOperand rop, signed ∪ none rhs_local_id) → bool {
     if rop.kind ≡ "const" and ¬ is_zero_literal(rop.literal) then return true
 
     if rhs_local_id ≡ null then return false
@@ -1161,7 +1161,7 @@ fn is_rem_divisor_guarded(CheckedContext ctx, CheckedOperand rop, int ∪ none r
     return ctx.zero_guarded.has(key) and ctx.zero_guarded[key]
 }
 
-fn finish_rem_assign(mut CheckedContext ctx, SlotState lhs_st, CheckedBinOpSpec spec, CheckedOperand lop, CheckedOperand rop, int ∪ none rhs_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn finish_rem_assign(mut CheckedContext ctx, SlotState lhs_st, CheckedBinOpSpec spec, CheckedOperand lop, CheckedOperand rop, signed ∪ none rhs_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     if lop.ty.kind ≡ "signed" or rop.ty.kind ≡ "signed" {
         return chk_diag("unsupported_signed_remainder", ctx.typed_id, source, "signed remainder on `§` is not supported (Rust truncates toward zero while Faber `%` takes the divisor's sign)"(lop.ty.name))
     }
@@ -1317,11 +1317,11 @@ fn lower_call_stmt(mut CheckedContext ctx, value call_val, diagnostic.SourceLoca
     let value fun_id_val ← value.get(value.get(value.get(call_obj, "func"), "Regular"), "kind")
     let value fid_inner ← value.get(fun_id_val, "Fun")
 
-    if fid_inner ⊭ int {
+    if fid_inner ⊭ signed {
         return chk_diag("unsupported_call", ctx.typed_id, source, "only calls to add_with_overflow / sub_with_overflow intrinsics are supported")
     }
 
-    let string fid_key ← "§"(fid_inner ↦ int ⊥ -1)
+    let string fid_key ← "§"(fid_inner ↦ signed ⊥ -1)
     let string ∪ none intr_name ← ctx.intrinsics.get(fid_key)
 
     if intr_name ≡ null or (intr_name ≢ INTRINSIC_ADD_OVF and intr_name ≢ INTRINSIC_SUB_OVF) {
@@ -1520,7 +1520,7 @@ fn lower_assert_stmt(mut CheckedContext ctx, value assert_stmt_val, diagnostic.S
 }
 
 fn finish_overflow_assert(mut CheckedContext ctx, ProjPlace cond_pl, value check_kind, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
-    let int fidx ← cond_pl.field_index ⁇ (-1)
+    let signed fidx ← cond_pl.field_index ⁇ (-1)
 
     if fidx ≢ 1 {
         return chk_diag("unsupported_assert", ctx.typed_id, source, "Overflow Assert condition must read tuple field 1")
@@ -1577,11 +1577,11 @@ fn finish_zero_assert(mut CheckedContext ctx, ProjPlace cond_pl, diagnostic.Sour
 }
 
 fn lower_storage_marker(mut CheckedContext ctx, value lid_val, string next_life, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
-    if lid_val ⊭ int {
+    if lid_val ⊭ signed {
         return chk_diag("bad_local_slot", ctx.typed_id, source, "storage marker local id must be an integer")
     }
 
-    let int lid ← lid_val ↦ int ⊥ -1
+    let signed lid ← lid_val ↦ signed ⊥ -1
     let SlotState ∪ none st ← lookup_slot(ctx, lid)
 
     if st ≡ null {
@@ -1929,12 +1929,12 @@ fn ty_tuple2(string elem_ty) → string {
     return «{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[§,{"Untagged":{"Scalar":"Bool"}}]},"id":1}}}»(elem_ty)
 }
 
-fn mk_fun_wrap(string name, string inputs_json, string output_json, string locals_json, int arg_count, string stmts_json, string extra_funs) → string {
+fn mk_fun_wrap(string name, string inputs_json, string output_json, string locals_json, signed arg_count, string stmts_json, string extra_funs) → string {
     let string sep ← when extra_funs.length() ≻ 0 then "," else ""
     return «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}},"is_local":true,"opacity":"Transparent"},"signature":{"inputs":[§],"output":§},"body":{"Structured":{"locals":{"arg_count":§,"locals":[§]},"body":{"statements":[§]}}}}}§§]}}»(name, inputs_json, output_json, arg_count, locals_json, stmts_json, sep, extra_funs)
 }
 
-fn intr_decl(int def_id, string intr_name) → string {
+fn intr_decl(signed def_id, string intr_name) → string {
     return «{"Ok":{"def_id":§,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}},"is_local":false,"opacity":"Transparent"},"signature":{"inputs":[],"output":{"Untagged":{"Scalar":"Bool"}}},"body":{"Intrinsic":{"name":"§","arg_names":["x","y"]}}}}»(def_id, intr_name, intr_name)
 }
 

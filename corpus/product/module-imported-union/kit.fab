@@ -9,6 +9,6 @@ module kit
 union Signal {
     Idle,
     Level {
-        int amount
+        signed amount
     }
 }

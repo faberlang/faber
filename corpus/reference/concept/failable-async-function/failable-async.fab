@@ -30,7 +30,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   failable-async.expected — one line per print.
 
-fn compute(int n) async → int ⇥ string {
+fn compute(signed n) async → signed ⇥ string {
     if n ≻ 3 {
         throw "too big"
     }
@@ -38,14 +38,14 @@ fn compute(int n) async → int ⇥ string {
     return n * 2
 }
 
-fn relay(int n) async → int ⇥ string {
-    let int v ↢ compute(n)
+fn relay(signed n) async → signed ⇥ string {
+    let signed v ↢ compute(n)
     return v + 1
 }
 
 main async {
     do {
-        let int v ↢ compute(2)
+        let signed v ↢ compute(2)
         console.out ⇇ "§\n"(v)
     }
     catch e {
@@ -53,7 +53,7 @@ main async {
     }
 
     do {
-        let int v ↢ compute(5)
+        let signed v ↢ compute(5)
         console.out ⇇ "§\n"(v)
     }
     catch e {
@@ -61,7 +61,7 @@ main async {
     }
 
     do {
-        let int v ↢ relay(2)
+        let signed v ↢ relay(2)
         console.out ⇇ "§\n"(v)
     }
     catch e {
@@ -69,7 +69,7 @@ main async {
     }
 
     do {
-        let int v ↢ relay(5)
+        let signed v ↢ relay(5)
         console.out ⇇ "§\n"(v)
     }
     catch e {

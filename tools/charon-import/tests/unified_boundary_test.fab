@@ -37,7 +37,7 @@ import from "norma:process"
 import from "norma:value"
 
 class CmdResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -59,7 +59,7 @@ fn assert_eq_str(string actual, string expected, string label) → void {
     }
 }
 
-fn assert_eq_int(int actual, int expected, string label) → void {
+fn assert_eq_int(signed actual, signed expected, string label) → void {
     if actual ≢ expected {
         fail("§: expected §, got §"(label, expected, actual))
     }
@@ -68,7 +68,7 @@ fn assert_eq_int(int actual, int expected, string label) → void {
 fn run_cmd(list<string> argv) → CmdResult {
     do {
         let value raw ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 })
-        return CmdResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+        return CmdResult { status ← value.get(raw, "status") ↦ signed ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
     }
     catch err {
         fail("failed to run `§`: §"(argv.join(" "), err))
@@ -209,8 +209,8 @@ fn verify_three_crate(string bin, string tmp_root) → void {
     assert_true(¬ gen_src.contains("class Layer"), "3-crate does not duplicate Layer")
     let value inv ← parse_json_obj(read_or_fail(fs.join([pkg_dir, "charon-inventory.json"])), "3-crate charon-inventory.json")
     let value counts ← value.get(inv, "ownership_counts")
-    assert_eq_int(value.get(counts, "boundary_manifests") ↦ int ⊥ -1, 2, "3-crate inventory records 2 boundary manifests")
-    assert_true(value.get(counts, "boundary_refs") ↦ int ⊥ -1 ≽ 5, "3-crate inventory records >= 5 boundary refs")
+    assert_eq_int(value.get(counts, "boundary_manifests") ↦ signed ⊥ -1, 2, "3-crate inventory records 2 boundary manifests")
+    assert_true(value.get(counts, "boundary_refs") ↦ signed ⊥ -1 ≽ 5, "3-crate inventory records >= 5 boundary refs")
     let string consumer ← fs.join([tmp_root, "three-consumer"])
     let string c_src ← fs.join([consumer, "src"])
     let string c_lib ← fs.join([consumer, "libhome"])

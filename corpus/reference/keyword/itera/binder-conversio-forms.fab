@@ -21,7 +21,7 @@ main {
         console.out ⇇ "§\n"(j)
     }
 
-    let list<int> xs ← [2, 3]
+    let list<signed> xs ← [2, 3]
 
     for from xs let mut x ↦ f32 {
         x ← x + 1.0

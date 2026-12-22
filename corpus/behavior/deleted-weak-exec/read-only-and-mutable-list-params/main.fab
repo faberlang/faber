@@ -15,23 +15,23 @@ import from "norma:console"
 # Read-only parameters are lent; element writes, pair writes and structural
 # appends through `mut` parameters all reach the caller's lists.
 class World {
-    mut list<int> xs = []
+    mut list<signed> xs = []
 }
 
-fn first(World w) → int {
+fn first(World w) → signed {
     return w.xs[0]
 }
 
-fn forward(World w) → int {
+fn forward(World w) → signed {
     return first(w)
 }
 
-fn project(World w) → int {
+fn project(World w) → signed {
     return first(w) + count(w.xs)
 }
 
-fn count(list<int> xs) → int {
-    mut int n ← 0
+fn count(list<signed> xs) → signed {
+    mut signed n ← 0
 
     for from xs let x {
         n ← n + x
@@ -40,28 +40,28 @@ fn count(list<int> xs) → int {
     return n
 }
 
-fn pair_sum(list<int> xs, list<int> ys) → int {
+fn pair_sum(list<signed> xs, list<signed> ys) → signed {
     return count(xs) + count(ys)
 }
 
-fn pair_first(list<int> xs, list<int> ys) → int {
+fn pair_first(list<signed> xs, list<signed> ys) → signed {
     return xs[0] + ys[0]
 }
 
-fn checked(list<int> xs, int i) → int {
+fn checked(list<signed> xs, signed i) → signed {
     return xs[i]
 }
 
-fn write_first(mut list<int> xs, int index) → void {
+fn write_first(mut list<signed> xs, signed index) → void {
     xs[index] ← 7
 }
 
-fn write_pair(mut list<int> xs, mut list<int> ys) → void {
+fn write_pair(mut list<signed> xs, mut list<signed> ys) → void {
     xs[0] ← ys[0]
     ys[0] ← xs[0]
 }
 
-fn append(mut list<int> xs) → void {
+fn append(mut list<signed> xs) → void {
     xs.append(8)
 }
 
@@ -69,15 +69,15 @@ fn keep(World w) → World {
     return w
 }
 
-fn rebind(list<int> xs) → int {
-    let list<int> ys ← xs
+fn rebind(list<signed> xs) → signed {
+    let list<signed> ys ← xs
     return ys[0]
 }
 
 main {
     let World w ← World { xs = [1, 2] }
-    mut list<int> values ← [1, 2]
-    mut list<int> other ← [3, 4]
+    mut list<signed> values ← [1, 2]
+    mut list<signed> other ← [3, 4]
     write_first(mut values, 1)
     write_pair(mut values, mut other)
     append(mut values)

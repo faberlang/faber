@@ -112,8 +112,8 @@ fn soft_relaxed<size R, size C>(tensor<f32, [R, C]> x, mut tensor<f32, [R, C]> o
 
 # Elements outside abs <= 1e-5 + 1e-4 * abs(want). `form` 0 is RMS norm, 1 is
 # layer norm, 2 is softmax.
-fn check_lane<size N>(tensor<f32, [N]> a, tensor<f32, [N]> o, f32 s) → int {
-    mut int bad ← 0
+fn check_lane<size N>(tensor<f32, [N]> a, tensor<f32, [N]> o, f32 s) → signed {
+    mut signed bad ← 0
 
     for exclusive N let i {
         let f64 want ← (a[[i]] ↦ f64) * (s ↦ f64) + 1.0
@@ -126,8 +126,8 @@ fn check_lane<size N>(tensor<f32, [N]> a, tensor<f32, [N]> o, f32 s) → int {
     return bad
 }
 
-fn check<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32, [R, C]> o, int form) → int {
-    mut int bad ← 0
+fn check<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32, [R, C]> o, signed form) → signed {
+    mut signed bad ← 0
 
     for exclusive R let r {
         mut f64 sum ← 0.0

@@ -16,17 +16,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn negative() → int {
+fn negative() → signed {
     console.out ⇇ "§\n"("negative")
     return -1
 }
 
-fn positive() → int {
+fn positive() → signed {
     console.out ⇇ "§\n"("positive")
     return 2
 }
 
-fn zero() → int {
+fn zero() → signed {
     console.out ⇇ "§\n"("zero")
     return 0
 }

@@ -202,13 +202,13 @@ pub fn assert_threaded_carried_lockstep_refused(
 +++
 locale = \"en\"
 +++
-fn bound(int n) → int { return n }
-fn fold() → int {
+fn bound(signed n) → signed { return n }
+fn fold() → signed {
     return reduce exclusive bound(9) step 2 with exclusive bound(2) carry 1 as acc let i with j {
         return (10 * acc + i + j) / (i - i)
     }
 }
-main { let int ? ← fold() }";
+main { let signed ? ← fold() }";
     let mut analyzed =
         crate::driver::analyze_source(&test_session(target), "aligned-fold.fab", source, Default::default())
             .expect("analyze the plain carried fold");

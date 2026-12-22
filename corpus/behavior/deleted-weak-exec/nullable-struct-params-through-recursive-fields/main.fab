@@ -12,18 +12,18 @@ import from "norma:console"
 # parameters take their own node and read its child; a nullable forwarded
 # through a helper keeps its value.
 class Node {
-    let int key
+    let signed key
     let Node ∪ none left
     let Node ∪ none right
 }
 
-fn walk(Node ∪ none node) → int {
+fn walk(Node ∪ none node) → signed {
     if node ≡ null then return 0
 
     return node.key + walk(node.left) + walk(node.right)
 }
 
-fn walk_chain(Node ∪ none node) → int {
+fn walk_chain(Node ∪ none node) → signed {
     return walk(node?left)
 }
 

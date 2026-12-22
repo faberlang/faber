@@ -84,10 +84,10 @@ main {
     let tensor<f32, [2, 2]> clipped ← when a ≻ 2.5 then 1.0 else 0.0
     let list<f32> clipped_out ← clipped.flatten()
     console.out ⇇ "§\n"(clipped_out)
-    let list<int ∪ none> flat_h ← [1, null, 3, null]
-    let tensor<int ∪ none, [2, 2]> holes ← flat_h ↦ tensor<int ∪ none, [2, 2]>
-    let tensor<int, [2, 2]> zeroed ← holes coalesce each 0
-    let list<int> zeroed_out ← zeroed.flatten()
+    let list<signed ∪ none> flat_h ← [1, null, 3, null]
+    let tensor<signed ∪ none, [2, 2]> holes ← flat_h ↦ tensor<signed ∪ none, [2, 2]>
+    let tensor<signed, [2, 2]> zeroed ← holes coalesce each 0
+    let list<signed> zeroed_out ← zeroed.flatten()
     console.out ⇇ "§\n"(zeroed_out)
 }
 

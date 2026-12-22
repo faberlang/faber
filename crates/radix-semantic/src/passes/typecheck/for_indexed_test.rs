@@ -126,8 +126,8 @@ functio grid(matrix<f32, [2, 3]> m) → vacuum {
 fn indexed_on_zero_origin_range_is_accepted_and_materializes_coordinate_local() {
     let result = test_support::analyze_source_la(
         r"
-functio count() → numerus {
-    varia numerus total ← 0
+functio count() → signatus {
+    varia signatus total ← 0
     itera ab 0‥3 apud [i] sit x {
         total ← total + i + x
     }
@@ -198,16 +198,16 @@ functio count() → numerus {
 fn indexed_on_implied_zero_origin_ranges_is_accepted() {
     for source in [
         r"
-functio excl(numerus n) → numerus {
-    varia numerus total ← 0
+functio excl(signatus n) → signatus {
+    varia signatus total ← 0
     itera ante n apud [i] sit x {
         total ← total + i + x
     }
     redde total
 }",
         r"
-functio incl(numerus n) → numerus {
-    varia numerus total ← 0
+functio incl(signatus n) → signatus {
+    varia signatus total ← 0
     itera usque n apud [i] sit x {
         total ← total + i + x
     }
@@ -259,7 +259,7 @@ functio implied_stepped() → vacuum {
     }
 }",
         r"
-functio comma_nonzero(lista<numerus> xs) → vacuum {
+functio comma_nonzero(lista<signatus> xs) → vacuum {
     itera ex xs, ab 1‥4 apud [i, j] sit x, k {
         tacet
     }
@@ -374,8 +374,8 @@ functio three_clause_split(tensor<i32, [2, 2]> a, tensor<i32, [2, 2]> b) → i32
 }",
         // Lockstep + range
         r"
-functio lockstep_and_range() → numerus {
-    varia numerus total ← 0
+functio lockstep_and_range() → signatus {
+    varia signatus total ← 0
     itera ex [1, 2] cum [3, 4], ab 0‥3 apud [i, j] sit a cum b, k {
         total ← total + a + b + i + j + k
     }
@@ -414,7 +414,7 @@ fn comma_head_apud_count_mismatch_rejects_with_head_arity_issue() {
     // 2 ranges = 2 axes, only 1 name
     assert_rejects_head_arity(
         r"
-functio short_ranges(numerus m, numerus n) → vacuum {
+functio short_ranges(signatus m, signatus n) → vacuum {
     itera ab 0‥m, ab 0‥n apud [i] sit r, c {
         tacet
     }
@@ -461,7 +461,7 @@ functio extra_names() → vacuum {
 fn comma_head_apud_over_unindexed_clause_rejects_as_not_indexed() {
     assert_rejects_indexed(
         r"
-functio set_and_range(copia<numerus> s) → vacuum {
+functio set_and_range(copia<signatus> s) → vacuum {
     itera ex s, ab 0‥3 apud [i, j] sit x, k {
         tacet
     }
@@ -473,7 +473,7 @@ functio set_and_range(copia<numerus> s) → vacuum {
 fn indexed_on_reference_rejects_with_mode_issue() {
     let result = test_support::analyze_source_la(
         r"
-functio indices(lista<numerus> xs) → vacuum {
+functio indices(lista<signatus> xs) → vacuum {
     itera de xs apud [i] sit k {
         tacet
     }
@@ -495,7 +495,7 @@ fn indexed_on_ragged_nested_list_rejects_with_rank1_arity() {
     // an arity mismatch, never a ragged rank-2 walk.
     assert_rejects_arity(
         r"
-functio ragged(lista<lista<numerus>> pairs) → vacuum {
+functio ragged(lista<lista<signatus>> pairs) → vacuum {
     itera ex pairs apud [i, j] sit cell {
         tacet
     }
@@ -509,7 +509,7 @@ functio ragged(lista<lista<numerus>> pairs) → vacuum {
 fn indexed_on_tuple_key_map_with_one_name_rejects_arity() {
     assert_rejects_arity(
         r"
-functio sales(tabula<iuncta<textus, numerus>, numerus> m) → vacuum {
+functio sales(tabula<iuncta<textus, signatus>, signatus> m) → vacuum {
     itera ex m apud [k] sit v {
         tacet
     }
@@ -536,7 +536,7 @@ fn assert_rejects_indexed(source: &str) {
 fn indexed_on_set_rejects_as_not_indexed() {
     assert_rejects_indexed(
         r"
-functio members(copia<numerus> s) → vacuum {
+functio members(copia<signatus> s) → vacuum {
     itera ex s apud [i] sit x {
         tacet
     }
@@ -548,7 +548,7 @@ functio members(copia<numerus> s) → vacuum {
 fn indexed_on_cursor_rejects_as_not_indexed() {
     assert_rejects_indexed(
         r"
-functio stream(cursor<numerus> c) → vacuum {
+functio stream(cursor<signatus> c) → vacuum {
     itera ex c apud [i] sit x {
         tacet
     }
@@ -576,7 +576,7 @@ fn comma_head_with_de_clause_and_apud_rejects_with_mode_issue() {
     let cases = [
         (
             r"
-functio outer_de(lista<numerus> xs) → vacuum {
+functio outer_de(lista<signatus> xs) → vacuum {
     itera ex xs, ab 0‥3 apud [i, j] sit x, k {
         nota i, j, x, k
     }
@@ -585,7 +585,7 @@ functio outer_de(lista<numerus> xs) → vacuum {
         ),
         (
             r"
-functio inner_de(lista<numerus> xs) → vacuum {
+functio inner_de(lista<signatus> xs) → vacuum {
     itera ab 0‥3, ex xs apud [i, j] sit k, x {
         nota i, j, k, x
     }
@@ -691,8 +691,8 @@ fn comma_head_inner_source_sees_outer_coordinates() {
     for source in [
         // Inner range source references outer `ex` coordinate `i`
         r"
-functio ex_then_dependent_range(lista<numerus> rows) → numerus {
-    varia numerus total ← 0
+functio ex_then_dependent_range(lista<signatus> rows) → signatus {
+    varia signatus total ← 0
     itera ex rows, ab 0‥i apud [i, j] sit row, col {
         total ← total + row + col + i + j
     }
@@ -700,8 +700,8 @@ functio ex_then_dependent_range(lista<numerus> rows) → numerus {
 }",
         // Inner range source references outer `ab` coordinate `i`
         r"
-functio range_then_dependent_range() → numerus {
-    varia numerus total ← 0
+functio range_then_dependent_range() → signatus {
+    varia signatus total ← 0
     itera ab 0‥4, ab 0‥i apud [i, j] sit a, b {
         total ← total + a + b + i + j
     }
@@ -734,9 +734,9 @@ fn comma_head_inner_source_restores_shadowed_outer_binding() {
     // coordinate `j`.
     for source in [
         r"
-functio outer_j_two_coords(lista<numerus> rows) → numerus {
-    sit numerus j ← 3
-    varia numerus total ← 0
+functio outer_j_two_coords(lista<signatus> rows) → signatus {
+    sit signatus j ← 3
+    varia signatus total ← 0
     itera ex rows, ab 0‥j apud [i, j] sit row, col {
         total ← total + row + col + i + j
     }
@@ -817,7 +817,7 @@ fn comma_head_inner_source_rejects_forward_coordinate_reference() {
     for source in [
         // 2-coord case (parser groups `[[i], [j]]`): resolve rejects bare `j`
         r"
-functio forward_ref_two_coords(lista<numerus> rows) → vacuum {
+functio forward_ref_two_coords(lista<signatus> rows) → vacuum {
     itera ex rows, ab 0‥j apud [i, j] sit row, col {
         nota row, col, i, j
     }
@@ -874,9 +874,9 @@ functio k(tensor<f32, [2, 8]> weights, varia tensor<f32, [2]> out) → vacuum {
     );
     let numerus = types
         .find_equal(&radix_types::Type::Primitive(radix_types::Primitive::Int))
-        .expect("plain numerus is interned");
+        .expect("plain signatus is interned");
     assert!(
         types.find_array(numerus).is_some(),
-        "the plain lista<numerus> row must exist for an untyped coordinate body use"
+        "the plain lista<signatus> row must exist for an untyped coordinate body use"
     );
 }

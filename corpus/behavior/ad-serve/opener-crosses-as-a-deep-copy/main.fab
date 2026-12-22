@@ -12,15 +12,15 @@ lista = "@demo/lista"
 importa ex "norma:console"
 
 @ ad 'lista:auge'
-functio auge(lista<numerus> xs) → numerus {
-    varia lista<numerus> local ← exemplum xs
+functio auge(lista<signatus> xs) → signatus {
+    varia lista<signatus> local ← exemplum xs
     local.appende(99)
     redde local.longitudo()
 }
 
 incipit {
-    sit lista<numerus> meae ← [1, 2, 3]
-    console.out ⇇ "§\n"(ad 'lista:auge' (meae) ↦ numerus)
+    sit lista<signatus> meae ← [1, 2, 3]
+    console.out ⇇ "§\n"(ad 'lista:auge' (meae) ↦ signatus)
     console.out ⇇ "§\n"(meae.longitudo())
 }
 

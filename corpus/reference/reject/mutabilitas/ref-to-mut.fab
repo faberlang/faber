@@ -20,11 +20,11 @@ check_only = true
 # =============================================================================
 # This exemplum intentionally fails to compile.
 
-fn poke(mut list<int> xs) → void {
+fn poke(mut list<signed> xs) → void {
     xs.append(4)
 }
 
 main {
-    mut ref list<int> a ← [1, 2, 3]
+    mut ref list<signed> a ← [1, 2, 3]
     poke(mut a)
 }

@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int below ← -3
-    let int zero ← 0
+    let signed below ← -3
+    let signed zero ← 0
     console.out ⇇ "§\n"("negative and zero")
 
     for exclusive below let i { console.out ⇇ "§\n"(i) }

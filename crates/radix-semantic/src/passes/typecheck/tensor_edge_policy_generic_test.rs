@@ -89,7 +89,7 @@ fn generic_method_forwarding_keeps_the_method_definition_identity() {
 #[test]
 fn forwarded_custom_policy_retains_checked_callback_identities() {
     let result = analyze(&format!(
-        "class ZeroGhost {{\n    fn remap(vector<int, size 1> coord) → vector<int, size 1> {{ return coord }}\n    fn transform(vector<int, size 1> coord, f32 value) → f32 {{ return value }}\n}}\nfn forward<via P>(tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<via P>().materialize()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← forward<via ZeroGhost>(base)\n}}",
+        "class ZeroGhost {{\n    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {{ return coord }}\n    fn transform(vector<signed, size 1> coord, f32 value) → f32 {{ return value }}\n}}\nfn forward<via P>(tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<via P>().materialize()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← forward<via ZeroGhost>(base)\n}}",
         tensor_seed()
     ));
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
@@ -116,7 +116,7 @@ fn forwarded_custom_policy_retains_checked_callback_identities() {
 fn forwarded_policy_rejects_a_concrete_class_with_an_invalid_callback() {
     rejects_with_id(
         &format!(
-            "class InvalidPolicy {{\n    fn remap(vector<int, size 1> coord) → int {{ return 0 }}\n}}\nfn forward<via P>(tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<via P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← forward<via InvalidPolicy>(base)\n}}",
+            "class InvalidPolicy {{\n    fn remap(vector<signed, size 1> coord) → signed {{ return 0 }}\n}}\nfn forward<via P>(tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<via P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← forward<via InvalidPolicy>(base)\n}}",
             tensor_seed()
         ),
         DiagnosticId::TensorLimesPolicyInvalid,
@@ -127,7 +127,7 @@ fn forwarded_policy_rejects_a_concrete_class_with_an_invalid_callback() {
 fn forwarded_policy_rejects_a_class_with_runtime_state() {
     rejects_with_id(
         &format!(
-            "class StatefulPolicy {{\n    mut int state\n    fn remap(vector<int, size 1> coord) → vector<int, size 1> {{ return coord }}\n}}\nfn forward<via P>(tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<via P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← forward<via StatefulPolicy>(base)\n}}",
+            "class StatefulPolicy {{\n    mut signed state\n    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {{ return coord }}\n}}\nfn forward<via P>(tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<via P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← forward<via StatefulPolicy>(base)\n}}",
             tensor_seed()
         ),
         DiagnosticId::TensorLimesPolicyInvalid,
@@ -149,7 +149,7 @@ fn forwarded_builtin_marker_cannot_bind_a_runtime_parameter() {
 fn custom_policy_parameter_cannot_carry_a_runtime_value() {
     rejects_with_id(
         &format!(
-            "class ZeroGhost {{\n    fn remap(vector<int, size 1> coord) → vector<int, size 1> {{ return coord }}\n}}\nfn stored<via P>(P value, tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<via P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← stored<via ZeroGhost>(ZeroGhost {{}}, base)\n}}",
+            "class ZeroGhost {{\n    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {{ return coord }}\n}}\nfn stored<via P>(P value, tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<via P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← stored<via ZeroGhost>(ZeroGhost {{}}, base)\n}}",
             tensor_seed()
         ),
         DiagnosticId::TensorLimesPolicyInvalid,
@@ -159,7 +159,7 @@ fn custom_policy_parameter_cannot_carry_a_runtime_value() {
 #[test]
 fn policy_type_names_do_not_reserve_value_function_names() {
     let result = analyze(&format!(
-        "fn wrap(list<int> values) → list<int> ∪ none {{ return values }}\nmain {{\n{}\nlet list<int> ∪ none values ← wrap([1, 2])\nprint values!length()\nlet tf32[3] mapped ← base.shift([1]).edge<via wrap>()\n}}",
+        "fn wrap(list<signed> values) → list<signed> ∪ none {{ return values }}\nmain {{\n{}\nlet list<signed> ∪ none values ← wrap([1, 2])\nprint values!length()\nlet tf32[3] mapped ← base.shift([1]).edge<via wrap>()\n}}",
         tensor_seed()
     ));
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
@@ -177,7 +177,7 @@ fn policy_type_names_do_not_reserve_value_function_names() {
 #[test]
 fn edge_policy_forwarding_rejects_unbound_and_foreign_words() {
     let source = format!(
-        "class ZeroGhost {{ fn remap(vector<int, size 1> coord) → vector<int, size 1> {{ return coord }} }}\nfn forward<via P>(tf32[3] base) → tf32[3] {{ return base.shift([1]).edge<via P>().materialize() }}\nmain {{\n{}\nlet tf32[3] mapped ← forward<via ZeroGhost>(base)\n}}",
+        "class ZeroGhost {{ fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {{ return coord }} }}\nfn forward<via P>(tf32[3] base) → tf32[3] {{ return base.shift([1]).edge<via P>().materialize() }}\nmain {{\n{}\nlet tf32[3] mapped ← forward<via ZeroGhost>(base)\n}}",
         tensor_seed()
     );
     let result = analyze(&source);
@@ -195,11 +195,11 @@ fn edge_policy_forwarding_rejects_unbound_and_foreign_words() {
     assert!(chained.is_ok(), "diagnostics: {:?}", chained.diagnostics);
     let invalid_provider = source
         .replace("return coord", "return 0")
-        .replace("→ vector<int, size 1>", "→ int");
+        .replace("→ vector<signed, size 1>", "→ signed");
     rejects_with_id(&invalid_provider, DiagnosticId::TensorLimesPolicyInvalid);
-    let unrelated = "class ZeroGhost {}\nfn tag<via P>(int x) → int { return x }\nmain { let int x ← tag<via ZeroGhost>(1) }";
+    let unrelated = "class ZeroGhost {}\nfn tag<via P>(signed x) → signed { return x }\nmain { let signed x ← tag<via ZeroGhost>(1) }";
     rejects_with_id(unrelated, DiagnosticId::GenericPolicyArgInvalid);
-    let unbound = "fn tag<via P>(int x) → int { return x }\nfn forward<via P>(int x) → int { return tag<via Missing>(x) }\nmain { let int x ← forward<via max>(1) }";
+    let unbound = "fn tag<via P>(signed x) → signed { return x }\nfn forward<via P>(signed x) → signed { return tag<via Missing>(x) }\nmain { let signed x ← forward<via max>(1) }";
     rejects_with_id(&unbound, DiagnosticId::GenericPolicyArgInvalid);
     for word in ["Missing", "nonexistent", "clampa"] {
         let invalid = source.replace(
@@ -268,12 +268,12 @@ fn imported_policy_arguments_validate_and_discharge() {
             &format!(
                 r#"import from "./lib" let lib
 class ZeroGhost {{
-    fn remap(vector<int, size 1> coord) → vector<int, size 1> {{ return coord }}
+    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {{ return coord }}
 }}
 class BadGhost {{
-    fn remap(vector<int, size 1> coord) → int {{ return 0 }}
+    fn remap(vector<signed, size 1> coord) → signed {{ return 0 }}
 }}
-main {{ let int x ← lib.resolve<via {policy}>() }}"#
+main {{ let signed x ← lib.resolve<via {policy}>() }}"#
             ),
             config,
         )
@@ -312,7 +312,7 @@ fn specialized_forwarding_retains_checked_dispatch_per_clone() {
     use radix_hir::visit::{HirVisitor, walk_expr};
     use radix_hir::{HirExpression, HirExpressionKind};
     let source = format!(
-        "class ZeroGhost {{ fn remap(vector<int, size 1> coord) → vector<int, size 1> {{ return coord }} }}\nfn forward<via P>(tf32[3] base) → tf32[3] {{ return base.shift([1]).edge<via P>().materialize() }}\nmain {{\n{}\nlet tf32[3] a ← forward<via clamp>(base)\nlet tf32[3] b ← forward<via ZeroGhost>(base)\n}}",
+        "class ZeroGhost {{ fn remap(vector<signed, size 1> coord) → vector<signed, size 1> {{ return coord }} }}\nfn forward<via P>(tf32[3] base) → tf32[3] {{ return base.shift([1]).edge<via P>().materialize() }}\nmain {{\n{}\nlet tf32[3] a ← forward<via clamp>(base)\nlet tf32[3] b ← forward<via ZeroGhost>(base)\n}}",
         tensor_seed()
     );
     let mut fixture = analyze(&source);

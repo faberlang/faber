@@ -16,11 +16,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class SessionState<size C, size W, size KVD> {
-    mut int step_count
+    mut signed step_count
 }
 
 class SessionBranch<size C, size W, size KVD> {
-    let int snap
+    let signed snap
 }
 
 fn from_schedule<size C, size W, size KVD>() → SessionState<size C, size W, size KVD> {
@@ -31,7 +31,7 @@ fn branch<size C, size W, size KVD>(SessionState<size C, size W, size KVD> base)
     return SessionBranch { snap = base.step_count }
 }
 
-fn commit_prefix<size C, size W, size KVD>(mut SessionState<size C, size W, size KVD> base, SessionBranch<size C, size W, size KVD> br) → int {
+fn commit_prefix<size C, size W, size KVD>(mut SessionState<size C, size W, size KVD> base, SessionBranch<size C, size W, size KVD> br) → signed {
     base.step_count ← br.snap + 1
     return base.step_count
 }

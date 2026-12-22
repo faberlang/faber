@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1285"]
 
 +++ faber
-functio bad(matrix<f32, [2, 2]> m, numerus r) → f32 {
+functio bad(matrix<f32, [2, 2]> m, signatus r) → f32 {
     redde m[r]
 }

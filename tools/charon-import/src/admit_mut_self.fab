@@ -93,7 +93,7 @@ class MutSelfRefusal {
 
 @ public
 class MutSelfParamSummary {
-    let int param_index
+    let signed param_index
     let string param_name
     let string borrow_mode
     let string target_type
@@ -107,7 +107,7 @@ class MutSelfFnSummary {
     let list<MutSelfParamSummary> params
     let bool has_mut_self
     let bool has_shared_self
-    let int reborrow_count
+    let signed reborrow_count
 }
 
 @ public
@@ -128,7 +128,7 @@ class MutSelfLowerResult {
 }
 
 class MutSelfFieldInfo {
-    let int index
+    let signed index
     let string name
     let value ty_node
 }
@@ -145,20 +145,20 @@ class MutSelfTables {
 }
 
 class MutSelfPlace {
-    let int root_local
+    let signed root_local
     let string path_key
     let string label
     let bool has_deref
-    let int field_count
+    let signed field_count
 }
 
 class MutSelfLoan {
-    let int borrow_local
-    let int origin_local
+    let signed borrow_local
+    let signed origin_local
     let string place_key
     let string place_label
     let bool is_mut
-    let int parent_local
+    let signed parent_local
     let string ref_kind
 }
 
@@ -180,8 +180,8 @@ class MutSelfCtx {
     mut map<string, bool> param_is_shared
     let map<string, value> local_tys
     let map<string, string> local_names
-    let int param_count
-    mut int reborrow_count = 0
+    let signed param_count
+    mut signed reborrow_count = 0
     mut map<string, bool> seen_refusals = empty
     mut list<MutSelfRefusal> refusals = []
 }
@@ -192,14 +192,14 @@ class MutSelfLowerFn {
     let bool is_public
     let bool is_void
     let string ret_ty
-    let int param_count
+    let signed param_count
     let list<string> param_modes
     let map<string, value> local_tys
     let map<string, string> local_names
     let map<string, bool> ref_locals
     mut map<string, string> alias_expr
     mut map<string, bool> declared_locals
-    mut int temp_seq = 0
+    mut signed temp_seq = 0
     let MutSelfTables tables
     let map<string, string> fn_faber_names
     let map<string, string> struct_faber_names
@@ -220,7 +220,7 @@ fn unwrap_untagged(value node) → value {
     return node
 }
 
-fn int_key(int n) → string {
+fn int_key(signed n) → string {
     return "§"(n)
 }
 
@@ -249,7 +249,7 @@ fn ascii_is_letter(string ch) → bool {
 fn ascii_to_lower_char(string ch) → string {
     if ch.length() ≢ 1 then return ch
 
-    let int ∪ none pos ← ASCII_UPPER.find(ch)
+    let signed ∪ none pos ← ASCII_UPPER.find(ch)
 
     if pos ≢ null then return ASCII_LOWER.slice(pos, pos + 1) ⊥ ch
 
@@ -258,7 +258,7 @@ fn ascii_to_lower_char(string ch) → string {
 
 fn to_snake_case(string name) → string {
     mut string out ← ""
-    let int n ← name.length()
+    let signed n ← name.length()
 
     for exclusive n let i {
         let string ch ← name.slice(i, i + 1) ⊥ ""
@@ -341,7 +341,7 @@ fn map_first_key(value node) → string ∪ none {
 fn extract_name_nodes(value name_val) → list<value> {
     mut list<value> reversed ← []
     mut value current ← unwrap_untagged(name_val)
-    mut int guard_count ← 0
+    mut signed guard_count ← 0
 
     for ∞ while current ⊨ map<string, value> and guard_count ≺ 256 {
         let value elem ← value.get(current, "elem")
@@ -358,7 +358,7 @@ fn extract_name_nodes(value name_val) → list<value> {
     }
 
     mut list<value> ordered ← []
-    mut int i ← reversed.length() - 1
+    mut signed i ← reversed.length() - 1
 
     for ∞ while i ≽ 0 {
         ordered.append(reversed[i])
@@ -385,7 +385,7 @@ fn extract_last_ident(value name_val) → string {
     return "item"
 }
 
-fn extract_impl_type_id(value name_val) → int ∪ none {
+fn extract_impl_type_id(value name_val) → signed ∪ none {
     let list<value> nodes ← extract_name_nodes(name_val)
 
     for from nodes let elem {
@@ -402,7 +402,7 @@ fn extract_impl_type_id(value name_val) → int ∪ none {
                 if adt ⊨ map<string, value> {
                     let value id_v ← value.get(adt, "id")
 
-                    if id_v ⊨ int then return id_v ↦ int ⊥ -1
+                    if id_v ⊨ signed then return id_v ↦ signed ⊥ -1
                 }
             }
         }
@@ -504,7 +504,7 @@ fn is_unit_type(value ty_node) → bool {
     return false
 }
 
-fn adt_type_id(value ty_node) → int ∪ none {
+fn adt_type_id(value ty_node) → signed ∪ none {
     let value inner ← unwrap_untagged(ty_node)
 
     if inner ⊭ map<string, value> then return null
@@ -518,7 +518,7 @@ fn adt_type_id(value ty_node) → int ∪ none {
 
         let value id_v ← value.get(adt, "id")
 
-        if id_v ⊨ int then return id_v ↦ int ⊥ -1
+        if id_v ⊨ signed then return id_v ↦ signed ⊥ -1
     }
 
     return null
@@ -580,7 +580,7 @@ fn scalar_faber_type(value ty_node) → string ∪ none {
     return null
 }
 
-fn type_contains_ref(value ty_node, int depth) → bool {
+fn type_contains_ref(value ty_node, signed depth) → bool {
     if depth ≻ 32 then return true
 
     let value inner ← unwrap_untagged(ty_node)
@@ -619,7 +619,7 @@ fn type_contains_ref(value ty_node, int depth) → bool {
     return false
 }
 
-fn type_contains_raw_ptr(value ty_node, int depth) → bool {
+fn type_contains_raw_ptr(value ty_node, signed depth) → bool {
     if depth ≻ 32 then return true
 
     let value inner ← unwrap_untagged(ty_node)
@@ -713,8 +713,8 @@ fn build_tables(value llbc_tree) → MutSelfTables {
             let value id_v ← value.get(fentry, "id")
             let value name_v ← value.get(fentry, "name")
 
-            if id_v ⊨ int {
-                let string fid ← int_key(id_v ↦ int ⊥ -1)
+            if id_v ⊨ signed {
+                let string fid ← int_key(id_v ↦ signed ⊥ -1)
                 let value loc_v ← value.get(name_v, "Local")
 
                 if loc_v ⊨ string {
@@ -739,9 +739,9 @@ fn build_tables(value llbc_tree) → MutSelfTables {
 
             let value id_v ← value.get(ok_val, "def_id")
 
-            if id_v ⊭ int then continue
+            if id_v ⊭ signed then continue
 
-            let int did ← id_v ↦ int ⊥ -1
+            let signed did ← id_v ↦ signed ⊥ -1
             let string tid ← "type:§"(did)
             let value meta ← value.get(ok_val, "item_meta")
             let string path ← format_name_path(value.get(meta, "name"))
@@ -763,9 +763,9 @@ fn build_tables(value llbc_tree) → MutSelfTables {
 
             let value id_v ← value.get(ok_val, "def_id")
 
-            if id_v ⊭ int then continue
+            if id_v ⊭ signed then continue
 
-            let int did ← id_v ↦ int ⊥ -1
+            let signed did ← id_v ↦ signed ⊥ -1
             let string fid ← "fun:§"(did)
             let value meta ← value.get(ok_val, "item_meta")
             let value name_v ← value.get(meta, "name")
@@ -774,7 +774,7 @@ fn build_tables(value llbc_tree) → MutSelfTables {
             raw_by_id[fid] ← ok_val
             fn_paths[fid] ← path
             mut string display_name ← last_ident
-            let int ∪ none impl_tid ← extract_impl_type_id(name_v)
+            let signed ∪ none impl_tid ← extract_impl_type_id(name_v)
 
             if impl_tid ≢ null {
                 let string tkey ← "type:§"(impl_tid)
@@ -842,16 +842,16 @@ fn span_to_source(value span_val, MutSelfTables tables) → diagnostic.SourceLoc
     let value line_v ← value.get(beg, "line")
     let value col_v ← value.get(beg, "col")
 
-    if fid_v ⊨ int and line_v ⊨ int and col_v ⊨ int {
-        let string fkey ← int_key(fid_v ↦ int ⊥ -1)
+    if fid_v ⊨ signed and line_v ⊨ signed and col_v ⊨ signed {
+        let string fkey ← int_key(fid_v ↦ signed ⊥ -1)
         let string fname ← when tables.files.has(fkey) then tables.files[fkey] else "<unknown>"
-        return diagnostic.source_location(fname, line_v ↦ int ⊥ 0, col_v ↦ int ⊥ 0)
+        return diagnostic.source_location(fname, line_v ↦ signed ⊥ 0, col_v ↦ signed ⊥ 0)
     }
 
     return null
 }
 
-fn local_label(int idx, map<string, string> local_names) → string {
+fn local_label(signed idx, map<string, string> local_names) → string {
     let string key ← int_key(idx)
 
     if local_names.has(key) {
@@ -882,8 +882,8 @@ fn parse_place(value place_val, map<string, string> local_names) → MutSelfPlac
 
     let value local_v ← value.get(kind_v, "Local")
 
-    if local_v ⊨ int {
-        let int idx ← local_v ↦ int ⊥ -1
+    if local_v ⊨ signed {
+        let signed idx ← local_v ↦ signed ⊥ -1
         return MutSelfPlace { root_local ← idx, path_key ← "local:§"(idx), label ← local_label(idx, local_names), has_deref ← false, field_count ← 0 }
     }
 
@@ -909,8 +909,8 @@ fn parse_place(value place_val, map<string, string> local_names) → MutSelfPlac
         if field_v ⊨ list<value> {
             let list<value> fparts ↤ field_v ⊥ []
 
-            if fparts.length() ≽ 2 and fparts[1] ⊨ int {
-                let int fid ← fparts[1] ↦ int ⊥ -1
+            if fparts.length() ≽ 2 and fparts[1] ⊨ signed {
+                let signed fid ← fparts[1] ↦ signed ⊥ -1
                 return MutSelfPlace { root_local ← base.root_local, path_key ← "§.§"(base.path_key, fid), label ← "§.§"(base.label, fid), has_deref ← base.has_deref, field_count ← base.field_count + 1 }
             }
         }
@@ -932,9 +932,9 @@ fn places_overlap(string a, string b) → bool {
     return false
 }
 
-fn resolve_origin_local(int root_local, MutSelfFlow flow) → int {
-    mut int cur ← root_local
-    mut int steps ← 0
+fn resolve_origin_local(signed root_local, MutSelfFlow flow) → signed {
+    mut signed cur ← root_local
+    mut signed steps ← 0
 
     for ∞ while steps ≺ 32 {
         let string key ← int_key(cur)
@@ -952,9 +952,9 @@ fn resolve_origin_local(int root_local, MutSelfFlow flow) → int {
     return cur
 }
 
-fn is_descendant_loan(int child_borrow_local, int ancestor_borrow_local, MutSelfFlow flow) → bool {
-    mut int cur ← child_borrow_local
-    mut int steps ← 0
+fn is_descendant_loan(signed child_borrow_local, signed ancestor_borrow_local, MutSelfFlow flow) → bool {
+    mut signed cur ← child_borrow_local
+    mut signed steps ← 0
 
     for ∞ while steps ≺ 32 {
         let string key ← int_key(cur)
@@ -1021,19 +1021,19 @@ fn resolve_call_fun_id(value call_obj) → string ∪ none {
     let value kind_v ← value.get(reg_v, "kind")
     let value fid_v ← value.get(kind_v, "Fun")
 
-    if fid_v ⊨ int then return "fun:§"(fid_v ↦ int ⊥ -1)
+    if fid_v ⊨ signed then return "fun:§"(fid_v ↦ signed ⊥ -1)
 
     return null
 }
 
-fn operand_local_id(value op_val) → int ∪ none {
+fn operand_local_id(value op_val) → signed ∪ none {
     let value mv ← value.get(op_val, "Move")
 
     if mv ⊨ map<string, value> {
         let value kind_v ← value.get(mv, "kind")
         let value loc_v ← value.get(kind_v, "Local")
 
-        if loc_v ⊨ int then return loc_v ↦ int ⊥ -1
+        if loc_v ⊨ signed then return loc_v ↦ signed ⊥ -1
     }
 
     let value cp ← value.get(op_val, "Copy")
@@ -1045,15 +1045,15 @@ fn operand_local_id(value op_val) → int ∪ none {
             let value kind_v ← value.get(arr[0], "kind")
             let value loc_v ← value.get(kind_v, "Local")
 
-            if loc_v ⊨ int then return loc_v ↦ int ⊥ -1
+            if loc_v ⊨ signed then return loc_v ↦ signed ⊥ -1
         }
     }
 
     return null
 }
 
-fn mark_param_mutated(int root_local, MutSelfCtx ctx, mut MutSelfFlow flow) → void {
-    let int origin ← resolve_origin_local(root_local, flow)
+fn mark_param_mutated(signed root_local, MutSelfCtx ctx, mut MutSelfFlow flow) → void {
+    let signed origin ← resolve_origin_local(root_local, flow)
     let string okey ← int_key(origin)
 
     if ctx.param_is_mut.has(okey) {
@@ -1067,8 +1067,8 @@ fn mark_param_mutated(int root_local, MutSelfCtx ctx, mut MutSelfFlow flow) → 
     }
 }
 
-fn check_shared_param_write(int root_local, MutSelfPlace place, mut MutSelfCtx ctx, MutSelfFlow flow, diagnostic.SourceLocation ∪ none src) → void {
-    let int origin ← resolve_origin_local(root_local, flow)
+fn check_shared_param_write(signed root_local, MutSelfPlace place, mut MutSelfCtx ctx, MutSelfFlow flow, diagnostic.SourceLocation ∪ none src) → void {
+    let signed origin ← resolve_origin_local(root_local, flow)
     let string okey ← int_key(origin)
 
     if ctx.param_is_shared.has(okey) {
@@ -1094,10 +1094,10 @@ fn check_new_loan_overlap(MutSelfLoan new_loan, MutSelfFlow flow, mut MutSelfCtx
 }
 
 fn check_call_arg_overlap(list<MutSelfLoan> arg_loans, mut MutSelfCtx ctx, diagnostic.SourceLocation ∪ none src) → void {
-    let int n ← arg_loans.length()
+    let signed n ← arg_loans.length()
 
     for exclusive n let i {
-        mut int j ← i + 1
+        mut signed j ← i + 1
 
         for ∞ while j ≺ n {
             let MutSelfLoan a ← arg_loans[i]
@@ -1124,7 +1124,7 @@ fn check_assign_stmt(value lhs_v, value rhs_v, mut MutSelfCtx ctx, mut MutSelfFl
         mark_param_mutated(lhs.root_local, ctx, mut flow)
     }
     elif lhs.field_count ≻ 0 {
-        let int origin ← resolve_origin_local(lhs.root_local, flow)
+        let signed origin ← resolve_origin_local(lhs.root_local, flow)
 
         if ctx.param_is_mut.has(int_key(origin)) {
             mark_param_mutated(origin, ctx, mut flow)
@@ -1156,8 +1156,8 @@ fn check_assign_stmt(value lhs_v, value rhs_v, mut MutSelfCtx ctx, mut MutSelfFl
         }
 
         let string troot_key ← int_key(target.root_local)
-        mut int parent_local ← -1
-        mut int origin_local ← target.root_local
+        mut signed parent_local ← -1
+        mut signed origin_local ← target.root_local
         mut string resolved_key ← target.path_key
         mut string resolved_label ← target.label
 
@@ -1210,7 +1210,7 @@ fn check_assign_stmt(value lhs_v, value rhs_v, mut MutSelfCtx ctx, mut MutSelfFl
         let list<value> uarr ↤ use_v ⊥ []
 
         if uarr.length() ≽ 1 {
-            let int ∪ none src_loc ← operand_local_id(uarr[0])
+            let signed ∪ none src_loc ← operand_local_id(uarr[0])
 
             if src_loc ≢ null {
                 let string skey ← int_key(src_loc)
@@ -1241,7 +1241,7 @@ fn check_assign_stmt(value lhs_v, value rhs_v, mut MutSelfCtx ctx, mut MutSelfFl
             let list<value> ops ↤ aarr[1] ⊥ []
 
             for from ops let op {
-                let int ∪ none oid ← operand_local_id(op)
+                let signed ∪ none oid ← operand_local_id(op)
 
                 if oid ≢ null and flow.loans.has(int_key(oid)) {
                     let MutSelfLoan ln ← flow.loans[int_key(oid)]
@@ -1275,7 +1275,7 @@ fn check_call_stmt(value call_stmt_v, mut MutSelfCtx ctx, mut MutSelfFlow flow, 
         let list<value> args ↤ args_v ⊥ []
 
         for exclusive args.length() let idx {
-            let int ∪ none aid ← operand_local_id(args[idx])
+            let signed ∪ none aid ← operand_local_id(args[idx])
 
             if aid ≡ null then continue
 
@@ -1350,8 +1350,8 @@ fn check_stmts(value stmts_v, mut MutSelfCtx ctx, mut MutSelfFlow flow) → void
         if kname ≡ "StorageDead" {
             let value dead_v ← value.get(kind_v, "StorageDead")
 
-            if dead_v ⊨ int {
-                let string dkey ← int_key(dead_v ↦ int ⊥ -1)
+            if dead_v ⊨ signed {
+                let string dkey ← int_key(dead_v ↦ signed ⊥ -1)
 
                 if flow.loans.has(dkey) {
                     remove_loan(mut flow, dkey)
@@ -1437,9 +1437,9 @@ fn check_stmts(value stmts_v, mut MutSelfCtx ctx, mut MutSelfFlow flow) → void
 fn check_type_node(value ok_val, MutSelfTables tables, index.DeclIndex decl_index, mut list<MutSelfRefusal> all_refusals, mut map<string, bool> seen) → void {
     let value id_v ← value.get(ok_val, "def_id")
 
-    if id_v ⊭ int then return
+    if id_v ⊭ signed then return
 
-    let string tid ← "type:§"(id_v ↦ int ⊥ -1)
+    let string tid ← "type:§"(id_v ↦ signed ⊥ -1)
     let string tpath ← when tables.type_paths.has(tid) then tables.type_paths[tid] else tid
     let value meta ← value.get(ok_val, "item_meta")
     let diagnostic.SourceLocation ∪ none src ← span_to_source(value.get(meta, "span"), tables)
@@ -1510,7 +1510,7 @@ fn check_fun_node(reach.ReachNode rnode, value ok_val, MutSelfTables tables, ind
     let map<string, bool> param_is_shared ← empty
     mut map<string, value> local_tys ← empty
     mut map<string, string> local_names ← empty
-    mut int param_count ← 0
+    mut signed param_count ← 0
 
     if inputs_v ⊨ list<value> {
         let list<value> iarr ↤ inputs_v ⊥ []
@@ -1530,9 +1530,9 @@ fn check_fun_node(reach.ReachNode rnode, value ok_val, MutSelfTables tables, ind
             for from larr let loc {
                 let value idx_v ← value.get(loc, "index")
 
-                if idx_v ⊭ int then continue
+                if idx_v ⊭ signed then continue
 
-                let int idx ← idx_v ↦ int ⊥ -1
+                let signed idx ← idx_v ↦ signed ⊥ -1
                 let string key ← int_key(idx)
                 local_tys[key] ← value.get(loc, "ty")
                 let value nm_v ← value.get(loc, "name")
@@ -1575,7 +1575,7 @@ fn check_fun_node(reach.ReachNode rnode, value ok_val, MutSelfTables tables, ind
 
         for exclusive iarr.length() let idx {
             let value inp ← iarr[idx]
-            let int lidx ← idx + 1
+            let signed lidx ← idx + 1
             let string lkey ← int_key(lidx)
             let string pname ← when ctx.local_names.has(lkey) then ctx.local_names[lkey] else "arg_§"(idx)
 
@@ -1594,7 +1594,7 @@ fn check_fun_node(reach.ReachNode rnode, value ok_val, MutSelfTables tables, ind
                 }
 
                 let value tgt ← ref_target_type(inp)
-                let int ∪ none atid ← adt_type_id(tgt)
+                let signed ∪ none atid ← adt_type_id(tgt)
                 let string tname ← when atid ≢ null and tables.type_paths.has("type:§"(atid)) then tables.type_paths["type:§"(atid)] else "value"
                 psummaries.append(MutSelfParamSummary { param_index ← idx, param_name ← pname, borrow_mode ← MODE_MUT, target_type ← tname })
             }
@@ -1606,7 +1606,7 @@ fn check_fun_node(reach.ReachNode rnode, value ok_val, MutSelfTables tables, ind
                 }
 
                 let value tgt ← ref_target_type(inp)
-                let int ∪ none atid ← adt_type_id(tgt)
+                let signed ∪ none atid ← adt_type_id(tgt)
                 let string tname ← when atid ≢ null and tables.type_paths.has("type:§"(atid)) then tables.type_paths["type:§"(atid)] else "value"
                 psummaries.append(MutSelfParamSummary { param_index ← idx, param_name ← pname, borrow_mode ← MODE_SHARED, target_type ← tname })
             }
@@ -1735,7 +1735,7 @@ fn lower_type_str(value ty_node, map<string, string> struct_faber_names) → str
 
     if sc ≢ null then return sc
 
-    let int ∪ none atid ← adt_type_id(ty_node)
+    let signed ∪ none atid ← adt_type_id(ty_node)
 
     if atid ≢ null {
         let string tkey ← "type:§"(atid)
@@ -1792,8 +1792,8 @@ fn lower_place_expr(value place_val, MutSelfLowerFn lf) → string ∪ none {
 
     let value loc_v ← value.get(kind_v, "Local")
 
-    if loc_v ⊨ int {
-        let int idx ← loc_v ↦ int ⊥ -1
+    if loc_v ⊨ signed {
+        let signed idx ← loc_v ↦ signed ⊥ -1
         let string key ← int_key(idx)
 
         if lf.alias_expr.has(key) then return lf.alias_expr[key]
@@ -1820,15 +1820,15 @@ fn lower_place_expr(value place_val, MutSelfLowerFn lf) → string ∪ none {
         if field_v ⊨ list<value> {
             let list<value> fparts ↤ field_v ⊥ []
 
-            if fparts.length() ≽ 2 and fparts[1] ⊨ int {
-                let int fid ← fparts[1] ↦ int ⊥ -1
+            if fparts.length() ≽ 2 and fparts[1] ⊨ signed {
+                let signed fid ← fparts[1] ↦ signed ⊥ -1
                 let string ∪ none base_expr ← lower_place_expr(base_p, lf)
 
                 if base_expr ≡ null then return null
 
                 let value bty ← unwrap_untagged(value.get(base_p, "ty"))
                 let value tgt_ty ← when ref_mutability(bty) ≢ null then ref_target_type(bty) else bty
-                let int ∪ none atid ← adt_type_id(tgt_ty)
+                let signed ∪ none atid ← adt_type_id(tgt_ty)
 
                 if atid ≢ null {
                     let string tkey ← "type:§"(atid)
@@ -1868,7 +1868,7 @@ fn lower_operand_expr(value op_val, MutSelfLowerFn lf) → string ∪ none {
     return null
 }
 
-fn emit_ind(int depth) → string {
+fn emit_ind(signed depth) → string {
     mut string s ← ""
 
     for exclusive depth {
@@ -1904,7 +1904,7 @@ fn is_scalar_int_type(string ty_str) → bool {
     return ty_str ≡ "u8" or ty_str ≡ "u16" or ty_str ≡ "u32" or ty_str ≡ "u64" or ty_str ≡ "u128" or ty_str ≡ "i8" or ty_str ≡ "i16" or ty_str ≡ "i32" or ty_str ≡ "i64" or ty_str ≡ "i128"
 }
 
-fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<string> lines, mut MutSelfErrorBox err_box) → void {
+fn lower_stmts_into(value stmts_v, signed depth, mut MutSelfLowerFn lf, mut list<string> lines, mut MutSelfErrorBox err_box) → void {
     if err_box.message ≢ null then return
 
     if stmts_v ⊭ list<value> then return
@@ -1967,7 +1967,7 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
             let value lhs_local_v ← value.get(lhs_kind, "Local")
             let value ref_v ← value.get(rhs_v, "Ref")
 
-            if ref_v ⊨ map<string, value> and lhs_local_v ⊨ int {
+            if ref_v ⊨ map<string, value> and lhs_local_v ⊨ signed {
                 let string ∪ none tgt_expr ← lower_place_expr(value.get(ref_v, "place"), lf)
 
                 if tgt_expr ≡ null {
@@ -1975,12 +1975,12 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
                     return
                 }
 
-                lf.alias_expr[int_key(lhs_local_v ↦ int ⊥ -1)] ← tgt_expr
+                lf.alias_expr[int_key(lhs_local_v ↦ signed ⊥ -1)] ← tgt_expr
                 continue
             }
 
-            if lhs_local_v ⊨ int {
-                let int lidx ← lhs_local_v ↦ int ⊥ -1
+            if lhs_local_v ⊨ signed {
+                let signed lidx ← lhs_local_v ↦ signed ⊥ -1
                 let string lkey ← int_key(lidx)
 
                 if lf.local_tys.has(lkey) and is_unit_type(lf.local_tys[lkey]) then continue
@@ -2042,7 +2042,7 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
                         let value cast_v ← value.get(op_tag, "Cast")
 
                         if cast_v ⊨ map<string, value> {
-                            let value src_ty_v ← when lhs_local_v ⊨ int and lf.local_tys.has(int_key(lhs_local_v ↦ int ⊥ -1)) then lf.local_tys[int_key(lhs_local_v ↦ int ⊥ -1)] else value.get(lhs_p, "ty")
+                            let value src_ty_v ← when lhs_local_v ⊨ signed and lf.local_tys.has(int_key(lhs_local_v ↦ signed ⊥ -1)) then lf.local_tys[int_key(lhs_local_v ↦ signed ⊥ -1)] else value.get(lhs_p, "ty")
                             let string ∪ none lhs_ty ← lower_type_str(src_ty_v, lf.struct_faber_names)
 
                             if lhs_ty ≢ null and is_scalar_int_type(lhs_ty) {
@@ -2079,8 +2079,8 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
 
                             let value id_v ← value.get(adt_info, "id")
 
-                            if id_v ⊨ int {
-                                let string tkey ← "type:§"(id_v ↦ int ⊥ -1)
+                            if id_v ⊨ signed {
+                                let string tkey ← "type:§"(id_v ↦ signed ⊥ -1)
 
                                 if lf.struct_faber_names.has(tkey) and lf.struct_field_names.has(tkey) {
                                     let string sname ← lf.struct_faber_names[tkey]
@@ -2101,8 +2101,8 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
 
                                     let string ctor ← "§ { § }"(sname, finits.join(", "))
 
-                                    if lhs_local_v ⊨ int {
-                                        let string lkey ← int_key(lhs_local_v ↦ int ⊥ -1)
+                                    if lhs_local_v ⊨ signed {
+                                        let string lkey ← int_key(lhs_local_v ↦ signed ⊥ -1)
 
                                         if ¬ lf.declared_locals.has(lkey) {
                                             lf.declared_locals[lkey] ← true
@@ -2140,10 +2140,10 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
             let value args_v ← value.get(call_obj, "args")
             let list<value> args ↤ args_v ⊥ []
 
-            if is_wrapping_arith_path(cpath) and args.length() ≡ 2 and dest_loc_v ⊨ int {
+            if is_wrapping_arith_path(cpath) and args.length() ≡ 2 and dest_loc_v ⊨ signed {
                 let string ∪ none op_a ← lower_operand_expr(args[0], lf)
                 let string ∪ none op_b ← lower_operand_expr(args[1], lf)
-                let string dkey ← int_key(dest_loc_v ↦ int ⊥ -1)
+                let string dkey ← int_key(dest_loc_v ↦ signed ⊥ -1)
                 let string ∪ none dty ← when lf.local_tys.has(dkey) then lower_type_str(lf.local_tys[dkey], lf.struct_faber_names) else null
 
                 if op_a ≡ null or op_b ≡ null or dty ≡ null {
@@ -2163,7 +2163,7 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
                 let string tmp ← "w_§"(lf.temp_seq)
                 lf.temp_seq ↑
                 lines.append("§let wrapping<§> § ← § § §"(ind, dty, tmp, op_a, aop, op_b))
-                lines.append("§l_§ ← §"(ind, dest_loc_v ↦ int ⊥ -1, tmp))
+                lines.append("§l_§ ← §"(ind, dest_loc_v ↦ signed ⊥ -1, tmp))
                 continue
             }
 
@@ -2195,8 +2195,8 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
             let string call_expr ← "§(§)"(cname, lowered_args.join(", "))
             mut bool dest_is_unit ← true
 
-            if dest_loc_v ⊨ int {
-                let string dkey ← int_key(dest_loc_v ↦ int ⊥ -1)
+            if dest_loc_v ⊨ signed {
+                let string dkey ← int_key(dest_loc_v ↦ signed ⊥ -1)
 
                 if lf.local_tys.has(dkey) {
                     dest_is_unit ← is_unit_type(lf.local_tys[dkey])
@@ -2206,8 +2206,8 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
             if dest_is_unit {
                 lines.append("§§"(ind, call_expr))
             }
-            elif dest_loc_v ⊨ int {
-                let int didx ← dest_loc_v ↦ int ⊥ -1
+            elif dest_loc_v ⊨ signed {
+                let signed didx ← dest_loc_v ↦ signed ⊥ -1
                 let string dkey ← int_key(didx)
                 let string ∪ none dty ← when lf.local_tys.has(dkey) then lower_type_str(lf.local_tys[dkey], lf.struct_faber_names) else null
 
@@ -2241,21 +2241,21 @@ fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<st
             let value fb_v ← value.get(data_v, "fallback")
             let value body_brs_v ← value.get(sw_v, "branches")
 
-            if scr_expr ≡ null or sw_brs_v ⊭ list<value> or fb_v ⊭ int or body_brs_v ⊭ list<value> {
+            if scr_expr ≡ null or sw_brs_v ⊭ list<value> or fb_v ⊭ signed or body_brs_v ⊭ list<value> {
                 err_box.message ← "unsupported Switch shape in `§`"(lf.faber_name)
                 return
             }
 
             let list<value> sw_brs ↤ sw_brs_v ⊥ []
             let list<value> body_brs ↤ body_brs_v ⊥ []
-            let int fb_idx ← fb_v ↦ int ⊥ -1
+            let signed fb_idx ← fb_v ↦ signed ⊥ -1
 
             if sw_brs.length() ≡ 1 and sw_brs[0] ⊨ list<value> {
                 let list<value> pair ↤ sw_brs[0] ⊥ []
 
-                if pair.length() ≽ 2 and pair[1] ⊨ int {
+                if pair.length() ≽ 2 and pair[1] ⊨ signed {
                     let string ∪ none lit ← lower_const_lit(pair[0])
-                    let int match_idx ← pair[1] ↦ int ⊥ -1
+                    let signed match_idx ← pair[1] ↦ signed ⊥ -1
 
                     if lit ≢ null and match_idx ≽ 0 and match_idx ≺ body_brs.length() and fb_idx ≽ 0 and fb_idx ≺ body_brs.length() {
                         lines.append("§if § ≡ § {"(ind, scr_expr, lit))
@@ -2313,14 +2313,14 @@ fn lower_function(reach.ReachNode rnode, value ok_val, MutSelfTables tables, map
     mut map<string, bool> ref_locals ← empty
     mut map<string, bool> declared_locals ← empty
     mut list<string> param_decls ← []
-    let int param_count ← when inputs_v ⊨ list<value> then (inputs_v ↦ list<value> ⊥ []).length() else 0
+    let signed param_count ← when inputs_v ⊨ list<value> then (inputs_v ↦ list<value> ⊥ []).length() else 0
 
     for from larr let loc {
         let value idx_v ← value.get(loc, "index")
 
-        if idx_v ⊭ int then continue
+        if idx_v ⊭ signed then continue
 
-        let int idx ← idx_v ↦ int ⊥ -1
+        let signed idx ← idx_v ↦ signed ⊥ -1
         let string key ← int_key(idx)
         let value ty_v ← value.get(loc, "ty")
         local_tys[key] ← ty_v
@@ -2336,7 +2336,7 @@ fn lower_function(reach.ReachNode rnode, value ok_val, MutSelfTables tables, map
     }
 
     for exclusive param_count let pi {
-        let int lidx ← pi + 1
+        let signed lidx ← pi + 1
         let string lkey ← int_key(lidx)
         let string mode ← when pi ≺ pmodes.length() then pmodes[pi] else MODE_VALUE
         let value raw_ty ← local_tys[lkey]
@@ -2365,9 +2365,9 @@ fn lower_function(reach.ReachNode rnode, value ok_val, MutSelfTables tables, map
     for from larr let loc {
         let value idx_v ← value.get(loc, "index")
 
-        if idx_v ⊭ int then continue
+        if idx_v ⊭ signed then continue
 
-        let int idx ← idx_v ↦ int ⊥ -1
+        let signed idx ← idx_v ↦ signed ⊥ -1
         let string key ← int_key(idx)
 
         if declared_locals.has(key) then continue
@@ -2443,7 +2443,7 @@ fn lower_mut_self_program(value llbc_tree, index.DeclIndex decl_index, reach.Rea
             mut bool deps_ready ← true
 
             for from tables.struct_fields[tid] let fi {
-                let int ∪ none dep_id ← adt_type_id(fi.ty_node)
+                let signed ∪ none dep_id ← adt_type_id(fi.ty_node)
 
                 if dep_id ≢ null {
                     let string dkey ← "type:§"(dep_id)

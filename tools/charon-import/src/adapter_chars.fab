@@ -148,7 +148,7 @@ class CharsCursorMetadata {
     let string adapter_file
     let string adapter_version
     let string charon_version
-    let int pointer_width_bits
+    let signed pointer_width_bits
 }
 
 @ public
@@ -213,7 +213,7 @@ fn default_chars_adapter_options() → CharsAdapterOptions {
 }
 
 @ public
-fn chars_cursor_metadata(string charon_version, int pointer_width_bits) → CharsCursorMetadata {
+fn chars_cursor_metadata(string charon_version, signed pointer_width_bits) → CharsCursorMetadata {
     return CharsCursorMetadata { cursor_type ← "CharsCursor", option_type ← "OptionChar", scalar_storage_type ← lower_char.TY_U32, storage_cost ← STORAGE_COST_SUMMARY, traversal_cost ← TRAVERSAL_COST_SUMMARY, repeated_exhaustion ← true, independent_state ← true, performs_normalization ← false, lossy_fffd_replacement ← false, adapter_file ← CHARS_ADAPTER_FILE, adapter_version ← CHARS_ADAPTER_VERSION, charon_version ← charon_version, pointer_width_bits ← pointer_width_bits }
 }
 
@@ -234,7 +234,7 @@ fn chars_diag(string reason, string ∪ none item, string message) → diagnosti
 fn chars_extract_name_nodes(value name_val) → list<value> {
     mut list<value> reversed ← []
     mut value current ← chars_unwrap_untagged(name_val)
-    mut int guard_count ← 0
+    mut signed guard_count ← 0
 
     for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
         let value elem ← value.get(current, "elem")
@@ -251,7 +251,7 @@ fn chars_extract_name_nodes(value name_val) → list<value> {
     }
 
     mut list<value> ordered ← []
-    mut int i ← reversed.length() - 1
+    mut signed i ← reversed.length() - 1
 
     for ∞ while i ≽ 0 {
         ordered.append(reversed[i])
@@ -300,14 +300,14 @@ fn chars_collect_ok_section(value translated, string field_name, mut map<string,
     if decls_val ⊭ list<value> then return
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int slot ← 0
+    mut signed slot ← 0
 
     for from items let entry {
         let value ok_val ← value.get(entry, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
-            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ slot else slot
             out["§"(did)] ← ok_val
         }
 
@@ -322,14 +322,14 @@ fn chars_build_plain_names(value translated, string field_name) → map<string, 
     if decls_val ⊭ list<value> then return out
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int slot ← 0
+    mut signed slot ← 0
 
     for from items let entry {
         let value ok_val ← value.get(entry, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
-            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ slot else slot
             let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
             let string plain ← chars_plain_name_path(name_val)
 
@@ -395,12 +395,12 @@ fn chars_type_adt_path(value ty_val, CharsDeclTables tables) → string ∪ none
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int then return null
+    if id_val ⊭ signed then return null
 
-    return tables.type_paths.get("§"(id_val ↦ int ⊥ -1))
+    return tables.type_paths.get("§"(id_val ↦ signed ⊥ -1))
 }
 
-fn chars_type_adt_id(value ty_val) → int ∪ none {
+fn chars_type_adt_id(value ty_val) → signed ∪ none {
     let value raw ← chars_unwrap_untagged(ty_val)
 
     if raw ⊭ map<string, value> then return null
@@ -411,9 +411,9 @@ fn chars_type_adt_id(value ty_val) → int ∪ none {
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int then return null
+    if id_val ⊭ signed then return null
 
-    return id_val ↦ int ⊥ -1
+    return id_val ↦ signed ⊥ -1
 }
 
 fn chars_type_is_chars_iter(value ty_val, CharsDeclTables tables) → bool {
@@ -505,7 +505,7 @@ fn chars_type_is_option_char(value ty_val, CharsDeclTables tables) → bool {
         if ts.length() ≡ 1 then return chars_type_is_scalar(ts[0], "Char")
     }
 
-    let int ∪ none did ← chars_type_adt_id(ty_val)
+    let signed ∪ none did ← chars_type_adt_id(ty_val)
 
     if did ≡ null then return false
 
@@ -601,8 +601,8 @@ fn chars_name_trait_impl_types(value name_val, CharsDeclTables tables, string ex
             let value target ← when skip ⊭ none then skip else impl_trait
             let value tid_val ← value.get(target, "id")
 
-            if tid_val ⊨ int {
-                let string ∪ none tpath ← tables.trait_paths.get("§"(tid_val ↦ int ⊥ -1))
+            if tid_val ⊨ signed {
+                let string ∪ none tpath ← tables.trait_paths.get("§"(tid_val ↦ signed ⊥ -1))
 
                 if tpath ≢ null and tpath ≡ expected_trait {
                     let value types_val ← value.get(value.get(target, "generics"), "types")
@@ -691,7 +691,7 @@ fn chars_ascii_lower(string s) → string {
     mut list<b8> out ← []
 
     for from src let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
@@ -887,7 +887,7 @@ fn chars_check_options(CharsAdapterOptions opts) → list<diagnostic.Diagnostic>
     return errs
 }
 
-fn chars_find_option_char_type_id(CharsDeclTables tables) → int ∪ none {
+fn chars_find_option_char_type_id(CharsDeclTables tables) → signed ∪ none {
     let list<string> keys ← sort via asc from tables.raw_types.keys()
 
     for from keys let key {
@@ -897,7 +897,7 @@ fn chars_find_option_char_type_id(CharsDeclTables tables) → int ∪ none {
             let value td ← tables.raw_types[key]
 
             if chars_decl_inst_is_single_char(td) {
-                return key ↦ int ⊥ -1
+                return key ↦ signed ⊥ -1
             }
         }
     }
@@ -926,8 +926,8 @@ fn chars_option_adt_has_expected_variants(lower_adt.LoweredAdt opt_adt) → bool
     return has_none and has_some_scalar
 }
 
-fn chars_verify_option_char_adt(value llbc_tree, CharsDeclTables tables, int width_bits, mut CharsResolveAcc acc) → string {
-    let int ∪ none opt_id ← chars_find_option_char_type_id(tables)
+fn chars_verify_option_char_adt(value llbc_tree, CharsDeclTables tables, signed width_bits, mut CharsResolveAcc acc) → string {
+    let signed ∪ none opt_id ← chars_find_option_char_type_id(tables)
 
     if opt_id ≡ null {
         acc.blockers.append(chars_diag(REASON_OPTION_CHAR_MISMATCH, null, "missing concrete `core::option::Option<char>` declaration in LLBC"))
@@ -956,13 +956,13 @@ fn chars_verify_option_char_adt(value llbc_tree, CharsDeclTables tables, int wid
     return opt_adt.faber_name
 }
 
-fn chars_build_registry_entry(CharsFunInspect spec, string charon_version, int width_bits) → adapter.AdapterEntry {
+fn chars_build_registry_entry(CharsFunInspect spec, string charon_version, signed width_bits) → adapter.AdapterEntry {
     let adapter.AdapterSignature sig ← adapter.AdapterSignature { inputs ← spec.expected_idx_inputs, output ← spec.expected_idx_output, pointer_width_bits ← width_bits }
     let string digest ← adapter.compute_signature_digest(spec.expected_idx_path, sig, width_bits)
     return adapter.AdapterEntry { adapter_id ← spec.adapter_id, version ← CHARS_ADAPTER_VERSION, rust_path ← spec.expected_idx_path, signature ← sig, preconditions ← spec.preconditions, faber_module ← CHARS_ADAPTER_MODULE, faber_symbol ← spec.faber_symbol, adapter_file ← CHARS_ADAPTER_FILE, expected_charon_version ← charon_version, expected_signature_digest ← digest }
 }
 
-fn chars_record_match(string target_id, CharsFunInspect spec, string charon_version, int width_bits, mut CharsResolveAcc acc) → void {
+fn chars_record_match(string target_id, CharsFunInspect spec, string charon_version, signed width_bits, mut CharsResolveAcc acc) → void {
     if acc.seen_roles.has(spec.role) {
         acc.blockers.append(chars_diag(adapter.REASON_AMBIGUOUS, target_id, "duplicate `§` adapter candidate for role `§`"(spec.adapter_id, spec.role)))
         return
@@ -992,7 +992,7 @@ fn chars_blocker_sort_key(diagnostic.Diagnostic d) → string {
     return "§\t§\t§\t§"(d.stage, d.reason, d.item ⁇ "", d.message)
 }
 
-fn chars_run_registry_check(value llbc_tree, index.DeclIndex decl_index, CharsDeclTables tables, int width_bits, mut CharsResolveAcc acc) → adapter.AdapterResolutionReport ∪ none {
+fn chars_run_registry_check(value llbc_tree, index.DeclIndex decl_index, CharsDeclTables tables, signed width_bits, mut CharsResolveAcc acc) → adapter.AdapterResolutionReport ∪ none {
     if acc.matched_fun_ids.length() ≡ 0 then return null
 
     let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, acc.matched_fun_ids)
@@ -1205,7 +1205,7 @@ fn resolve_chars_adapters(value llbc_tree, CharsAdapterOptions opts) → CharsAd
     let list<diagnostic.Diagnostic> opt_errs ← chars_check_options(opts)
     let generics.TargetWidthResult twr ← generics.resolve_target_width(llbc_tree, null)
     let generics.TargetWidthInfo ∪ none tw_info ← twr.info
-    let int width_bits ← when tw_info ≢ null then tw_info.pointer_width_bits else 64
+    let signed width_bits ← when tw_info ≢ null then tw_info.pointer_width_bits else 64
     let CharsCursorMetadata meta ← chars_cursor_metadata(tables.charon_version, width_bits)
 
     if opt_errs.length() ≻ 0 {

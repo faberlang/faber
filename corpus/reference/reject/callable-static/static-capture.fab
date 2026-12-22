@@ -18,7 +18,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    let int x ← 1
-    let () capture static → int f ← fn () capture static → int ∴ x
+    let signed x ← 1
+    let () capture static → signed f ← fn () capture static → signed ∴ x
     console.out ⇇ "§\n"(f())
 }

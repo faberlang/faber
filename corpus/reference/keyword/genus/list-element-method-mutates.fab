@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Counter {
-    mut int n
+    mut signed n
 
     fn bump() → void {
         self.n ← self.n + 1
@@ -36,7 +36,7 @@ main {
         }
     }
 
-    mut int total ← 0
+    mut signed total ← 0
 
     for from items let c {
         total ← total + c.n

@@ -7,7 +7,7 @@ target = "clif"
 import from "norma:console"
 
 main {
-    mut int count ← 0
+    mut signed count ← 0
 
     for range 3 … 0 step 2, range 0 ‥ 2 let i, j {
         count ← count + 1

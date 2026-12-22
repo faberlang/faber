@@ -51,9 +51,9 @@ enum Status {
 
 main {
     # ordo ↦ int: declared or implicit numbers
-    console.out ⇇ "§\n"(Color.green ↦ int)
-    console.out ⇇ "§\n"(Status.active ↦ int)
-    console.out ⇇ "§\n"(Status.archived ↦ int)
+    console.out ⇇ "§\n"(Color.green ↦ signed)
+    console.out ⇇ "§\n"(Status.active ↦ signed)
+    console.out ⇇ "§\n"(Status.archived ↦ signed)
 
     # ordo ↦ string: the member name
     console.out ⇇ "§\n"(Color.blue ↦ string)

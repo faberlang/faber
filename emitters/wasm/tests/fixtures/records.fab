@@ -5,11 +5,11 @@ locale = "en"
 import from "norma:console"
 
 class Point {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
-fn manhattan(Point p) → int {
+fn manhattan(Point p) → signed {
     return p.x + p.y
 }
 

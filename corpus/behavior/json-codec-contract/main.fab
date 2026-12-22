@@ -43,7 +43,7 @@ fn map_of(value tree) → map<string, value> {
     }
 }
 
-fn byte_text(int code) → string {
+fn byte_text(signed code) → string {
     do {
         return ([code] ↦ list<b8>) ↦ string
     }
@@ -58,7 +58,7 @@ main {
     assert (root.get("name") ↦ string) ≡ "Ada"
     let list<value> counts ↤ root["counts"]
     assert counts.length() ≡ 3
-    assert (counts.get(1) ↦ int) ≡ 2
+    assert (counts.get(1) ↦ signed) ≡ 2
     assert (root.get("active") ↦ bool)
     let map<string, value> inner ↤ root["inner"]
     assert inner.get("note") ⊨ none

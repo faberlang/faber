@@ -23,11 +23,11 @@ import from "norma:console"
 import from "./kernels"
 
 @ cli { name = "c4-constant-index" }
-@ operand { type = int, binding = rows }
-@ operand { type = int, binding = cols }
+@ operand { type = signed, binding = rows }
+@ operand { type = signed, binding = cols }
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
+    let signed rows ← args.rows
+    let signed cols ← args.cols
     let size H ← rows
     let size W ← cols
     mut tensor<f32, [size H, size W]> src ← tf32[size H, size W] {}

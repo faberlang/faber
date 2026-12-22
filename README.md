@@ -74,7 +74,7 @@ Arithmetic is exact for the whole expression; width policy (`wrapping`, `saturat
 
 <br/>
 
-Type-first declarations, nullability as a union (`int ∪ none`), conversions that name how they round or recover (`⊥`), and failure as a typed second return channel (`⇥`).
+Type-first declarations, nullability as a union (`signed ∪ none`), conversions that name how they round or recover (`⊥`), and failure as a typed second return channel (`⇥`).
 
 </td>
 <td width="50%" valign="top">
@@ -506,18 +506,18 @@ main {
     let b8 pattern ← 0xf3
     let b8 left ← pattern ⇐ 4
     let b8 cleared ← (pattern ⇐ 4) ⇒ 4
-    let int number ← 0xf3
+    let signed number ← 0xf3
     let f32 one ← 1.0
     let b32 bits ← one ↦ b32
     console.out ⇇ "left=§ · cleared=§ · inv=§ · arith=§ · f32bits=§\n"(left, cleared, ∼pattern, number ⇐ 4, bits)
 
     let float x ← 2.5
     let float y ← -2.5
-    console.out ⇇ "2.5: § § § · -2.5: § §\n"(x ↦ int via half_even, x ↦ int via floor, x ↦ int via ceil, y ↦ int via half_even, y ↦ int via trunc)
+    console.out ⇇ "2.5: § § § · -2.5: § §\n"(x ↦ signed via half_even, x ↦ signed via floor, x ↦ signed via ceil, y ↦ signed via half_even, y ↦ signed via trunc)
 
-    let int parsed ← "4x" ↦ int ⊥ -1
-    let list<int> xs ← [10, 20, 30]
-    let int ∪ none tenth ← xs.get(9)
+    let signed parsed ← "4x" ↦ signed ⊥ -1
+    let list<signed> xs ← [10, 20, 30]
+    let signed ∪ none tenth ← xs.get(9)
     console.out ⇇ "parsed=§ · tenth=§ · coalesced=§\n"(parsed, tenth, tenth coalesce 0)
 }
 ```
@@ -576,11 +576,11 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
 - **Explicit types, explicit conversions.** Declarations are type-first, and
   four binding words say how a name is bound: `let` (fixed), `mut` (writable),
   `ref` (re-pointable, read-only) and `const` (a compile-time fact, set with
-  `=`). Each writes its type slot (`let int count ← 0`, `mut list<string> names ← []`);
+  `=`). Each writes its type slot (`let signed count ← 0`, `mut list<string> names ← []`);
   `_` in the slot asks for inference (`E0288`
   otherwise). Nullability is a union (`string ∪ none`), not a sigil. Crossing
   number families requires `↦`, lossy conversions name their rounding
-  (`x ↦ int via floor`), and fallible conversions take `⊥` or propagate on `⇥`.
+  (`x ↦ signed via floor`), and fallible conversions take `⊥` or propagate on `⇥`.
 - **Math happens in the ether; width applies at the store.** Arithmetic is
   exact (or plain IEEE for floats) for the whole expression, and a width limit
   is applied once, where the value lands in a sized cell (`wrapping<u8>`,

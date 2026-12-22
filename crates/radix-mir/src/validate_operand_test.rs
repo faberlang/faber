@@ -212,7 +212,7 @@ fn unary_sqrt_on_tensor_number_rejected() {
     );
     assert!(
         errors.iter().any(|e| e.contains("not fractus")),
-        "expected 'not fractus' error for Sqrt on tensor<numerus>, got: {errors:?}"
+        "expected 'not fractus' error for Sqrt on tensor<signatus>, got: {errors:?}"
     );
 }
 

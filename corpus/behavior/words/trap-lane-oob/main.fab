@@ -13,6 +13,6 @@ import from "norma:console"
 main {
     let u64 z ← 0
     let words[2] x ← "0000000100000002" ↦ words[2] via hex ⊥ (z ↦ words[2])
-    mut int idx ← 2
+    mut signed idx ← 2
     console.out ⇇ "§\n"(x[idx])
 }

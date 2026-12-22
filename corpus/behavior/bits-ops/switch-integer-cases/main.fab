@@ -7,14 +7,14 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn classify_b8(b8 n) → int {
+fn classify_b8(b8 n) → signed {
     switch n {
         case 0xFF { return 1 }
         default { return 0 }
     }
 }
 
-fn classify_b64(b64 n) → int {
+fn classify_b64(b64 n) → signed {
     switch n {
         case 0xFF { return 1 }
         case 0xFFFFFFFFFFFFFFFF { return 2 }

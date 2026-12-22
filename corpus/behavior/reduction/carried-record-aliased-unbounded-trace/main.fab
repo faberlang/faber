@@ -3,8 +3,8 @@ locale = "en"
 diagnostics = ["E1835"]
 
 +++ faber
-type History = list<int>
-type State = record<history: History, count: int>
+type History = list<signed>
+type State = record<history: History, count: signed>
 
 main {
     let State initial ← { history = [1], count = 0 }

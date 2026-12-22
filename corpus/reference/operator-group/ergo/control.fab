@@ -51,7 +51,7 @@ code below it.
 +++ faber
 import from "norma:console"
 
-fn clamp(int x) → int {
+fn clamp(signed x) → signed {
     if x ≺ 0 then return 0
 
     if x ≻ 100 then return 100
@@ -59,7 +59,7 @@ fn clamp(int x) → int {
     return x
 }
 
-fn inveni(list<int> res, int quaesitum) → int ∪ none {
+fn inveni(list<signed> res, signed quaesitum) → signed ∪ none {
     for from res let item {
         if item ≡ quaesitum then return item
     }

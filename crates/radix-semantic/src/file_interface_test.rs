@@ -1477,7 +1477,7 @@ fn heap_file_interface_preserves_analyzed_types() {
 
 #[test]
 fn heap_file_interface_preserves_generic_capacity() {
-    let source = "fn f<size N>(heap<int, size N, via desc> h) → void {}";
+    let source = "fn f<size N>(heap<signed, size N, via desc> h) → void {}";
     let pack =
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .unwrap();
@@ -1562,13 +1562,13 @@ fn heap_file_interface_applies_exported_alias_parameters() {
         .insert("./producer".into(), interface);
     let source = r#"import from "./producer" let producer
 import from "./producer" let { Priority }
-type Local = producer.Priority<int, size 3>
-fn useheap(mut Priority<int, size 3> h) → int ∪ none ⇥ string {
+type Local = producer.Priority<signed, size 3>
+fn useheap(mut Priority<signed, size 3> h) → signed ∪ none ⇥ string {
     h.push(2)
     h ⇇ 1
     return h.pop()
 }
-fn keep(Local h) → heap<int, size 3, via desc> { return h }
+fn keep(Local h) → heap<signed, size 3, via desc> { return h }
 "#;
     let mut consumer = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(consumer.success(), "{:?}", consumer.errors);

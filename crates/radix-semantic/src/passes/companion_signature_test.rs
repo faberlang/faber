@@ -55,7 +55,7 @@ functio mul_pair(tf32[2,2] a, tf32[2,2] b) → tf32[2,2] {
 const ONE_TENSOR_PRIMAL: &str = r#"
 @ radix lane "air"
 @ radix backward "f_backward"
-functio f(tf32[4] x, numerus n) → tf32[4] {
+functio f(tf32[4] x, signatus n) → tf32[4] {
     redde x
 }
 "#;
@@ -136,13 +136,13 @@ fn call_with_wrong_arity_typecheck_errors() {
     let source = r#"
 @ radix lane "air"
 @ radix backward "mul_backward"
-functio mul_pair(numerus a, numerus b) → numerus {
+functio mul_pair(signatus a, signatus b) → signatus {
     redde a + b
 }
 
 incipit {
-    sit numerus x ← 5
-    sit numerus result ← mul_backward(x)
+    sit signatus x ← 5
+    sit signatus result ← mul_backward(x)
     nota result
 }
 "#;
@@ -551,12 +551,12 @@ fn unknown_name_still_sem001() {
     let source = r#"
 @ radix lane "air"
 @ radix backward "mul_backward"
-functio mul_pair(numerus a, numerus b) → numerus {
+functio mul_pair(signatus a, signatus b) → signatus {
     redde a + b
 }
 
 incipit {
-    sit numerus result ← nonexistent_func()
+    sit signatus result ← nonexistent_func()
     nota result
 }
 "#;
@@ -574,7 +574,7 @@ fn non_air_backward_no_phantom_companion() {
     let source = r#"
 @ radix lane "mir"
 @ radix backward "mir_backward"
-functio f(numerus a) → numerus {
+functio f(signatus a) → signatus {
     redde a
 }
 "#;
@@ -624,7 +624,7 @@ fn single_tensor_param_mixed_primal_companion_forwards_all_params() {
     // Leading params are the primal's params in declaration order.
     let scalar_is_second = matches!(
         result.types.get(sig.params[1].ty),
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Signed)
     );
     assert!(
         scalar_is_second,

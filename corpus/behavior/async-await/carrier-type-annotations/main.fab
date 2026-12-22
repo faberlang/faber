@@ -3,17 +3,17 @@ locale = "en"
 check_only = true
 
 +++ faber
-fn task() async → int { return 1 }
-fn sequence() generator → int { yield 1 }
-fn events() stream → int { yield 1 }
-fn take_task(async<int> value) → async<int> { return value }
-fn take_sequence(generator<int> value) → generator<int> { return value }
-fn take_stream(stream<int> value) → stream<int> { return value }
-fn nested_task(async<generator<int>> value) → async<generator<int>> { return value }
-fn nested_sequence(generator<async<int>> value) → generator<async<int>> { return value }
-fn nested_stream(stream<async<int>> value) → stream<async<int>> { return value }
-fn failable_task(async<int ⇥ string> value) → async<int ⇥ string> { return value }
-fn failable_stream(stream<int ⇥ string> value) → stream<int ⇥ string> { return value }
+fn task() async → signed { return 1 }
+fn sequence() generator → signed { yield 1 }
+fn events() stream → signed { yield 1 }
+fn take_task(async<signed> value) → async<signed> { return value }
+fn take_sequence(generator<signed> value) → generator<signed> { return value }
+fn take_stream(stream<signed> value) → stream<signed> { return value }
+fn nested_task(async<generator<signed>> value) → async<generator<signed>> { return value }
+fn nested_sequence(generator<async<signed>> value) → generator<async<signed>> { return value }
+fn nested_stream(stream<async<signed>> value) → stream<async<signed>> { return value }
+fn failable_task(async<signed ⇥ string> value) → async<signed ⇥ string> { return value }
+fn failable_stream(stream<signed ⇥ string> value) → stream<signed ⇥ string> { return value }
 main async {
-    let int value ↢ take_task(task())
+    let signed value ↢ take_task(task())
 }

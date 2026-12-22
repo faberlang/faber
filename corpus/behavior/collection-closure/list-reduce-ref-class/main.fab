@@ -3,15 +3,15 @@ locale = "en"
 
 +++ faber
 class Entry {
-    mut int n
+    mut signed n
 }
 
-fn borrowed(ref list<Entry> xs) → int {
-    return xs.reduce(fn (int acc, Entry x) ∴ acc + x.n, 0)
+fn borrowed(ref list<Entry> xs) → signed {
+    return xs.reduce(fn (signed acc, Entry x) ∴ acc + x.n, 0)
 }
 
-fn owned(list<Entry> xs) → int {
-    return xs.reduce(fn (int acc, Entry x) ∴ acc + x.n, 0)
+fn owned(list<Entry> xs) → signed {
+    return xs.reduce(fn (signed acc, Entry x) ∴ acc + x.n, 0)
 }
 
 main {

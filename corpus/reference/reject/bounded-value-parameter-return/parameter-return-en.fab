@@ -18,11 +18,11 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn take(list<int, [4]> a) → list<int, [4]> {
+fn take(list<signed, [4]> a) → list<signed, [4]> {
     return a
 }
 
 main {
-    let list<int, [4]> a ← [1]
+    let list<signed, [4]> a ← [1]
     console.out ⇇ "§\n"(take(a)[0])
 }

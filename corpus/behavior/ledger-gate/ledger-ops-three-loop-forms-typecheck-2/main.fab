@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio f(tabulae<textus, numerus> l) → vacuum {
+functio f(tabulae<textus, signatus> l) → vacuum {
     itera de l sit k {
         sit textus x ← k
         console.out ⇇ "§\n"(x)

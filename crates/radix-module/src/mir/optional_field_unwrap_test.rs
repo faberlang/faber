@@ -52,17 +52,17 @@ fn dump_source(source: &str) -> String {
 }
 
 const SPONTE_FIELD_BANG_MEMBER: &str = r"
-genus Handle { varia numerus index }
+genus Handle { varia signatus index }
 genus Node { varia Handle parent sponte }
-functio cape_indicem(Node nodus) → numerus {
+functio cape_indicem(Node nodus) → signatus {
     redde nodus.parent!index
 }
 ";
 
 const SCENE_PROBA_PARENT_BANG_INDEX: &str = r"
-genus Handle { varia numerus index }
+genus Handle { varia signatus index }
 genus Node { varia Handle parent sponte }
-functio cape_indicem(Node ∪ nihil nodus) → numerus {
+functio cape_indicem(Node ∪ nihil nodus) → signatus {
     si nodus ⊨ nihil ergo redde 0
     si nodus!parent ⊨ nihil ergo redde 0
     redde nodus!parent!index
@@ -70,16 +70,16 @@ functio cape_indicem(Node ∪ nihil nodus) → numerus {
 ";
 
 const EXPLICIT_NULLABLE_FIELD_BANG: &str = r"
-genus Handle { varia numerus index }
+genus Handle { varia signatus index }
 genus Node { varia Handle ∪ nihil parent }
-functio cape_indicem(Node nodus) → numerus {
+functio cape_indicem(Node nodus) → signatus {
     redde nodus.parent!index
 }
 ";
 
 const TRUE_OPTION_LOCAL_BANG: &str = r"
-genus Handle { varia numerus index }
-functio cape_indicem(Handle ∪ nihil manubrium) → numerus {
+genus Handle { varia signatus index }
+functio cape_indicem(Handle ∪ nihil manubrium) → signatus {
     redde manubrium!index
 }
 ";

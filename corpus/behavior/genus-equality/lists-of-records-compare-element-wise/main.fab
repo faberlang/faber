@@ -11,8 +11,8 @@ import from "norma:console"
 # Lists of records compare element by element, by field, and a length
 # difference makes them unequal.
 class Point {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 main {

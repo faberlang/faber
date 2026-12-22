@@ -52,7 +52,7 @@ nucleum scala_intuta(f32 x) intutus → f32 {
     redde x * 2.0
 }
 
-functio numerus_graduum() → numerus {
+functio numerus_graduum() → signatus {
     redde 3
 }
 

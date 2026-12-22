@@ -7,5 +7,5 @@ diagnostics = ["E0657"]
 import from "norma:console"
 
 # `list<T, 4>` and `list<b8, 4>` are retired for `list<T, [4]>`.
-fn take<size N>(list<int, N> x) → int { return 0 }
+fn take<size N>(list<signed, N> x) → signed { return 0 }
 main { console.out ⇇ "§\n"( 1) }

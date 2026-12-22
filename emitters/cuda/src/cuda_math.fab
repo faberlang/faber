@@ -17,7 +17,7 @@ import from "./cuda_math_f32"
 import from "./cuda_math_f64"
 
 @ public {}
-fn math_arity(string func) → int {
+fn math_arity(string func) → signed {
     switch func {
         case "Pow" {
             return 2
@@ -129,12 +129,12 @@ fn emit_ldexp(mut cuda_context.KernelPrinter kp, cuda_types.RegValue x, cuda_typ
     }
 
     let bool is_f32 ← x.ty ≡ "f32"
-    let int limit ← when is_f32 then 278 else 2099
-    let int emin ← when is_f32 then -126 else -1022
-    let int neg_step ← when is_f32 then -102 else -969
-    let int emax ← when is_f32 then 127 else 1023
-    let int bias ← when is_f32 then 127 else 1023
-    let int mant_bits ← when is_f32 then 23 else 52
+    let signed limit ← when is_f32 then 278 else 2099
+    let signed emin ← when is_f32 then -126 else -1022
+    let signed neg_step ← when is_f32 then -102 else -969
+    let signed emax ← when is_f32 then 127 else 1023
+    let signed bias ← when is_f32 then 127 else 1023
+    let signed mant_bits ← when is_f32 then 23 else 52
     let string kc ← clamp_ldexp_s32(mut kp, k, limit)
     let list<string> s1 ← ldexp_split_step(mut kp, kc, emin, neg_step, emax)
     let list<string> s2 ← ldexp_split_step(mut kp, s1[1], emin, neg_step, emax)
@@ -143,7 +143,7 @@ fn emit_ldexp(mut cuda_context.KernelPrinter kp, cuda_types.RegValue x, cuda_typ
     return ldexp_mul_pow2(mut kp, x2, s2[1], bias, mant_bits)
 }
 
-fn clamp_ldexp_s32(mut cuda_context.KernelPrinter kp, cuda_types.RegValue k, int limit) → string ⇥ protocol.EmitError {
+fn clamp_ldexp_s32(mut cuda_context.KernelPrinter kp, cuda_types.RegValue k, signed limit) → string ⇥ protocol.EmitError {
     let string out ← kp.reg(cuda_types.REG_WORD)
 
     if k.ty ≡ "i32" or k.ty ≡ "i16" or k.ty ≡ "i8" {
@@ -173,7 +173,7 @@ fn clamp_ldexp_s32(mut cuda_context.KernelPrinter kp, cuda_types.RegValue k, int
     return out
 }
 
-fn ldexp_split_step(mut cuda_context.KernelPrinter kp, string k, int emin, int neg_step, int emax) → list<string> {
+fn ldexp_split_step(mut cuda_context.KernelPrinter kp, string k, signed emin, signed neg_step, signed emax) → list<string> {
     let string capped ← kp.reg(cuda_types.REG_WORD)
     kp.line("min.s32 §, §, §;"(capped, k, emax))
     let string too_low ← kp.reg(cuda_types.REG_PRED)
@@ -185,7 +185,7 @@ fn ldexp_split_step(mut cuda_context.KernelPrinter kp, string k, int emin, int n
     return [step, rem]
 }
 
-fn ldexp_mul_pow2(mut cuda_context.KernelPrinter kp, cuda_types.RegValue x, string step, int bias, int mant_bits) → cuda_types.RegValue {
+fn ldexp_mul_pow2(mut cuda_context.KernelPrinter kp, cuda_types.RegValue x, string step, signed bias, signed mant_bits) → cuda_types.RegValue {
     let string biased ← kp.reg(cuda_types.REG_WORD)
     kp.line("add.s32 §, §, §;"(biased, step, bias))
     let cuda_types.RegValue scale ← kp.fresh(x.ty)
@@ -208,7 +208,7 @@ fn ldexp_mul_pow2(mut cuda_context.KernelPrinter kp, cuda_types.RegValue x, stri
     return out
 }
 
-fn replay_raw(mut cuda_context.KernelPrinter kp, int n_labels, string alloc_classes, int out0, int out1, string body, string out_ty, list<cuda_types.RegValue> inputs) → list<cuda_types.RegValue> {
+fn replay_raw(mut cuda_context.KernelPrinter kp, signed n_labels, string alloc_classes, signed out0, signed out1, string body, string out_ty, list<cuda_types.RegValue> inputs) → list<cuda_types.RegValue> {
     mut list<string> lbls ← empty
 
     for range 0 ‥ n_labels {
@@ -219,7 +219,7 @@ fn replay_raw(mut cuda_context.KernelPrinter kp, int n_labels, string alloc_clas
     let list<b8> cls_bytes ↤ alloc_classes
 
     for from cls_bytes let cb {
-        let int cls ← ((cb ↦ u8) ↦ int) - 48
+        let signed cls ← ((cb ↦ u8) ↦ signed) - 48
         regs.append(kp.reg(cls))
     }
 
@@ -238,27 +238,27 @@ fn replay_raw(mut cuda_context.KernelPrinter kp, int n_labels, string alloc_clas
 
 fn substitute_tokens(string line, list<cuda_types.RegValue> inputs, list<string> regs, list<string> lbls) → string {
     let list<b8> bytes ↤ line
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
     mut list<string> parts ← empty
-    mut int start ← 0
-    mut int i ← 0
+    mut signed start ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
-        let int b ↤ bytes[i] ↦ u8
+        let signed b ↤ bytes[i] ↦ u8
 
         if b ≡ 64 and i + 2 ≺ n {
-            let int kind ↤ bytes[i + 1] ↦ u8
+            let signed kind ↤ bytes[i + 1] ↦ u8
 
             if kind ≡ 73 or kind ≡ 82 or kind ≡ 76 {
                 if i ≻ start {
                     parts.append(bytes[start ‥ i] ↦ string ⊥ "")
                 }
 
-                mut int j ← i + 2
-                mut int num ← 0
+                mut signed j ← i + 2
+                mut signed num ← 0
 
                 for ∞ while j ≺ n {
-                    let int db ↤ bytes[j] ↦ u8
+                    let signed db ↤ bytes[j] ↦ u8
 
                     if db ≺ 48 or db ≻ 57 {
                         break

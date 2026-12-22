@@ -99,7 +99,7 @@ const string U64_MAX_DECIMAL = "18446744073709551615"
 @ public
 class CounterTargetSpec {
     let string target
-    let int pointer_width_bits
+    let signed pointer_width_bits
     let string usize_type
     let string pair_type
 }
@@ -108,20 +108,20 @@ class CounterTargetSpec {
 class CounterOperands {
     let string lhs_kind
     let string lhs_text
-    let int ∪ none lhs_local_id
+    let signed ∪ none lhs_local_id
     let string rhs_kind
     let string rhs_text
-    let int ∪ none rhs_local_id
+    let signed ∪ none rhs_local_id
 }
 
 @ public
 class CounterUseSummary {
-    let int tuple_local_id
-    let int assert_count
-    let int assert_flag_uses
-    let int extra_flag_uses
-    let int field0_uses
-    let int whole_tuple_uses
+    let signed tuple_local_id
+    let signed assert_count
+    let signed assert_flag_uses
+    let signed extra_flag_uses
+    let signed field0_uses
+    let signed whole_tuple_uses
     let bool can_fold
 }
 
@@ -135,15 +135,15 @@ class LoweredUsizeCounterOp {
     let string policy
     let string ∪ none panic_path
     let string failure_class
-    let int ∪ none call_stmt_id
-    let int ∪ none assert_stmt_id
-    let int ∪ none assign_stmt_id
+    let signed ∪ none call_stmt_id
+    let signed ∪ none assert_stmt_id
+    let signed ∪ none assign_stmt_id
     let string lhs_temp
     let string rhs_temp
     let string result_temp
     let string ∪ none wrapped_temp
     let string ∪ none overflow_temp
-    let int ∪ none dest_local_id
+    let signed ∪ none dest_local_id
     let CounterOperands operands
     let CounterUseSummary use_summary
     let list<string> faber_lines
@@ -163,22 +163,22 @@ class HammingSliceMatch {
     let string caller_typed_id
     let string intrinsic_typed_id
     let string ∪ none panic_typed_id
-    let int call_stmt_id
-    let int assert_stmt_id
-    let int assign_stmt_id
-    let int tuple_local_id
-    let int counter_local_id
+    let signed call_stmt_id
+    let signed assert_stmt_id
+    let signed assign_stmt_id
+    let signed tuple_local_id
+    let signed counter_local_id
     let CounterTargetSpec ∪ none target_width
     let LoweredUsizeCounterOp ∪ none op
     let diagnostic.Diagnostic ∪ none error
 }
 
 class UseCounters {
-    mut int assert_count = 0
-    mut int assert_flag_uses = 0
-    mut int extra_flag_uses = 0
-    mut int field0_uses = 0
-    mut int whole_tuple_uses = 0
+    mut signed assert_count = 0
+    mut signed assert_flag_uses = 0
+    mut signed extra_flag_uses = 0
+    mut signed field0_uses = 0
+    mut signed whole_tuple_uses = 0
     mut bool flag_used_before_assert = false
 }
 
@@ -186,24 +186,24 @@ class FoundSlice {
     let value call_stmt
     let value assert_stmt
     let value assign_stmt
-    let int call_stmt_id
-    let int assert_stmt_id
-    let int assign_stmt_id
-    let int fun_id
-    let int tuple_local_id
-    let int counter_local_id
-    let int ∪ none panic_fun_id
+    let signed call_stmt_id
+    let signed assert_stmt_id
+    let signed assign_stmt_id
+    let signed fun_id
+    let signed tuple_local_id
+    let signed counter_local_id
+    let signed ∪ none panic_fun_id
 }
 
 class CounterPlaceInfo {
-    let int local_id
-    let int ∪ none field_index
+    let signed local_id
+    let signed ∪ none field_index
 }
 
 class CounterDecodedOperand {
     let string kind
     let string text
-    let int ∪ none local_id
+    let signed ∪ none local_id
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -265,12 +265,12 @@ fn build_file_map(value llbc_root) → map<string, string> {
     if files_val ⊭ list<value> then return files
 
     let list<value> items ↤ files_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -284,7 +284,7 @@ fn build_file_map(value llbc_root) → map<string, string> {
     return files
 }
 
-fn find_decl_ok(value llbc_root, string table_name, int def_id) → value ∪ none {
+fn find_decl_ok(value llbc_root, string table_name, signed def_id) → value ∪ none {
     let value decls_val ← value.get(value.get(llbc_root, "translated"), table_name)
 
     if decls_val ⊭ list<value> then return null
@@ -297,7 +297,7 @@ fn find_decl_ok(value llbc_root, string table_name, int def_id) → value ∪ no
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
 
-            if id_val ⊨ int and id_val ↦ int ⊥ -1 ≡ def_id {
+            if id_val ⊨ signed and id_val ↦ signed ⊥ -1 ≡ def_id {
                 return ok_val
             }
         }
@@ -309,7 +309,7 @@ fn find_decl_ok(value llbc_root, string table_name, int def_id) → value ∪ no
 fn extract_name_nodes(value name_val) → list<value> {
     mut list<value> reversed ← []
     mut value current ← unwrap_untagged(name_val)
-    mut int guard_count ← 0
+    mut signed guard_count ← 0
 
     for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
         let value elem ← value.get(current, "elem")
@@ -326,7 +326,7 @@ fn extract_name_nodes(value name_val) → list<value> {
     }
 
     mut list<value> ordered ← []
-    mut int i ← reversed.length() - 1
+    mut signed i ← reversed.length() - 1
 
     for ∞ while i ≽ 0 {
         ordered.append(reversed[i])
@@ -349,8 +349,8 @@ fn format_ident_segment(value elem) → string ∪ none {
         if parts.length() ≽ 1 and parts[0] ⊨ string {
             let string base ← parts[0] ↦ string ⊥ ""
 
-            if parts.length() ≽ 2 and parts[1] ⊨ int {
-                let int disambig ← parts[1] ↦ int ⊥ 0
+            if parts.length() ≽ 2 and parts[1] ⊨ signed {
+                let signed disambig ← parts[1] ↦ signed ⊥ 0
 
                 if disambig ≢ 0 {
                     return "§#§"(base, disambig)
@@ -430,7 +430,7 @@ fn is_ascii_digits(string s) → bool {
     let list<b8> raw ↤ s
 
     for from raw let b {
-        let int code ← (b ↦ u8) ↦ int
+        let signed code ← (b ↦ u8) ↦ signed
 
         if code ≺ 48 or code ≻ 57 then return false
     }
@@ -440,9 +440,9 @@ fn is_ascii_digits(string s) → bool {
 
 fn strip_leading_zeros(string s) → string {
     let list<b8> raw ↤ s
-    mut int start ← 0
+    mut signed start ← 0
 
-    for ∞ while start + 1 ≺ raw.length() and (raw[start] ↦ u8) ↦ int ≡ 48 {
+    for ∞ while start + 1 ≺ raw.length() and (raw[start] ↦ u8) ↦ signed ≡ 48 {
         start ↑
     }
 
@@ -450,7 +450,7 @@ fn strip_leading_zeros(string s) → string {
 }
 
 @ public
-fn decimal_fits_unsigned_width(string decimal, int pointer_width_bits) → bool {
+fn decimal_fits_unsigned_width(string decimal, signed pointer_width_bits) → bool {
     if pointer_width_bits ≢ 32 and pointer_width_bits ≢ 64 then return false
 
     let string trimmed ← decimal.trim()
@@ -468,8 +468,8 @@ fn decimal_fits_unsigned_width(string decimal, int pointer_width_bits) → bool 
     let list<b8> lb ↤ limit
 
     for exclusive norm.length() let idx {
-        let int nc ← (nb[idx] ↦ u8) ↦ int
-        let int lc ← (lb[idx] ↦ u8) ↦ int
+        let signed nc ← (nb[idx] ↦ u8) ↦ signed
+        let signed lc ← (lb[idx] ↦ u8) ↦ signed
 
         if nc ≺ lc then return true
 
@@ -480,7 +480,7 @@ fn decimal_fits_unsigned_width(string decimal, int pointer_width_bits) → bool 
 }
 
 @ public
-fn resolve_counter_target_width(value llbc_root, int ∪ none expected_pointer_width) → diagnostic.Diagnostic ∪ CounterTargetSpec {
+fn resolve_counter_target_width(value llbc_root, signed ∪ none expected_pointer_width) → diagnostic.Diagnostic ∪ CounterTargetSpec {
     let generics.TargetWidthResult wres ← generics.resolve_target_width(llbc_root, expected_pointer_width)
 
     if wres.error ≢ null {
@@ -498,7 +498,7 @@ fn resolve_counter_target_width(value llbc_root, int ∪ none expected_pointer_w
     return CounterTargetSpec { target ← info.target, pointer_width_bits ← info.pointer_width_bits, usize_type ← usize_ty, pair_type ← pair_ty }
 }
 
-fn check_decl_tuple_fields_usize_bool(value llbc_root, int adt_id, string item_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn check_decl_tuple_fields_usize_bool(value llbc_root, signed adt_id, string item_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     let value ∪ none decl_ok ← find_decl_ok(llbc_root, "type_decls", adt_id)
 
     if decl_ok ≡ null {
@@ -561,15 +561,15 @@ fn verify_usize_bool_tuple_type(value llbc_root, value ty_val, string item_id, d
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int {
+    if id_val ⊭ signed {
         return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "tuple ADT is missing generic arguments and integer def_id")
     }
 
-    return check_decl_tuple_fields_usize_bool(llbc_root, id_val ↦ int ⊥ -1, item_id, source)
+    return check_decl_tuple_fields_usize_bool(llbc_root, id_val ↦ signed ⊥ -1, item_id, source)
 }
 
 @ public
-fn verify_intrinsic_identity(value llbc_root, int fun_id, CounterTargetSpec width_spec, diagnostic.SourceLocation ∪ none source) → string ∪ diagnostic.Diagnostic {
+fn verify_intrinsic_identity(value llbc_root, signed fun_id, CounterTargetSpec width_spec, diagnostic.SourceLocation ∪ none source) → string ∪ diagnostic.Diagnostic {
     let string item_id ← "fun:§"(fun_id)
     let value ∪ none ok_val ← find_decl_ok(llbc_root, "fun_decls", fun_id)
 
@@ -630,11 +630,11 @@ fn verify_panic_add_overflow(value llbc_root, value assert_obj, diagnostic.Sourc
 
     let value fid_val ← value.get(value.get(value.get(value.get(call_obj, "func"), "Regular"), "kind"), "Fun")
 
-    if fid_val ⊭ int {
+    if fid_val ⊭ signed {
         return counter_diag(REASON_UNSUPPORTED_FAILURE_HANDLER, null, source, "overflow Assert panic target must be a direct Fun call")
     }
 
-    let int fid ← fid_val ↦ int ⊥ -1
+    let signed fid ← fid_val ↦ signed ⊥ -1
     let string item_id ← "fun:§"(fid)
     let value ∪ none ok_val ← find_decl_ok(llbc_root, "fun_decls", fid)
 
@@ -695,10 +695,10 @@ fn is_pure_local_bool_scrutinee(value scrutinee_val) → bool {
     if place_val ⊭ map<string, value> then return false
 
     let value local_val ← value.get(value.get(place_val, "kind"), "Local")
-    return local_val ⊨ int and is_bool_type_node(value.get(place_val, "ty"))
+    return local_val ⊨ signed and is_bool_type_node(value.get(place_val, "ty"))
 }
 
-fn check_trivial_unwind_switch(value switch_val, string typed_id, string ctx_label, diagnostic.SourceLocation ∪ none source, int depth) → diagnostic.Diagnostic ∪ none {
+fn check_trivial_unwind_switch(value switch_val, string typed_id, string ctx_label, diagnostic.SourceLocation ∪ none source, signed depth) → diagnostic.Diagnostic ∪ none {
     if depth ≻ 8 {
         return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "nested `on_unwind` Switch depth exceeded limit on §"(ctx_label))
     }
@@ -730,7 +730,7 @@ fn is_trivial_unwind_kind(string s) → bool {
     return s ≡ "UndefinedBehavior" or s ≡ "UnwindResume" or s ≡ "Nop"
 }
 
-fn verify_trivial_on_unwind_rec(value on_unwind_val, string typed_id, string ctx_label, diagnostic.SourceLocation ∪ none source, int depth) → diagnostic.Diagnostic ∪ none {
+fn verify_trivial_on_unwind_rec(value on_unwind_val, string typed_id, string ctx_label, diagnostic.SourceLocation ∪ none source, signed depth) → diagnostic.Diagnostic ∪ none {
     if on_unwind_val ⊨ none then return null
 
     if on_unwind_val ⊨ string {
@@ -814,8 +814,8 @@ fn decode_place_info(value place_val) → CounterPlaceInfo ∪ none {
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊨ int {
-        return CounterPlaceInfo { local_id ← local_val ↦ int ⊥ -1, field_index ← null }
+    if local_val ⊨ signed {
+        return CounterPlaceInfo { local_id ← local_val ↦ signed ⊥ -1, field_index ← null }
     }
 
     let value proj_val ← value.get(kind_val, "Projection")
@@ -828,11 +828,11 @@ fn decode_place_info(value place_val) → CounterPlaceInfo ∪ none {
             let value base_local ← value.get(value.get(base_raw, "kind"), "Local")
             let value field_val ← value.get(parts[1], "Field")
 
-            if base_local ⊨ int and field_val ⊨ list<value> {
+            if base_local ⊨ signed and field_val ⊨ list<value> {
                 let list<value> fparts ↤ field_val ⊥ []
 
-                if fparts.length() ≡ 2 and fparts[1] ⊨ int {
-                    return CounterPlaceInfo { local_id ← base_local ↦ int ⊥ -1, field_index ← fparts[1] ↦ int ⊥ -1 }
+                if fparts.length() ≡ 2 and fparts[1] ⊨ signed {
+                    return CounterPlaceInfo { local_id ← base_local ↦ signed ⊥ -1, field_index ← fparts[1] ↦ signed ⊥ -1 }
                 }
             }
         }
@@ -841,7 +841,7 @@ fn decode_place_info(value place_val) → CounterPlaceInfo ∪ none {
     return null
 }
 
-fn lookup_local_name(value locals_obj, int lid) → string {
+fn lookup_local_name(value locals_obj, signed lid) → string {
     let value list_val ← value.get(locals_obj, "locals")
 
     if list_val ⊨ list<value> {
@@ -850,7 +850,7 @@ fn lookup_local_name(value locals_obj, int lid) → string {
         for from items let item {
             let value idx_val ← value.get(item, "index")
 
-            if idx_val ⊨ int and idx_val ↦ int ⊥ -1 ≡ lid {
+            if idx_val ⊨ signed and idx_val ↦ signed ⊥ -1 ≡ lid {
                 let value name_val ← value.get(item, "name")
 
                 if name_val ⊨ string {
@@ -867,7 +867,7 @@ fn lookup_local_name(value locals_obj, int lid) → string {
     return "l_§"(lid)
 }
 
-fn operand_ok(string kind, string text, int ∪ none local_id) → CounterDecodedOperand {
+fn operand_ok(string kind, string text, signed ∪ none local_id) → CounterDecodedOperand {
     return CounterDecodedOperand { kind ← kind, text ← text, local_id ← local_id, error ← null }
 }
 
@@ -950,7 +950,7 @@ fn decode_usize_operand(value op_val, value locals_obj, CounterTargetSpec width_
     return operand_err(counter_diag(REASON_UNSUPPORTED_OPERAND, typed_id, source, "unsupported operand kind `§`"(k ⁇ "unknown")))
 }
 
-fn record_tuple_use_in_place(value node, int tuple_lid, bool is_assert_cond, mut UseCounters acc) → void {
+fn record_tuple_use_in_place(value node, signed tuple_lid, bool is_assert_cond, mut UseCounters acc) → void {
     let CounterPlaceInfo ∪ none pl ← decode_place_info(node)
 
     if pl ≡ null or pl.local_id ≢ tuple_lid then return
@@ -979,7 +979,7 @@ fn record_tuple_use_in_place(value node, int tuple_lid, bool is_assert_cond, mut
     }
 }
 
-fn scan_value_for_tuple_uses(value node, int tuple_lid, int call_stmt_id, int assert_stmt_id, bool inside_assert_cond, mut UseCounters acc) → void {
+fn scan_value_for_tuple_uses(value node, signed tuple_lid, signed call_stmt_id, signed assert_stmt_id, bool inside_assert_cond, mut UseCounters acc) → void {
     if node ⊨ list<value> {
         let list<value> items ↤ node ⊥ []
 
@@ -995,8 +995,8 @@ fn scan_value_for_tuple_uses(value node, int tuple_lid, int call_stmt_id, int as
     let value id_val ← value.get(node, "id")
     let value kind_val ← value.get(node, "kind")
 
-    if id_val ⊨ int and kind_val ⊨ map<string, value> {
-        let int sid ← id_val ↦ int ⊥ -1
+    if id_val ⊨ signed and kind_val ⊨ map<string, value> {
+        let signed sid ← id_val ↦ signed ⊥ -1
 
         if sid ≡ call_stmt_id and value.get(kind_val, "Call") ⊭ none {
             let value call_args ← value.get(value.get(value.get(kind_val, "Call"), "call"), "args")
@@ -1031,7 +1031,7 @@ fn scan_value_for_tuple_uses(value node, int tuple_lid, int call_stmt_id, int as
     }
 }
 
-fn find_matching_assert_in_node(value node, int tuple_lid) → value ∪ none {
+fn find_matching_assert_in_node(value node, signed tuple_lid) → value ∪ none {
     if node ⊨ list<value> {
         let list<value> items ↤ node ⊥ []
 
@@ -1076,7 +1076,7 @@ fn find_matching_assert_in_node(value node, int tuple_lid) → value ∪ none {
     return null
 }
 
-fn find_matching_assert(list<value> stmts, int tuple_lid) → value ∪ none {
+fn find_matching_assert(list<value> stmts, signed tuple_lid) → value ∪ none {
     for from stmts let st {
         let value ∪ none hit ← find_matching_assert_in_node(st, tuple_lid)
 
@@ -1086,7 +1086,7 @@ fn find_matching_assert(list<value> stmts, int tuple_lid) → value ∪ none {
     return null
 }
 
-fn extract_assign_f0_match(value st, int tuple_lid) → int ∪ none {
+fn extract_assign_f0_match(value st, signed tuple_lid) → signed ∪ none {
     let value assign_val ← value.get(value.get(st, "kind"), "Assign")
 
     if assign_val ⊭ list<value> then return null
@@ -1128,12 +1128,12 @@ fn extract_assign_f0_match(value st, int tuple_lid) → int ∪ none {
     return dst_pl.local_id
 }
 
-fn find_assign_dest_in_node(value node, int tuple_lid) → int ∪ none {
+fn find_assign_dest_in_node(value node, signed tuple_lid) → signed ∪ none {
     if node ⊨ list<value> {
         let list<value> items ↤ node ⊥ []
 
         for from items let item {
-            let int ∪ none hit ← find_assign_dest_in_node(item, tuple_lid)
+            let signed ∪ none hit ← find_assign_dest_in_node(item, tuple_lid)
 
             if hit ≢ null then return hit
         }
@@ -1143,7 +1143,7 @@ fn find_assign_dest_in_node(value node, int tuple_lid) → int ∪ none {
 
     if node ⊭ map<string, value> then return null
 
-    let int ∪ none local_hit ← extract_assign_f0_match(node, tuple_lid)
+    let signed ∪ none local_hit ← extract_assign_f0_match(node, tuple_lid)
 
     if local_hit ≢ null then return local_hit
 
@@ -1152,7 +1152,7 @@ fn find_assign_dest_in_node(value node, int tuple_lid) → int ∪ none {
 
     for from keys let k {
         if k ≢ "on_unwind" and k ≢ "span" and k ≢ "comments_before" {
-            let int ∪ none hit ← find_assign_dest_in_node(value.get(nmap, k), tuple_lid)
+            let signed ∪ none hit ← find_assign_dest_in_node(value.get(nmap, k), tuple_lid)
 
             if hit ≢ null then return hit
         }
@@ -1161,9 +1161,9 @@ fn find_assign_dest_in_node(value node, int tuple_lid) → int ∪ none {
     return null
 }
 
-fn find_assign_dest_from_field0(list<value> stmts, int tuple_lid) → int ∪ none {
+fn find_assign_dest_from_field0(list<value> stmts, signed tuple_lid) → signed ∪ none {
     for from stmts let st {
-        let int ∪ none hit ← find_assign_dest_in_node(st, tuple_lid)
+        let signed ∪ none hit ← find_assign_dest_in_node(st, tuple_lid)
 
         if hit ≢ null then return hit
     }
@@ -1171,12 +1171,12 @@ fn find_assign_dest_from_field0(list<value> stmts, int tuple_lid) → int ∪ no
     return null
 }
 
-fn find_assign_stmt_id_in_node(value node, int tuple_lid) → int ∪ none {
+fn find_assign_stmt_id_in_node(value node, signed tuple_lid) → signed ∪ none {
     if node ⊨ list<value> {
         let list<value> items ↤ node ⊥ []
 
         for from items let item {
-            let int ∪ none hit ← find_assign_stmt_id_in_node(item, tuple_lid)
+            let signed ∪ none hit ← find_assign_stmt_id_in_node(item, tuple_lid)
 
             if hit ≢ null then return hit
         }
@@ -1186,12 +1186,12 @@ fn find_assign_stmt_id_in_node(value node, int tuple_lid) → int ∪ none {
 
     if node ⊭ map<string, value> then return null
 
-    let int ∪ none local_hit ← extract_assign_f0_match(node, tuple_lid)
+    let signed ∪ none local_hit ← extract_assign_f0_match(node, tuple_lid)
 
     if local_hit ≢ null {
         let value id_val ← value.get(node, "id")
 
-        if id_val ⊨ int then return id_val ↦ int ⊥ -1
+        if id_val ⊨ signed then return id_val ↦ signed ⊥ -1
     }
 
     let map<string, value> nmap ↤ node ⊥ empty
@@ -1199,7 +1199,7 @@ fn find_assign_stmt_id_in_node(value node, int tuple_lid) → int ∪ none {
 
     for from keys let k {
         if k ≢ "on_unwind" and k ≢ "span" and k ≢ "comments_before" {
-            let int ∪ none hit ← find_assign_stmt_id_in_node(value.get(nmap, k), tuple_lid)
+            let signed ∪ none hit ← find_assign_stmt_id_in_node(value.get(nmap, k), tuple_lid)
 
             if hit ≢ null then return hit
         }
@@ -1208,9 +1208,9 @@ fn find_assign_stmt_id_in_node(value node, int tuple_lid) → int ∪ none {
     return null
 }
 
-fn find_assign_stmt_id_from_field0(list<value> stmts, int tuple_lid) → int ∪ none {
+fn find_assign_stmt_id_from_field0(list<value> stmts, signed tuple_lid) → signed ∪ none {
     for from stmts let st {
-        let int ∪ none hit ← find_assign_stmt_id_in_node(st, tuple_lid)
+        let signed ∪ none hit ← find_assign_stmt_id_in_node(st, tuple_lid)
 
         if hit ≢ null then return hit
     }
@@ -1310,11 +1310,11 @@ fn lower_counter_call_internal(value llbc_root, string caller_typed_id, value ca
     let value call_obj ← value.get(call_val, "call")
     let value fid_val ← value.get(value.get(value.get(value.get(call_obj, "func"), "Regular"), "kind"), "Fun")
 
-    if fid_val ⊭ int {
+    if fid_val ⊭ signed {
         return counter_fail(counter_diag(REASON_UNMAPPED_INTRINSIC, caller_typed_id, source, "Call target is not a direct Fun reference"))
     }
 
-    let int fun_id ← fid_val ↦ int ⊥ -1
+    let signed fun_id ← fid_val ↦ signed ⊥ -1
     let string ∪ diagnostic.Diagnostic sig_res ← verify_intrinsic_identity(llbc_root, fun_id, width_spec, source)
 
     if sig_res ⊨ diagnostic.Diagnostic {
@@ -1356,15 +1356,15 @@ fn lower_counter_call_internal(value llbc_root, string caller_typed_id, value ca
 
     let CounterOperands ops ← CounterOperands { lhs_kind ← lres.kind, lhs_text ← lres.text, lhs_local_id ← lres.local_id, rhs_kind ← rres.kind, rhs_text ← rres.text, rhs_local_id ← rres.local_id }
     let value call_id_val ← value.get(call_stmt, "id")
-    let int ∪ none call_stmt_id ← when call_id_val ⊨ int then call_id_val ↦ int ⊥ -1 else null
+    let signed ∪ none call_stmt_id ← when call_id_val ⊨ signed then call_id_val ↦ signed ⊥ -1 else null
     let value ∪ none assert_stmt ← find_matching_assert(scan_roots, dest_pl.local_id)
-    mut int ∪ none assert_stmt_id ← null
+    mut signed ∪ none assert_stmt_id ← null
     mut string ∪ none panic_path ← null
     mut UseCounters acc ← UseCounters {}
 
     if assert_stmt ≢ null {
         let value aid_val ← value.get(assert_stmt, "id")
-        assert_stmt_id ← when aid_val ⊨ int then aid_val ↦ int ⊥ -1 else null
+        assert_stmt_id ← when aid_val ⊨ signed then aid_val ↦ signed ⊥ -1 else null
         acc.assert_count ← 1
         let diagnostic.SourceLocation ∪ none asource ← lower_scalar.extract_source_location(assert_stmt, files) ⁇ source
         let string ∪ diagnostic.Diagnostic pres ← verify_overflow_assert(llbc_root, assert_stmt, caller_typed_id, asource)
@@ -1383,8 +1383,8 @@ fn lower_counter_call_internal(value llbc_root, string caller_typed_id, value ca
 
     let bool can_fold ← acc.assert_count ≡ 1 and acc.assert_flag_uses ≡ 1 and acc.extra_flag_uses ≡ 0 and acc.whole_tuple_uses ≡ 0 and acc.field0_uses ≽ 1
     let CounterUseSummary summary ← CounterUseSummary { tuple_local_id ← dest_pl.local_id, assert_count ← acc.assert_count, assert_flag_uses ← acc.assert_flag_uses, extra_flag_uses ← acc.extra_flag_uses, field0_uses ← acc.field0_uses, whole_tuple_uses ← acc.whole_tuple_uses, can_fold ← can_fold }
-    let int ∪ none assign_dest_lid ← find_assign_dest_from_field0(scan_roots, dest_pl.local_id)
-    let int ∪ none assign_stmt_id ← find_assign_stmt_id_from_field0(scan_roots, dest_pl.local_id)
+    let signed ∪ none assign_dest_lid ← find_assign_dest_from_field0(scan_roots, dest_pl.local_id)
+    let signed ∪ none assign_stmt_id ← find_assign_stmt_id_from_field0(scan_roots, dest_pl.local_id)
 
     if can_fold {
         let list<string> lines ← build_folded_lines(width_spec, ops)
@@ -1407,7 +1407,7 @@ fn lower_counter_call_internal(value llbc_root, string caller_typed_id, value ca
 }
 
 @ public
-fn lower_usize_counter_slice(value llbc_root, string caller_typed_id, list<value> stmts, value locals_obj, int ∪ none expected_pointer_width, bool require_folded) → UsizeCounterLowerResult {
+fn lower_usize_counter_slice(value llbc_root, string caller_typed_id, list<value> stmts, value locals_obj, signed ∪ none expected_pointer_width, bool require_folded) → UsizeCounterLowerResult {
     let diagnostic.Diagnostic ∪ CounterTargetSpec wres ← resolve_counter_target_width(llbc_root, expected_pointer_width)
 
     if wres ⊨ diagnostic.Diagnostic {
@@ -1434,8 +1434,8 @@ fn find_slice_in_stmts(value llbc_root, list<value> stmts) → FoundSlice ∪ no
             let value fid_val ← value.get(value.get(value.get(value.get(call_val, "call"), "func"), "Regular"), "kind")
             let value inner_fid ← value.get(fid_val, "Fun")
 
-            if inner_fid ⊨ int {
-                let int fid ← inner_fid ↦ int ⊥ -1
+            if inner_fid ⊨ signed {
+                let signed fid ← inner_fid ↦ signed ⊥ -1
                 let value ∪ none decl_ok ← find_decl_ok(llbc_root, "fun_decls", fid)
 
                 if decl_ok ≢ null {
@@ -1446,15 +1446,15 @@ fn find_slice_in_stmts(value llbc_root, list<value> stmts) → FoundSlice ∪ no
 
                         if dpl ≢ null and dpl.field_index ≡ null {
                             let value ∪ none asrt ← find_matching_assert(stmts, dpl.local_id)
-                            let int ∪ none assign_lid ← find_assign_dest_from_field0(stmts, dpl.local_id)
-                            let int ∪ none assign_sid ← find_assign_stmt_id_from_field0(stmts, dpl.local_id)
+                            let signed ∪ none assign_lid ← find_assign_dest_from_field0(stmts, dpl.local_id)
+                            let signed ∪ none assign_sid ← find_assign_stmt_id_from_field0(stmts, dpl.local_id)
 
                             if asrt ≢ null and assign_lid ≢ null {
-                                let int cid ← value.get(st, "id") ↦ int ⊥ -1
-                                let int aid ← value.get(asrt, "id") ↦ int ⊥ -1
+                                let signed cid ← value.get(st, "id") ↦ signed ⊥ -1
+                                let signed aid ← value.get(asrt, "id") ↦ signed ⊥ -1
                                 let value pfun ← value.get(value.get(value.get(value.get(value.get(value.get(asrt, "kind"), "Assert"), "assert"), "call"), "func"), "Regular")
                                 let value pfid_v ← value.get(value.get(pfun, "kind"), "Fun")
-                                let int ∪ none pfid ← when pfid_v ⊨ int then pfid_v ↦ int ⊥ -1 else null
+                                let signed ∪ none pfid ← when pfid_v ⊨ signed then pfid_v ↦ signed ⊥ -1 else null
                                 return FoundSlice { call_stmt ← st, assert_stmt ← asrt, assign_stmt ← stmts[idx], call_stmt_id ← cid, assert_stmt_id ← aid, assign_stmt_id ← assign_sid ⁇ (-1), fun_id ← fid, tuple_local_id ← dpl.local_id, counter_local_id ← assign_lid, panic_fun_id ← pfid }
                             }
                         }
@@ -1513,19 +1513,19 @@ fn search_node_for_hamming_slice(value llbc_root, value node) → FoundSlice ∪
     return null
 }
 
-fn parse_fun_def_id(string typed_id) → int ∪ none {
+fn parse_fun_def_id(string typed_id) → signed ∪ none {
     if ¬ typed_id.starts_with("fun:") then return null
 
     let string tail ← typed_id.slice(4, typed_id.length()) ⊥ ""
 
     if ¬ is_ascii_digits(tail) then return null
 
-    let int parsed ← tail ↦ int ⊥ -1
+    let signed parsed ← tail ↦ signed ⊥ -1
     return when parsed ≽ 0 then parsed else null
 }
 
 @ public
-fn recognize_hamming_counter_in_function(value llbc_root, string caller_typed_id, int ∪ none expected_pointer_width, bool require_folded) → HammingSliceMatch {
+fn recognize_hamming_counter_in_function(value llbc_root, string caller_typed_id, signed ∪ none expected_pointer_width, bool require_folded) → HammingSliceMatch {
     let diagnostic.Diagnostic ∪ CounterTargetSpec wres ← resolve_counter_target_width(llbc_root, expected_pointer_width)
 
     if wres ⊨ diagnostic.Diagnostic {
@@ -1534,7 +1534,7 @@ fn recognize_hamming_counter_in_function(value llbc_root, string caller_typed_id
     }
 
     let CounterTargetSpec width_spec ↤ wres ⊥ CounterTargetSpec { target ← "", pointer_width_bits ← 64, usize_type ← "u64", pair_type ← "tuple<u64, bool>" }
-    let int ∪ none caller_id ← parse_fun_def_id(caller_typed_id)
+    let signed ∪ none caller_id ← parse_fun_def_id(caller_typed_id)
 
     if caller_id ≡ null {
         return hamming_fail(caller_typed_id, counter_diag(REASON_UNMAPPED_INTRINSIC, caller_typed_id, null, "invalid function typed id `§`"(caller_typed_id)))
@@ -1644,7 +1644,7 @@ fn ty_bool() → string {
     return «{"Untagged":{"Scalar":"Bool"}}»
 }
 
-fn ty_tuple_ref(int id) → string {
+fn ty_tuple_ref(signed id) → string {
     return «{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":§}}}»(id)
 }
 
@@ -1658,25 +1658,25 @@ fn mk_name_chain(list<string> parts) → string {
     return cur
 }
 
-fn mk_target_info(int ptr_size) → string {
+fn mk_target_info(signed ptr_size) → string {
     let string target ← when ptr_size ≡ 4 then "wasm32-unknown-unknown" else "aarch64-apple-darwin"
     return «[{"key":"§","value":{"target_pointer_size":§}}]»(target, ptr_size)
 }
 
-fn mk_tuple_decl(int id) → string {
+fn mk_tuple_decl(signed id) → string {
     return «{"Ok":{"def_id":§,"kind":{"Struct":[{"is_positional":true,"name":"_0","ty":§},{"is_positional":true,"name":"_1","ty":§}]}}}»(id, ty_usize(), ty_bool())
 }
 
-fn mk_intr_decl(int id, string path_json, string intr_name) → string {
+fn mk_intr_decl(signed id, string path_json, string intr_name) → string {
     return «{"Ok":{"def_id":§,"item_meta":{"name":§,"is_local":false,"opacity":"Transparent"},"signature":{"inputs":[§,§],"output":§},"body":{"Intrinsic":{"name":"§","arg_names":["x","y"]}}}}»(id, path_json, ty_usize(), ty_usize(), ty_tuple_ref(8), intr_name)
 }
 
-fn mk_panic_decl(int id) → string {
+fn mk_panic_decl(signed id) → string {
     let string name_json ← mk_name_chain(["core", "panicking", "panic_const", "panic_const_add_overflow"])
     return «{"Ok":{"def_id":§,"item_meta":{"name":§,"is_local":false,"opacity":"Opaque"},"signature":{"inputs":[],"output":{"Untagged":"Never"}},"body":"Opaque"}}»(id, name_json)
 }
 
-fn mk_test_doc(int ptr_size, string intr_decl_json, string panic_decl_json) → value {
+fn mk_test_doc(signed ptr_size, string intr_decl_json, string panic_decl_json) → value {
     let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":§,"files":[],"type_decls":[§],"global_decls":[],"fun_decls":[§,§]}}»(mk_target_info(ptr_size), mk_tuple_decl(8), intr_decl_json, panic_decl_json)
     return parse_doc(raw)
 }
@@ -1694,11 +1694,11 @@ fn mk_assert_stmt(bool expected, string on_unwind_json) → value {
     return parse_doc(«{"id":186,"kind":{"Assert":{"assert":{"call":{"func":{"Regular":{"kind":{"Fun":8},"generics":{"types":[]}}},"args":[]},"cond":{"Move":{"kind":{"Projection":[{"kind":{"Local":2},"ty":§},{"Field":[null,1]}]},"ty":§}},"expected":§,"check_kind":{"Overflow":[{"Add":"Wrap"},{"Copy":[{"kind":{"Local":1},"ty":§},{}]},{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["Usize","1"]}},"ty":§}}}]}},"on_failure":"Panic","on_unwind":§}}}»(ty_tuple_ref(8), ty_bool(), exp_s, ty_usize(), ty_usize(), on_unwind_json))
 }
 
-fn mk_assign_f0_stmt(int dest_local) → value {
+fn mk_assign_f0_stmt(signed dest_local) → value {
     return parse_doc(«{"id":183,"kind":{"Assign":[{"kind":{"Local":§},"ty":§},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":2},"ty":§},{"Field":[null,0]}]},"ty":§}},"Yes"]}]}}»(dest_local, ty_usize(), ty_tuple_ref(8), ty_usize()))
 }
 
-fn mk_assign_f1_stmt(int dest_local) → value {
+fn mk_assign_f1_stmt(signed dest_local) → value {
     return parse_doc(«{"id":190,"kind":{"Assign":[{"kind":{"Local":§},"ty":§},{"Use":[{"Copy":[{"kind":{"Projection":[{"kind":{"Local":2},"ty":§},{"Field":[null,1]}]},"ty":§},{}]},"Yes"]}]}}»(dest_local, ty_bool(), ty_tuple_ref(8), ty_bool()))
 }
 

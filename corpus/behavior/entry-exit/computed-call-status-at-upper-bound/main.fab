@@ -10,7 +10,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn code() → int {
+fn code() → signed {
     return 254
 }
 

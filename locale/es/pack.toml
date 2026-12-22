@@ -269,7 +269,6 @@ matrix = "matriz"
 meus = "enviar"
 modulus = "cíclico"
 nihil = "nada"
-numerus = "entero"
 numquam = "nunca"
 objectum = "objeto"
 paginae = "páginas"
@@ -985,7 +984,7 @@ help = "cierra la lista de argumentos de tipo con `>` antes del `(` de la llamad
 
 [diagnostics.E0117]
 message = "se esperaba una llave de cierre después del cuerpo de la clase"
-help = "cierra la clase después de sus miembros, como en `{genus} Name {{ {sit} {numerus} value }`"
+help = "cierra la clase después de sus miembros, como en `{genus} Name {{ {sit} {signatus} value }`"
 
 [diagnostics.E0118]
 message = "se esperaba `∴` después de la firma del cierre"
@@ -1377,7 +1376,7 @@ help = "después de los argumentos de tipo del registro, comienza sus campos con
 
 [diagnostics.E0215]
 message = "un argumento de tipo `{ratio}` debe estar etiquetado"
-help = "escribe cada argumento de tipo `{ratio}` como `field: type`, por ejemplo `name: {numerus}`"
+help = "escribe cada argumento de tipo `{ratio}` como `field: type`, por ejemplo `name: {signatus}`"
 
 [diagnostics.E0216]
 message = "se esperaba `>` después de los argumentos de tipo de {ratio}"
@@ -1473,11 +1472,11 @@ help = "compara con `≡` para `{verum}` o `{falsum}`; usa `⊨ {nihil}` para co
 
 [diagnostics.E0239]
 message = "se esperaba una llave de cierre después del cuerpo del esquema"
-help = "cierra el esquema después de sus columnas, como en `{schema} Name {{ {columna} {numerus} id }`"
+help = "cierra el esquema después de sus columnas, como en `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0240]
 message = "se esperaba una llave de apertura para el cuerpo del esquema"
-help = "comienza el cuerpo del esquema con `{{`, como en `{schema} Name {{ {columna} {numerus} id }`"
+help = "comienza el cuerpo del esquema con `{{`, como en `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0241]
 message = "se esperaba `)` después de los argumentos de {scriptum}"
@@ -1565,7 +1564,7 @@ help = "comienza el cuerpo de la unión con `{{`, como en `{discretio} Name {{ F
 
 [diagnostics.E0262]
 message = "se esperaba una llave de cierre después de los campos de la variante de unión"
-help = "cierra la carga de una variante después de sus campos, como en `Circle {{ {numerus} radius }`"
+help = "cierra la carga de una variante después de sus campos, como en `Circle {{ {signatus} radius }`"
 
 [diagnostics.E0263]
 message = "vector requiere un ancho después del tipo de elemento"
@@ -1589,7 +1588,7 @@ help = "mantén `←` para enlaces ordinarios; los enlaces esperados usan `{sit}
 
 [diagnostics.E0268]
 message = "la asignación dirigida por conversión `↤` requiere un tipo de destino concreto"
-help = "escribe un tipo concreto para el enlace, p. ej., `{sit} {numerus} x ↤ value`"
+help = "escribe un tipo concreto para el enlace, p. ej., `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0269]
 message = "las comas no separan miembros de un bloque de declaración"
@@ -2121,7 +2120,7 @@ help = "escribe la especificación entre comillas, como `x ¶ \".2\"`; no se per
 
 [diagnostics.E0403]
 message = "una expresión de ordenación o reducción no puede ser la fuente de un bucle"
-help = "enlázala primero a un nombre y luego itera sobre ese nombre: `{sit} {lista}<{numerus}> ys ← {ordinata} {via} {ascendens} {ex} xs`, y luego `{itera} {ex} ys {sit} x`"
+help = "enlázala primero a un nombre y luego itera sobre ese nombre: `{sit} {lista}<{signatus}> ys ← {ordinata} {via} {ascendens} {ex} xs`, y luego `{itera} {ex} ys {sit} x`"
 
 [diagnostics.E0404]
 message = "`{glyph}` es un operador retirado; la negación de `≡` se escribe `{replacement}`"
@@ -2885,7 +2884,7 @@ help = "escribe `{magnitudo} _` para un conteo o capacidad inferida; un `_` simp
 
 [diagnostics.E0594]
 message = "una capacidad se escribe después de `{magnitudo}`"
-help = "escribe `{queue}<{numerus}, {magnitudo} 4>`, `{stack}<{numerus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` o `{ascii}<{magnitudo} 8>` para una capacidad de como máximo esa cantidad; un número simple no es una capacidad"
+help = "escribe `{queue}<{signatus}, {magnitudo} 4>`, `{stack}<{signatus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` o `{ascii}<{magnitudo} 8>` para una capacidad de como máximo esa cantidad; un número simple no es una capacidad"
 
 [diagnostics.E0595]
 message = "el comentario no tiene ninguna sentencia o elemento descendido al cual adjuntarse"
@@ -3074,7 +3073,7 @@ help = "quita el paso para límites instant; escribe `{intervallum}<{instans}>`"
 
 [diagnostics.E0642]
 message = "el paso del rango debe ser un literal entero positivo"
-help = "usa un literal entero positivo para el paso en tiempo de compilación, como `{intervallum}<{numerus}, 2>`"
+help = "usa un literal entero positivo para el paso en tiempo de compilación, como `{intervallum}<{signatus}, 2>`"
 
 [diagnostics.E0643]
 message = "se produjo una expresión no válida durante la reducción"
@@ -3134,7 +3133,7 @@ help = "usa argumentos reales etiquetados solo al aplicar una cadena o un litera
 
 [diagnostics.E0657]
 message = "el conteo de una lista se escribe después de `{magnitudo}`"
-help = "escribe `{lista}<{numerus}, {magnitudo} 4>` para como máximo 4 elementos, o `{lista}<{numerus}, {magnitudo} 1 … 8>` para un rango; un rango sin más acota un valor, no un conteo"
+help = "escribe `{lista}<{signatus}, {magnitudo} 4>` para como máximo 4 elementos, o `{lista}<{signatus}, {magnitudo} 1 … 8>` para un rango; un rango sin más acota un valor, no un conteo"
 
 [diagnostics.E0658]
 message = "{lista} requiere un parámetro de tipo"
@@ -3225,7 +3224,7 @@ message = "un kernel no puede usar un valor `{family}` ({site}); necesita el mon
 help = "usa tensores, vectores, matrices, tipos por valor o una colección acotada con capacidad estática"
 
 [diagnostics.E0680]
-message = "un kernel no puede usar `{numerus}` ({site}); los enteros del kernel necesitan un ancho explícito"
+message = "un kernel no puede usar `{signatus}` ({site}); los enteros del kernel necesitan un ancho explícito"
 help = "escribe i32 o i64"
 
 [diagnostics.E0681]
@@ -3282,7 +3281,7 @@ help = "declara `⇥ {textus}` (un mensaje constante por punto de fallo) y deja 
 
 [diagnostics.E0694]
 message = "un kernel no puede usar una lista sin tamaño máximo ({site}); desenrolla cada ranura hasta el máximo"
-help = "dale a la lista un tamaño constante finito, como `{lista}<{numerus}, {magnitudo} 1 … 8>`"
+help = "dale a la lista un tamaño constante finito, como `{lista}<{signatus}, {magnitudo} 1 … 8>`"
 
 [diagnostics.E0695]
 message = "un bucle `∞` no acotado no se permite dentro de un kernel o una región de dispositivo"
@@ -3382,11 +3381,11 @@ help = "usa valores no negativos para ambos extremos, ya que la longitud de una 
 
 [diagnostics.E0719]
 message = "el extremo de un rango de longitud de lista debe ser un literal entero no negativo o ∞"
-help = "usa valores enteros o marcadores de infinito (`-∞` solo en el extremo inferior), como `{lista}<{numerus}, {magnitudo} 1 ‥ ∞>`; los nombres y las expresiones de tamaño no son límites constantes"
+help = "usa valores enteros o marcadores de infinito (`-∞` solo en el extremo inferior), como `{lista}<{signatus}, {magnitudo} 1 ‥ ∞>`; los nombres y las expresiones de tamaño no son límites constantes"
 
 [diagnostics.E0720]
 message = "un rango de longitud de lista no lleva palabra de política de almacenamiento"
-help = "escribe el rango en la lista, como `{lista}<{numerus}, {magnitudo} 1 … 8>`; siempre produce una trampa, y saturating, trapping y wrapping reciben un ancho numérico"
+help = "escribe el rango en la lista, como `{lista}<{signatus}, {magnitudo} 1 … 8>`; siempre produce una trampa, y saturating, trapping y wrapping reciben un ancho numérico"
 
 [diagnostics.E0721]
 message = "el rango de longitud de lista no contiene ninguna longitud"
@@ -3722,7 +3721,7 @@ help = "usa exactamente un carácter para la opción corta, sin guion inicial"
 
 [diagnostics.E0804]
 message = "los tipos de lista CLI deben usar un tipo de elemento con nombre"
-help = "usa un tipo de elemento con nombre, como `{lista}<{textus}>` o `{lista}<{numerus}>`"
+help = "usa un tipo de elemento con nombre, como `{lista}<{textus}>` o `{lista}<{signatus}>`"
 
 [diagnostics.E0805]
 message = "el operando {label} `{binding}` colisiona con una vinculación CLI global"
@@ -3774,11 +3773,11 @@ help = "deja el cuerpo raíz `{incipit}` vacío; coloca el comportamiento del co
 
 [diagnostics.E0817]
 message = "tipo de elemento de lista CLI no compatible `{type}`"
-help = "usa `{lista}` con elementos `{textus}`, `{numerus}` o `b8` para una lista CLI"
+help = "usa `{lista}` con elementos `{textus}`, `{signatus}` o `b8` para una lista CLI"
 
 [diagnostics.E0818]
 message = "tipo CLI no compatible `{type}`"
-help = "usa `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}` o un tipo `{lista}` compatible"
+help = "usa `{textus}`, `{signatus}`, `{fractus}`, `{bivalens}`, `{ignotum}` o un tipo `{lista}` compatible"
 
 [diagnostics.E0819]
 message = "forma de tipo CLI no compatible"
@@ -3942,7 +3941,7 @@ help = "copia desde un valor del mismo tipo {genus}"
 
 [diagnostics.E0859]
 message = "la asignación dirigida por conversión `↤` requiere un tipo de destino resuelto"
-help = "escribe un tipo concreto para el destino, p. ej. `{sit} {numerus} x ↤ value`"
+help = "escribe un tipo concreto para el destino, p. ej. `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0860]
 message = "discordancia en el canal de fallo al propagar {conversio}"
@@ -3954,7 +3953,7 @@ help = "haz que la alternativa `⊥` sea un valor del tipo destino de la convers
 
 [diagnostics.E0862]
 message = "el tipo de elemento de {copia} no es hashable"
-help = "usa elementos hashables como {textus}, {numerus} o {iuncta} con partes hashables; evita {fractus}, {json}, expresiones regulares y colecciones mutables"
+help = "usa elementos hashables como {textus}, {signatus} o {iuncta} con partes hashables; evita {fractus}, {json}, expresiones regulares y colecciones mutables"
 
 [diagnostics.E0863]
 message = "'⇇' no puede copiar el valor {value} en el destino {target}"
@@ -4130,7 +4129,7 @@ help = "convierte el entero explícitamente con `↦`"
 
 [diagnostics.E0906]
 message = "el tipo de límite de rango debe ser entero o instante"
-help = "usa límites {numerus} o {instans}; los tipos {numerus} con tamaño e {instans} también funcionan"
+help = "usa límites {signatus} o {instans}; los tipos {signatus} con tamaño e {instans} también funcionan"
 
 [diagnostics.E0907]
 message = "el paso por valor no es compatible con este rango"
@@ -4393,7 +4392,7 @@ message = "se requieren operandos numéricos"
 help = "usa valores numéricos para ambos operandos de este operador"
 
 [diagnostics.E0972]
-message = "el literal entero está fuera del rango de {numerus}"
+message = "el literal entero está fuera del rango de {signatus}"
 help = "escribe un valor entre -9223372036854775808 y 9223372036854775807, almacena un valor no negativo mayor en una ranura `u64`, o declara la ranura como `inf` para almacenar cualquier entero"
 
 [diagnostics.E0973]
@@ -4790,7 +4789,7 @@ help = "usa valores `{textus}` o `{ascii}` en ambos lados de `+`; formatea otros
 
 [diagnostics.E1072]
 message = "el tipo de clave de {tabula} no es hashable"
-help = "usa claves hashables como {textus}, {numerus} o {iuncta} con partes hashables; evita {fractus}, {json}, expresiones regulares y colecciones mutables"
+help = "usa claves hashables como {textus}, {signatus} o {iuncta} con partes hashables; evita {fractus}, {json}, expresiones regulares y colecciones mutables"
 
 [diagnostics.E1073]
 message = "{exspecta} requiere un contexto asíncrono"
@@ -5114,7 +5113,7 @@ help = "contrae la dimensión interna: los anchos de vector deben coincidir y la
 
 [diagnostics.E1156]
 message = "el operador {op} requiere tipos de elemento numéricos"
-help = "usa tipos de elemento numéricos ({numerus}, {fractus} o numéricos con tamaño)"
+help = "usa tipos de elemento numéricos ({signatus}, {fractus} o numéricos con tamaño)"
 
 [diagnostics.E1157]
 message = "el operador {op} no aplica a estos tipos de operando"
@@ -5197,12 +5196,12 @@ message = "el tipo de límite de rango debe ser int o instant"
 help = "usa límites escalares int, float, instant o con tamaño"
 
 [diagnostics.E1178]
-message = "los ayudantes de expansión de rango solo admiten límites {numerus} simples"
-help = "usa límites {intervallum} de {numerus} simples para los ayudantes de expansión actualmente"
+message = "los ayudantes de expansión de rango solo admiten límites {signatus} simples"
+help = "usa límites {intervallum} de {signatus} simples para los ayudantes de expansión actualmente"
 
 [diagnostics.E1179]
-message = "el rango `{longitudo}` requiere límites `{numerus}`"
-help = "usa límites `{numerus}` para un rango pasado a `.{longitudo}()`"
+message = "el rango `{longitudo}` requiere límites `{signatus}`"
+help = "usa límites `{signatus}` para un rango pasado a `.{longitudo}()`"
 
 [diagnostics.E1180]
 message = "ninguna operación into definida acepta el valor {value} para el destino {target}"
@@ -5226,7 +5225,7 @@ help = "usa límites de rango literales y una extensión base estática, e index
 
 [diagnostics.E1185]
 message = "el exponente de `ldexp` debe ser un entero de ancho fijo"
-help = "pasa un entero fijo con o sin signo (p. ej. `{numerus}`, `i32`, `u8`) o un contenedor entero de igual forma"
+help = "pasa un entero fijo con o sin signo (p. ej. `{signatus}`, `i32`, `u8`) o un contenedor entero de igual forma"
 
 [diagnostics.E1186]
 message = "ordenar una lista de valores de bits no está soportado; una lista de bits solo tiene igualdad de valor completo"
@@ -5649,7 +5648,7 @@ message = "el método receptor de tensor `from_flat` está retirado"
 help = "escribe `flat ↦ {tensor}<f32, [2, 2]>` para convertir datos planos en un tensor"
 
 [diagnostics.E1292]
-message = "el argumento de tipo de tensor debe ser un tipo de tensor completo como tf32[2, 2] o `{tensor}<{numerus}, [4]>`"
+message = "el argumento de tipo de tensor debe ser un tipo de tensor completo como tf32[2, 2] o `{tensor}<{signatus}, [4]>`"
 help = "incluye tanto el tipo de elemento como la forma en el argumento de tipo de tensor"
 
 [diagnostics.E1293]
@@ -5865,8 +5864,8 @@ message = "una conversión a {bivalens} no puede fallar, por lo que no acepta un
 help = "elimina la rama de recuperación; usa el resultado booleano directamente"
 
 [diagnostics.E1351]
-message = "la indicación {code} convierte solo `textus[1] ↦ u32 {via} {code}` (lee un punto de código) e `{numerus} ↦ textus[1] {via} {code}` (construye uno)"
-help = "usa `textus[1] ↦ u32 {via} {code}` o `{numerus} ↦ textus[1] {via} {code}`; sin {code}, un número se convierte a sus dígitos"
+message = "la indicación {code} convierte solo `textus[1] ↦ u32 {via} {code}` (lee un punto de código) e `{signatus} ↦ textus[1] {via} {code}` (construye uno)"
+help = "usa `textus[1] ↦ u32 {via} {code}` o `{signatus} ↦ textus[1] {via} {code}`; sin {code}, un número se convierte a sus dígitos"
 
 [diagnostics.E1352]
 message = "la conversión entre valores complejos y `{lista}<b8>` requiere un orden de bytes explícito"
@@ -5930,7 +5929,7 @@ help = "analiza texto decimal sin indicación de base; para formatear en otra ba
 
 [diagnostics.E1367]
 message = "un flotante o decimal no se convierte a un entero sin indicar el redondeo"
-help = "indica una regla de redondeo, por ejemplo `x ↦ {numerus} {via} {floor}` o `x ↦ {numerus} {via} {half_even}` (también `{ceil}` y `{trunc}`)"
+help = "indica una regla de redondeo, por ejemplo `x ↦ {signatus} {via} {floor}` o `x ↦ {signatus} {via} {half_even}` (también `{ceil}` y `{trunc}`)"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` construye el tipo esperado, pero el tipo esperado es una unión de varios tipos"
@@ -6033,7 +6032,7 @@ message = "`∷` afirma un hecho que el compilador puede demostrar; esta adscrip
 help = "convierte explícitamente con `↦`, como en `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "la conversión a `{lista}<b8>` desde `{numerus}`, `{fractus}` o `{bivalens}` no tiene ancho de bytes ni orden de bytes predeterminados"
+message = "la conversión a `{lista}<b8>` desde `{signatus}`, `{fractus}` o `{bivalens}` no tiene ancho de bytes ni orden de bytes predeterminados"
 help = "elige un número de 16, 32 o 64 bits y conviértelo a `{lista}<b8, {magnitudo} N>` con `{via} {le}` o `{via} {be}`; establece N en su ancho en bytes"
 
 [diagnostics.E1394]
@@ -6049,7 +6048,7 @@ message = "la conversión de `{lista}<b8>` a `{fractus}` no tiene ancho ni orden
 help = "lee una ventana de bytes de ancho exacto con un orden explícito, p. ej., `raw[0 ‥ 4] ↦ f32 {via} {le}`"
 
 [diagnostics.E1397]
-message = "la conversión de `{lista}<b8>` a `{numerus}` no tiene ancho ni orden de bytes predeterminados"
+message = "la conversión de `{lista}<b8>` a `{signatus}` no tiene ancho ni orden de bytes predeterminados"
 help = "selecciona un destino de ancho fijo y una ventana exacta de bytes, por ejemplo `bytes[0 ‥ 4] ↦ u32 {via} {le}`"
 
 [diagnostics.E1398]
@@ -6198,7 +6197,7 @@ help = "convierte `{valor}` a `{textus}` primero, como `{valor} ↦ {textus} ↦
 
 [diagnostics.E1434]
 message = "la extracción de {valor} a un tipo numérico con tamaño no es compatible"
-help = "extrae primero los valores numéricos como `{numerus}` o `{fractus}` y luego convierte a un tipo con tamaño"
+help = "extrae primero los valores numéricos como `{signatus}` o `{fractus}` y luego convierte a un tipo con tamaño"
 
 [diagnostics.E1435]
 message = "`{valor} ∷ T` no es compatible porque la forma de un valor dinámico no puede afirmarse en tiempo de compilación"
@@ -6238,7 +6237,7 @@ help = "aplica este contrato solo a declaraciones {functio}"
 
 [diagnostics.E1444]
 message = "el campo `{field}` del contrato de anotación debe tener un tipo escalar"
-help = "declara solo campos escalares: `{textus} name`, `{numerus} n`, `{fractus} f` o `{bivalens} flag`"
+help = "declara solo campos escalares: `{textus} name`, `{signatus} n`, `{fractus} f` o `{bivalens} flag`"
 
 [diagnostics.E1445]
 message = "marcador `@ {annotatio}` no válido{?detail|: |}"
@@ -6250,7 +6249,7 @@ help = "usa un literal de cadena, número, booleano o `{nulla}` que coincida con
 
 [diagnostics.E1447]
 message = "los contratos de anotación no pueden declarar métodos{?method|: |}"
-help = "declara solo campos escalares: `{textus} name`, `{numerus} n`, `{fractus} f` o `{bivalens} flag`"
+help = "declara solo campos escalares: `{textus} name`, `{signatus} n`, `{fractus} f` o `{bivalens} flag`"
 
 [diagnostics.E1448]
 message = "`@ {annotatio}` solo es válido inmediatamente antes de una declaración de {genus}{?placement|, no en |}"
@@ -6405,8 +6404,8 @@ message = "un segundo {implendum} reclama el contrato de ordenación"
 help = "usa un solo contrato para cada rol del compilador; elimina la declaración o importación adicional"
 
 [diagnostics.E1486]
-message = "el contrato de ordenación debe declarar exactamente `compare(T other) → {numerus}` sobre un parámetro de tipo"
-help = "declara `{implendum} Orderable<T>` con el único método `{functio} compare(T other) → {numerus}`"
+message = "el contrato de ordenación debe declarar exactamente `compare(T other) → {signatus}` sobre un parámetro de tipo"
+help = "declara `{implendum} Orderable<T>` con el único método `{functio} compare(T other) → {signatus}`"
 
 [diagnostics.E1487]
 message = "@ faber contract solo es válido en un {implendum}"
@@ -6654,7 +6653,7 @@ help = "escribe el marcador en la llamada tal como lo declara la firma, por ejem
 
 [diagnostics.E1548]
 message = "el marcador `{axis}` está escrito aquí, pero el parámetro no está declarado como `{axis}`"
-help = "elimina el marcador `{axis}`, o declara el parámetro `{axis} {numerus}`"
+help = "elimina el marcador `{axis}`, o declara el parámetro `{axis} {signatus}`"
 
 [diagnostics.E1549]
 message = "este argumento está marcado como `{found}`, pero su parámetro está declarado como `{expected}`"
@@ -6742,7 +6741,7 @@ help = "enlaza mediante `{copy}` para duplicar el origen"
 
 [diagnostics.E1570]
 message = "este argumento es un argumento `{magnitudo}` y debe escribirse con el marcador `{magnitudo}`"
-help = "escribe el marcador tal como la firma declara el parámetro, por ejemplo `f<{numerus}, {magnitudo} 4>(x)`"
+help = "escribe el marcador tal como la firma declara el parámetro, por ejemplo `f<{signatus}, {magnitudo} 4>(x)`"
 
 [diagnostics.E1571]
 message = "el marcador `{magnitudo}` está escrito aquí, pero la función invocada no declara ningún parámetro `{magnitudo}`"
@@ -6790,7 +6789,7 @@ help = "usa un tipo entero acotado en funciones del carril AIR, o saca el valor 
 
 [diagnostics.E1582]
 message = "@ faber {{ lane = \"{lane}\" } rechaza una lista sin tamaño máximo: la diferenciación automática inversa desenrolla cada ranura hasta el máximo"
-help = "asigna a la lista un tamaño constante finito, como `{lista}<{numerus}, {magnitudo} 1 … 8>`, o saca la lista fuera del carril"
+help = "asigna a la lista un tamaño constante finito, como `{lista}<{signatus}, {magnitudo} 1 … 8>`, o saca la lista fuera del carril"
 
 [diagnostics.E1583]
 message = "@ faber {{ lane = \"{lane}\" } rechaza este cuerpo de función: la asignación es mutación fuera del subconjunto AIR v1"
@@ -8043,7 +8042,7 @@ help = "vincula la coordenada de iteración con `{apud}` en un bucle `{filum}`: 
 
 [diagnostics.W0053]
 message = "no se pudo demostrar que un índice dentro de un kernel esté dentro del rango; permanece comprobado (una comparación por carril, fatal si falla)"
-help = "acota el índice con un tipo con rango (como `{saturatus}<{numerus}, 0 ‥ N>`) o una guarda de límites, o lee con `{accipe}`"
+help = "acota el índice con un tipo con rango (como `{saturatus}<{signatus}, 0 ‥ N>`) o una guarda de límites, o lee con `{accipe}`"
 
 [diagnostics.W0054]
 message = "el literal de cadena escapa `\\\"` innecesariamente"

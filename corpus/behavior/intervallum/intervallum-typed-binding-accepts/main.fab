@@ -7,5 +7,5 @@ check_only = true
 
 +++ faber
 incipit {
-    sit intervallum<numerus> fines ← 0 ‥ 10
+    sit intervallum<signatus> fines ← 0 ‥ 10
 }

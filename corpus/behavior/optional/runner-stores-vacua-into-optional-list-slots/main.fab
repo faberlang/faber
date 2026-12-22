@@ -8,22 +8,22 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio crea() → lista<numerus> ∪ nihil {
+functio crea() → lista<signatus> ∪ nihil {
     redde vacua
 }
 
-functio mensura(lista<numerus> ∪ nihil v) → numerus {
+functio mensura(lista<signatus> ∪ nihil v) → signatus {
     redde v!longitudo()
 }
 
 incipit {
-    sit lista<numerus> ∪ nihil a ← vacua
+    sit lista<signatus> ∪ nihil a ← vacua
     console.out ⇇ "§\n"(a!longitudo())
-    varia lista<numerus> ∪ nihil b ← [1, 2]
+    varia lista<signatus> ∪ nihil b ← [1, 2]
     b ← vacua
     console.out ⇇ "§\n"(b!longitudo())
     console.out ⇇ "§\n"(mensura(vacua))
-    sit lista<numerus> ∪ nihil c ← crea()
+    sit lista<signatus> ∪ nihil c ← crea()
     console.out ⇇ "§\n"(c!longitudo())
 }
 

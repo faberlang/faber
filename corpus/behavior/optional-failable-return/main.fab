@@ -9,7 +9,7 @@ import from "norma:console"
 
 class Cursor {
     let string corpus
-    let int window
+    let signed window
 }
 
 union ReadError {

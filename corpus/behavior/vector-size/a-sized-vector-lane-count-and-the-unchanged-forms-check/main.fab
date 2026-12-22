@@ -11,15 +11,15 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn take<size N>(vector<f32, [N]> v, vf32[N] w) → int {
+fn take<size N>(vector<f32, [N]> v, vf32[N] w) → signed {
     return 0
 }
 
-fn grow<size N>(vector<f32, [N + 1]> v) → int {
+fn grow<size N>(vector<f32, [N + 1]> v) → signed {
     return 0
 }
 
-fn four(vector<f32, [4]> a, vf32[4] b, vector<f32, [4]> c, vector<f32, [_]> d) → int {
+fn four(vector<f32, [4]> a, vf32[4] b, vector<f32, [4]> c, vector<f32, [_]> d) → signed {
     return 0
 }
 

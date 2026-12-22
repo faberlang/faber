@@ -18,10 +18,10 @@ main {
     let d64 one ← 1.0
     let d64 three ← 3.0
     let d64 third ← one / three
-    let int i ← 3
-    console.out ⇇ "§\n"(a ↦ int via half_even)
-    console.out ⇇ "§\n"(n ↦ int via half_even)
-    console.out ⇇ "§\n"(a + a ↦ int via half_even)
+    let signed i ← 3
+    console.out ⇇ "§\n"(a ↦ signed via half_even)
+    console.out ⇇ "§\n"(n ↦ signed via half_even)
+    console.out ⇇ "§\n"(a + a ↦ signed via half_even)
     console.out ⇇ "§\n"(i ↦ d64)
     let float f ← 0.30000000000000004
     console.out ⇇ "§\n"(f ↦ d64)

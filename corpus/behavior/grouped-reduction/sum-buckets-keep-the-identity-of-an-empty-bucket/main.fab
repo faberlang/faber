@@ -10,15 +10,15 @@ import from "norma:console"
 
 # A grouped sum adds each element into the bucket its key names; a bucket no
 # key reaches holds the sum identity, zero.
-fn totals(tensor<f32, [5]> w, tensor<int, [5]> k) → tf32[4] {
+fn totals(tensor<f32, [5]> w, tensor<signed, [5]> k) → tf32[4] {
     return reduce via sum from w at [i] per [k[i]]
 }
 
 main {
     let list<f32> wl ← [2.0, 3.0, 4.0, 5.0, 6.0]
-    let list<int> kl ← [1, 0, 1, 2, 1]
+    let list<signed> kl ← [1, 0, 1, 2, 1]
     let tensor<f32, [5]> w ← wl ↦ tensor<f32, [5]>
-    let tensor<int, [5]> k ← kl ↦ tensor<int, [5]>
+    let tensor<signed, [5]> k ← kl ↦ tensor<signed, [5]>
     console.out ⇇ "§\n"(totals(w, k))
 }
 

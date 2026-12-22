@@ -16,7 +16,7 @@ A `class` is a named product of fields. Every field carries exactly one modifier
 | `mut` | instance | any time | reassignable field |
 | `const` | type | at compile time with `=` | read as `Counter.LIMIT` |
 
-An unmarked field (`class P { int x }`) is a compile error (`E0295`). An instance is built with `Type { field ← value }`; a missing required field is `E0536`. Fields are public unless annotated otherwise.
+An unmarked field (`class P { signed x }`) is a compile error (`E0295`). An instance is built with `Type { field ← value }`; a missing required field is `E0536`. Fields are public unless annotated otherwise.
 
 ### Records: Structure Without a Name
 
@@ -37,8 +37,8 @@ enum Color {
 
 class Counter {
     let string label
-    mut int hits
-    const int LIMIT = 3
+    mut signed hits
+    const signed LIMIT = 3
 }
 
 fn name_of(Color c) → string {
@@ -55,7 +55,7 @@ fn name_of(Color c) → string {
     }
 }
 
-fn bucket(int n) → string {
+fn bucket(signed n) → string {
     switch n {
         case 0 {
             return "none"
@@ -88,15 +88,15 @@ import from "norma:console" let console
 
 union Expr {
     Num {
-        int value
+        signed value
     },
     Add {
-        int left
-        int right
+        signed left
+        signed right
     }
 }
 
-fn eval(Expr e) → int {
+fn eval(Expr e) → signed {
     match all e {
         case Num let value {
             return value
@@ -121,7 +121,7 @@ Absence is part of the type, not a property of every reference. A value that may
 - `x?field` yields an optional; `x!field` asserts presence.
 - `x coalesce fallback` chooses a replacement only for absence.
 
-The spelling `T?` is refused (`E0428`). `int ?` with a space in a *name* slot is the name hole, which is unrelated to optionality.
+The spelling `T?` is refused (`E0428`). `signed ?` with a space in a *name* slot is the name hole, which is unrelated to optionality.
 
 ## Conversion Is Always Explicit
 
@@ -131,7 +131,7 @@ Faber has no implicit casts between numeric families (integer, decimal, float). 
 import from "norma:console" let console
 
 main {
-    let int n ← 3
+    let signed n ← 3
     let f64 f ← n
     console.print("§"(f))
 }
@@ -145,7 +145,7 @@ The conversion operator `x ↦ T` converts to `T`, and the conversion-directed s
 | float → integer | needs a rounding policy: `via floor`, `via ceil`, `via trunc`, `via half_even` |
 | text → number | failable: needs `⊥ fallback`, a `catch`, or an enclosing `⇥ E` channel |
 
-A bare `x ↦ int` from a float is refused (`E1367`) because rounding is a decision, not a default. For a float $x$, the policies are the usual integer-valued functions:
+A bare `x ↦ signed` from a float is refused (`E1367`) because rounding is a decision, not a default. For a float $x$, the policies are the usual integer-valued functions:
 
 $$\texttt{via floor} \mapsto \lfloor x \rfloor, \qquad \texttt{via ceil} \mapsto \lceil x \rceil, \qquad \texttt{via trunc} \mapsto \operatorname{sign}(x)\,\lfloor |x| \rfloor.$$
 
@@ -154,15 +154,15 @@ import from "norma:console" let console
 
 main {
     let f64 x ← 2.75
-    let int down ← x ↦ int via floor
-    let int up ← x ↦ int via ceil
-    let int cut ← x ↦ int via trunc
+    let signed down ← x ↦ signed via floor
+    let signed up ← x ↦ signed via ceil
+    let signed cut ← x ↦ signed via trunc
     console.print("§ § §"(down, up, cut))
 
-    let int parsed ← "x" ↦ int ⊥ 0
+    let signed parsed ← "x" ↦ signed ⊥ 0
     console.print("parsed: §"(parsed))
 
-    let int n ← 3
+    let signed n ← 3
     let f64 half ↤ n
     console.print("§"(half ÷ 2))
 }
@@ -172,7 +172,7 @@ The `⊥ fallback` form belongs to the error channel described in the errors cha
 
 ## Numeric Policies: Exact Arithmetic, Checked Stores
 
-Integer types are written by width (power-of-two shorthands `i8`, `i16`, `i32`, `i64`, `i128`, `i256`, `i512` and `u8` ... `u512`, parameterized `signed[W]` / `unsigned[W]`, plus `int`). Arithmetic is performed on the exact mathematical value and the *destination* decides what to do if the result does not fit. Intermediate results never wrap on their own: the sum of two `u8` values is typed `u16`, because the exact result of $x + y$ over $0 \le x, y \le 255$ lies in $[0, 510]$. A host integer expression is therefore checked once, at its store.
+Integer types are written by width (power-of-two shorthands `i8`, `i16`, `i32`, `i64`, `i128`, `i256`, `i512` and `u8` ... `u512`, parameterized `signed[W]` / `unsigned[W]`, plus `signed`). Arithmetic is performed on the exact mathematical value and the *destination* decides what to do if the result does not fit. Intermediate results never wrap on their own: the sum of two `u8` values is typed `u16`, because the exact result of $x + y$ over $0 \le x, y \le 255$ lies in $[0, 510]$. A host integer expression is therefore checked once, at its store.
 
 The store policy is a property of the destination's type:
 
@@ -235,30 +235,30 @@ A parameter's access marker also appears at the call: `grow(mut a)` lets the cal
 ```fab
 import from "norma:console" let console
 
-fn grow(mut list<int> xs) → void {
+fn grow(mut list<signed> xs) → void {
     xs.append(99)
 }
 
 main {
-    mut list<int> a ← [1, 2]
-    mut list<int> alias ← a
+    mut list<signed> a ← [1, 2]
+    mut list<signed> alias ← a
     alias.append(3)
     console.print("a after alias: §"(a))
 
-    mut list<int> dup ← copy a
+    mut list<signed> dup ← copy a
     dup.append(4)
     console.print("a after copy: § dup: §"(a, dup))
 
     grow(mut a)
     console.print("a after grow: §"(a))
 
-    let int n ← 5
-    mut int m ← n
+    let signed n ← 5
+    mut signed m ← n
     m ← 6
     console.print("§ §"(n, m))
 
-    let list<int, [4]> buf ← [1, 2, 3]
-    mut list<int, [4]> own_buf ← copy buf
+    let list<signed, [4]> buf ← [1, 2, 3]
+    mut list<signed, [4]> own_buf ← copy buf
     own_buf.append(4)
     console.print("§ §"(buf, own_buf))
 }
@@ -270,8 +270,8 @@ Bounded buffers exist so that fixed-capacity data never aliases by accident, whi
 import from "norma:console" let console
 
 main {
-    let list<int, [4]> a ← [1, 2, 3]
-    let list<int, [4]> b ← a
+    let list<signed, [4]> a ← [1, 2, 3]
+    let list<signed, [4]> b ← a
     console.print("§"(b))
 }
 ```

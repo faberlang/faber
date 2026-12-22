@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit _ magnitudo ← functio (numerus x) → numerus {
+    sit _ magnitudo ← functio (signatus x) → signatus {
         si x ≻ 0 ergo redde x
         secus ergo redde 0 - x
     }

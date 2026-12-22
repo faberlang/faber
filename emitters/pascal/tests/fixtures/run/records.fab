@@ -3,24 +3,24 @@ locale = "en"
 
 +++ faber
 class Point {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 class Label {
     let string name
-    let int code
+    let signed code
 }
 
-fn make(int x, int y) → Point {
+fn make(signed x, signed y) → Point {
     return Point { x = x, y = y }
 }
 
-fn norm1(Point p) → int {
+fn norm1(Point p) → signed {
     return p.x + p.y
 }
 
-fn shift(mut Point p, int dx) → void {
+fn shift(mut Point p, signed dx) → void {
     p.x ← p.x + dx
 }
 

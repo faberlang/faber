@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn classify(int n) → string {
+fn classify(signed n) → string {
     if n ≺ 0 {
         return "neg"
     }
@@ -19,11 +19,11 @@ fn classify(int n) → string {
     }
 }
 
-fn fail_after() → int ⇥ string {
+fn fail_after() → signed ⇥ string {
     throw "after-loop"
 }
 
-fn step_ok(int i) → int ⇥ string {
+fn step_ok(signed i) → signed ⇥ string {
     return i
 }
 
@@ -56,8 +56,8 @@ main {
 
     console.write_line(«words=§»(joined))
 
-    let list<int> nums ← [3, 5, 7, 11]
-    mut int sum ← 0
+    let list<signed> nums ← [3, 5, 7, 11]
+    mut signed sum ← 0
 
     for from nums let n {
         sum ← sum + n
@@ -83,7 +83,7 @@ main {
     console.write_line(«raw=x\ny=§»(42))
 
     # 4. break exits innermost breakable do/catch block; continue exits to loop
-    mut int brk_seen ← 0
+    mut signed brk_seen ← 0
 
     for range 0 ‥ 5 let i {
         do {
@@ -97,7 +97,7 @@ main {
         }
     }
 
-    mut int nested_seen ← 0
+    mut signed nested_seen ← 0
 
     for range 0 ‥ 5 let i {
         do {

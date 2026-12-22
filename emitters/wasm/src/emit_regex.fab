@@ -15,7 +15,7 @@ import from "./module_builder" let mb
 import from "./units" let ug
 
 @ public
-fn display_elem_code(string kind) → int {
+fn display_elem_code(string kind) → signed {
     switch kind {
         case "int" { return 0 }
         case "float" { return 1 }
@@ -28,7 +28,7 @@ fn display_elem_code(string kind) → int {
 }
 
 @ public
-fn emit_replace_loop(list<ug.UnitInfo> units, int cur_unit, mut es.FnState st, mut mb.WasmModule mod, int type_idx, int re_loc, int text_loc, int fn_loc, int matches_loc, int len_loc, int repls_loc, int i_loc, bool is_failable) → void {
+fn emit_replace_loop(list<ug.UnitInfo> units, signed cur_unit, mut es.FnState st, mut mb.WasmModule mod, signed type_idx, signed re_loc, signed text_loc, signed fn_loc, signed matches_loc, signed len_loc, signed repls_loc, signed i_loc, bool is_failable) → void {
     st.local_get(re_loc)
     st.local_get(text_loc)
     st.call(mod.imp_regex_find_all)

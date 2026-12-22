@@ -60,8 +60,8 @@ const string REPEAT_INVALID_PREFIX = "faber: repete requires a positive count, g
 
 const wrapping<u64> FNV1A_OFFSET = 14695981039346656037
 const wrapping<u64> FNV1A_PRIME = 1099511628211
-const int MAX_UNIT_STEM_LEN = 24
-const int MAX_CASE_STEM_LEN = 32
+const signed MAX_UNIT_STEM_LEN = 24
+const signed MAX_CASE_STEM_LEN = 32
 
 # =============================================================================
 # INPUT & CONTRACT TYPES
@@ -80,14 +80,14 @@ union ResolvedModifier {
         string label
     },
     Timeout {
-        int value
+        signed value
     },
     Measure,
     Repeat {
-        int count
+        signed count
     },
     Flaky {
-        int tolerance
+        signed tolerance
     },
     OnlyIn {
         string target
@@ -96,7 +96,7 @@ union ResolvedModifier {
 
 @ public
 class CaseInput {
-    let int def_id
+    let signed def_id
     let string function_name = ""
     let string name
     let list<string> suite_path = []
@@ -107,11 +107,11 @@ class CaseInput {
     # hook promotes a sync-authored case to async).
     let bool func_is_async = false
     let bool metadata_is_async = false
-    let int body_node = -1
+    let signed body_node = -1
     let module.TestBodyBoundary ∪ none case_body = null
     let list<module.TestHookBody> hook_bodies = []
     let module.Span ∪ none span = null
-    let int span_node = -1
+    let signed span_node = -1
 }
 
 @ public
@@ -126,7 +126,7 @@ class UnitTestInput {
 @ public
 class PlanOptions {
     let string target = ""
-    let int ∪ none default_timeout_secs = null
+    let signed ∪ none default_timeout_secs = null
     let bool requested_focus = false
     let bool forbid_only = false
 
@@ -152,7 +152,7 @@ class TestIdentity {
     let string unit_id
     let string suite_path
     let string test_name
-    let int def_id
+    let signed def_id
     let string display_path
     let string display_name
     let string native_name
@@ -162,7 +162,7 @@ class TestIdentity {
 
 @ public
 class TestBodyContract {
-    let int body_node
+    let signed body_node
     let bool is_async
     let bool authored_async
     let module.TestBodyBoundary ∪ none case_body
@@ -175,8 +175,8 @@ class TestBodyContract {
 @ public
 union TestDisposition {
     Run {
-        int ∪ none timeout_secs
-        int repeats
+        signed ∪ none timeout_secs
+        signed repeats
         bool expect_failure
         string ∪ none only_in
     },
@@ -213,8 +213,8 @@ class PlannedTestUnit {
 class PackageTestPlan {
     let bool focused
     let bool forbid_only
-    let int total_cases
-    let int focused_cases
+    let signed total_cases
+    let signed focused_cases
     let list<string> focused_units
     let list<PlannedTestUnit> units
 }
@@ -240,7 +240,7 @@ fn join_suite_segments(list<string> segments) → string {
 }
 
 @ public
-fn canonical_case_key(string unit_id, string suite_path, string test_name, int def_id) → string {
+fn canonical_case_key(string unit_id, string suite_path, string test_name, signed def_id) → string {
     return "u§:§|s§:§|n§:§|d§"(unit_id.length(), unit_id, suite_path.length(), suite_path, test_name.length(), test_name, def_id)
 }
 
@@ -257,26 +257,26 @@ fn fnv1a_64_hex(string text) → string {
     mut list<string> hex_bytes ← []
 
     for exclusive 8 let i {
-        let int shift ← (7 - i) * 8
+        let signed shift ← (7 - i) * 8
         let wrapping<u64> low ← (hash ⇒ (shift ↦ wrapping<u64>)) ∧ 255
-        let int byte_val ↤ low ⊥ 0
+        let signed byte_val ↤ low ⊥ 0
         hex_bytes.append(writer.hex_byte(byte_val))
     }
 
     return hex_bytes.join("")
 }
 
-fn ascii_lower_byte(int b) → int {
+fn ascii_lower_byte(signed b) → signed {
     if b ≽ 65 and b ≼ 90 then return b + 32
 
     return b
 }
 
-fn is_lower_alnum(int b) → bool {
+fn is_lower_alnum(signed b) → bool {
     return (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57)
 }
 
-fn sanitize_stem(string raw, int max_len, string fallback) → string {
+fn sanitize_stem(string raw, signed max_len, string fallback) → string {
     let list<string> lowers ← ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
     let list<b8> bytes ↤ raw
@@ -286,7 +286,7 @@ fn sanitize_stem(string raw, int max_len, string fallback) → string {
     for from bytes let raw_byte {
         if parts.length() ≽ max_len then break
 
-        let int b ← ascii_lower_byte((raw_byte ↦ u8) ↦ int)
+        let signed b ← ascii_lower_byte((raw_byte ↦ u8) ↦ signed)
 
         if is_lower_alnum(b) {
             if b ≽ 97 {
@@ -304,7 +304,7 @@ fn sanitize_stem(string raw, int max_len, string fallback) → string {
         }
     }
 
-    mut int end ← parts.length()
+    mut signed end ← parts.length()
 
     for ∞ while end ≻ 0 and parts[end - 1] ≡ "_" {
         end ↓
@@ -316,14 +316,14 @@ fn sanitize_stem(string raw, int max_len, string fallback) → string {
     return trimmed.join("")
 }
 
-fn format_def_id(int def_id) → string {
+fn format_def_id(signed def_id) → string {
     if def_id ≺ 0 then return "dm§"(0 - def_id)
 
     return "d§"(def_id)
 }
 
 @ public
-fn format_test_identity(string unit_id, string suite_path, string test_name, int def_id) → TestIdentity {
+fn format_test_identity(string unit_id, string suite_path, string test_name, signed def_id) → TestIdentity {
     let string path ← display_path(suite_path, test_name)
     let string label ← "§::§"(unit_id, path)
     let string key ← canonical_case_key(unit_id, suite_path, test_name, def_id)
@@ -507,8 +507,8 @@ fn case_refusal(string target, string category, string code, string item, string
 
     if target ≢ "" then kind ← "target_refusal"
 
-    mut int span_start ← -1
-    mut int span_end ← -1
+    mut signed span_start ← -1
+    mut signed span_end ← -1
 
     if span ≢ null {
         let module.Span s ← span
@@ -520,8 +520,8 @@ fn case_refusal(string target, string category, string code, string item, string
 }
 
 fn plan_modifiers(CaseInput test_case, string source, string item, PlanOptions opts) → TestDisposition {
-    mut int ∪ none timeout_secs ← opts.default_timeout_secs
-    mut int repeats ← 1
+    mut signed ∪ none timeout_secs ← opts.default_timeout_secs
+    mut signed repeats ← 1
     mut bool expect_failure ← false
     mut string ∪ none only_in ← null
 
@@ -597,15 +597,15 @@ fn has_solum_cases(list<UnitTestInput> units) → bool {
 }
 
 class PackageInventory {
-    let int total_cases
-    let int focused_cases
+    let signed total_cases
+    let signed focused_cases
     let list<string> focused_units
 }
 
 fn collect_package_inventory(list<UnitTestInput> units) → PackageInventory ⇥ string {
     mut map<string, bool> seen_units ← empty
-    mut int total_cases ← 0
-    mut int focused_cases ← 0
+    mut signed total_cases ← 0
+    mut signed focused_cases ← 0
     mut list<string> focused_units ← []
 
     for from units let unit {
@@ -671,7 +671,7 @@ import from "norma:emitter/protocol"
 import from "norma:hir/module"
 import from "norma:ir/package"
 
-fn make_case(int def_id, string name, list<string> suite, list<tp.ResolvedModifier> mods, bool func_async coalesce false, bool meta_async coalesce false, list<module.TestHookBody> hooks coalesce []) → tp.CaseInput {
+fn make_case(signed def_id, string name, list<string> suite, list<tp.ResolvedModifier> mods, bool func_async coalesce false, bool meta_async coalesce false, list<module.TestHookBody> hooks coalesce []) → tp.CaseInput {
     return tp.CaseInput { def_id = def_id, function_name = "fn_§"(def_id), name = name, suite_path = suite, modifiers = mods, func_is_async = func_async, metadata_is_async = meta_async, body_node = def_id + 100, hook_bodies = hooks, span = module.Span { start = 10, end = 20 }, span_node = 1 }
 }
 
