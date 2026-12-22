@@ -51,19 +51,21 @@ pub(super) fn encode_type_table(
     if snapshot.authored_bits() != 0 {
         record.field("authored-bits", Sexp::Uint(snapshot.authored_bits()));
     }
-    if let Some(Some(width)) = snapshot.authored_over_128_int() {
+    if let Some(first) = snapshot.authored_over_128_int() {
+        // Tri-state provenance: absence means legacy unknown, while `#nil`
+        // records that provenance is known and no over-128-bit integer exists.
         record.field(
             "authored-over-128-int",
-            crate::sexp::encode_numeric_width(width),
+            first.map_or(Sexp::Nil, crate::sexp::encode_numeric_width),
         );
     }
     if snapshot.authored_page_width() {
         record.field("authored-page-width", Sexp::Bool(true));
     }
-    if let Some(AuthoredWideIntWire { first: Some(width) }) = authored_wide_int {
+    if let Some(AuthoredWideIntWire { first }) = authored_wide_int {
         record.field(
             "authored-wide-int",
-            crate::sexp::encode_numeric_width(width),
+            first.map_or(Sexp::Nil, crate::sexp::encode_numeric_width),
         );
     }
     if !snapshot.assoc_size_value_indices().is_empty() {

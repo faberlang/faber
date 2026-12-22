@@ -11,12 +11,12 @@ use radix_hir::{
 };
 use radix_lexer::{Span, Symbol};
 use radix_syntax::{CallablePosture, GenericParamKind};
-use radix_types::{DefId, Primitive, Type, TypeId, TypeTable, USER_DEF_ID_BASE};
+use radix_types::{DefId, NumericWidth, Primitive, Type, TypeId, TypeTable, USER_DEF_ID_BASE};
 
 use crate::artifact::{
-    ContractRolesWire, DisplayTokensWire, FunctionFactTableWire, FunctionProvenanceTableWire,
-    KernelEligibilityWire, KernelRequirementsWire, ResolverSnapshot, SCHEMA_VERSION,
-    ShapeObligationTableWire, SourceIdentity, TensorEdgePolicyTableWire,
+    AuthoredWideIntWire, ContractRolesWire, DisplayTokensWire, FunctionFactTableWire,
+    FunctionProvenanceTableWire, KernelEligibilityWire, KernelRequirementsWire, ResolverSnapshot,
+    SCHEMA_VERSION, ShapeObligationTableWire, SourceIdentity, TensorEdgePolicyTableWire,
 };
 use crate::{HirArtifact, HirArtifactError, encode_format2_sexp, sexp::parse_text};
 
@@ -777,6 +777,56 @@ fn defaults_and_false_flags_are_omitted_and_true_flags_are_named() {
     assert!(matches!(
         field(function, "posture"),
         Some(Sexp::Symbol(posture)) if posture == "async-finite"
+    ));
+}
+
+#[test]
+fn type_table_tri_state_provenance_is_encoded_without_silent_drops() {
+    let artifact = base_artifact();
+    let text = encode_format2_sexp(&artifact).expect("base artifact encodes");
+    let root = parse_root(&text);
+    let table = root_section(&root, "type-table");
+    assert!(matches!(
+        field(table, "authored-over-128-int"),
+        Some(Sexp::Nil)
+    ));
+    assert!(field(table, "authored-wide-int").is_none());
+
+    let mut known_none = base_artifact();
+    known_none.authored_wide_int = Some(AuthoredWideIntWire { first: None });
+    let text = encode_format2_sexp(&known_none).expect("known-none wide int encodes");
+    let root = parse_root(&text);
+    let table = root_section(&root, "type-table");
+    assert!(matches!(field(table, "authored-wide-int"), Some(Sexp::Nil)));
+    assert!(matches!(
+        field(table, "authored-over-128-int"),
+        Some(Sexp::Nil)
+    ));
+
+    let mut widths = base_artifact();
+    widths.types = widths
+        .types
+        .clone()
+        .with_authored_over_128_int(Some(NumericWidth::SignedBits(256)));
+    widths.authored_wide_int = Some(AuthoredWideIntWire {
+        first: Some(NumericWidth::UnsignedBits(256)),
+    });
+    let text = encode_format2_sexp(&widths).expect("width provenance encodes");
+    let root = parse_root(&text);
+    let table = root_section(&root, "type-table");
+    assert!(matches!(
+        field(table, "authored-over-128-int"),
+        Some(Sexp::List(items)) if matches!(
+            items.as_slice(),
+            [Sexp::Symbol(tag), Sexp::Uint(256)] if tag == "signed-bits"
+        )
+    ));
+    assert!(matches!(
+        field(table, "authored-wide-int"),
+        Some(Sexp::List(items)) if matches!(
+            items.as_slice(),
+            [Sexp::Symbol(tag), Sexp::Uint(256)] if tag == "unsigned-bits"
+        )
     ));
 }
 
