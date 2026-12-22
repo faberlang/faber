@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn packed_extent(unsigned[32] rows) → unsigned[32] {
+    return rows
+}
+
+main {
+    console.out ⇇ "§\n"(packed_extent(-1))
+}
